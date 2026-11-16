@@ -100,6 +100,27 @@ func poolerConfigResponse(p project) []map[string]any {
 	}}
 }
 
+// loginRoleResponse matches V1CreateLoginRoleResponse in the api.supabase.com
+// v1-json spec: role, password and ttl_seconds are all required. The role must
+// exist in the Postgres container; verify-db.sh creates it with this password.
+func loginRoleResponse() map[string]any {
+	return map[string]any{
+		"role":        "cli_login_sibilla",
+		"password":    "cli-login-password",
+		"ttl_seconds": 3600,
+	}
+}
+
+// trimProjectPath strips the "/v1/projects/" prefix and returns the ref and
+// the rest of the path.
+func trimProjectPath(path string) (string, bool) {
+	const prefix = "/v1/projects/"
+	if !strings.HasPrefix(path, prefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(path, prefix), true
+}
+
 type server struct {
 	token string
 }
@@ -159,6 +180,19 @@ func (s *server) route(w http.ResponseWriter, r *http.Request, path string) bool
 		return true
 	}
 
+	if r.Method == http.MethodPost {
+		const loginRole = "/cli/login-role"
+		if rest, ok := trimProjectPath(path); ok && strings.HasSuffix(rest, loginRole) {
+			ref := strings.TrimSuffix(rest, loginRole)
+			if _, found := findProject(ref); found {
+				writeJSON(w, http.StatusCreated, loginRoleResponse())
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		}
+		return false
+	}
 	if r.Method != http.MethodGet {
 		return false
 	}

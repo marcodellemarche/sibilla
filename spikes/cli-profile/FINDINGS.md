@@ -79,3 +79,69 @@ bash spikes/cli-profile/verify.sh
 ```
 
 Needs Go, Node and network access to the npm registry on the first run. Every run uses a temporary directory and a temporary `HOME`; nothing is written inside the repository except the npm cache, which is gitignored.
+
+## Part 2: `db push` against a real Postgres
+
+Run on 2026-11-16 with `supabase` 3.2.0, `supabase/postgres:17.12.0.000` unmodified (from the self-hosted stack release `self-hosted/v0.8.4`; its compose file pins `17.6.1.136`, we used the tag the brief names), stub on 127.0.0.1:18321, relay on 127.0.0.1:5432 forwarding to the container published on 127.0.0.1:45432, the container's own default init (`POSTGRES_PASSWORD` only, no compose-adjacent mounts). `bash spikes/cli-profile/verify-db.sh` covers everything below.
+
+Result: it works, without TLS. `db push` dials `db.sibillafirstprojecta.sibilla.localhost:5432` as user `postgres` over the plaintext fallback, applies migrations into `supabase_migrations.schema_migrations`, and a second push reports the database as up to date.
+
+### Criteria
+
+| | Result |
+|---|---|
+| A `db push` with `SUPABASE_DB_PASSWORD`, one migration, exits 0, table exists | PASS |
+| B second push exits 0, applies nothing, "up to date" | PASS |
+| C relay logged first message and SNI | PASS, see below |
+| D no password: `cli/login-role` minted and used | PASS |
+| E no `UNHANDLED` line in the stub log | PASS |
+| F same with `HTTPS_PROXY`/`HTTP_PROXY` at a closed port and full `NO_PROXY` | PASS |
+| `gofmt -l`, `go vet` (stub and relay) | PASS |
+| no `sibilla-spike-` container left running | PASS, removed on exit |
+
+### What the relay saw
+
+The CLI's connections (one TCP probe, then the pool: several per push) open with `SSLRequest`, the Postgres container answers `N` (it ships with `ssl = off`), and the CLI downgrades to a `plain startup (protocol 3.0)` message, i.e. it connects in plaintext, printing the stderr warning `Connected to db.sibillafirstprojecta.sibilla.localhost without TLS: the TLS connection failed or was rejected. Set PGSSLMODE=require (or verify-full) to refuse unencrypted connections.` (CLI source `db-connection.sql-pg.layer.ts`: prefer = try TLS, then plaintext; warning printed on the downgrade, exit code still 0).
+
+No ClientHello ever followed any SSLRequest, because the server refused TLS first: so there is no SNI at all today. Whether the CLI would send the host name as SNI when the server offers TLS stays unmeasured; the CLI's `sslConfigsFor` passes the configured host to the `pg` driver as `ssl.servername / server_name` only in some sslmodes. If we ever enable TLS in Postgres, criterion C should be extended to check the SNI. On today's evidence, routing port 5432 by server name is not possible on the plaintext path (nothing to key on, the first payload is a startup message naming no host), and would need an `SSLRequest → S` answer followed by a ClientHello to become possible.
+
+### Fact-check of the brief's leads
+
+- Right: the database host is `db.<ref>.<project_host>`, port 5432, user `postgres`, from the profile, not from an API response.
+- Right: `db push` calls `POST /v1/projects/{ref}/cli/login-role` only without a password (`SUPABASE_DB_PASSWORD` or `--password` skips it entirely: the stub saw the call exactly once, on criterion D only), and the stub's `loginRoleResponse` shape follows the v1-json spec (`role`, `password`, `ttl_seconds` all required at 201).
+- Wrong-ish: `db push` with no password does not "connect directly" on the pooler path only: it dials, mints the role, reconnects as it, but works fine against the plain direct host too.
+- Right in spirit: with a password it never calls login-role, it just authenticates as `postgres`.
+- Right: migrations are recorded in `supabase_migrations.schema_migrations`, so the second push is a no-op.
+- Extra requirement the brief did not mention: since the connector resolves the remote target to "linked" (via `supabase link`), the CLI runs `checkDbConfig` over `config.toml` before any connection, so a `supabase/config.toml` must exist even for `db push --remote` alone. We ship an inline two-liner `[db.migrations] schema_paths = []` (and `enabled = true` by default: an empty `schema_paths` does not affect the classic-migrations flow either way).
+- The pooler URL saved by `link` is never used by `db push` when the direct host is reachable: the `tcpReachable` probe answers first and the CLI never fetches `config/database/pooler` on this path, confirming the brief's "if it does, that is a finding" stays negative.
+- The remote mutation consent (`applying migrations to a hosted project`) is printed (e.g. `Confirmed by --yes: Apply 1 migration on project first ...`); `--yes` covers it, as the brief's criteria assume.
+
+Migration application flow is driven by migration files under `supabase/migrations/` with a strict filename convention `YYYYMMDDHHMMSS_name.sql`; a fresh directory linked to a database that already has applied versions must contain those same files or the CLI refuses with `DbPushMissingLocalError` ("local migrations directory does not contain all remote versions"), which the F criterion initially hit by reusing a fresh workdir against the shared container with already-pushed versions. Keeping the local directory in sync with what was pushed matters.
+
+### What `db push` runs end-to-end (requests to the stub)
+
+```
+POST /v1/projects/{ref}/cli/login-role     201   (only without a password)
+```
+
+No other new route. The rest of the push is between the CLI and Postgres, plus (outside the stub) `link` writes `supabase/.temp/pooler-url` etc., unchanged from part 1. Two `db push` calls (with, without password), each opening a probe plus pool connections, logged by the relay as `SSLRequest` → `server refused TLS` → `plain startup`. `psql` inside the container confirms both tables and the two rows in `supabase_migrations.schema_migrations`.
+
+### Security-relevant behaviour worth keeping
+
+- A `POST /v1/.../cli/login-role` response returns a role and a plaintext password: on the real platform it mints a temporary Postgres role. Our control plane gets to decide whether this is acceptable for its own database. In the spike, the role the server mints must match an existing Postgres role, since we hand the CLI a password and expect authentication to succeed; a real implementation would create (and schema-wise: reset) that role itself.
+- `db push` applies SQL files to the linked project's database using only `SUPABASE_ACCESS_TOKEN` and `db.<ref>.<host>:5432` reachability (no password needed once `cli/login-role` is implemented): in other words, control-plane access grants database write access, matching the hosted platform's model, but worth calling out for our threat model.
+- The CLI warns on plaintext but does not refuse (`PGSSLMODE=require` would). Proxy rules from part 1 hold identically on the DB path (criterion F).
+
+### What this means for Sibilla
+
+- A single Postgres container per project, reachable as `db.<ref>.<project host>:5432`, is enough for `db push`, with zero changes to the image or the CLI. No TLS needed to start; TLS is only needed if we ever want per-project routing by SNI.
+- The Management API for `db push` is two routes more than part 1's four (`cli/login-role` when the user has no password, `config/database/pooler` never on the direct path).
+- Port 5432 must be the front door per project (or today: for the one project); routing is documented as blocked on TLS/SNI in `docs/status.md`.
+- The login-role contract is minimal and stateless enough (`role` + `password` + `ttl_seconds`) that a real control plane can implement it per request.
+
+```sh
+bash spikes/cli-profile/verify.sh    # part 1 criteria
+bash spikes/cli-profile/verify-db.sh # part 2 criteria
+```
+
+`verify-db.sh` prints one PASS/FAIL line per criterion, removes its container and relay/stub on exit (also on failure), and leaves nothing behind. `SIBILLA_SPIKE_KEEP=1` keeps the temporary workdir for inspection. Needs Docker, Go, Node and npm registry access on the first run; it reuses the same pinned CLI and stub build.
