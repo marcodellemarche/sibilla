@@ -1,0 +1,81 @@
+# Architecture overview
+
+This is the target for the first usable version. Boxes marked "open" depend on a spike; see `../status.md`.
+
+## Components
+
+```mermaid
+flowchart LR
+  user[CLI, SDKs, browser] --> proxy[Front proxy<br/>routes by subdomain]
+  proxy --> api[Platform API]
+  proxy --> console[Console]
+  api --> state[(Platform database<br/>orgs, projects, tokens, audit)]
+  api --> engine[Engine, open:<br/>k3s + operator, or Compose + daemon]
+  engine --> a
+  engine --> b
+  proxy --> a
+  proxy --> b
+  subgraph a[Project A]
+    a1[Envoy, Auth, PostgREST,<br/>Realtime, Storage, Studio]
+    a2[(Postgres)]
+  end
+  subgraph b[Project B]
+    b1[Envoy, Auth, PostgREST,<br/>Realtime, Storage, Studio]
+    b2[(Postgres)]
+  end
+```
+
+| Component | Ours or upstream | Job |
+|---|---|---|
+| Front proxy | upstream software, our config | TLS, routing `<ref>.<host>` to the right project, `api.<host>` to the platform API |
+| Platform API | ours | The subset of the Management API the CLI needs, plus what the console needs |
+| Console | ours | Organizations, project list, create and delete, link to each project's Studio |
+| Engine | open | Turns "project X should exist" into running containers |
+| Project stack | upstream | The official self-hosted services, one set per project |
+
+## Tenancy
+
+A project is the unit of isolation. Each project gets its own instance of every service and its own Postgres. Nothing in a project stack is shared with another project. See `../decisions/0004-one-stack-per-project.md` for why, and for the order in which services could be shared later.
+
+```mermaid
+flowchart TB
+  org[Organization] --> p1[Project]
+  org --> p2[Project]
+  p1 --> k1[Own keys and JWT secret]
+  p1 --> d1[Own Postgres]
+  p1 --> s1[Own services]
+  p1 --> o1[Own prefix or bucket<br/>in object storage]
+```
+
+## Request flow
+
+```mermaid
+sequenceDiagram
+  participant App as App (supabase-js)
+  participant Proxy as Front proxy
+  participant Envoy as Project Envoy
+  participant Svc as Auth / PostgREST / Storage / Realtime
+  participant PG as Project Postgres
+  App->>Proxy: https://<ref>.<host>/rest/v1/todos + apikey
+  Proxy->>Envoy: route by <ref>
+  Envoy->>Envoy: check apikey
+  Envoy->>Svc: /rest/v1 -> PostgREST
+  Svc->>PG: query as the role in the token
+  PG-->>App: rows allowed by row-level security
+```
+
+The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a direct Postgres connection to `db.<ref>.<host>:5432` for migrations. Routing port 5432 per project on one IP address is an open question, see `../status.md`.
+
+## Project lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Creating: POST /v1/projects
+  Creating --> Healthy: all services ready
+  Creating --> Failed: timeout or error
+  Healthy --> Upgrading: new pinned release
+  Upgrading --> Healthy
+  Healthy --> Deleting: DELETE /v1/projects/{ref}
+  Failed --> Deleting
+  Deleting --> [*]
+```
