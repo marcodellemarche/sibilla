@@ -1,0 +1,2 @@
+# npm cache kept by verify.sh between runs, so reruns do not re-download the CLI.
+.npm-cache/

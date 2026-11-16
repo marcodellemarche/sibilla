@@ -1,0 +1,4 @@
+name: sibilla-stub
+api_url: http://127.0.0.1:54321
+dashboard_url: http://console.sibilla.localhost
+project_host: sibilla.localhost
