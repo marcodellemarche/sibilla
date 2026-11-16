@@ -1,6 +1,6 @@
 # CLI spike, part 1: what the official CLI does against our own API
 
-Run on 2026-11-16 with `supabase` 3.2.0 from npm (`node dist/supabase.js`), stub in Go on `127.0.0.1:54321`, plain `http://` API URL, no TLS anywhere.
+Run on 2026-11-16 with `supabase` 3.2.0 from npm (`node dist/supabase.js`), stub in Go on `127.0.0.1:18321`, plain `http://` API URL, no TLS anywhere.
 
 Result: it works. The unmodified CLI reads a YAML profile file, talks only to `api_url`, and both `projects list` and `link --project-ref` exit 0 against a server that knows nothing about supabase.com. Everything below is what we saw, including the places the brief's leads were wrong.
 
@@ -15,7 +15,7 @@ Result: it works. The unmodified CLI reads a YAML profile file, talks only to `a
 | E same behaviour with `HTTPS_PROXY`/`HTTP_PROXY` at a closed port | PASS |
 | `gofmt -l`, `go vet` | PASS |
 
-`verify.sh` also checks (criterion H) that with the proxy closed every `connect()` stays on `127.0.0.1`, using `strace -f -e trace=connect`. That is the "observe outbound connections without root" fallback, and it needed no root.
+`verify.sh` also checks (criterion H) that with the proxy closed every `connect()` stays on `127.0.0.1`, using `strace -f -e trace=connect`: the "observe outbound connections without root" fallback, and it needed no root. strace is not one of the tools the brief allows, so when it is missing H prints `SKIP H: strace not installed, outbound connections not observed` and the run still passes. Every other criterion stays covered on a machine without it.
 
 ## Facts from the CLI source that held
 
@@ -31,7 +31,7 @@ Result: it works. The unmodified CLI reads a YAML profile file, talks only to `a
 
 - `projects list` calls only `GET /v1/projects`. It never calls `GET /v1/organizations`; that route is for the interactive org prompt of `projects create`.
 - "The CLI decodes responses against schemas generated from the OpenAPI spec" is only true for some commands. `projects list` uses the raw response and does not decode: a project object missing `region` still lists fine. `link` does decode, and the same object fails with `LinkProjectStatusNetworkError: failed to retrieve remote project status: SchemaError(Missing key at ["region"])`. So the stub must satisfy the full `V1ProjectWithDatabaseResponse` for `link`, and a lenient stub that passes criterion A can still fail criterion B.
-- The CLI respects `HTTPS_PROXY`/`HTTP_PROXY`, and it does not exempt loopback by itself under Node. With the proxy set and `NO_PROXY` empty, the request to `http://127.0.0.1:54321` goes to the proxy and the command fails with `ProjectsListNetworkError: ... Transport error`. `NO_PROXY` must list `127.0.0.1`. (`configureLoopbackProxyBypass` in `command-internal/hostname.ts` only patches the environment for Bun.)
+- The CLI respects `HTTPS_PROXY`/`HTTP_PROXY`, and it does not exempt loopback by itself under Node. With the proxy set and `NO_PROXY` empty, the request to `http://127.0.0.1:18321` goes to the proxy and the command fails with `ProjectsListNetworkError: ... Transport error`. `NO_PROXY` must list `127.0.0.1`. (`configureLoopbackProxyBypass` in `command-internal/hostname.ts` only patches the environment for Bun.)
 - `npx -y supabase@3.2.0` inherits the proxy too, so with the proxy pointing at a closed port every invocation stalls about 70 seconds in npm before the CLI even starts. `verify.sh` installs the pinned version once into a temp dir and runs `node node_modules/supabase/dist/supabase.js` instead. Without that, a full run took over three minutes; with it, under 10 seconds once the npm cache under `spikes/cli-profile/.npm-cache/` is warm.
 
 ## Requests the stub did not expect
@@ -46,7 +46,7 @@ GET /v1/projects/{ref}/config/storage              200
 GET /v1/projects/{ref}/config/database/pooler      200
 ```
 
-Plus the three tenant probes, which go to `https://<ref>.sibilla.localhost:443` and never reach the stub, because the stub speaks plain HTTP on 54321.
+Plus the three tenant probes, which go to `https://<ref>.sibilla.localhost:443` and never reach the stub, because the stub speaks plain HTTP on 18321.
 
 ## What goes out besides `api_url`
 
@@ -61,7 +61,7 @@ Both are best effort: with the proxy at a closed port both commands still exit 0
 
 `link` writes `supabase/.temp/` in the working directory: `project-ref`, `postgres-version`, `pooler-url`, `linked-project.json`. It creates that directory if missing. It does not write `rest-version`, `gotrue-version` or `storage-version`, because the tenant probes fail.
 
-The CLI also writes `~/.supabase/telemetry.json`, even with `DO_NOT_TRACK=1` (it recorded `"enabled": true` from an earlier run without it). A throwaway `HOME` per run keeps that out of the real home.
+The CLI also writes `~/.supabase/telemetry.json`. In a fresh `HOME` with `SUPABASE_TELEMETRY_DISABLED=1`, `DO_NOT_TRACK=1` and `SUPABASE_NO_UPDATE_NOTIFIER=1` set, a single `projects list` still created it, with `"enabled": true`, so the flag in that file does not reflect those switches. A throwaway `HOME` per run keeps the file out of the real home.
 
 `link` fetches `GET /v1/projects/{ref}` a second time when it fails, and not when it succeeds: that is the best-effort linked-project cache fill, which only runs on the failure path because a successful `link` writes `linked-project.json` itself.
 

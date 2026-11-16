@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 )
 
 const (
@@ -53,7 +52,7 @@ func projectResponse(p project) map[string]any {
 	}
 }
 
-func apiKeysResponse(p project) []map[string]any {
+func apiKeysResponse() []map[string]any {
 	return []map[string]any{
 		{"name": "anon", "api_key": anonKey, "type": "legacy"},
 		{"name": "service_role", "api_key": serviceKey, "type": "legacy"},
@@ -103,7 +102,6 @@ func poolerConfigResponse(p project) []map[string]any {
 
 type server struct {
 	token string
-	mu    sync.Mutex
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -127,9 +125,6 @@ func findProject(ref string) (project, bool) {
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	path := r.URL.Path
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	handled := s.route(rec, r, path)
@@ -200,7 +195,7 @@ func (s *server) route(w http.ResponseWriter, r *http.Request, path string) bool
 		writeJSON(w, http.StatusOK, projectResponse(p))
 		return true
 	case "api-keys":
-		writeJSON(w, http.StatusOK, apiKeysResponse(p))
+		writeJSON(w, http.StatusOK, apiKeysResponse())
 		return true
 	case "config/storage":
 		writeJSON(w, http.StatusOK, storageConfigResponse())
@@ -213,7 +208,7 @@ func (s *server) route(w http.ResponseWriter, r *http.Request, path string) bool
 }
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:54321", "listen address")
+	addr := flag.String("addr", "127.0.0.1:18321", "listen address")
 	token := flag.String("token", "", "expected access token")
 	flag.Parse()
 
