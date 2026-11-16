@@ -6,6 +6,7 @@ Upstream facts we rely on, read from source on that date. Recheck before trustin
 
 | Component | Image |
 |---|---|
+| Studio | `supabase/studio:2026.11.02-sha-a05e7ec` |
 | Gateway | `envoyproxy/envoy:v1.39.6` (replaced Kong in 0.8.0) |
 | Auth | `supabase/gotrue:v2.197.0` |
 | REST | `postgrest/postgrest:v14.18` |
@@ -14,10 +15,10 @@ Upstream facts we rely on, read from source on that date. Recheck before trustin
 | Edge Runtime | `supabase/edge-runtime:v1.77.9` |
 | postgres-meta | `supabase/postgres-meta:v0.100.0` |
 | Pooler | `supabase/supavisor:2.9.13` |
-| Postgres | `supabase/postgres` 17.12.0.000 and 15.20.0.000 |
+| Postgres | `supabase/postgres:17.6.1.136` (Postgres 15 only through `docker-compose.pg15.yml`) |
 | Logs (optional file) | `supabase/logflare:1.50.15`, `timberio/vector:0.53.0-alpine` |
 
-Source: `docker/docker-compose.yml` and `docker/CHANGELOG.md` in `supabase/supabase`.
+Source: `docker/docker-compose.yml` and `docker/CHANGELOG.md` in `supabase/supabase` at tag `self-hosted/v0.8.4`.
 
 ## The CLI (v3.2.0, TypeScript since v3.0.0)
 
