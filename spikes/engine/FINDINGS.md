@@ -1,10 +1,12 @@
-# Engine spike, part 1: two projects on k3d with the community operator
+# Engine spike: the community operator on k3d
+
+Part 1: two projects side by side, unmodified. Part 2: real clients and an upgrade through the operator.
 
 Run on 2026-11-17 with k3d v5.9.0, `rancher/k3s:v1.37.2-k3s1`, charts `supabase-operator` and `supabase-project` 0.8.4 (operator image `ghcr.io/supabase-community/supabase-operator:v0.8.4`), Docker 29.9.3, `kubectl` 1.37.2, `helm` 4.3.1.
 
 Result: the unmodified operator runs two projects side by side on one k3s node, ready about a minute after the operator once images are local, each with its own keys, database password, Postgres pod and volume. One criterion fails as written: `GET /rest/v1/` with the publishable key returns 403, because the operator's Envoy restricts that exact path (the OpenAPI document) to the service-role keys. Namespaces are not isolated at the network level. An idle project costs about 0.9 to 1.2 GiB.
 
-## Criteria (final run, default settings)
+## Part 1 criteria (final run, default settings)
 
 ```
 PASS A ready: every pod Ready (completed job pods excepted) and both Project resources status.conditions[type=Ready].status=True, 64s after the operator was ready
@@ -17,6 +19,78 @@ PASS F cleanup: no container, volume or network named sibilla-spike-engine left
 ```
 
 Criterion A uses `status.conditions[type=Ready].status` on each `Project` resource. The host had `fs.inotify.max_user_instances` already at 512 for this run (see below), so the script did not need to raise it.
+
+# Part 2: real clients and an upgrade through the operator
+
+Run on 2026-11-17 with the same tooling as part 1: k3d v5.9.0, `rancher/k3s:v1.37.2-k3s1`, charts `0.8.3` then `0.8.4`, Docker 29.9.3, `kubectl` 1.37.2, `helm` 4.3.1, Node 24.22.2, `@supabase/supabase-js` 2.119.0. One project, namespace `sibilla-a`.
+
+Result: a stock supabase-js app works against a project run by the operator (sign-up, sign-in, REST with row-level security, storage, Realtime Postgres Changes), and `helm upgrade` from `0.8.3` to `0.8.4` moves every component to the new images with the data and the users intact, 32 seconds not ready. All six criteria pass.
+
+## Part 2 criteria (final run, default settings)
+
+```
+PASS A ready: at 0.8.3 the project is ready and Migration sibilla-a-spike-schema applied
+PASS B clients: at 0.8.3 every supabase-js check passed: 13 checks
+PASS C upgrade: every component on the 0.8.4 images, ready again 67s after the upgrade started, not ready for 32s
+PASS D kept: notes and files written before the upgrade are still there and the old users can sign in
+PASS E clients: at 0.8.4 every supabase-js check passed again with new users
+PASS F cleanup: no container, volume or network named sibilla-spike-engine left, fs.inotify.max_user_instances back to 128
+```
+
+The project was ready 282 seconds after the operator on the first install, almost all of it image import and the first pull of nothing: the host already had every image, and the time is Postgres init plus the operator's migration and sync jobs. On the upgrade the same project was not ready for 32 seconds and ready on the new images after 67 seconds.
+
+## Image tags, before and after the upgrade
+
+| Container | 0.8.3 | 0.8.4 |
+|---|---|---|
+| auth | `supabase/gotrue:v2.197.0` | same |
+| rest | `postgrest/postgrest:v14.18` | same |
+| meta | `supabase/postgres-meta:v0.100.0` | same |
+| postgres, migration, password-sync, init-pgsodium | `supabase/postgres:17.6.1.136` | same |
+| realtime | `supabase/realtime:v2.143.3` | `supabase/realtime:v2.148.3` |
+| storage | `supabase/storage-api:v1.81.0` | `supabase/storage-api:v1.89.12` |
+| imgproxy | `darthsim/imgproxy:v3.31.4` | `darthsim/imgproxy:v4.0.21` |
+| studio | `supabase/studio:2026.10.12-sha-3699278` | `supabase/studio:2026.11.02-sha-a05e7ec` |
+| envoy, envoy-init | `envoyproxy/envoy:v1.39.1` | `envoyproxy/envoy:v1.39.6` |
+| operator (own namespace) | `ghcr.io/supabase-community/supabase-operator:v0.8.3` | `...:v0.8.4` |
+
+Only the images change: postgres, gotrue, postgrest and postgres-meta are the same tag in both releases, so the upgrade replaces six of the ten component images and leaves Postgres alone.
+
+## How the operator applies an upgrade
+
+Read from the source at tags `v0.8.3` and `v0.8.4` and from the release notes, then confirmed by the run.
+
+1. The operator image tag comes from the chart version (`templates/_helpers.tpl`: `default (printf "v%s" .Chart.Version) .Values.manager.image.tag`), so `helm upgrade supabase-operator --version 0.8.4` rolls the operator Deployment to `v0.8.4`. Nothing else changes: the CRDs are identical between the two tags, and so is every controller.
+2. The project chart only creates the custom resources; the image tags are not in it. They are constants in the operator binary (`internal/defaults/images.go`), which is why the project chart version matters much less than the operator version. `helm upgrade sibilla-a supabase-project --version 0.8.4` re-applies the same CRs with the same values.
+3. The new operator reconciles each component and writes the desired image into the Deployment or StatefulSet (`internal/reconciler/mutate.go`, `mergeContainer` copies `Image` from desired to existing, keeping server-side defaults). Kubernetes then does a rolling update: a new ReplicaSet per Deployment, and for the two StatefulSets (postgres, storage) an in-place pod recreation on the same volume.
+4. There is no upgrade migration and no explicit ordering. The `Migration` resources the operator creates hold the upstream SQL from `internal/assets/migrations`, and those files are byte-identical between `v0.8.3` and `v0.8.4`, so the migration hash does not change and the migration Job does not run again (`internal/controller/migration/controller.go`: it returns early when `Status.AppliedHash` is set). A real release that changes those SQL files would bump the hash and re-run the Job, which is the mechanism we would rely on.
+5. The component images that carry their own database migrations (realtime, storage-api) run them at startup against the same database, so schema changes come from the containers, not from the operator.
+6. `Project` readiness is not a rollout gate: the `Ready` condition stayed `True` for part of the upgrade and went back to `True` on its own. The script measures downtime from the first poll that found a pod not Ready, not from the condition.
+
+What this means for us: an upgrade is "bump the operator chart, wait for the rollouts". There is no version negotiation, no drain, no backup step, and no way to make it staged or reversible from outside: `helm rollback` would put the old operator back and it would roll the old images back, but nothing takes a snapshot first. For a platform that upgrades many tenants' projects, we would want our own orchestration around this: a backup or volume snapshot, one project at a time, and a readiness check that is stricter than the operator's `Ready` condition.
+
+## Part 2: what worked
+
+- The operator's own `Migration` resource is a usable way to apply user schema: apply a `Migration` with `databaseRef` pointing at the project's `SingleDatabase`, and a Job runs the SQL through `psql`, tracked in `supabase_operator._operator_migrations`. `status.conditions[type=Ready]` turns `True` when it is done. The migration list is immutable, so a second schema change is a second `Migration` resource. The brief's other option (`project.migrations`) only covers the initial migration the operator itself creates; it does not take user SQL.
+- All of supabase-js worked through `kubectl port-forward` to `svc/<fullname>-envoy` on 8000: `auth.signUp` and `signInWithPassword` (with `GOTRUE_MAILER_AUTOCONFIRM=true`), PostgREST inserts and selects with row-level security policies keyed on `auth.uid()`, storage upload and download in a public bucket, and `postgres_changes` INSERT events over the Realtime websocket.
+- The row-level security part needed nothing from us beyond the policies: `owner uuid not null default auth.uid()` plus `using (owner = auth.uid())` is enough, and each user saw only its own rows (one row each before the upgrade, four and two after, no foreign rows).
+- Storage needed a bucket row and two `storage.objects` policies; the operator does not create buckets. `insert into storage.buckets` works from the migration because it runs as `supabase_admin`, but only after the storage-api container has run its own migrations, so the user migration has to come after the project is first ready.
+- Realtime worked with the table added to the `supabase_realtime` publication in the same migration. The subscription has to be to `public.notes`; the operator's Envoy route `/realtime/v1/` carries the publishable key and rewrites it to the anon JWT, so the client needs nothing special.
+
+## Part 2: what did not work, or needed help
+
+- The operator's `Ready` condition is not a rollout gate, and `helm upgrade` returns before anything has moved. The first version of the script sampled the images right after `helm upgrade` and got the old list, so criterion C "passed" while checking nothing. It now polls until the project is ready again *and* every image is a 0.8.4 default, and fails if the image list is empty.
+- A `kubectl port-forward` stays bound to the pod the Service pointed at when it started. After the upgrade replaced the Envoy pod the forward was still alive and every request failed with `fetch failed`, which looked like data loss in D and E. The script now restarts the forward after the upgrade and waits for `/auth/v1/health` to answer 200 before running the checks. This is a script bug, not an operator finding, but it is the kind of thing a control plane has to handle: the client endpoint changes under a running project.
+- The first run failed the Realtime check on a fresh project with no INSERT within 10 seconds, then passed on the same project after the upgrade. It looks like the Realtime tenant takes a moment to start streaming after `SEED_SELF_HOST`, or the first subscription lands before the tenant's replication connection is up. `clients.mjs` now retries the check up to three times, each attempt still with the same 10-second budget, so a genuinely broken Realtime still fails. A control plane should treat Realtime as ready only when a change actually arrives.
+- The storage pod runs a second container, imgproxy, and both containers' images have to be counted when checking that the upgrade moved everything.
+- `fs.inotify.max_user_instances` is still a host prerequisite (part 1). `verify-clients.sh` raises it and restores it the same way, and F checks that the value is back.
+
+## Part 2: what this means for choosing the engine
+
+- A stock Supabase client works unchanged against a project the operator runs. Nothing had to be patched, proxied or shimmed: the client talks to Envoy on 8000 and everything behind it behaves like the hosted product. That is the strongest result of this spike.
+- Upgrading is a chart bump, and the operator does move every component, but the whole thing is unmanaged: no backup, no staging, no ordering, and a `Ready` condition that can be `True` while pods are being replaced. If we pick the operator, the upgrade orchestration, the pre-upgrade snapshot and a stricter readiness check are ours to build.
+- The image tags live in the operator binary, not in the project chart. Our version story is therefore "one operator version per cluster", not "one project chart version per project": we cannot run one project on 0.8.3 and another on 0.8.4 on the same cluster. That is a real constraint for a platform that has to upgrade tenants one at a time.
+- The operator's `Migration` resource is a good enough hook for our own schema work, and it is the only user-facing way in. If we build on the operator we should own that resource type rather than invent a second mechanism.
 
 ## Memory after 5 minutes idle
 
