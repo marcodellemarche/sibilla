@@ -154,14 +154,12 @@ elif ! forward_envoy "$ns" "$port"; then
 	fail "B clients" "cannot port-forward to the Envoy service"
 else
 	url="http://127.0.0.1:$port"
-	run_clients() { # label extra-args...
-		local label=$1
-		shift
+	run_clients() { # extra-args...
 		(cd "$work" && node clients.mjs --url "$url" --key "$pub" --state "$state" "$@") 2>&1 |
 			tee "$clients_log"
 		return "${PIPESTATUS[0]}"
 	}
-	if run_clients "B" >/dev/null; then
+	if run_clients >/dev/null; then
 		pass "B clients" "at $old_version every supabase-js check passed: $(grep -c '^PASS' "$clients_log") checks"
 	else
 		fail "B clients" "at $old_version supabase-js reported failures"
@@ -170,7 +168,7 @@ else
 
 	# --- upgrade -----------------------------------------------------------------
 
-	before_images=$(pod_images "$ns")
+	before_images=$(project_images "$ns")
 	before_operator=$(operator_images)
 	note "operator images before the upgrade: $(printf '%s ' $before_operator)"
 	note "project images before the upgrade:"
@@ -192,7 +190,7 @@ else
 	not_ready_until=
 	ready_again=0
 	while [ $((SECONDS - upgrade_started)) -lt $upgrade_ready_budget ]; do
-		after_images=$(pod_images "$ns")
+		after_images=$(project_images "$ns")
 		if project_ready_now "$ns"; then
 			[ -n "$not_ready_from" ] && [ -z "$not_ready_until" ] && not_ready_until=$SECONDS
 			if images_moved "$after_images"; then
@@ -208,7 +206,7 @@ else
 	not_ready_seconds=0
 	[ -n "$not_ready_from" ] && not_ready_seconds=$(( ${not_ready_until:-$SECONDS} - not_ready_from ))
 
-	after_images=$(pod_images "$ns")
+	after_images=$(project_images "$ns")
 	after_operator=$(operator_images)
 	note "operator images after the upgrade: $(printf '%s ' $after_operator)"
 	note "project images after the upgrade:"
@@ -227,7 +225,9 @@ else
 	done)
 	want_operator="ghcr.io/supabase-community/supabase-operator:v$new_version"
 	[ "$after_operator" = "$want_operator" ] || stale="$stale operator=$after_operator"
-	if [ $ready_again = 1 ] && [ -z "$stale" ] && [ -z "$missing" ]; then
+	if [ -z "$after_images" ] || [ -z "$before_images" ]; then
+		fail "C upgrade" "cannot read the container images: before=$(printf '%s ' "$before_images") after=$(printf '%s ' "$after_images")"
+	elif [ $ready_again = 1 ] && [ -z "$stale" ] && [ -z "$missing" ]; then
 		pass "C upgrade" "every component on the $new_version images, ready again ${upgrade_seconds}s after the upgrade started, not ready for ${not_ready_seconds}s"
 	elif [ $ready_again = 0 ]; then
 		fail "C upgrade" "not ready on the $new_version images $((upgrade_ready_budget / 60)) min after the upgrade; stale=$(printf '%s ' $stale) missing=$(printf '%s ' $missing)"
@@ -237,14 +237,28 @@ else
 
 	# --- data and users survive ---------------------------------------------------
 
-	if run_clients "D" --reuse >/dev/null; then
+	# The upgrade replaced the Envoy pod, so the forward from before it talks to nothing.
+	note "restarting the port-forward to the Envoy service"
+	if restart_forward "$ns" "$port" && wait_envoy "$port" "$pub"; then
+		envoy_after=1
+		note "Envoy answers again on 127.0.0.1:$port"
+	else
+		envoy_after=0
+		note "Envoy does not answer on 127.0.0.1:$port after the upgrade"
+	fi
+
+	if [ $envoy_after = 0 ]; then
+		fail "D kept" "cannot reach the Envoy service after the upgrade, so the old users and data cannot be checked"
+	elif run_clients --reuse >/dev/null; then
 		pass "D kept" "notes and files written before the upgrade are still there and the old users can sign in"
 	else
 		fail "D kept" "something written before the upgrade is gone, or an old user cannot sign in"
 	fi
 	sed 's/^/   > /' "$clients_log"
 
-	if run_clients "E" >/dev/null; then
+	if [ $envoy_after = 0 ]; then
+		fail "E clients" "cannot reach the Envoy service after the upgrade"
+	elif run_clients >/dev/null; then
 		pass "E clients" "at $new_version every supabase-js check passed again with new users"
 	else
 		fail "E clients" "at $new_version supabase-js reported failures with new users"

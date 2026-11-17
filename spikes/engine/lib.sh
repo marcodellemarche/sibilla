@@ -188,8 +188,26 @@ project_ready_now() { # namespace
 
 # Prints "<container>=<image>" for every container in the namespace, sorted and unique.
 pod_images() {
-	kubectl get pods -n "$1" -o jsonpath='{range .items[*]}{range .spec.initContainers[*]}{.name}={.image}{"\n"}{end}{range .spec.containers[*]}{.name}={.image}{"\n"}{end}{end}' |
+	kubectl get pods -n "$1" -o go-template='{{range .items}}{{range .spec.initContainers}}{{.name}}={{.image}}{{"\n"}}{{end}}{{range .spec.containers}}{{.name}}={{.image}}{{"\n"}}{{end}}{{end}}' 2>/dev/null |
 		sort -u
+}
+
+# Prints "<deployment-or-statefulset>=<image>" for every workload in the namespace,
+# which still works when no pod of a component exists for a moment.
+workload_images() {
+	{
+		kubectl get deployment -n "$1" -o go-template='{{range .items}}{{range .spec.template.spec.initContainers}}{{.name}}={{.image}}{{"\n"}}{{end}}{{range .spec.template.spec.containers}}{{.name}}={{.image}}{{"\n"}}{{end}}{{end}}' 2>/dev/null
+		kubectl get statefulset -n "$1" -o go-template='{{range .items}}{{range .spec.template.spec.initContainers}}{{.name}}={{.image}}{{"\n"}}{{end}}{{range .spec.template.spec.containers}}{{.name}}={{.image}}{{"\n"}}{{end}}{{end}}' 2>/dev/null
+	} | sort -u
+}
+
+# Every container image of a project, from the pods and, when the pods are missing, from
+# the workloads that own them.
+project_images() {
+	local images
+	images=$(pod_images "$1")
+	[ -n "$images" ] || images=$(workload_images "$1")
+	printf '%s\n' "$images" | grep -v '^$'
 }
 
 secret_value() { # namespace secret key
@@ -198,6 +216,23 @@ secret_value() { # namespace secret key
 
 http_code() { # port path [apikey]
 	curl -s -o /dev/null -m 10 -w '%{http_code}' ${3:+-H "apikey: $3"} "http://127.0.0.1:$1$2"
+}
+
+# A forward is bound to the pod the Service pointed at when it started, so it has to be
+# restarted after an upgrade replaces that pod.
+restart_forward() { # namespace local_port
+	stop_forwards
+	forward_envoy "$1" "$2"
+}
+
+# True once the forwarded Envoy answers a real request with the given key.
+wait_envoy() { # local_port apikey
+	local _
+	for _ in $(seq 60); do
+		[ "$(http_code "$1" /auth/v1/health "$2")" = 200 ] && return 0
+		sleep 1
+	done
+	return 1
 }
 
 forward_envoy() { # namespace local_port

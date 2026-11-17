@@ -165,7 +165,8 @@ async function main() {
 		if (!upload.error) state.files[u.email] = { path, content }
 	}
 
-	// Realtime Postgres Changes: an insert made by the subscriber must arrive.
+	// Realtime Postgres Changes: an insert made by the subscriber must arrive. Only the
+	// first user subscribes, which is enough to show that the path works.
 	const watcher = users[0]
 	let result = { ok: false, detail: 'not attempted' }
 	const attempts = []
@@ -179,7 +180,7 @@ async function main() {
 		if (result.ok) state.notes[watcher.email].push(body)
 	}
 	check(
-		`realtime insert ${watcher.name ?? watcher.email}`,
+		`realtime insert for one user (${watcher.name ?? watcher.email})`,
 		result.ok,
 		result.ok ? result.detail : attempts.join(', '),
 	)
