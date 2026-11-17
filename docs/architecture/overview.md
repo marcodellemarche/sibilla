@@ -64,7 +64,7 @@ sequenceDiagram
   PG-->>App: rows allowed by row-level security
 ```
 
-The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a direct Postgres connection to `db.<ref>.<host>:5432` for migrations. Routing port 5432 per project on one IP address is an open question, see `../status.md`.
+The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a direct Postgres connection to `db.<ref>.<host>:5432` for migrations. Port 5432 is shared by all projects: a router reads the TLS server name and passes the TLS stream through to that project's Postgres, so every project's Postgres runs with TLS on. See `../research/spike-1-cli.md`.
 
 ## Project lifecycle
 

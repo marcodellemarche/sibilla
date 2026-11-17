@@ -9,12 +9,13 @@ Written 2026-11-17, second session.
 - The research had the wrong Postgres pin (`17.12.0.000`); `research/phase-0.md` is fixed.
 - Task 003 (spike 1, part 3) ran with `model-b`, one review round, merged. One router on 5432 serves two projects by TLS server name, TLS passed through, no certificate for clients to trust.
 - Task 004 (spike 1, part 4) ran with `model-b-pro`, one review round, merged. `secrets` and `gen types` work; the CLI trusts our certificate on the tenant host through `NODE_EXTRA_CA_CERTS`.
-- Brief 005 (`functions deploy` in both modes, and serving the uploads with the stock Edge Runtime) written and started with `model-b`, worktree `.worktrees/005-cli-spike-functions-deploy`.
+- Task 005 (spike 1, part 5) ran with `model-b`, one review round, merged. `functions deploy` works in both modes and one stock Edge Runtime per project serves the uploads.
+- Spike 1 passed. Summary of verified facts in `research/spike-1-cli.md`; architecture updated for the shared 5432.
 
 ## Do next
 
-1. When 005 finishes: rerun its verification commands, review, record it in the comparison table in `status.md`, merge, move the brief to `tasks/done/`.
-2. Write the spike 1 summary and ask Marco for go or stop.
+1. Get Marco's go or stop on spike 1. Do not start spike 2 before it.
+2. On go: write the spike 2 brief (engine on k3d with the community operator, see `roadmap.md`).
 
 ## Things to know
 
