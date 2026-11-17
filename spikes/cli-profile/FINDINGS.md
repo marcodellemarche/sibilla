@@ -278,3 +278,100 @@ bash spikes/cli-profile/verify-secrets-types.sh
 ```
 
 Same shape as the others: one PASS/FAIL line per criterion, temporary directory and temporary `HOME`, the tenant stub, the Postgres container and both local processes removed on exit (also on failure), non-zero exit on any failure. `SIBILLA_SPIKE_KEEP=1` keeps the workdir. The tenant stub runs inside `busybox:1.37.0` publishing `127.0.0.1:443`, since ports below 1024 need root on the host (`ip_unprivileged_port_start` is 1024), and the build uses `CGO_ENABLED=0` because the BusyBox shell cannot exec a glibc-dynamic binary from this host.
+
+## Part 5: `functions deploy` in both modes, and running what it uploads
+
+Run on 2026-11-17 with `supabase` 3.2.0, the stub on 127.0.0.1:18321, and the unmodified `supabase/edge-runtime:v1.77.9` for serving. `bash spikes/cli-profile/verify-functions.sh` covers everything below.
+
+Result: it works in both modes. The CLI bundles two functions with Docker and uploads them as `EZBR` bodies, then `--use-api` uploads the same two as multipart sources, and the upstream Edge Runtime serves all four results with no change to the CLI and no change to the image. A second default-mode deploy makes no upload at all.
+
+### Criteria
+
+| | Result |
+|---|---|
+| A `functions deploy --yes` default mode exits 0, one upload per function with the logged content type and first bytes | PASS |
+| B `functions deploy --use-api --yes` exits 0, multipart upload with both functions' sources, sibling module included | PASS |
+| C a second default-mode deploy of unchanged functions exits 0, only the list call, both skipped | PASS |
+| D the Edge Runtime serves both functions from the default-mode uploads, each expected text | PASS |
+| E the same from the `--use-api` uploads | PASS |
+| F no `UNHANDLED` line in the stub log | PASS, no line |
+| `gofmt -l`, `go vet` (stub, fnprep), `go test -race` (relay) | PASS |
+| `verify.sh`, `verify-db.sh`, `verify-routing.sh`, `verify-secrets-types.sh` still pass | PASS |
+| no container or volume left behind, pass or fail | PASS, see below |
+
+### The bundler image the CLI pulls
+
+`public.ecr.aws/supabase/edge-runtime:v1.79.1`, from ECR Public, not Docker Hub and not GHCR. The CLI's registry order is ECR, then `ghcr.io/supabase/edge-runtime`, then `supabase/edge-runtime` on Docker Hub, and the first candidate answers, so the other two are never tried. The tag is baked into the CLI binary: `strings node_modules/@supabase/cli-linux-x64/bin/supabase | grep edge-runtime` prints `supabase/edge-runtime:v1.79.1`, which comes from `FROM supabase/edge-runtime:v1.79.1 AS edgeruntime` in the CLI's own `apps/cli/src/shared/services/Dockerfile`. So the version the CLI bundles with is not the version the self-hosted stack runs (`v1.77.9`), and it is not configurable through `config.toml` in the default (legacy) state mode; `SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io` is the only override that keeps it on Docker Hub.
+
+That matters for us: a `functions deploy` on a Sibilla install pulls a 731 MB image from a public registry we do not control, at a tag the CLI decides. Sibilla's console or installer can pre-pull it, but it cannot pin it without also pinning the CLI.
+
+### The CLI's own calls, in order
+
+Default mode, two functions:
+
+```
+GET  /v1/projects/{ref}/functions                 200   list, to compare ezbr_sha256
+POST /v1/projects/{ref}/functions?slug=plain&name=plain&entrypoint_path=file%3A%2F%2F%2F…%2Findex.ts&ezbr_sha256=…
+                                                  201   body: the EZBR bytes, whole request body
+POST /v1/projects/{ref}/functions?slug=withlib&…  201
+PUT  /v1/projects/{ref}/functions                 200   bulk update, only the status is checked
+```
+
+`--use-api`, two functions:
+
+```
+GET  /v1/projects/{ref}/functions                 200
+POST /v1/projects/{ref}/functions/deploy?slug=plain&bundleOnly=true    201   multipart
+POST /v1/projects/{ref}/functions/deploy?slug=withlib&bundleOnly=true  201   multipart
+PUT  /v1/projects/{ref}/functions                 200
+```
+
+A second default-mode deploy of unchanged code is one `GET …/functions` and nothing else.
+
+Single-function deploys differ in a way the brief did not mention:
+
+- `functions deploy plain --yes` (default mode) does `GET`, then `PATCH /v1/projects/{ref}/functions/plain?entrypoint_path=…&ezbr_sha256=…` with the EZBR body, and no `PUT`.
+- `functions deploy plain --use-api --yes` does `GET`, then `POST …/functions/deploy?slug=plain` **without** `bundleOnly`, and no `PUT`. With two or more functions every upload carries `bundleOnly=true` and the metadata is persisted by the final `PUT` instead.
+
+So the stub needs both `POST` (create) and `PATCH` (update), the `bundleOnly` query parameter, and the bulk `PUT`, and it has to answer `POST /functions` with 200 rather than 201 when the slug already exists: that is the CLI's duplicate-slug path, which turns a create into an update.
+
+### The two upload shapes
+
+- Default mode: the whole request body is the bundle, `Content-Type: application/vnd.denoland.eszip`, first four bytes `EZBR`, the rest a brotli stream. Every metadata field travels in the query string: `slug`, `name`, `entrypoint_path` (a `file:///` URL on the host), `ezbr_sha256`, and `import_map_path` when there is one. The `ezbr_sha256` is the SHA-256 of the compressed body including the magic, and it is what the up-to-date check compares against the list response.
+- `--use-api`: `multipart/form-data` with one `metadata` part (JSON: `name`, `entrypoint_path`, `import_map_path`, `verify_jwt`, `static_patterns`) and one `file` part per source. Part names are the source's path anchored at the workdir, `supabase/functions/withlib/index.ts` and `supabase/functions/withlib/answer.ts`, not the bare file name. That is why the stub reads the `filename` parameter of the `Content-Disposition` header directly: Go's `multipart.Part.FileName()` applies `filepath.Base` and loses the directory, which silently collapsed both files into `index.ts` and `answer.ts` on the first try.
+
+### Serving what was uploaded
+
+The Edge Runtime needs nothing from us beyond the right `start` arguments:
+
+- A decompressed eszip (magic `ESZI`) works as `--main-service <path.eszip>`. It also finds its entrypoint by itself when the eszip holds one module; with several modules it needs `--main-entrypoint file:///<module name>`, where the module name is the path inside the eszip (`withlib/index.ts`, not the host path).
+- An uploaded source tree works as `--main-service <dir> --main-entrypoint file:///<path inside the dir>`. The runtime resolves relative imports inside that tree, so `withlib/index.ts` importing `./answer.ts` just works.
+- The eszip module names the CLI's bundler produces are relative to `supabase/functions/`, not absolute: `withlib/index.ts`, `nested/nested/deep.ts`. The recorded `entrypoint_path` is the absolute host path, so a service has to strip everything up to and including `/supabase/functions/` to get the module name. That is the only translation needed, and `fnprep` does it.
+- `edge-runtime unbundle --eszip` also exists and is not needed here: the runtime serves the eszip directly, so there is no reason to unpack it first.
+
+`fnprep` is a small Go program under `spikes/cli-profile/fnprep/`, the only place that needs `github.com/andybalholm/brotli` (pinned at `v1.2.0`), because the Go standard library has no brotli decoder. It reads the stub's upload directory, writes one prepared service per function and a `run.json` per service naming the mount, the `--main-service` value and the `--main-entrypoint` value; `verify-functions.sh` reads `run.json` and runs the container. It picks the last upload per mode and slug, so a redeploy replaces the earlier one.
+
+### Facts that were wrong or incomplete in the brief
+
+- "It may also call `PUT`" is not conditional: the bulk `PUT` happens on every deploy of two or more functions, in both modes. A single-function deploy never sends it.
+- "Then it creates or updates each function with `POST` or `PATCH`, after `GET`" is right for the default mode but not for `--use-api`, which creates and updates through `POST …/functions/deploy` only, in both the single and the multiple case.
+- The multipart file part names are workdir-relative paths, not bare names, and the `metadata` part is the first part of the body.
+- The Edge Runtime tag the CLI bundles with (`v1.79.1`) is not the tag the self-hosted stack pins (`v1.77.9`), and the CLI's tag is not settable from `config.toml` in legacy state mode.
+- `--use-api`, `--use-docker` and `--legacy-bundle` really are mutually exclusive, and the error is local: `if any flags in the group [use-api use-docker legacy-bundle] are set none of the others can be`.
+- A stopped Docker daemon does fall back to `--use-api`: with a `PATH` that has `node` but no `docker`, `functions deploy --yes` prints `WARNING: Docker is not running` and uploads the sources, exit 0.
+- The bundled body is not only "the bytes `EZBR` followed by a brotli-compressed eszip": it is exactly that, and the `ezbr_sha256` query parameter is the SHA-256 of those bytes including the magic, which the stub has to echo back in the list response for the second deploy to be a no-op.
+- `project_id` in `config.toml` decides the names: the Deno cache volume `supabase_edge_runtime_<sanitized project_id>` and the network `supabase_network_<sanitized project_id>`. Both are created and neither is removed by the CLI, so `verify-functions.sh` removes them on exit. `sanitizeProjectId` keeps `[a-zA-Z0-9_.-]`, replaces other runs with `_`, strips leading `_.-`, and caps the result at 40 characters.
+
+### What this means for Sibilla
+
+- A functions service in Sibilla has to be both halves: the five Management API routes above (list, create, update, bulk update, deploy) and a runtime per project that starts the Edge Runtime on what was uploaded. The two halves can share the storage but not the code path: the bundled body and the source tree are different inputs.
+- We can accept both upload shapes, and we should, because `--use-api` is the one that works without Docker on the user's machine, and it carries readable sources that we could store and re-serve. The bundled shape carries only the eszip, which we can serve but not inspect.
+- The version mismatch is a real decision, not a detail: if we serve `v1.77.9` while the CLI bundles with `v1.79.1`, the eszip format and the runtime's module resolution have to stay compatible across those two versions. The spike only shows it works for two trivial functions. Either we pin the CLI (and then also the bundler tag) or we let the runtime lag the bundler.
+- Serving functions needs one Edge Runtime container per project (or per function) with the uploaded bytes mounted read-only, plus the `file:///` entrypoint translation. There is no deploy API in the image, so the "deploy" step is entirely ours: write the bytes somewhere the runtime can read, then restart it.
+- A per-function container is the simplest shape that works, and it costs a container per function. A per-project one serving a directory needs the runtime to route by path, which it does not do: `--main-service <dir>` with several subdirectories fails with `could not find an appropriate entrypoint`. So one runtime per function unless we put a router in front.
+
+```sh
+bash spikes/cli-profile/verify-functions.sh
+```
+
+Same shape as the other four: one PASS/FAIL line per criterion, a temporary directory and a temporary `HOME`, non-zero exit on any failure. It needs Go, Node, Docker and network access to the npm registry and to ECR Public on the first run, since the CLI pulls the bundler image. It removes every container it started, the CLI's Deno cache volume and the CLI's Docker network on exit, also on failure (checked by running it with a deliberately wrong expected text). `SIBILLA_SPIKE_KEEP=1` keeps the workdir.

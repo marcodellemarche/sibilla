@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -33,6 +34,10 @@ type project struct {
 	// secrets are in memory, per project: name -> sha256 digest. The list
 	// response serves the digest, the way the hosted platform does.
 	secrets map[string]string
+	// functions is in memory too, keyed by slug, and nil until the first
+	// deploy. The uploaded bytes live here as well, for `functions deploy`'s
+	// up-to-date check.
+	functions map[string]*functionRecord
 }
 
 var projects = []*project{
@@ -40,6 +45,8 @@ var projects = []*project{
 	{Ref: "sibillasecondproject", Name: "second", secrets: map[string]string{}},
 	// Deliberately unrouted in verify-routing.sh: db push must fail cleanly.
 	{Ref: "sibillathirdprojecta", Name: "third", secrets: map[string]string{}},
+	// The project verify-functions.sh deploys to.
+	{Ref: "sibillafunctionsproj", Name: "functions", secrets: map[string]string{}},
 }
 
 var projectsMu sync.Mutex
@@ -167,7 +174,13 @@ func trimProjectPath(path string) (ref string, rest string, ok bool) {
 }
 
 type server struct {
-	token string
+	token   string
+	uploads *uploadStore
+}
+
+// nowUnix is the millisecond timestamp the function responses carry.
+func nowUnix() int64 {
+	return time.Now().UnixMilli()
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -286,17 +299,32 @@ func (s *server) route(w http.ResponseWriter, r *http.Request, path string, isTe
 		if !ok {
 			return false
 		}
+		p, found := findProject(ref)
 		switch rest {
 		case "cli/login-role":
-			if _, found := findProject(ref); found {
+			if found {
 				writeJSON(w, http.StatusCreated, loginRoleResponse())
 			} else {
 				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
 			}
 			return true
 		case "secrets":
-			if p, found := findProject(ref); found {
+			if found {
 				s.handleSecretsCreate(w, r, p)
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		case "functions":
+			if found {
+				s.handleFunctionCreate(w, r, p)
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		case "functions/deploy":
+			if found {
+				s.handleFunctionDeployAPI(w, r, p)
 			} else {
 				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
 			}
@@ -305,11 +333,53 @@ func (s *server) route(w http.ResponseWriter, r *http.Request, path string, isTe
 		return false
 	}
 
+	if r.Method == http.MethodPut {
+		ref, rest, ok := trimProjectPath(path)
+		if !ok || rest != "functions" {
+			return false
+		}
+		if p, found := findProject(ref); found {
+			s.handleFunctionsBulkUpdate(w, r, p)
+		} else {
+			writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+		}
+		return true
+	}
+
+	if r.Method == http.MethodPatch {
+		ref, rest, ok := trimProjectPath(path)
+		if !ok {
+			return false
+		}
+		const prefix = "functions/"
+		if !strings.HasPrefix(rest, prefix) {
+			return false
+		}
+		slug := strings.TrimPrefix(rest, prefix)
+		if p, found := findProject(ref); found {
+			s.handleFunctionUpdate(w, r, p, slug)
+		} else {
+			writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+		}
+		return true
+	}
+
 	if r.Method == http.MethodDelete {
 		ref, rest, ok := trimProjectPath(path)
-		if ok && rest == "secrets" {
+		if !ok {
+			return false
+		}
+		if rest == "secrets" {
 			if _, found := findProject(ref); found {
 				writeJSON(w, http.StatusOK, nil)
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		}
+		if slug, isFunction := strings.CutPrefix(rest, "functions/"); isFunction {
+			if p, found := findProject(ref); found {
+				s.handleFunctionDelete(w, p, slug)
 			} else {
 				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
 			}
@@ -367,6 +437,13 @@ func (s *server) route(w http.ResponseWriter, r *http.Request, path string, isTe
 		// the CLI decodes it and prints the `types` field.
 		writeJSON(w, http.StatusOK, map[string]any{"types": stubbedTypes})
 		return true
+	case "functions":
+		s.handleFunctionsList(w, p)
+		return true
+	}
+	if slug, isFunction := strings.CutPrefix(rest, "functions/"); isFunction {
+		s.handleFunctionGet(w, p, slug)
+		return true
 	}
 	return false
 }
@@ -388,11 +465,11 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-func newHandler(token string, isTenant bool) http.Handler {
+func newHandler(token string, isTenant bool, uploads *uploadStore) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		handler := &server{token: token}
+		handler := &server{token: token, uploads: uploads}
 		if !handler.route(rec, r, path, isTenant) {
 			writeJSON(rec, http.StatusNotFound, map[string]any{"message": "not found"})
 			log.Printf("UNHANDLED %s %s%s %d", r.Method, path, querySuffix(r), http.StatusNotFound)
@@ -408,6 +485,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:18321", "listen address")
 	token := flag.String("token", "", "expected access token")
 	tenant := flag.Bool("tenant", false, "tenant mode: serve the /rest, /auth, /storage probes")
+	uploadsDir := flag.String("uploads", "", "directory to write every functions upload to (management mode)")
 	cert := flag.String("cert", "", "certificate PEM to serve TLS with (tenant mode)")
 	key := flag.String("key", "", "private key PEM to serve TLS with (tenant mode)")
 	flag.Parse()
@@ -417,7 +495,16 @@ func main() {
 		os.Exit(2)
 	}
 
-	handler := newHandler(*token, *tenant)
+	var uploads *uploadStore
+	if *uploadsDir != "" {
+		if err := os.MkdirAll(*uploadsDir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "stub: %v\n", err)
+			os.Exit(1)
+		}
+		uploads = newUploadStore(*uploadsDir)
+	}
+
+	handler := newHandler(*token, *tenant, uploads)
 	mode := "http"
 	var ln net.Listener
 	var err error
