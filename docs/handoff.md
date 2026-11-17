@@ -14,8 +14,8 @@ Written 2026-11-17, second session.
 
 ## Do next
 
-1. Task 006 (spike 2, part 1) is paused by Marco to save credits. `model-b-pro` timed out twice at 60 minutes without committing; an Opus subagent then got `verify.sh` running end to end with preloaded images (commit `1ee6988`) and drafted `FINDINGS.md`, and was stopped before its final run (WIP commit `740f8bc`). All on branch `task/006-engine-spike-two-projects`, worktree `.worktrees/006-engine-spike-two-projects`. No cluster is running. To resume: run `bash spikes/engine/verify.sh` once, finish `FINDINGS.md`, then review, record, merge.
-2. Write 007 (supabase-js and the 0.8.3 to 0.8.4 upgrade).
+1. Spike 2 is done (`research/spike-2-engine.md`). Get Marco's choice on the engine, then write it as decision 0008.
+2. Then write the spike 3 brief (stock Studio per project behind the console).
 
 ## Things to know
 

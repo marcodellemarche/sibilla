@@ -4,7 +4,7 @@ Last updated: 2026-11-16.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is in progress.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Waiting for Marco on the engine choice.
 
 | Item | State |
 |---|---|
@@ -22,15 +22,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Verify and review task 006.
-2. Task 007: the same two projects exercised with supabase-js (sign-up, REST with row-level security, storage, realtime) and an upgrade from chart 0.8.3 to 0.8.4.
-3. Choose the engine.
+1. Marco chooses the engine (proposal: k3s with the community operator, see the open question below).
+2. Then spike 3: stock Studio per project behind the console.
 
 ## Open questions
 
 | Question | Who decides | Current lean |
 |---|---|---|
-| Engine: k3s with the community operator, or Docker Compose plus a daemon | planner, after spike 2 | undecided |
+| Engine: k3s with the community operator, or Docker Compose plus a daemon | Marco, on the planner's proposal | k3s with the operator: it already does secrets, migrations, readiness and upgrades unmodified. We add network policies, upgrade orchestration and the inotify host setting. |
 | License | Marco | Apache-2.0, same as most of upstream |
 | Language of the platform API | planner | Go; the spike stub is in Go to try it |
 | Edge Runtime version: follow the CLI's bundler tag or the self-hosted stack's | planner, before milestone 2 | undecided; they differ today (`v1.79.1` and `v1.77.9`) |
@@ -47,3 +46,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 003 | `model-b` | 1 | yes | 5 min + 2 min | Fast and correct on the hard part (protocol details, found and fixed two real bugs on its own). Review asked only for a pre-handshake timeout, case-insensitive names and a clearer refusal message. |
 | 004 | `model-b-pro` | 1 | yes | 27 min + 4 min | Good result, but the final message was empty and a few FINDINGS claims came from reading, not running (one was wrong). Review also caught a readiness race in the scripts since task 002 that made `verify-db.sh` fail about half the time. |
 | 005 | `model-b` | 1 | yes | 29 min + 17 min | Strong pass. The one wrong conclusion (one runtime per function) came from not checking how upstream runs functions; the review pointed at upstream and Model B proved one runtime per project. Also fixed a path traversal in the stub's upload handling and a cleanup bug nobody asked about. |
+| 007 | `model-b` | 1 | no | 90 min (timed out after committing) + 43 min | Committed before the timeout this time. First version had a check that could not fail and a port-forward bug that looked like data loss; both fixed in one round. Planner corrected one untested claim in FINDINGS. |
