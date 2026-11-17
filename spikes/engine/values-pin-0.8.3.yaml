@@ -1,0 +1,36 @@
+# Pins the components whose image changed between operator 0.8.3 and 0.8.4 back
+# to their 0.8.3 tags, through the `pod` overlay on each component. Layer on top
+# of values-project.yaml: -f values-project.yaml -f values-pin-0.8.3.yaml
+
+realtime:
+  pod:
+    spec:
+      containers:
+        - name: realtime
+          image: supabase/realtime:v2.143.3
+
+storage:
+  pod:
+    spec:
+      containers:
+        - name: storage
+          image: supabase/storage-api:v1.81.0
+        - name: imgproxy
+          image: darthsim/imgproxy:v3.31.4
+
+studio:
+  pod:
+    spec:
+      containers:
+        - name: studio
+          image: supabase/studio:2026.10.12-sha-3699278
+
+envoy:
+  pod:
+    spec:
+      containers:
+        - name: envoy
+          image: envoyproxy/envoy:v1.39.1
+      initContainers:
+        - name: envoy-init
+          image: envoyproxy/envoy:v1.39.1
