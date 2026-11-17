@@ -14,7 +14,7 @@ Written 2026-11-17, second session.
 
 ## Do next
 
-1. Task 006 (spike 2, part 1) is running with `model-b-pro`, worktree `.worktrees/006-engine-spike-two-projects`, with a 60 minute timeout instead of 45 because the cluster pulls every image. When it finishes: rerun, review, record, merge.
+1. Task 006 (spike 2, part 1) is paused by Marco to save credits. `model-b-pro` timed out twice at 60 minutes without committing; an Opus subagent then got `verify.sh` running end to end with preloaded images (commit `1ee6988`) and drafted `FINDINGS.md`, and was stopped before its final run (WIP commit `740f8bc`). All on branch `task/006-engine-spike-two-projects`, worktree `.worktrees/006-engine-spike-two-projects`. No cluster is running. To resume: run `bash spikes/engine/verify.sh` once, finish `FINDINGS.md`, then review, record, merge.
 2. Write 007 (supabase-js and the 0.8.3 to 0.8.4 upgrade).
 
 ## Things to know
