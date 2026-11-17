@@ -257,9 +257,7 @@ func drainStartup(client net.Conn, first []byte) {
 	if total <= 8 || total > 1<<16 {
 		return
 	}
-	_ = client.SetReadDeadline(time.Now().Add(time.Second))
 	_, _ = io.ReadFull(client, make([]byte, total-8))
-	_ = client.SetReadDeadline(time.Time{})
 }
 
 // errorResponse builds a PostgreSQL ErrorResponse with the given message, so
@@ -289,7 +287,19 @@ func errorResponse(message string) []byte {
 	return msg
 }
 
-const tlsRequired = "TLS with a server name is required on this port"
+// tlsRequired is the one message both refusal paths use: a plaintext client
+// and a client that named no known project end up reading it.
+const tlsRequired = "this port needs TLS and the server name of a known project"
+
+// prePipeTimeout bounds everything the router reads and writes before it goes
+// blind, so a stalled client or upstream cannot hold a goroutine and a socket.
+var prePipeTimeout = 10 * time.Second
+
+// normalizeHostName makes a server name comparable: DNS names are case
+// insensitive and may carry a trailing root dot.
+func normalizeHostName(name string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(name)), ".")
+}
 
 // router answers the SSLRequest itself, reads the server name, and forwards
 // the connection to the upstream registered for that name. It never
@@ -309,6 +319,11 @@ func remoteIP(conn net.Conn) string {
 func (rt *router) handle(client net.Conn, seq int) {
 	defer client.Close()
 	remote := remoteIP(client)
+
+	deadline := time.Now().Add(prePipeTimeout)
+	if err := client.SetDeadline(deadline); err != nil {
+		return
+	}
 
 	first := make([]byte, 8)
 	if _, err := io.ReadFull(client, first); err != nil {
@@ -348,7 +363,7 @@ func (rt *router) handle(client net.Conn, seq int) {
 		rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello: no SNI, closing", seq, remote)
 		return
 	}
-	upstream, ok := rt.routes[sni]
+	upstream, ok := rt.routes[normalizeHostName(sni)]
 	if !ok {
 		rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello SNI: %s, no route for this server name, closing", seq, remote, sni)
 		return
@@ -360,6 +375,9 @@ func (rt *router) handle(client net.Conn, seq int) {
 		return
 	}
 	defer server.Close()
+	if err := server.SetDeadline(deadline); err != nil {
+		return
+	}
 
 	sslRequest := make([]byte, 8)
 	binary.BigEndian.PutUint32(sslRequest, 8)
@@ -383,6 +401,9 @@ func (rt *router) handle(client net.Conn, seq int) {
 	}
 
 	rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello SNI: %s, upstream %s", seq, remote, sni, upstream)
+	// The bytes now flow without a deadline: a long query is not a stall.
+	_ = client.SetDeadline(time.Time{})
+	_ = server.SetDeadline(time.Time{})
 	pipe(client, server)
 }
 
@@ -400,6 +421,11 @@ func (r routes) String() string {
 func (r routes) Set(value string) error {
 	name, upstream, ok := strings.Cut(value, "=")
 	if !ok || name == "" || upstream == "" {
+		return fmt.Errorf("want <server name>=<host:port>, got %q", value)
+	}
+	name = normalizeHostName(name)
+	upstream = strings.TrimSpace(upstream)
+	if name == "" || upstream == "" {
 		return fmt.Errorf("want <server name>=<host:port>, got %q", value)
 	}
 	if _, exists := r[name]; exists {

@@ -299,7 +299,7 @@ elif [ "$status_d" -eq 124 ]; then
 	fail "D" "psql with sslmode=disable hung for ${elapsed_d}s"
 elif [ "$elapsed_d" -ge 10 ]; then
 	fail "D" "psql with sslmode=disable took ${elapsed_d}s, over the 10s limit"
-elif ! grep -q "TLS with a server name is required" <<<"$out_d"; then
+elif ! grep -q "this port needs TLS and the server name of a known project" <<<"$out_d"; then
 	fail "D" "psql exited $status_d but did not print the router's ErrorResponse: $out_d"
 else
 	pass "D" "psql with sslmode=disable got the ErrorResponse in ${elapsed_d}s and exited $status_d: $(tr '\n' ' ' <<<"$out_d")"

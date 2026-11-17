@@ -343,3 +343,72 @@ func TestRoutesFlagParsing(t *testing.T) {
 		}
 	}
 }
+
+// A server name is compared case-insensitively and without a trailing root dot,
+// on both the route flag and the SNI.
+func TestServerNameNormalization(t *testing.T) {
+	up := startUpstream(t)
+	routing := routes{}
+	if err := routing.Set("DB.One.Sibilla.LocalHost.= " + up.addr); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := routing["db.one.sibilla.localhost"]; !ok {
+		t.Fatalf("the -route name was not normalized: %v", routing)
+	}
+	addr, logBuf := startRouter(t, routing)
+
+	for _, sni := range []string{"db.one.sibilla.localhost.", "DB.ONE.SIBILLA.LOCALHOST"} {
+		c := dialSSL(t, addr)
+		hello := clientHello(sni)
+		if _, err := c.Write(hello); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(hello))
+		if _, err := io.ReadFull(c, got); err != nil {
+			t.Fatalf("%s: not routed to the upstream: %v", sni, err)
+		}
+		select {
+		case <-up.hellos:
+		default:
+			t.Fatalf("%s: the upstream saw nothing", sni)
+		}
+	}
+	waitForLog(t, logBuf, "upstream "+up.addr)
+}
+
+// A client that sends an SSLRequest and then goes quiet must not hold the
+// connection and a goroutine forever.
+func TestStalledClientAfterSslRequestCloses(t *testing.T) {
+	old := prePipeTimeout
+	prePipeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { prePipeTimeout = old })
+
+	up := startUpstream(t)
+	addr, logBuf := startRouter(t, routes{"db.one.sibilla.localhost": up.addr})
+
+	c := dialSSL(t, addr) // answers S, then the test says nothing more
+	start := time.Now()
+	expectClosed(t, c)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("the router took %s to give up on a stalled client", elapsed)
+	}
+	waitForLog(t, logBuf, "ClientHello read failed")
+}
+
+// Same for a client that connects and never sends a first message at all.
+func TestClientSendingNothingCloses(t *testing.T) {
+	old := prePipeTimeout
+	prePipeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { prePipeTimeout = old })
+
+	up := startUpstream(t)
+	addr, logBuf := startRouter(t, routes{"db.one.sibilla.localhost": up.addr})
+
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	expectClosed(t, c)
+	waitForLog(t, logBuf, "no first message")
+}

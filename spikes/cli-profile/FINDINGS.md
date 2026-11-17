@@ -174,7 +174,7 @@ Result: it works. One listener on 5432 serves both projects, picks the project f
 conn 2 from 127.0.0.1: first message: SSLRequest, ClientHello SNI: db.sibillafirstprojecta.sibilla.localhost, upstream 127.0.0.1:47432
 conn 4 from 127.0.0.1: first message: SSLRequest, ClientHello SNI: db.sibillasecondproject.sibilla.localhost, upstream 127.0.0.1:47433
 conn 6 from 127.0.0.1: first message: SSLRequest, ClientHello SNI: db.sibillathirdprojecta.sibilla.localhost, no route for this server name, closing
-conn 7 from 127.0.0.1: first message: plain startup (protocol 3.0), closing: TLS with a server name is required on this port
+conn 7 from 127.0.0.1: first message: plain startup (protocol 3.0), closing: this port needs TLS and the server name of a known project
 ```
 
 The CLI's probe connection opens and closes without sending anything (logged as `no first message: EOF`); the pooled connections are the two routed lines.
@@ -183,16 +183,20 @@ The CLI's probe connection opens and closes without sending anything (logged as 
 
 ```
 {"target":{"kind":"linked","project_ref":"sibillathirdprojecta","project_name":"third","environment":"production"},
- "_tag":"Error","error":{"code":"DbConnectError","message":"failed to connect to postgres: failed to connect to `host=db.sibillathirdprojecta.sibilla.localhost user=postgres database=postgres`: server error (FATAL: TLS with a server name is required on this port (SQLSTATE 28000))"}}
+ "_tag":"Error","error":{"code":"DbConnectError","message":"failed to connect to postgres: failed to connect to `host=db.sibillathirdprojecta.sibilla.localhost user=postgres database=postgres`: server error (FATAL: this port needs TLS and the server name of a known project (SQLSTATE 28000))"}}
 ```
 
 Note what happened there: the router closed on the unknown name right after the ClientHello, so the CLI's TLS stack never got a handshake. The CLI retried in plaintext (`prefer` semantics from part 2), the router answered that with the `ErrorResponse`, and the CLI reported the `ErrorResponse` text. So the "no route" and "TLS required" paths are not separately visible from the CLI, only in the router log. Exit code 1, well under the 30 second limit.
+
+That is why the refusal text is `this port needs TLS and the server name of a known project` rather than something about TLS alone: the user reading it may have sent a perfectly good TLS handshake with a name that has no route, and a message that only mentions TLS points them at the wrong problem.
 
 ### What was wrong or incomplete in the brief's expectations
 
 - Step 3 of the expected flow says the router connects to the upstream after reading the SNI. It has to read the whole ClientHello first, not only the SNI: the hello is forwarded unchanged, so it must be buffered in full before the upstream connection is opened. The router therefore buffers up to 128 KiB, and it reads TLS records until the first handshake message is complete.
 - The brief says "no SNI or an unknown name: log it and close". Closing is not enough on its own: the client has already been told `S`, so it sends a ClientHello into a closed socket and falls back to plaintext. That is what criterion C sees, and it costs the client a second round trip. It works, but it means an unrouted name reaches the router twice per `db push`. Answering the ClientHello with a TLS alert (`unrecognized_name`) would be cleaner and would keep the CLI on the TLS path; the spike does not do it, and it is not needed to pass.
-- Plain startup needs the ErrorResponse, but closing with unread bytes in the socket turned the close into a TCP reset and the `ErrorResponse` was sometimes discarded before the client read it. The router now drains the rest of the startup message (up to 64 KiB, 1s deadline) before writing the error and closing.
+- Plain startup needs the ErrorResponse, but closing with unread bytes in the socket turned the close into a TCP reset and the `ErrorResponse` was sometimes discarded before the client read it. The router now drains the rest of the startup message (up to 64 KiB) before writing the error and closing.
+- A read with no deadline let a client hold a socket and a goroutine forever by sending nothing, or an `SSLRequest` and then nothing. Everything before the byte pump now shares one 10 second deadline on the client and on the upstream, cleared just before piping so a long query is not mistaken for a stall. Both stalls are unit tests with a shortened deadline.
+- Server names are compared case-insensitively and without a trailing root dot, on both sides: the `-route` flag is normalized when it is parsed and the SNI when it is looked up. `DB.One.Sibilla.LocalHost.` routes the same as `db.one.sibilla.localhost`.
 - The `ErrorResponse` length field covers the message including its own 4 bytes but not the type byte; the first version was one byte long and every client rejected the message.
 - `psql` from the image with `sslmode=disable` sends no SNI at all, as expected, so it cannot reach the `ErrorResponse` through the SNI path. Criterion D passes because a plaintext startup is refused before any routing happens.
 - A project ref must be exactly 20 lowercase letters. The first third-project ref was 21 and `link` failed locally with `LinkBranchNotLinkedError` ("refs are exactly 20 lowercase letters"), before any request. Worth knowing for the stub and for the real API.
@@ -205,7 +209,7 @@ Note what happened there: the router closed on the unknown name right after the 
 - Plaintext on 5432 is refused rather than downgraded. Part 2 showed the CLI silently falls back to plaintext when TLS is refused; here it cannot, because a startup message names no project. A plaintext front door per project would need a port per project, or a pooler-style protocol that carries the project in the user name.
 - `psql` works through it unchanged (`host=` plus `hostaddr=` sends the name without needing DNS inside the container), so the console can hand out one connection string per project that differs only in the host name.
 - The upstream must itself offer TLS. The router refuses to continue when an upstream answers `N`, rather than downgrading, so a project's Postgres has to run with `ssl=on` behind this listener.
-- Unknown names are a routing decision, not an authentication one: the router knows every project's database host name, and nothing else about the projects.
+- Unknown names are a routing decision, not an authentication one: the router knows every project's database host name, and nothing else about the projects. Names arrive from the client, so the comparison has to be case-insensitive and dot-tolerant, as DNS itself is.
 
 ```sh
 bash spikes/cli-profile/verify-routing.sh
