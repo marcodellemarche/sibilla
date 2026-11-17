@@ -10,12 +10,12 @@ Written 2026-11-17, second session.
 - Task 003 (spike 1, part 3) ran with `model-b`, one review round, merged. One router on 5432 serves two projects by TLS server name, TLS passed through, no certificate for clients to trust.
 - Task 004 (spike 1, part 4) ran with `model-b-pro`, one review round, merged. `secrets` and `gen types` work; the CLI trusts our certificate on the tenant host through `NODE_EXTRA_CA_CERTS`.
 - Task 005 (spike 1, part 5) ran with `model-b`, one review round, merged. `functions deploy` works in both modes and one stock Edge Runtime per project serves the uploads.
-- Spike 1 passed. Summary of verified facts in `research/spike-1-cli.md`; architecture updated for the shared 5432.
+- Spike 1 passed. Summary of verified facts in `research/spike-1-cli.md`; architecture updated for the shared 5432. Marco gave the go on 2026-11-17.
 
 ## Do next
 
-1. Get Marco's go or stop on spike 1. Do not start spike 2 before it.
-2. On go: write the spike 2 brief (engine on k3d with the community operator, see `roadmap.md`).
+1. Task 006 (spike 2, part 1) is running with `model-b-pro`, worktree `.worktrees/006-engine-spike-two-projects`, with a 60 minute timeout instead of 45 because the cluster pulls every image. When it finishes: rerun, review, record, merge.
+2. Write 007 (supabase-js and the 0.8.3 to 0.8.4 upgrade).
 
 ## Things to know
 

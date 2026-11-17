@@ -1,6 +1,6 @@
 # 0002: Compatibility with the Management API is the product
 
-Date: 2026-11-16. Status: accepted, conditional on spike 1.
+Date: 2026-11-16. Status: accepted. Spike 1 passed and Marco gave the go on 2026-11-17 (`../research/spike-1-cli.md`).
 
 ## Decision
 

@@ -4,7 +4,7 @@ Last updated: 2026-11-16.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 is done and passed every criterion in `roadmap.md`, summary in `research/spike-1-cli.md`. Waiting for Marco's go or stop before spike 2.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is in progress.
 
 | Item | State |
 |---|---|
@@ -15,15 +15,16 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Spike 1, part 3: two projects on one 5432 | done, passed: a router reads the server name and passes TLS through to each project's Postgres |
 | Spike 1, part 4: `secrets`, `gen types`, tenant probes on 443 | done, passed: the CLI trusts our certificate through `NODE_EXTRA_CA_CERTS` (or `SSL_CERT_FILE`) |
 | Spike 1, part 5: `functions deploy` in both modes | done, passed: one stock Edge Runtime per project serves both upload shapes |
-| Spike 1 go or stop | waiting for Marco |
-| Spike 2: engine | not started |
+| Spike 1 go or stop | go, 2026-11-17 |
+| Spike 2, part 1: two projects on k3d with the community operator | running, brief `tasks/006-engine-spike-two-projects.md` |
 | Spike 3: Studio per project | not started |
 | Test harness | not started |
 
 ## Next
 
-1. Marco decides go or stop on spike 1.
-2. On go: brief for spike 2 (engine: two `Project` resources on k3d with the community operator).
+1. Verify and review task 006.
+2. Task 007: the same two projects exercised with supabase-js (sign-up, REST with row-level security, storage, realtime) and an upgrade from chart 0.8.3 to 0.8.4.
+3. Choose the engine.
 
 ## Open questions
 
