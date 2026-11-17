@@ -1,6 +1,6 @@
 # Engine spike: the community operator on k3d
 
-Part 1: two projects side by side, unmodified. Part 2: real clients and an upgrade through the operator.
+Part 1: two projects side by side, unmodified. Part 2: real clients and an upgrade through the operator. Part 3: per-project image pinning.
 
 Run on 2026-11-17 with k3d v5.9.0, `rancher/k3s:v1.37.2-k3s1`, charts `supabase-operator` and `supabase-project` 0.8.4 (operator image `ghcr.io/supabase-community/supabase-operator:v0.8.4`), Docker 29.9.3, `kubectl` 1.37.2, `helm` 4.3.1.
 
@@ -91,8 +91,49 @@ What this means for us: an upgrade is "bump the operator chart, wait for the rol
 
 - A stock Supabase client works unchanged against a project the operator runs. Nothing had to be patched, proxied or shimmed: the client talks to Envoy on 8000 and everything behind it behaves like the hosted product. That is the strongest result of this spike.
 - Upgrading is a chart bump, and the operator does move every component, but the whole thing is unmanaged: no backup, no staging, no ordering, and a `Ready` condition that can be `True` while pods are being replaced. If we pick the operator, the upgrade orchestration, the pre-upgrade snapshot and a stricter readiness check are ours to build.
-- The default image tags live in the operator binary, not in the project chart, so a chart bump moves every project on the cluster at once. Every component resource has a `pod` field that overlays the generated Pod template (`api/v1alpha1/common_types.go`), and `mergeContainer` copies `Image` from the desired template, so pinning images per project through that overlay may be possible. Not tested: if it works, projects on one cluster can sit on different releases and be upgraded one at a time; if not, the version story is one operator version per cluster.
+- The default image tags live in the operator binary, not in the project chart, so a chart bump moves every project on the cluster at once. Every component resource has a `pod` field that overlays the generated Pod template (`api/v1alpha1/common_types.go`), and `mergeContainer` copies `Image` from the desired template, so pinning images per project through that overlay may be possible. Part 3 confirmed it works.
 - The operator's `Migration` resource is a good enough hook for our own schema work, and it is the only user-facing way in. If we build on the operator we should own that resource type rather than invent a second mechanism.
+
+## Part 3: pin images per project and upgrade one project at a time
+
+Run on 2026-11-18 with the same tooling as parts 1 and 2: k3d v5.9.0, `rancher/k3s:v1.37.2-k3s1`, operator chart `0.8.4`, project chart `0.8.4`, namespaces `sibilla-a` and `sibilla-b`. Two runs: the first had a script bug in the tag comparison (the same image string was compared against `old:new` glued together, so every criterion failed on a false mismatch while the images were actually right); the second is the run below.
+
+Result: yes, it works. The `pod` overlay pins any container's image per project, init containers included, the pin survives forced reconciles, and removing it with one `helm upgrade` moves only that project, in 45 seconds, while the other project's pods keep their names and restart counts. All criteria pass.
+
+### Part 3 criteria (final run)
+
+```
+PASS A pin: both projects ready 66s after the operator; every differing container in sibilla-a on its 0.8.3 image, every one in sibilla-b on 0.8.4
+PASS B holds: 3 min after ready and 30s after annotating the Realtime, Storage, Studio and Envoy resources of sibilla-a, every sibilla-a image is still the 0.8.3 one
+PASS C unpin: sibilla-a on the 0.8.4 images and ready again, 45s after the upgrade started; sibilla-b still complete on 0.8.4
+PASS C untouched: every pod in sibilla-b has the same name and restart count as before
+PASS D envoy sibilla-a: GET /auth/v1/health through Envoy with the publishable key returns 200
+PASS D envoy sibilla-b: GET /auth/v1/health through Envoy with the publishable key returns 200
+PASS cleanup: no container, volume or network named sibilla-spike-engine left
+```
+
+### What the operator's code does with an image in the `pod` overlay
+
+Read from the source at tag `v0.8.4` before running anything, then confirmed by the run.
+
+1. Each component spec (Realtime, Storage, Studio, Envoy, ...) has `pod`, a schemaless `PodTemplateSpec`, and the project chart passes it through as `<component>.pod` in its values (the chamber templates do `omit .Values.<component> "enable" | toYaml`).
+2. Each controller generates a base `PodTemplateSpec` with the default image and then calls `helper.Overlay(base, spec.Pod)` (`internal/helper/overlay.go`, `envoy/deployment.go` line 44 and the same in every component package). Overlay is a strategic merge patch: named lists merge by key, so a user container with `name: realtime` and an `image` replaces only the `Image` field of the operator's container with that name; `InitContainers` merge the same way, which is how `envoy-init` gets pinned. Nulls are dropped from the patch before merging so that untouched fields are not deleted.
+3. On every reconcile, `mergeContainer` (`internal/reconciler/mutate.go`) then copies `Image` from the desired (merged) container into the existing one, so the overlay's image is what is reconciled, not the default.
+
+So the default image constants in `internal/defaults/images.go` are only the fallback. A project can override any container or init container image, and nothing in the operator fights it.
+
+### How the run went
+
+- After install, with `values-pin-0.8.3.yaml` on `sibilla-a` only: realtime v2.143.3, storage v1.81.0, imgproxy v3.31.4, studio 2026.10.12-sha-3699278, envoy and envoy-init v1.39.1 in `sibilla-a`; the 0.8.4 tags in `sibilla-b`; auth, rest, meta and postgres on their common tags in both. Both ready 66 seconds after the operator.
+- After 3 minutes idle plus annotating the four pinned component resources to force a reconcile: the same 0.8.3 images in `sibilla-a`. The pin holds, it is not a one-shot write.
+- `helm upgrade sibilla-a supabase-project --version 0.8.4` without the pin values: `sibilla-a` on the 0.8.4 images and ready again 45 seconds later; every `sibilla-b` pod kept its exact name and restart count.
+- `values-pin-0.8.3.yaml` sets only the six containers whose image changed between 0.8.3 and 0.8.4. Pinning the stable ones (auth, rest, meta, postgres) is possible the same way but would freeze them through future operator upgrades, which is not what we want per project.
+
+### Part 3: what this means for choosing the engine
+
+- The open question from parts 1 and 2 is closed: projects on one cluster can sit on different upstream releases, and one project can be moved while the others stay put. The one operator version per cluster assumption is gone.
+- The version story moves into the values of each project release. We control it completely from our own chart layer: generate the `pod` overlays from a per-project version field, and `helm upgrade` of one release is a per-project upgrade. No operator change needed.
+- The pin is only as good as what we pin. The operator upgrade path for a pinned project still runs (secret hashes, migration hashes, the operator's own `Migration` resource), so a pinned project can get operator-side SQL changes while its containers stay old. A real control plane should pin versions, not single tags: the equivalent of our table per release, generated, not hand-written.
 
 ## Memory after 5 minutes idle
 
