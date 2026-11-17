@@ -264,16 +264,21 @@ if [ $fwd_ok = 0 ]; then
 elif [ -z "$pub_a" ] || [ -z "$pub_b" ]; then
 	fail "B envoy" "publishable-key missing from the jwt secrets"
 else
-	health_a=$(http_code $port_a /auth/v1/health)
+	health_a=$(http_code $port_a /auth/v1/health "$pub_a")
 	rest_a=$(http_code $port_a /rest/v1/ "$pub_a")
-	health_b=$(http_code $port_b /auth/v1/health)
+	health_b=$(http_code $port_b /auth/v1/health "$pub_b")
 	rest_b=$(http_code $port_b /rest/v1/ "$pub_b")
-	result="a: health=$health_a rest=$rest_a, b: health=$health_b rest=$rest_b"
+	result="publishable key: a: health=$health_a rest=$rest_a, b: health=$health_b rest=$rest_b"
 	if [ "$health_a$rest_a$health_b$rest_b" = 200200200200 ]; then
 		pass "B envoy" "$result"
 	else
 		fail "B envoy" "$result (want 200 everywhere)"
 	fi
+	# Not part of the verdict: shows where a 401 or 403 above comes from.
+	secret_a=$(secret_value $ns_a "$(fullname $ns_a)-jwt" secret-key)
+	note "a: /auth/v1/health without key=$(http_code $port_a /auth/v1/health)," \
+		"/rest/v1/ with secret-key=$(http_code $port_a /rest/v1/ "$secret_a")," \
+		"/rest/v1/nosuchtable with publishable key=$(http_code $port_a /rest/v1/nosuchtable "$pub_a")"
 fi
 
 # --- C: isolation ----------------------------------------------------------------
