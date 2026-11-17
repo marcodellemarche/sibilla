@@ -1,4 +1,5 @@
 # Chart values for one project, shared by sibilla-a and sibilla-b.
+# Default set of decision 0004: Supavisor, Logflare, Vector and Edge Runtime off.
 
 supavisor:
   enable: false
@@ -12,9 +13,22 @@ vector:
 edgeRuntime:
   enable: false
 
+# A list value replaces the chart's whole list, so this repeats the chart defaults.
 auth:
   config:
     - name: GOTRUE_SITE_URL
-      value: http://localhost:8000
+      value: "http://localhost:3000"
+    - name: GOTRUE_URI_ALLOW_LIST
+      value: ""
+    - name: GOTRUE_DISABLE_SIGNUP
+      value: "false"
+    - name: GOTRUE_EXTERNAL_EMAIL_ENABLED
+      value: "true"
+    - name: GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED
+      value: "false"
     - name: GOTRUE_MAILER_AUTOCONFIRM
+      value: "true"
+    - name: GOTRUE_EXTERNAL_PHONE_ENABLED
+      value: "true"
+    - name: GOTRUE_SMS_AUTOCONFIRM
       value: "true"
