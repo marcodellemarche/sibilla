@@ -31,6 +31,8 @@ type project struct {
 var projects = []project{
 	{Ref: "sibillafirstprojecta", Name: "first"},
 	{Ref: "sibillasecondproject", Name: "second"},
+	// Deliberately unrouted in verify-routing.sh: db push must fail cleanly.
+	{Ref: "sibillathirdprojecta", Name: "third"},
 }
 
 func projectResponse(p project) map[string]any {

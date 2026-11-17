@@ -1,6 +1,6 @@
 // Command relay forwards TCP connections to a PostgreSQL server byte for
-// byte, logging how each client opens (SSLRequest, GSSAPI request or plain
-// startup) and the TLS server name when a ClientHello follows.
+// byte. With -route flags it picks the upstream from the TLS server name
+// instead, and TLS stays end to end between client and upstream.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,6 +36,9 @@ const (
 func classify(first []byte) (kind string) {
 	if len(first) < 8 {
 		return "short preamble: not a PostgreSQL client"
+	}
+	if first[0] == 22 && first[1] == 3 {
+		return "TLS ClientHello without SSLRequest (direct TLS)"
 	}
 	code := binary.BigEndian.Uint32(first[4:8])
 	switch {
@@ -190,10 +194,7 @@ func nextSeq() int {
 
 func handle(client net.Conn, seq int, upstream string, out *log.Logger) {
 	defer client.Close()
-	remote := "unknown"
-	if addr, ok := client.RemoteAddr().(*net.TCPAddr); ok {
-		remote = addr.IP.String()
-	}
+	remote := remoteIP(client)
 
 	first := make([]byte, 8)
 	if _, err := io.ReadFull(client, first); err != nil {
@@ -249,6 +250,165 @@ func handle(client net.Conn, seq int, upstream string, out *log.Logger) {
 	pipe(client, server)
 }
 
+// drainStartup consumes the remainder of a startup message whose first 8
+// bytes are already read, so the later close is a clean FIN.
+func drainStartup(client net.Conn, first []byte) {
+	total := int(binary.BigEndian.Uint32(first[0:4]))
+	if total <= 8 || total > 1<<16 {
+		return
+	}
+	_ = client.SetReadDeadline(time.Now().Add(time.Second))
+	_, _ = io.ReadFull(client, make([]byte, total-8))
+	_ = client.SetReadDeadline(time.Time{})
+}
+
+// errorResponse builds a PostgreSQL ErrorResponse with the given message, so
+// a client that skipped TLS fails at once instead of waiting for a reply that
+// never comes.
+func errorResponse(message string) []byte {
+	var fields []byte
+	for _, f := range []struct {
+		code  byte
+		value string
+	}{
+		{'S', "FATAL"},
+		{'V', "FATAL"},
+		{'C', "28000"},
+		{'M', message},
+	} {
+		fields = append(fields, f.code)
+		fields = append(fields, f.value...)
+		fields = append(fields, 0)
+	}
+	fields = append(fields, 0)
+	msg := make([]byte, 5+len(fields))
+	msg[0] = 'E'
+	// The length covers itself and the body, not the message type byte.
+	binary.BigEndian.PutUint32(msg[1:5], uint32(len(msg)-1))
+	copy(msg[5:], fields)
+	return msg
+}
+
+const tlsRequired = "TLS with a server name is required on this port"
+
+// router answers the SSLRequest itself, reads the server name, and forwards
+// the connection to the upstream registered for that name. It never
+// terminates TLS: the ClientHello travels to the upstream untouched.
+type router struct {
+	routes map[string]string
+	out    *log.Logger
+}
+
+func remoteIP(conn net.Conn) string {
+	if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		return addr.IP.String()
+	}
+	return "unknown"
+}
+
+func (rt *router) handle(client net.Conn, seq int) {
+	defer client.Close()
+	remote := remoteIP(client)
+
+	first := make([]byte, 8)
+	if _, err := io.ReadFull(client, first); err != nil {
+		rt.out.Printf("conn %d from %s: no first message: %v, closing", seq, remote, err)
+		return
+	}
+	kind := classify(first)
+	if kind != "SSLRequest" {
+		// Direct TLS is a real ClientHello as the first bytes: there is no
+		// SSLRequest to answer, so log it and close.
+		if strings.HasPrefix(kind, "TLS ClientHello") {
+			rt.out.Printf("conn %d from %s: first message: %s, closing", seq, remote, kind)
+			return
+		}
+		// Read the rest of the startup message before answering: closing with
+		// unread bytes turns the close into a reset, which can discard the
+		// ErrorResponse before the client reads it.
+		drainStartup(client, first)
+		rt.out.Printf("conn %d from %s: first message: %s, closing: %s", seq, remote, kind, tlsRequired)
+		if _, err := client.Write(errorResponse(tlsRequired)); err != nil {
+			return
+		}
+		return
+	}
+
+	if _, err := client.Write([]byte{'S'}); err != nil {
+		return
+	}
+	hr := &helloReader{conn: client}
+	hello, err := readClientHello(hr, 1<<17)
+	if err != nil {
+		rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello read failed: %v, closing", seq, remote, err)
+		return
+	}
+	sni := sniFromClientHello(hello)
+	if sni == "" {
+		rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello: no SNI, closing", seq, remote)
+		return
+	}
+	upstream, ok := rt.routes[sni]
+	if !ok {
+		rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello SNI: %s, no route for this server name, closing", seq, remote, sni)
+		return
+	}
+
+	server, err := net.Dial("tcp", upstream)
+	if err != nil {
+		rt.out.Printf("conn %d from %s: ClientHello SNI: %s, upstream %s, connect failed: %v, closing", seq, remote, sni, upstream, err)
+		return
+	}
+	defer server.Close()
+
+	sslRequest := make([]byte, 8)
+	binary.BigEndian.PutUint32(sslRequest, 8)
+	binary.BigEndian.PutUint32(sslRequest[4:], sslRequestCode)
+	if _, err := server.Write(sslRequest); err != nil {
+		rt.out.Printf("conn %d from %s: ClientHello SNI: %s, upstream %s, SSLRequest write failed: %v, closing", seq, remote, sni, upstream, err)
+		return
+	}
+	var reply [1]byte
+	if _, err := io.ReadFull(server, reply[:]); err != nil {
+		rt.out.Printf("conn %d from %s: ClientHello SNI: %s, upstream %s, SSLRequest reply failed: %v, closing", seq, remote, sni, upstream, err)
+		return
+	}
+	if reply[0] != 'S' {
+		rt.out.Printf("conn %d from %s: ClientHello SNI: %s, upstream %s refused TLS, closing", seq, remote, sni, upstream)
+		return
+	}
+	if _, err := server.Write(hello); err != nil {
+		rt.out.Printf("conn %d from %s: ClientHello SNI: %s, upstream %s, hello write failed: %v, closing", seq, remote, sni, upstream, err)
+		return
+	}
+
+	rt.out.Printf("conn %d from %s: first message: SSLRequest, ClientHello SNI: %s, upstream %s", seq, remote, sni, upstream)
+	pipe(client, server)
+}
+
+// routes collects repeated -route <server name>=<host:port> flags.
+type routes map[string]string
+
+func (r routes) String() string {
+	parts := make([]string, 0, len(r))
+	for name, upstream := range r {
+		parts = append(parts, name+"="+upstream)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (r routes) Set(value string) error {
+	name, upstream, ok := strings.Cut(value, "=")
+	if !ok || name == "" || upstream == "" {
+		return fmt.Errorf("want <server name>=<host:port>, got %q", value)
+	}
+	if _, exists := r[name]; exists {
+		return fmt.Errorf("duplicate route for %q", name)
+	}
+	r[name] = upstream
+	return nil
+}
+
 // pipe copies both directions until either side closes or errors.
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup
@@ -302,6 +462,8 @@ func genCertDir(dir, cn string) error {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:5432", "listen address")
 	upstream := flag.String("upstream", "127.0.0.1:15432", "address to forward to")
+	routing := routes{}
+	flag.Var(routing, "route", "route <server name>=<host:port> by TLS server name; repeatable, switches to routing mode")
 	genCert := flag.String("gen-cert", "", "write a self-signed <dir>/cert.pem and key.pem for CN, then exit")
 	cn := flag.String("cn", "", "common name for -gen-cert")
 	flag.Parse()
@@ -320,6 +482,18 @@ func main() {
 		os.Exit(1)
 	}
 	out := log.New(os.Stdout, "", 0) // request log on stdout
+	if len(routing) > 0 {
+		rt := &router{routes: routing, out: out}
+		fmt.Fprintf(os.Stderr, "relay listening on %s, routing by server name: %s\n", ln.Addr(), routing.String())
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "relay: accept: %v\n", err)
+				os.Exit(1)
+			}
+			go rt.handle(conn, nextSeq())
+		}
+	}
 	fmt.Fprintf(os.Stderr, "relay listening on %s, forwarding to %s\n", ln.Addr(), *upstream)
 	for {
 		conn, err := ln.Accept()
