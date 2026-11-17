@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/binary"
+	"encoding/pem"
 	"io"
 	"log"
 	"net"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -217,5 +221,32 @@ func TestRelayTlsPath(t *testing.T) {
 	}
 	if s := logBuf.String(); !strings.Contains(s, "ClientHello SNI: db.test.sibilla.localhost") {
 		t.Fatalf("relay log %q has no SNI line", s)
+	}
+}
+
+func TestGenCertDirAddsSANs(t *testing.T) {
+	dir := t.TempDir()
+	cn := "db.ref.sibilla.localhost"
+	if err := genCertDir(dir, cn, []string{"*.sibilla.localhost", "sibilla.localhost"}); err != nil {
+		t.Fatalf("genCertDir: %v", err)
+	}
+	pemData, err := os.ReadFile(dir + "/cert.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(pemData)
+	if block == nil {
+		t.Fatal("no PEM block in cert.pem")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"*.sibilla.localhost", "sibilla.localhost"}
+	if !reflect.DeepEqual(cert.DNSNames, want) {
+		t.Errorf("DNSNames = %v, want %v", cert.DNSNames, want)
+	}
+	if cert.Subject.CommonName != cn {
+		t.Errorf("CommonName = %q, want %q", cert.Subject.CommonName, cn)
 	}
 }

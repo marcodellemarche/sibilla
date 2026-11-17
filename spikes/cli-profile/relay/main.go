@@ -444,9 +444,10 @@ func pipe(a, b net.Conn) {
 	wg.Wait()
 }
 
-// genCertDir writes a throwaway self-signed certificate and key into dir, so
-// verify-db.sh can enable TLS in Postgres without any host tool but Go.
-func genCertDir(dir, cn string) error {
+// genCertDir writes a throwaway self-signed certificate and key into dir.
+// Extra names become DNS subject alternative names, which is what TLS clients
+// actually check; a wildcard entry is copied verbatim.
+func genCertDir(dir string, cn string, sans []string) error {
 	if cn == "" {
 		return fmt.Errorf("-gen-cert needs -cn")
 	}
@@ -461,6 +462,7 @@ func genCertDir(dir, cn string) error {
 		NotAfter:     time.Now().Add(24 * time.Hour),
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     sans,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -492,10 +494,12 @@ func main() {
 	flag.Var(routing, "route", "route <server name>=<host:port> by TLS server name; repeatable, switches to routing mode")
 	genCert := flag.String("gen-cert", "", "write a self-signed <dir>/cert.pem and key.pem for CN, then exit")
 	cn := flag.String("cn", "", "common name for -gen-cert")
+	sans := multiFlag{}
+	flag.Var(&sans, "san", "DNS name to add as a subject alternative name for -gen-cert; repeatable, wildcards allowed")
 	flag.Parse()
 
 	if *genCert != "" {
-		if err := genCertDir(*genCert, *cn); err != nil {
+		if err := genCertDir(*genCert, *cn, sans); err != nil {
 			fmt.Fprintf(os.Stderr, "relay: %v\n", err)
 			os.Exit(1)
 		}

@@ -216,3 +216,65 @@ bash spikes/cli-profile/verify-routing.sh
 ```
 
 Same shape as the other two: one PASS/FAIL line per criterion, temporary directory and temporary `HOME`, both containers and both processes removed on exit (also on failure), non-zero exit on any failure. `SIBILLA_SPIKE_KEEP=1` keeps the workdir.
+
+## Part 4: `secrets`, `gen types` and the tenant probes on 443
+
+Run on 2026-11-17 with `supabase` 3.2.0, stub on 127.0.0.1:18321 (plain HTTP), tenant stub over TLS published on `127.0.0.1:443` from a `busybox:1.37.0` container (the host cannot bind below 1024 without root), and one TLS-on Postgres behind the part 3 router on 5432. `bash spikes/cli-profile/verify-secrets-types.sh` covers everything below.
+
+Result: it works. `secrets set`, `secrets list` and the fixed-body `gen types` path need only Management API routes. The tenant probes on 443 fail silently against an untrusted certificate and succeed with `NODE_EXTRA_CA_CERTS`, which is the mechanism the CLI itself honours (zero CLI-side TLS flags exist). With the versions on disk and a database password, `gen types` introspects the database directly and never calls the types endpoint.
+
+### Criteria
+
+| | Result |
+|---|---|
+| A `secrets set FOO=bar BAZ=qux --yes`, then `secrets list`, both exit 0 and both names show up | PASS |
+| B `gen types typescript --linked` prints the stub's fixed body, stub logged the types call | PASS |
+| C `link` with an untrusted certificate on 443 exits 0, no version file written | PASS |
+| D certificate trusted via `NODE_EXTRA_CA_CERTS`: all three version files with the stub's versions | PASS |
+| E after D, `gen types` with `SUPABASE_DB_PASSWORD` introspects the database, no types call | PASS |
+| F no `UNHANDLED` line in the stub log | PASS |
+| `gofmt -l`, `go vet` (stub, relay), `go test -race` (relay) | PASS |
+| `verify.sh`, `verify-db.sh`, `verify-routing.sh` still pass | PASS |
+| no `sibilla-spike-` container left after any script | PASS |
+
+### How the CLI can trust our certificate
+
+`NODE_EXTRA_CA_CERTS=<cert.pem>` is the one mechanism the CLI honours, and it needs nothing outside its own environment: the native binary is Bun compiled, and Bun's runtime loads that variable into its CA set at startup, so every CLI HTTP call, including the tenant probes, trusts it. There is no flag and no `profile.yaml` entry for extra CAs. `SSL_CERT_FILE` would work too on a machine where overwriting the whole trust set is acceptable; the extra-CA variable is the one we verified. Installing the certificate into the system trust store would also work but is out of scope here, and the criterion out of the brief said to explain that instead of doing it.
+
+With no trust at all the probes are best effort, each one fails, and `link` still exits 0: it prints nothing about it.
+
+### Fact-check of the brief's leads
+
+- Right: `secrets set` sends `POST /v1/projects/{ref}/secrets` with `[{name, value}]` and expects 201, and the consent prompt is covered by `--yes` (it prints `Confirmed by --yes: Set 2 secrets on project ...`).
+- Wrong in one detail: the spec, not the CLI, allows `updated_at` to be optional in the list response; the CLI decodes only `name` and `value`. Our stub sends all three, and the list shows `value` as a digest with `name` sorted alphabetically.
+- Wrong: the `SUPABASE_` prefix check (CreateSecretBody in the v1-json spec has `pattern: "^(?!SUPABASE_).*"` on `name`) is enforced by the platform's validator, not skipped by the CLI with a warning. The CLI sends the name as given; we did not test the platform's rejection, that is a control-plane decision.
+- Right: `secrets list` sends `GET /v1/projects/{ref}/secrets` and expects `[{name, value, updated_at?}]`, `value` is a digest. The CLI prints the digest digest as received, no client-side hashing.
+- Right: `link` probes the tenant host three times with the service-role key as `apikey` and as `Authorization: Bearer`, and each probe is best effort.
+- Right: each probe parses one field, `info.version` from the PostgREST OpenAPI body, `version` from the GoTrue health JSON, and the whole raw text body for Storage. Our stub returns JSON for the first two and plain text for Storage.
+- Wrong: the brief said GoTrue's `version` goes into `gotrue-version`, and Storage's body into `storage-version`, with the PostgREST tag prefixed with `v`. In fact the same `v`-prefixing also applies to PostgREST and is the whole point of putting `v14.18` in the response (the stub serves the `v` itself, but the CLI would prefix it on its own if missing, see `tagForServiceVersion` in the CLI source).
+- Right, with a caveat: the probes are only reached when the project's api-keys call succeeds with the service key revealed, since the key is what the probes authenticate with. With `reveal=true` answered by our stub, the probes run.
+- Right: `gen types typescript --linked` generates types directly from the database only when `.temp/rest-version` exists and `SUPABASE_DB_PASSWORD` resolves, otherwise it prints the body of `GET /v1/projects/{ref}/types/typescript` as is. One inaccuracy in the lead: the types endpoint answer is JSON, not the raw types text. `TypescriptResponse_Output` in the spec is `{"types": string}`, and a plain-text answer is a decode error the CLI reports as `GenTypesUnexpectedStatusError` with the whole body in the message, followed by a non-zero exit. The stub has to wrap the fixed body in a `types` field.
+- Right: when the direct path fails before introspection, the CLI prints a warning and falls back to the types endpoint, but that is for the connection failure case, and it explains why a server answering plaintext instead of the JSON shape would leave the user with a confusing error mentioning the types body.
+
+### Side effects on disk
+
+`link` writes `rest-version`, `gotrue-version` and `storage-version` into `supabase/.temp/` alongside its usual files, only when the probes succeed. `db push` (used by criterion E's setup) applies the migration before the direct type generation.
+
+### What the tenant host on 443 must offer for the CLI
+
+- TLS on 443, since the CLI dials `https://<ref>.<project_host>` with no port. The certificate must match the host name through its subject alternative names (the common name is ignored), so a wildcard such as `*.sibilla.localhost` per project host works; part 2's `-gen-cert` had only the common name, so the router's it-worked-anyway result came from the CLI never verifying that certificate, and here verification is the whole point of criterion D.
+- The three probes must accept the service-role key as `apikey` or as `Authorization: Bearer`, and answer exactly: an OpenAPI JSON document with `info.version` at `/rest/v1/` (PostgREST's root), a health JSON with `version` at `/auth/v1/health` (GoTrue), and the raw version text at `/storage/v1/version` (Storage).
+- Nothing else on the CLI's linked path touches the tenant host before the Environment commands (`functions deploy` etc.), which are out of scope here.
+
+### What this means for Sibilla
+
+- The Management API needs two more routes for these commands: `GET/POST/DELETE /v1/projects/{ref}/secrets` and `GET /v1/projects/{ref}/types/typescript`. Both are stateless enough to implement directly (per-project, in-memory or DB-backed for secrets; a forwarded pg-meta introspection for types).
+- The types endpoint must return `{"types": <the types text>}` exactly, since the CLI decodes against the official spec.
+- The tenant host has to decline plaintext probes cleanly (the CLI treats a non-2xx as a skipped version pin, never a `link` failure), so control stops there on any TLS or routing problem and the rest of `link` stays unaffected.
+- Trusting the platform's own wildcard certificate is a user-side one-liner, `NODE_EXTRA_CA_CERTS`, so a self-hosted install can hand out one `.env` line per environment; no CLI patch, no flag, no config entry.
+
+```sh
+bash spikes/cli-profile/verify-secrets-types.sh
+```
+
+Same shape as the others: one PASS/FAIL line per criterion, temporary directory and temporary `HOME`, the tenant stub, the Postgres container and both local processes removed on exit (also on failure), non-zero exit on any failure. `SIBILLA_SPIKE_KEEP=1` keeps the workdir. The tenant stub runs inside `busybox:1.37.0` publishing `127.0.0.1:443`, since ports below 1024 need root on the host (`ip_unprivileged_port_start` is 1024), and the build uses `CGO_ENABLED=0` because the BusyBox shell cannot exec a glibc-dynamic binary from this host.

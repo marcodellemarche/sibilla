@@ -4,6 +4,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 )
 
 const (
@@ -26,16 +29,52 @@ const (
 type project struct {
 	Ref  string
 	Name string
+	// secrets are in memory, per project: name -> sha256 digest. The list
+	// response serves the digest, the way the hosted platform does.
+	secrets map[string]string
 }
 
-var projects = []project{
-	{Ref: "sibillafirstprojecta", Name: "first"},
-	{Ref: "sibillasecondproject", Name: "second"},
+var projects = []*project{
+	{Ref: "sibillafirstprojecta", Name: "first", secrets: map[string]string{}},
+	{Ref: "sibillasecondproject", Name: "second", secrets: map[string]string{}},
 	// Deliberately unrouted in verify-routing.sh: db push must fail cleanly.
-	{Ref: "sibillathirdprojecta", Name: "third"},
+	{Ref: "sibillathirdprojecta", Name: "third", secrets: map[string]string{}},
 }
 
-func projectResponse(p project) map[string]any {
+var projectsMu sync.Mutex
+
+// stubbedTypes is what GET /v1/projects/{ref}/types/typescript serves and
+// what `gen types typescript --linked` prints when it does not introspect the
+// database itself.
+const stubbedTypes = `// stubbed sibilla types
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined }
+export type Database = {
+  public: {
+    Tables: {
+      spike_part4_stub: {
+        Row: { id: number }
+        Insert: { id: number }
+        Update: { id?: number }
+        Relationships: []
+      }
+    }
+    Views: { [_ in never]: never }
+    Functions: { [_ in never]: never }
+    Enums: { [_ in never]: never }
+    CompositeTypes: { [_ in never]: never }
+  }
+}
+`
+
+// Tenant versions served on https://<ref>.<project_host>, from the pinned
+// self-hosted stack self-hosted/v0.8.4.
+const (
+	postgrestVersion = "v14.18"
+	gotrueVersion    = "v2.197.0"
+	storageVersion   = "v1.89.12"
+)
+
+func projectResponse(p *project) map[string]any {
 	return map[string]any{
 		"id":                p.Ref,
 		"ref":               p.Ref,
@@ -84,7 +123,7 @@ func storageConfigResponse() map[string]any {
 	}
 }
 
-func poolerConfigResponse(p project) []map[string]any {
+func poolerConfigResponse(p *project) []map[string]any {
 	conn := fmt.Sprintf("postgresql://postgres.%s:password@pooler.sibilla.localhost:6543/postgres", p.Ref)
 	return []map[string]any{{
 		"identifier":          "stub",
@@ -115,12 +154,15 @@ func loginRoleResponse() map[string]any {
 
 // trimProjectPath strips the "/v1/projects/" prefix and returns the ref and
 // the rest of the path.
-func trimProjectPath(path string) (string, bool) {
+func trimProjectPath(path string) (ref string, rest string, ok bool) {
 	const prefix = "/v1/projects/"
 	if !strings.HasPrefix(path, prefix) {
-		return "", false
+		return "", "", false
 	}
-	return strings.TrimPrefix(path, prefix), true
+	if i := strings.Index(path[len(prefix):], "/"); i >= 0 {
+		return path[len(prefix) : len(prefix)+i], path[len(prefix)+i+1:], true
+	}
+	return path[len(prefix):], "", true
 }
 
 type server struct {
@@ -138,25 +180,202 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	}
 }
 
-func findProject(ref string) (project, bool) {
+func findProject(ref string) (*project, bool) {
 	for _, p := range projects {
 		if p.Ref == ref {
 			return p, true
 		}
 	}
-	return project{}, false
+	return nil, false
 }
 
-func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
-	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-	handled := s.route(rec, r, path)
-	if !handled {
-		writeJSON(rec, http.StatusNotFound, map[string]any{"message": "not found"})
-		log.Printf("UNHANDLED %s %s%s %d", r.Method, path, querySuffix(r), http.StatusNotFound)
+// digest is what secrets list reports: the platform never returns the value.
+func digest(value string) string {
+	h := sha256.Sum256([]byte(value))
+	return "sha256:" + hex.EncodeToString(h[:])
+}
+
+func (s *server) handleSecretsCreate(w http.ResponseWriter, r *http.Request, p *project) {
+	var body []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"message": err.Error()})
 		return
 	}
-	log.Printf("%s %s%s %d", r.Method, path, querySuffix(r), rec.status)
+	projectsMu.Lock()
+	defer projectsMu.Unlock()
+	for _, secret := range body {
+		p.secrets[secret.Name] = digest(secret.Value)
+	}
+	writeJSON(w, http.StatusCreated, nil)
+}
+
+func (s *server) handleSecretsList(w http.ResponseWriter, p *project) {
+	projectsMu.Lock()
+	defer projectsMu.Unlock()
+	out := make([]map[string]any, 0, len(p.secrets))
+	// Sorted, so the log and the output are comparable between runs.
+	names := make([]string, 0, len(p.secrets))
+	for name := range p.secrets {
+		names = append(names, name)
+	}
+	sortStrings(names)
+	for _, name := range names {
+		out = append(out, map[string]any{
+			"name":       name,
+			"value":      p.secrets[name],
+			"updated_at": "2026-01-01T00:00:00Z",
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+// tenantHandler answers the three probes `link` sends to
+// https://<ref>.<project_host>: the key check is ours, the bodies are the
+// pinned upstream versions.
+func tenantHandler(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get("apikey")
+	if key == "" {
+		key = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
+	if key != serviceKey {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Invalid API key"})
+		return
+	}
+	switch r.URL.Path {
+	case "/rest/v1/":
+		// The PostgREST OpenAPI document: the CLI reads info.version.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"openapi": "3.0.0",
+			"info":    map[string]any{"title": "stub", "version": postgrestVersion},
+		})
+	case "/auth/v1/health":
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name":    "GoTrue",
+			"version": gotrueVersion,
+			"status":  "passing",
+		})
+	case "/storage/v1/version":
+		// Plain text: the CLI takes the whole body as the version tag.
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, storageVersion)
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]any{"message": "not found"})
+		log.Printf("UNHANDLED %s %s %d (tenant)", r.Method, r.URL.Path, http.StatusNotFound)
+		return
+	}
+	log.Printf("%s %s %d (tenant)", r.Method, r.URL.Path, http.StatusOK)
+}
+
+func (s *server) route(w http.ResponseWriter, r *http.Request, path string, isTenant bool) bool {
+	if isTenant {
+		tenantHandler(w, r)
+		return true
+	}
+	if r.Header.Get("Authorization") != "Bearer "+s.token {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Unauthorized"})
+		return true
+	}
+
+	if r.Method == http.MethodPost {
+		ref, rest, ok := trimProjectPath(path)
+		if !ok {
+			return false
+		}
+		switch rest {
+		case "cli/login-role":
+			if _, found := findProject(ref); found {
+				writeJSON(w, http.StatusCreated, loginRoleResponse())
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		case "secrets":
+			if p, found := findProject(ref); found {
+				s.handleSecretsCreate(w, r, p)
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		}
+		return false
+	}
+
+	if r.Method == http.MethodDelete {
+		ref, rest, ok := trimProjectPath(path)
+		if ok && rest == "secrets" {
+			if _, found := findProject(ref); found {
+				writeJSON(w, http.StatusOK, nil)
+			} else {
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+			}
+			return true
+		}
+		return false
+	}
+
+	if r.Method != http.MethodGet {
+		return false
+	}
+
+	switch {
+	case path == "/v1/organizations":
+		writeJSON(w, http.StatusOK, []map[string]any{{"id": orgID, "slug": orgSlug, "name": orgName}})
+		return true
+
+	case path == "/v1/projects":
+		out := make([]map[string]any, 0, len(projects))
+		for _, p := range projects {
+			out = append(out, projectResponse(p))
+		}
+		writeJSON(w, http.StatusOK, out)
+		return true
+	}
+
+	ref, rest, ok := trimProjectPath(path)
+	if !ok {
+		return false
+	}
+	p, found := findProject(ref)
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
+		return true
+	}
+
+	switch rest {
+	case "":
+		writeJSON(w, http.StatusOK, projectResponse(p))
+		return true
+	case "api-keys":
+		writeJSON(w, http.StatusOK, apiKeysResponse())
+		return true
+	case "config/storage":
+		writeJSON(w, http.StatusOK, storageConfigResponse())
+		return true
+	case "config/database/pooler":
+		writeJSON(w, http.StatusOK, poolerConfigResponse(p))
+		return true
+	case "secrets":
+		s.handleSecretsList(w, p)
+		return true
+	case "types/typescript":
+		// The v1-json spec wraps the body in a TypescriptResponse_Output object;
+		// the CLI decodes it and prints the `types` field.
+		writeJSON(w, http.StatusOK, map[string]any{"types": stubbedTypes})
+		return true
+	}
+	return false
 }
 
 func querySuffix(r *http.Request) string {
@@ -176,76 +395,28 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-func (s *server) route(w http.ResponseWriter, r *http.Request, path string) bool {
-	if r.Header.Get("Authorization") != "Bearer "+s.token {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Unauthorized"})
-		return true
-	}
-
-	if r.Method == http.MethodPost {
-		const loginRole = "/cli/login-role"
-		if rest, ok := trimProjectPath(path); ok && strings.HasSuffix(rest, loginRole) {
-			ref := strings.TrimSuffix(rest, loginRole)
-			if _, found := findProject(ref); found {
-				writeJSON(w, http.StatusCreated, loginRoleResponse())
-			} else {
-				writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
-			}
-			return true
+func newHandler(token string, isTenant bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		handler := &server{token: token}
+		if !handler.route(rec, r, path, isTenant) {
+			writeJSON(rec, http.StatusNotFound, map[string]any{"message": "not found"})
+			log.Printf("UNHANDLED %s %s%s %d", r.Method, path, querySuffix(r), http.StatusNotFound)
+			return
 		}
-		return false
-	}
-	if r.Method != http.MethodGet {
-		return false
-	}
-
-	switch {
-	case path == "/v1/organizations":
-		writeJSON(w, http.StatusOK, []map[string]any{{"id": orgID, "slug": orgSlug, "name": orgName}})
-		return true
-
-	case path == "/v1/projects":
-		out := make([]map[string]any, 0, len(projects))
-		for _, p := range projects {
-			out = append(out, projectResponse(p))
+		if !isTenant {
+			log.Printf("%s %s%s %d", r.Method, path, querySuffix(r), rec.status)
 		}
-		writeJSON(w, http.StatusOK, out)
-		return true
-	}
-
-	const prefix = "/v1/projects/"
-	if !strings.HasPrefix(path, prefix) {
-		return false
-	}
-	rest := strings.TrimPrefix(path, prefix)
-	parts := strings.Split(rest, "/")
-	ref := parts[0]
-	p, ok := findProject(ref)
-	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"message": "project not found"})
-		return true
-	}
-
-	switch strings.Join(parts[1:], "/") {
-	case "":
-		writeJSON(w, http.StatusOK, projectResponse(p))
-		return true
-	case "api-keys":
-		writeJSON(w, http.StatusOK, apiKeysResponse())
-		return true
-	case "config/storage":
-		writeJSON(w, http.StatusOK, storageConfigResponse())
-		return true
-	case "config/database/pooler":
-		writeJSON(w, http.StatusOK, poolerConfigResponse(p))
-		return true
-	}
-	return false
+	})
 }
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:18321", "listen address")
 	token := flag.String("token", "", "expected access token")
+	tenant := flag.Bool("tenant", false, "tenant mode: serve the /rest, /auth, /storage probes")
+	cert := flag.String("cert", "", "certificate PEM to serve TLS with (tenant mode)")
+	key := flag.String("key", "", "private key PEM to serve TLS with (tenant mode)")
 	flag.Parse()
 
 	if *token == "" {
@@ -253,18 +424,33 @@ func main() {
 		os.Exit(2)
 	}
 
-	// Bind before announcing, so verify.sh only reads the line once the port is usable.
-	ln, err := net.Listen("tcp", *addr)
+	handler := newHandler(*token, *tenant)
+	mode := "http"
+	var ln net.Listener
+	var err error
+	if *tenant && *cert != "" {
+		mode = "https"
+		ln, err = listenTLS(*addr, *cert, *key)
+	} else {
+		ln, err = net.Listen("tcp", *addr)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stub: %v\n", err)
 		os.Exit(1)
 	}
 	// Request log lines go to stdout; the readiness line below goes to stderr.
 	log.SetOutput(os.Stdout)
-	srv := &http.Server{Handler: &server{token: *token}}
-	fmt.Fprintf(os.Stderr, "listening on http://%s\n", ln.Addr())
+	srv := &http.Server{Handler: handler}
+	fmt.Fprintf(os.Stderr, "listening on %s://%s (%s)\n", mode, ln.Addr(), listenerMode(*tenant))
 	if err := srv.Serve(ln); err != nil {
 		fmt.Fprintf(os.Stderr, "stub: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func listenerMode(tenant bool) string {
+	if tenant {
+		return "tenant"
+	}
+	return "management"
 }
