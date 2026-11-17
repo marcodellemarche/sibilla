@@ -10,11 +10,12 @@ Written 2026-11-17, second session.
 - Task 003 (spike 1, part 3) ran with `model-b`, one review round, merged. One router on 5432 serves two projects by TLS server name, TLS passed through, no certificate for clients to trust.
 - Task 004 (spike 1, part 4) ran with `model-b-pro`, one review round, merged. `secrets` and `gen types` work; the CLI trusts our certificate on the tenant host through `NODE_EXTRA_CA_CERTS`.
 - Task 005 (spike 1, part 5) ran with `model-b`, one review round, merged. `functions deploy` works in both modes and one stock Edge Runtime per project serves the uploads.
+- Spike 2 passed; Marco chose k3s with the community operator on 2026-11-17 (decision 0008).
 - Spike 1 passed. Summary of verified facts in `research/spike-1-cli.md`; architecture updated for the shared 5432. Marco gave the go on 2026-11-17.
 
 ## Do next
 
-1. Spike 2 is done (`research/spike-2-engine.md`). Get Marco's choice on the engine, then write it as decision 0008.
+1. Task 008 (images pinned per project) is running with `model-b-pro`, worktree `.worktrees/008-engine-spike-per-project-images`, 90 minute timeout. When it finishes: rerun `verify-pinning.sh`, `verify.sh`, `verify-clients.sh`, review, record, merge.
 2. Then write the spike 3 brief (stock Studio per project behind the console).
 
 ## Things to know

@@ -4,7 +4,7 @@ Last updated: 2026-11-16.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Waiting for Marco on the engine choice.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). A last engine check (images pinned per project) is running before spike 3.
 
 | Item | State |
 |---|---|
@@ -17,19 +17,19 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Spike 1, part 5: `functions deploy` in both modes | done, passed: one stock Edge Runtime per project serves both upload shapes |
 | Spike 1 go or stop | go, 2026-11-17 |
 | Spike 2, part 1: two projects on k3d with the community operator | running, brief `tasks/006-engine-spike-two-projects.md` |
+| Spike 2, part 3: images pinned per project, one project upgraded at a time | running, brief `tasks/008-engine-spike-per-project-images.md` |
 | Spike 3: Studio per project | not started |
 | Test harness | not started |
 
 ## Next
 
-1. Marco chooses the engine (proposal: k3s with the community operator, see the open question below).
-2. Then spike 3: stock Studio per project behind the console.
+1. Verify and review task 008.
+2. Spike 3: stock Studio per project behind the console.
 
 ## Open questions
 
 | Question | Who decides | Current lean |
 |---|---|---|
-| Engine: k3s with the community operator, or Docker Compose plus a daemon | Marco, on the planner's proposal | k3s with the operator: it already does secrets, migrations, readiness and upgrades unmodified. We add network policies, upgrade orchestration and the inotify host setting. |
 | License | Marco | Apache-2.0, same as most of upstream |
 | Language of the platform API | planner | Go; the spike stub is in Go to try it |
 | Edge Runtime version: follow the CLI's bundler tag or the self-hosted stack's | planner, before milestone 2 | undecided; they differ today (`v1.79.1` and `v1.77.9`) |

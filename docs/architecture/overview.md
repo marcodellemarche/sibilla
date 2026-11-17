@@ -10,7 +10,7 @@ flowchart LR
   proxy --> api[Platform API]
   proxy --> console[Console]
   api --> state[(Platform database<br/>orgs, projects, tokens, audit)]
-  api --> engine[Engine, open:<br/>k3s + operator, or Compose + daemon]
+  api --> engine[Engine:<br/>k3s + community operator]
   engine --> a
   engine --> b
   proxy --> a
@@ -30,7 +30,7 @@ flowchart LR
 | Front proxy | upstream software, our config | TLS, routing `<ref>.<host>` to the right project, `api.<host>` to the platform API |
 | Platform API | ours | The subset of the Management API the CLI needs, plus what the console needs |
 | Console | ours | Organizations, project list, create and delete, link to each project's Studio |
-| Engine | open | Turns "project X should exist" into running containers |
+| Engine | upstream community operator on k3s, our config | Turns "project X should exist" into running containers, one namespace per project. See `../decisions/0008-engine-k3s-with-community-operator.md` |
 | Project stack | upstream | The official self-hosted services, one set per project |
 
 ## Tenancy
