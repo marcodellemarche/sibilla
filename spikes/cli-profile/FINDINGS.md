@@ -82,7 +82,7 @@ Needs Go, Node and network access to the npm registry on the first run. Every ru
 
 ## Part 2: `db push` against a real Postgres
 
-Run on 2026-11-16 with `supabase` 3.2.0, `supabase/postgres:17.12.0.000` unmodified (from the self-hosted stack release `self-hosted/v0.8.4`; its compose file pins `17.6.1.136`, we used the tag the brief names), stub on 127.0.0.1:18321, relay on 127.0.0.1:5432 forwarding to the container published on 127.0.0.1:45432, the container's own default init (`POSTGRES_PASSWORD` only, no compose-adjacent mounts). `bash spikes/cli-profile/verify-db.sh` covers everything below.
+Run on 2026-11-16 with `supabase` 3.2.0, `supabase/postgres:17.6.1.136` unmodified (the image the self-hosted stack release `self-hosted/v0.8.4` actually pins; the `17.12.0.000` in our earlier research was wrong), stub on 127.0.0.1:18321, relay on 127.0.0.1:5432 forwarding to the container published on 127.0.0.1:45432, the container's own default init (`POSTGRES_PASSWORD` only, no compose-adjacent mounts). `bash spikes/cli-profile/verify-db.sh` covers everything below, including a second run against a TLS-enabled container.
 
 Result: it works, without TLS. `db push` dials `db.sibillafirstprojecta.sibilla.localhost:5432` as user `postgres` over the plaintext fallback, applies migrations into `supabase_migrations.schema_migrations`, and a second push reports the database as up to date.
 
@@ -93,6 +93,7 @@ Result: it works, without TLS. `db push` dials `db.sibillafirstprojecta.sibilla.
 | A `db push` with `SUPABASE_DB_PASSWORD`, one migration, exits 0, table exists | PASS |
 | B second push exits 0, applies nothing, "up to date" | PASS |
 | C relay logged first message and SNI | PASS, see below |
+| C2 push against TLS-enabled Postgres, SNI logged | PASS, SNI: db.sibillafirstprojecta.sibilla.localhost |
 | D no password: `cli/login-role` minted and used | PASS |
 | E no `UNHANDLED` line in the stub log | PASS |
 | F same with `HTTPS_PROXY`/`HTTP_PROXY` at a closed port and full `NO_PROXY` | PASS |
@@ -109,7 +110,7 @@ No ClientHello ever followed any SSLRequest, because the server refused TLS firs
 
 - Right: the database host is `db.<ref>.<project_host>`, port 5432, user `postgres`, from the profile, not from an API response.
 - Right: `db push` calls `POST /v1/projects/{ref}/cli/login-role` only without a password (`SUPABASE_DB_PASSWORD` or `--password` skips it entirely: the stub saw the call exactly once, on criterion D only), and the stub's `loginRoleResponse` shape follows the v1-json spec (`role`, `password`, `ttl_seconds` all required at 201).
-- Wrong-ish: `db push` with no password does not "connect directly" on the pooler path only: it dials, mints the role, reconnects as it, but works fine against the plain direct host too.
+- Corrected: the lead said `db push` calls `cli/login-role` and then connects "to Postgres directly", which reads as a direct-host-only flow. What actually happens: with a password the CLI connects as `postgres` on the direct host with no Management-API help at all; without one it mints the login role and connects with that, and the whole flow works over the plain direct host (the pooler is never involved while the direct host answers the TCP probe).
 - Right in spirit: with a password it never calls login-role, it just authenticates as `postgres`.
 - Right: migrations are recorded in `supabase_migrations.schema_migrations`, so the second push is a no-op.
 - Extra requirement the brief did not mention: since the connector resolves the remote target to "linked" (via `supabase link`), the CLI runs `checkDbConfig` over `config.toml` before any connection, so a `supabase/config.toml` must exist even for `db push --remote` alone. We ship an inline two-liner `[db.migrations] schema_paths = []` (and `enabled = true` by default: an empty `schema_paths` does not affect the classic-migrations flow either way).
@@ -136,7 +137,7 @@ No other new route. The rest of the push is between the CLI and Postgres, plus (
 
 - A single Postgres container per project, reachable as `db.<ref>.<project host>:5432`, is enough for `db push`, with zero changes to the image or the CLI. No TLS needed to start; TLS is only needed if we ever want per-project routing by SNI.
 - The Management API for `db push` is two routes more than part 1's four (`cli/login-role` when the user has no password, `config/database/pooler` never on the direct path).
-- Port 5432 must be the front door per project (or today: for the one project); routing is documented as blocked on TLS/SNI in `docs/status.md`.
+- Port 5432 must be the front door per project (or today: for the one project); routing by server name needs TLS on that port, which C2 shows the CLI supports without any TLS configuration of its own.
 - The login-role contract is minimal and stateless enough (`role` + `password` + `ttl_seconds`) that a real control plane can implement it per request.
 
 ```sh

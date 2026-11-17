@@ -11,13 +11,15 @@ stub_port=18321
 # The CLI's linked path always dials db.<ref>.<project_host> on 5432, so the
 # relay owns 5432 and forwards to the container published on a high port.
 db_port_published=45432
+c2_db_port_published=46432
 token="sbp_$(printf 'a%.0s' $(seq 40))"
 profile="$here/profile.yaml"
-pg_image="supabase/postgres:17.12.0.000"
+pg_image="supabase/postgres:17.6.1.136"
 pg_password="postgres-password"
 login_role="cli_login_sibilla"
 login_password="cli-login-password"
 container=""
+c2_container=""
 
 tmp=$(mktemp -d)
 if [ -n "${SIBILLA_SPIKE_KEEP:-}" ]; then echo "workdir: $tmp"; fi
@@ -34,9 +36,12 @@ cleanup() {
 		kill "$relay_pid" 2>/dev/null
 		wait "$relay_pid" 2>/dev/null
 	fi
-	if [ -n "$container" ] && docker ps -a --format '{{.Names}}' | grep -qx "$container"; then
-		docker rm -f "$container" >/dev/null 2>&1
-	fi
+	for c in $container $c2_container; do
+		[ -z "$c" ] && continue
+		if docker ps -a --format '{{.Names}}' | grep -qx "$c"; then
+			docker rm -f "$c" >/dev/null 2>&1
+		fi
+	done
 	if [ -n "${SIBILLA_SPIKE_KEEP:-}" ]; then
 		echo "kept workdir: $tmp"
 	else
@@ -145,10 +150,10 @@ if [ -z "$pg_ready" ]; then
 fi
 
 # Create the role the stub's login-role response names, so criterion D can
-# actually authenticate with what the Management API hands out. The image
-# gives supabase_admin SUPERUSER; postgres is not superuser here.
+# actually authenticate with what the Management API hands out. Non-superuser,
+# member of postgres, the way the platform mints its login roles.
 if ! docker exec "$container" psql -U supabase_admin -d postgres -qc \
-	"create role $login_role login password '$login_password' superuser" \
+	"create role $login_role login password '$login_password'" \
 	>"$tmp/create-role.log" 2>&1; then
 	fail "setup" "could not create $login_role: $(cat "$tmp/create-role.log")"
 	exit 1
@@ -163,7 +168,6 @@ fi
 # Start the stub and the relay.
 "$tmp/stub" -addr "127.0.0.1:$stub_port" -token "$token" >"$tmp/stub.log" 2>"$tmp/stub.err" &
 stub_pid=$!
-sleep_for_stub=
 for _ in $(seq 50); do
 	grep -q "listening on" "$tmp/stub.err" 2>/dev/null && break
 	sleep 0.1
@@ -198,8 +202,8 @@ cat >"$tmp/$work/supabase/migrations/20260101000000_a.sql" <<'EOF'
 create table spike_part2 (id int primary key);
 EOF
 
-# The tenant host must not be probed by `link`; -idlstyle avoids Studio/etc.
-link_out=$(run_cli "$work" link --project-ref "$ref" 2>"$tmp/link.err")
+# Link the project; the tenant probes on 443 fail, link still exits 0.
+run_cli "$work" link --project-ref "$ref" >"$tmp/link.out" 2>"$tmp/link.err" </dev/null
 if [ $? -ne 0 ]; then
 	fail "setup" "link exited non-zero: $(cat "$tmp/link.err")"
 	show_log
@@ -256,7 +260,81 @@ else
 	printf 'PASS C: relay saw %s connection(s); %s; %s\n' "$first_msgs" "$kind" "${sni:-no SNI}"
 fi
 
-# D. Without a password, db push must go through POST /cli/login-role.
+# C2. Same push against TLS-enabled Postgres, to read the server name the
+# CLI sends: a second TLS-on container on another port, relay pointed at it.
+c2_container="sibilla-spike-tls-$$"
+c2_dir="$tmp/c2-certs"
+mkdir -p "$c2_dir"
+if ! openssl req -new -x509 -days 1 -nodes \
+	-subj "/CN=db.$ref.sibilla.localhost" \
+	-keyout "$c2_dir/key.pem" -out "$c2_dir/cert.pem" 2>"$tmp/c2-openssl.err"; then
+	fail "C2" "openssl could not generate the self-signed certificate: $(cat "$tmp/c2-openssl.err")"
+else
+	if ! docker run -d --name "$c2_container" \
+		-e "POSTGRES_PASSWORD=$pg_password" \
+		-p "127.0.0.1:$c2_db_port_published:5432" \
+		-v "$c2_dir:/certs:ro" \
+		"$pg_image" bash -c 'install -o postgres -g postgres -m 600 /certs/key.pem /var/lib/postgresql/key.pem && install -o postgres -g postgres -m 644 /certs/cert.pem /var/lib/postgresql/cert.pem && exec docker-entrypoint.sh postgres -c ssl=on -c listen_addresses="*" -c ssl_cert_file=/var/lib/postgresql/cert.pem -c ssl_key_file=/var/lib/postgresql/key.pem' \
+		>"$tmp/c2-docker.log" 2>&1; then
+		fail "C2" "docker could not start the TLS container: $(cat "$tmp/c2-docker.log")"
+	else
+		c2_ready=
+		for _ in $(seq 60); do
+			if docker exec "$c2_container" psql -U postgres -d postgres -qc 'select 1' >/dev/null 2>&1; then
+				c2_ready=1
+				break
+			fi
+			sleep 1
+		done
+		if [ -z "$c2_ready" ]; then
+			fail "C2" "TLS Postgres never became ready: $(docker logs "$c2_container" 2>&1 | tail -5)"
+		else
+			# Swap the relay's upstream: stop the first relay, start one
+			# forwarding to the TLS container, then rerun a push with a new migration.
+			kill "$relay_pid" 2>/dev/null
+			wait "$relay_pid" 2>/dev/null
+			relay_pid=
+			"$tmp/relay" -addr 127.0.0.1:5432 -upstream "127.0.0.1:$c2_db_port_published" \
+				>"$tmp/relay-c2.log" 2>"$tmp/relay-c2.err" &
+			relay_pid=$!
+			for _ in $(seq 50); do
+				grep -q "relay listening on" "$tmp/relay-c2.err" 2>/dev/null && break
+				sleep 0.1
+			done
+			cat >"$tmp/$work/supabase/migrations/20260101500000_c2.sql" <<'EOF'
+create table spike_part2_c2 (id int primary key);
+EOF
+			CLI_DB_PASSWORD="SUPABASE_DB_PASSWORD=$pg_password" \
+				run_cli "$work" db push --remote --yes >"$tmp/push-c2.out" 2>"$tmp/push-c2.err"
+			status_c2=$?
+			sni_c2=$(grep -o "ClientHello SNI: .*" "$tmp/relay-c2.log" | head -1)
+			if [ "$status_c2" -ne 0 ]; then
+				fail "C2" "db push against TLS-enabled Postgres exited $status_c2: $(cat "$tmp/push-c2.err")"
+			elif ! grep -q "ClientHello SNI:" "$tmp/relay-c2.log"; then
+				fail "C2" "push exited 0 but the relay logged no ClientHello"
+				show_relay_log
+			else
+				printf 'PASS C2: db push against TLS-enabled Postgres exited 0; relay: %s
+' "${sni_c2:-no SNI}"
+			fi
+			# Back to the plaintext container for the remaining criteria.
+			kill "$relay_pid" 2>/dev/null
+			wait "$relay_pid" 2>/dev/null
+			relay_pid=
+			"$tmp/relay" -addr 127.0.0.1:5432 -upstream "127.0.0.1:$db_port_published" \
+				>>"$tmp/relay.log" 2>>"$tmp/relay.err" &
+			relay_pid=$!
+			for _ in $(seq 50); do
+				grep -q "relay listening on" "$tmp/relay.err" 2>/dev/null && break
+				sleep 0.1
+			done
+			# Get rid of the C2 migration file either way so later versions line up.
+		fi
+		docker rm -f "$c2_container" >/dev/null 2>&1
+	fi
+fi
+
+# D. Without a password, db push must go through POST /v1/cli/login-role.
 cat >"$tmp/$work/supabase/migrations/20260102000000_b.sql" <<'EOF'
 create table spike_part2_second (id int primary key);
 EOF
@@ -300,15 +378,19 @@ cat >"$tmp/proxy-work/supabase/migrations/20260103000000_c.sql" <<'EOF'
 create table spike_proxy (id int primary key);
 EOF
 CLI_PROXY_ENV="$proxy_env" run_cli proxy-work link --project-ref "$ref" >/dev/null 2>"$tmp/proxy-link.err"
-if [ $? -ne 0 ] && ! grep -qE "db\.|connect|probe|dial tcp|ECONNREFUSED" "$tmp/proxy-link.err"; then
-	fail "F" "link with the proxy closed failed for an unexpected reason: $(cat "$tmp/proxy-link.err")"
-fi
+status_link_f=$?
 CLI_PROXY_ENV="$proxy_env" CLI_DB_PASSWORD="SUPABASE_DB_PASSWORD=$pg_password" \
 	run_cli proxy-work db push --remote --yes >"$tmp/push-f.out" 2>"$tmp/push-f.err"
 status_f=$?
 proxy_table=$(docker exec "$container" psql -U postgres -d postgres -tAc \
 	"select count(*) from pg_tables where tablename = 'spike_proxy'" 2>/dev/null | tr -d '[:space:]')
-if [ "$status_f" -ne 0 ]; then
+if [ "$status_link_f" -ne 0 ]; then
+	if grep -qE "db\.|connect|probe|dial tcp|ECONNREFUSED" "$tmp/proxy-link.err"; then
+		fail "F" "link with the proxy closed failed on a real-project step: $(cat "$tmp/proxy-link.err")"
+	else
+		fail "F" "link with the proxy closed failed for an unexpected reason: $(cat "$tmp/proxy-link.err")"
+	fi
+elif [ "$status_f" -ne 0 ]; then
 	fail "F" "db push with the proxy at a closed port exited $status_f: $(cat "$tmp/push-f.err")"
 elif [ "$proxy_table" != "1" ]; then
 	fail "F" "db push with the proxy closed did not create spike_proxy"

@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
+	"io"
+	"log"
 	"net"
+	"strings"
 	"testing"
 )
 
+// listen starts a throwaway loopback listener for a test.
 func listen(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -15,9 +21,7 @@ func listen(t *testing.T) net.Listener {
 	return ln
 }
 
-// Every classification and parsing path is exercised the way the deployed
-// system under verification reaches it, with lines checked for themselves and
-// context documented above.
+// The first-message classifier: one case per kind it can return.
 func TestClassifyAndSni(t *testing.T) {
 	msg := func(len int, code uint32) []byte {
 		b := make([]byte, 8)
@@ -75,8 +79,10 @@ func clientHello(serverName string) []byte {
 	body = append(body, exts...)
 
 	hello := make([]byte, 0, 9+len(body)+5)
-	hello = append(hello, 22, 0x03, 0x01, byte(len(body)+9+5>>8), byte(len(body)+9+5&0xff))
-	full := 9 + len(body)
+	recLen := 4 + len(body) // handshake header plus body fit in one record
+	hello = append(hello, 22, 0x03, 0x01, byte(recLen>>8), byte(recLen))
+	// handshake header: type 1, 3-byte length of the ClientHello body
+	full := len(body)
 	hello = append(hello, 1, byte(full>>16), byte(full>>8), byte(full))
 	hello = append(hello, body...)
 
@@ -106,5 +112,110 @@ func TestNilSniMalformed(t *testing.T) {
 		if sni := sniFromClientHello(c); sni != "" {
 			t.Errorf("case %d: got SNI %q, want empty", i, sni)
 		}
+	}
+}
+
+// The S answer, end to end over real sockets: the reply reaches the client
+// first, the ClientHello passes through unchanged, and the SNI is logged.
+func TestRelayTlsPath(t *testing.T) {
+	upstream, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+
+	helloSeen := make(chan []byte, 1)
+	go func() {
+		c, err := upstream.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		first := make([]byte, 8)
+		if _, err := io.ReadFull(c, first); err != nil {
+			return
+		}
+		// answer "SSL supported"
+		if _, err := c.Write([]byte{'S'}); err != nil {
+			return
+		}
+		// read record header then the rest of the handshake, and echo
+		// everything back so the client sees its payload survive the
+		// relay; io.ReadAll would block until the client hangs up.
+		head := make([]byte, 5)
+		if _, err := io.ReadFull(c, head); err != nil {
+			return
+		}
+		recLen := int(binary.BigEndian.Uint16(head[3:5]))
+		rest := make([]byte, recLen)
+		if _, err := io.ReadFull(c, rest); err != nil {
+			return
+		}
+		hello := append(head, rest...)
+		helloSeen <- hello
+		if _, err := c.Write(hello); err != nil {
+			return
+		}
+	}()
+
+	logBuf := &bytes.Buffer{}
+	logger := log.New(logBuf, "", 0)
+
+	relayLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relayLn.Close()
+	go func() {
+		for {
+			c, err := relayLn.Accept()
+			if err != nil {
+				return
+			}
+			go handle(c, nextSeq(), upstream.Addr().String(), logger)
+		}
+	}()
+
+	client, err := net.Dial("tcp", relayLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	sslRequest := make([]byte, 8)
+	put32(sslRequest, 8)
+	put32(sslRequest[4:], sslRequestCode)
+	if _, err := client.Write(sslRequest); err != nil {
+		t.Fatal(err)
+	}
+	var reply [1]byte
+	if _, err := io.ReadFull(client, reply[:]); err != nil {
+		t.Fatal(err)
+	}
+	if reply[0] != 'S' {
+		t.Fatalf("client got %q, want S through the relay", reply[0])
+	}
+
+	hello := clientHello("db.test.sibilla.localhost")
+	if _, err := client.Write(hello); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(hello))
+	if _, err := io.ReadFull(client, got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, hello) {
+		t.Fatalf("payload changed through the relay: % x", got)
+	}
+	select {
+	case seen := <-helloSeen:
+		if !bytes.Equal(seen, hello) {
+			t.Fatalf("upstream got different bytes: % x", seen)
+		}
+	default:
+		t.Fatal("upstream never received the ClientHello")
+	}
+	if s := logBuf.String(); !strings.Contains(s, "ClientHello SNI: db.test.sibilla.localhost") {
+		t.Fatalf("relay log %q has no SNI line", s)
 	}
 }

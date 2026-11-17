@@ -172,16 +172,20 @@ func sniFromServerNameExt(ext []byte) string {
 	return string(ext[5 : 5+nameLen])
 }
 
-var connSeq int
+// connSeq is only ever touched by the accept loop, which hands each
+// connection its number; out is set once in main before the loop runs.
+var (
+	connSeq int
+	out     *log.Logger
+)
 
 func nextSeq() int {
 	connSeq++
 	return connSeq
 }
 
-func handle(client net.Conn, upstream string, out *log.Logger) {
+func handle(client net.Conn, seq int, upstream string, out *log.Logger) {
 	defer client.Close()
-	seq := nextSeq()
 	remote := "unknown"
 	if addr, ok := client.RemoteAddr().(*net.TCPAddr); ok {
 		remote = addr.IP.String()
@@ -208,9 +212,14 @@ func handle(client net.Conn, upstream string, out *log.Logger) {
 		if _, err := io.ReadFull(server, reply[:]); err != nil {
 			return
 		}
+		// The client only sends its ClientHello after seeing the S, so reply
+		// first or the two sides deadlock.
+		if _, err := client.Write(reply[:]); err != nil {
+			return
+		}
 		if reply[0] == 'S' {
-			// The client's next bytes are a TLS ClientHello; read just enough
-			// to find the SNI, forward them untouched, then go blind.
+			// Read just enough of the ClientHello to find the SNI, forward it
+			// untouched, then go blind.
 			hr := &helloReader{conn: client}
 			hello, err := readClientHello(hr, 1<<17)
 			if err != nil {
@@ -223,9 +232,6 @@ func handle(client net.Conn, upstream string, out *log.Logger) {
 			} else {
 				out.Printf("conn %d from %s: first message: SSLRequest, ClientHello SNI: %s", seq, remote, sni)
 			}
-			if _, err := client.Write(reply[:]); err != nil {
-				return
-			}
 			if _, err := server.Write(hello); err != nil {
 				return
 			}
@@ -233,9 +239,6 @@ func handle(client net.Conn, upstream string, out *log.Logger) {
 			return
 		}
 		out.Printf("conn %d from %s: first message: SSLRequest, server refused TLS", seq, remote)
-		if _, err := client.Write(reply[:]); err != nil {
-			return
-		}
 	} else {
 		out.Printf("conn %d from %s: first message: %s", seq, remote, kind)
 	}
@@ -261,7 +264,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "relay: %v\n", err)
 		os.Exit(1)
 	}
-	out := log.New(os.Stdout, "", 0) // request log on stdout
+	out = log.New(os.Stdout, "", 0) // request log on stdout
 	fmt.Fprintf(os.Stderr, "relay listening on %s, forwarding to %s\n", ln.Addr(), *upstream)
 	for {
 		conn, err := ln.Accept()
@@ -269,6 +272,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "relay: accept: %v\n", err)
 			os.Exit(1)
 		}
-		go handle(conn, *upstream, out)
+		go handle(conn, nextSeq(), *upstream, out)
 	}
 }
