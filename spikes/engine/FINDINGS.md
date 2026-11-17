@@ -18,6 +18,8 @@ PASS E memory: a=1202Mi b=856Mi operator=32Mi node=3750Mi
 PASS F cleanup: no container, volume or network named sibilla-spike-engine left
 ```
 
+Rerun after the refactor into `lib.sh` and the part 2 work, the same script gave A 227s, B still 403 on `/rest/v1/`, C, D, E (`a=875Mi b=887Mi operator=31Mi node=3410Mi`) and F all as above.
+
 Criterion A uses `status.conditions[type=Ready].status` on each `Project` resource. The host had `fs.inotify.max_user_instances` already at 512 for this run (see below), so the script did not need to raise it.
 
 # Part 2: real clients and an upgrade through the operator
