@@ -294,7 +294,10 @@ Result: it works in both modes. The CLI bundles two functions with Docker and up
 | C a second default-mode deploy of unchanged functions exits 0, only the list call, both skipped | PASS |
 | D the Edge Runtime serves both functions from the default-mode uploads, each expected text | PASS |
 | E the same from the `--use-api` uploads | PASS |
+| G one container per project serving both `--use-api` functions by path | PASS |
+| G2 the same from the default-mode eszip uploads, through `maybeEszip` | PASS |
 | F no `UNHANDLED` line in the stub log | PASS, no line |
+| K a `../`-relative upload name and slug are refused with 400 | PASS |
 | `gofmt -l`, `go vet` (stub, fnprep), `go test -race` (relay) | PASS |
 | `verify.sh`, `verify-db.sh`, `verify-routing.sh`, `verify-secrets-types.sh` still pass | PASS |
 | no container or volume left behind, pass or fail | PASS, see below |
@@ -340,16 +343,24 @@ So the stub needs both `POST` (create) and `PATCH` (update), the `bundleOnly` qu
 - Default mode: the whole request body is the bundle, `Content-Type: application/vnd.denoland.eszip`, first four bytes `EZBR`, the rest a brotli stream. Every metadata field travels in the query string: `slug`, `name`, `entrypoint_path` (a `file:///` URL on the host), `ezbr_sha256`, and `import_map_path` when there is one. The `ezbr_sha256` is the SHA-256 of the compressed body including the magic, and it is what the up-to-date check compares against the list response.
 - `--use-api`: `multipart/form-data` with one `metadata` part (JSON: `name`, `entrypoint_path`, `import_map_path`, `verify_jwt`, `static_patterns`) and one `file` part per source. Part names are the source's path anchored at the workdir, `supabase/functions/withlib/index.ts` and `supabase/functions/withlib/answer.ts`, not the bare file name. That is why the stub reads the `filename` parameter of the `Content-Disposition` header directly: Go's `multipart.Part.FileName()` applies `filepath.Base` and loses the directory, which silently collapsed both files into `index.ts` and `answer.ts` on the first try.
 
-### Serving what was uploaded
+### Serving what was uploaded: one container per project
 
-The Edge Runtime needs nothing from us beyond the right `start` arguments:
+Upstream does not run one Edge Runtime per function. The self-hosted stack `self-hosted/v0.8.4` runs one container with `start --main-service /home/deno/functions/main`, and that main service (`docker/volumes/functions/main/index.ts` in `supabase/supabase` at that tag) reads the function name from the first path segment and creates a worker for it with `EdgeRuntime.userWorkers.create({ servicePath, ... })`. The spike does the same: `spikes/cli-profile/fnmain/index.ts` is that file trimmed to path routing, with the JWT and JWKS checks out (the brief puts secrets and JWT verification out of scope). One container, one `start`, both functions reachable as `/plain` and `/withlib`.
 
-- A decompressed eszip (magic `ESZI`) works as `--main-service <path.eszip>`. It also finds its entrypoint by itself when the eszip holds one module; with several modules it needs `--main-entrypoint file:///<module name>`, where the module name is the path inside the eszip (`withlib/index.ts`, not the host path).
-- An uploaded source tree works as `--main-service <dir> --main-entrypoint file:///<path inside the dir>`. The runtime resolves relative imports inside that tree, so `withlib/index.ts` importing `./answer.ts` just works.
-- The eszip module names the CLI's bundler produces are relative to `supabase/functions/`, not absolute: `withlib/index.ts`, `nested/nested/deep.ts`. The recorded `entrypoint_path` is the absolute host path, so a service has to strip everything up to and including `/supabase/functions/` to get the module name. That is the only translation needed, and `fnprep` does it.
-- `edge-runtime unbundle --eszip` also exists and is not needed here: the runtime serves the eszip directly, so there is no reason to unpack it first.
+The runtime needs nothing else from us:
 
-`fnprep` is a small Go program under `spikes/cli-profile/fnprep/`, the only place that needs `github.com/andybalholm/brotli` (pinned at `v1.2.0`), because the Go standard library has no brotli decoder. It reads the stub's upload directory, writes one prepared service per function and a `run.json` per service naming the mount, the `--main-service` value and the `--main-entrypoint` value; `verify-functions.sh` reads `run.json` and runs the container. It picks the last upload per mode and slug, so a redeploy replaces the earlier one.
+- The router is the `--main-service`, so `start --main-service /service` with no `--main-entrypoint`: the directory holds `index.ts`, which is the entrypoint the runtime looks for. A file named `main.ts` there fails with `could not find an appropriate entrypoint`.
+- A source tree works as a worker `servicePath`, one directory per function. The runtime resolves relative imports inside it, so `withlib/index.ts` importing `./answer.ts` just works, provided the directory keeps the workdir-relative layout the CLI uploaded.
+- An eszip works as a worker too, through `maybeEszip`: `EdgeRuntime.userWorkers.create({ servicePath: "", maybeEszip: <bytes>, ... })`. That is what makes the default-mode uploads servable without ever unpacking them into a directory.
+- `poolKey` is required for the eszip path. Without it the pool key defaults to `servicePath`, which is empty for an eszip worker, so every function reuses whichever worker was created first: the first version of the router answered `/withlib` with `plain`'s text. With `poolKey: <slug>` each function gets its own worker.
+- The other options the spike passes: `memoryLimitMb: 256`, `workerTimeoutMs: 400000` (above the 150 s request idle timeout, as upstream comments), and `envVars` with `SUPABASE_FUNCTION_SLUG`. `noModuleCache`, `importMapPath`, `staticPatterns`, `permissions` and `context` exist and the spike does not need them.
+- `edge-runtime unbundle --eszip` exists and is not needed: the runtime serves the eszip directly.
+
+`fnprep` is a small Go program under `spikes/cli-profile/fnprep/`, the only place that needs `github.com/andybalholm/brotli` (pinned at `v1.2.0`), because the Go standard library has no brotli decoder. It reads the stub's uploads and writes one prepared project per mode: the main service, `functions/<slug>.eszip` for the bundled mode (magic stripped, brotli decompressed), the uploaded source tree unchanged for the API mode, and a `run.json` naming the mount, the functions root and the mode. `verify-functions.sh` reads `run.json` and starts one container per mode. It picks the last upload per mode and slug, so a redeploy replaces the earlier one.
+
+### Uploaded names are untrusted
+
+The stub writes every uploaded file under its own directory, and those names come from the client. The CLI's own docs say an import outside the workdir but inside the git root still uploads, with a `../`-relative name, so a stub that joins the name naively writes outside the directory it meant to write in. The stub refuses any name that is not local (`filepath.IsLocal` on the cleaned, slash-normalized name) with a 400 and a log line, and does the same check on `slug` before the slug becomes a directory name. `verify-functions.sh` criterion K sends a file named `../../../etc/escaped.ts` and a slug of `../escape` and expects both refused. A real functions service has to do the same, and before it stores or serves anything: the names are what the runtime later resolves imports against, so a traversal is both a write escape and a way to make one function read another function's sources.
 
 ### Facts that were wrong or incomplete in the brief
 
@@ -357,6 +368,7 @@ The Edge Runtime needs nothing from us beyond the right `start` arguments:
 - "Then it creates or updates each function with `POST` or `PATCH`, after `GET`" is right for the default mode but not for `--use-api`, which creates and updates through `POST …/functions/deploy` only, in both the single and the multiple case.
 - The multipart file part names are workdir-relative paths, not bare names, and the `metadata` part is the first part of the body.
 - The Edge Runtime tag the CLI bundles with (`v1.79.1`) is not the tag the self-hosted stack pins (`v1.77.9`), and the CLI's tag is not settable from `config.toml` in legacy state mode.
+- The Edge Runtime has no path routing of its own: `start --main-service <dir>` with several subdirectories fails with `could not find an appropriate entrypoint`. Routing is the main service's job, which is what upstream's `main/index.ts` does with `EdgeRuntime.userWorkers.create`.
 - `--use-api`, `--use-docker` and `--legacy-bundle` really are mutually exclusive, and the error is local: `if any flags in the group [use-api use-docker legacy-bundle] are set none of the others can be`.
 - A stopped Docker daemon does fall back to `--use-api`: with a `PATH` that has `node` but no `docker`, `functions deploy --yes` prints `WARNING: Docker is not running` and uploads the sources, exit 0.
 - The bundled body is not only "the bytes `EZBR` followed by a brotli-compressed eszip": it is exactly that, and the `ezbr_sha256` query parameter is the SHA-256 of those bytes including the magic, which the stub has to echo back in the list response for the second deploy to be a no-op.
@@ -367,8 +379,10 @@ The Edge Runtime needs nothing from us beyond the right `start` arguments:
 - A functions service in Sibilla has to be both halves: the five Management API routes above (list, create, update, bulk update, deploy) and a runtime per project that starts the Edge Runtime on what was uploaded. The two halves can share the storage but not the code path: the bundled body and the source tree are different inputs.
 - We can accept both upload shapes, and we should, because `--use-api` is the one that works without Docker on the user's machine, and it carries readable sources that we could store and re-serve. The bundled shape carries only the eszip, which we can serve but not inspect.
 - The version mismatch is a real decision, not a detail: if we serve `v1.77.9` while the CLI bundles with `v1.79.1`, the eszip format and the runtime's module resolution have to stay compatible across those two versions. The spike only shows it works for two trivial functions. Either we pin the CLI (and then also the bundler tag) or we let the runtime lag the bundler.
-- Serving functions needs one Edge Runtime container per project (or per function) with the uploaded bytes mounted read-only, plus the `file:///` entrypoint translation. There is no deploy API in the image, so the "deploy" step is entirely ours: write the bytes somewhere the runtime can read, then restart it.
-- A per-function container is the simplest shape that works, and it costs a container per function. A per-project one serving a directory needs the runtime to route by path, which it does not do: `--main-service <dir>` with several subdirectories fails with `could not find an appropriate entrypoint`. So one runtime per function unless we put a router in front.
+- Serving functions is one Edge Runtime container per project, the way upstream does it: a main service that routes by path and creates one worker per function. There is no deploy API in the image, so the "deploy" step is entirely ours: write the bytes where the runtime can read them, then restart or re-point the container.
+- Both upload shapes fit that one container. The source tree becomes one worker directory per function; the eszip goes through `maybeEszip` and needs no directory at all, only a `poolKey` per slug. We do not have to choose a storage shape because of the runtime.
+- The router is a file we ship, starting from upstream's, so the JWT checks in it are a decision and not a given. The spike removes them; a real functions service needs them back, because otherwise anyone who can reach the tenant host runs any function.
+- Because the router decides the path, we also decide the public shape: `/functions/v1/<slug>` on the tenant host, or the bare `/<slug>` the spike uses. Upstream's router takes the first path segment, so a prefix means stripping it in the router.
 
 ```sh
 bash spikes/cli-profile/verify-functions.sh

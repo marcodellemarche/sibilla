@@ -202,7 +202,7 @@ pulled_line=$(grep -oE 'Status: Downloaded newer image for [^ ]+' "$tmp/deploy-a
 echo "bundler image: the CLI pulled ${pulled_line:-nothing this run}; newly local: $(printf '%s' "$new_images" | tr '\n' ' ')"
 native_binary=$(find "$tmp/cli/node_modules/@supabase" -path '*/bin/supabase' -type f | head -1)
 if [ -n "$native_binary" ]; then
-	echo "bundler image: the CLI binary pins $(strings "$native_binary" | grep -oE 'supabase/edge-runtime:v[0-9.]+' | sort -u | tr '\n' ' ')"
+	echo "bundler image: the CLI binary pins $(grep -a -o -E 'supabase/edge-runtime:v[0-9.]+' "$native_binary" | sort -u | tr '\n' ' ')"
 fi
 
 # C. A second default-mode deploy of unchanged functions: no upload, only the
@@ -258,83 +258,112 @@ else
 	pass "B" "functions deploy --use-api --yes exited 0, the stub got a multipart upload per function including withlib's index.ts and its sibling answer.ts"
 fi
 
-# Turns the captured uploads into services the Edge Runtime can serve.
-if ! "$tmp/fnprep" -uploads "$tmp/uploads" -out "$tmp/services" >"$tmp/fnprep.log" 2>&1; then
+# Turns the captured uploads into one project per mode: a main service that
+# routes by path, plus one function per slug.
+if ! "$tmp/fnprep" -uploads "$tmp/uploads" -out "$tmp/services" -main "$here/fnmain/index.ts" >"$tmp/fnprep.log" 2>&1; then
 	fail "setup" "fnprep failed: $(cat "$tmp/fnprep.log")"
 	show_stub_log
 	exit 1
 fi
 
-# serve_and_call starts the unmodified runtime on one prepared service, calls
-# it once and returns the body. $1: mode, $2: slug, $3: port.
-serve_and_call() {
-	local mode="$1" slug="$2" port="$3"
-	local dir="$tmp/services/$mode/$slug"
-	local container="sibilla-spike-fn-$mode-$slug-$$"
-	local service entrypoint mount
-	mount=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mount_host"])' "$dir/run.json")
-	service=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["service"])' "$dir/run.json")
-	entrypoint=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["entrypoint"])' "$dir/run.json")
+# start_project starts the unmodified runtime once for a whole prepared project
+# and leaves the container name in $started_container. $1: mode, $2: port.
+started_container=
+start_project() {
+	local mode="$1" port="$2"
+	local dir="$tmp/services/$mode"
+	local container="sibilla-spike-fn-$mode-$$"
+	local root runtime_mode
+	root=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["functions_dir"])' "$dir/run.json")
+	runtime_mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["runtime_mode"])' "$dir/run.json")
+	started_container=
+	# Registered before the run so cleanup sees it even if the run half-fails.
 	containers+=("$container")
 	if ! docker run -d --name "$container" \
 		-p "127.0.0.1:$port:9000" \
-		-v "$mount:/service:ro" \
-		"$edge_runtime_image" start --main-service "$service" --main-entrypoint "$entrypoint" \
-		>"$tmp/runtime-$mode-$slug.log" 2>&1; then
-		echo "docker run failed: $(cat "$tmp/runtime-$mode-$slug.log")"
+		-e "FUNCTIONS_ROOT=$root" \
+		-e "FUNCTIONS_MODE=$runtime_mode" \
+		-v "$dir:/service:ro" \
+		"$edge_runtime_image" start --main-service /service \
+		>"$tmp/runtime-$mode.log" 2>&1; then
+		echo "docker run failed for $mode: $(tail -2 "$tmp/runtime-$mode.log")"
 		return 1
 	fi
-	local body=
 	for _ in $(seq 60); do
-		if body=$(curl -sf -m 2 "http://127.0.0.1:$port/"); then
+		if curl -sf -m 2 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
 			break
 		fi
-		body=
 		sleep 0.5
 	done
-	if [ -z "$body" ]; then
-		echo "no answer from $container: $(docker logs "$container" 2>&1 | tail -5)"
-	fi
-	docker rm -f "$container" >/dev/null 2>&1
-	printf '%s' "$body"
+	started_container="$container"
+	return 0
 }
 
-# D. The runtime serves both functions from the default-mode uploads.
-d_ok=1
-d_detail=""
-for slug in plain withlib; do
-	port=$((runtime_port + 1))
-	expected=$plain_text
-	[ "$slug" = "withlib" ] && expected=$withlib_text
-	body=$(serve_and_call bundled "$slug" "$port")
-	if [ "$body" != "$expected" ]; then
-		d_ok=0
-		d_detail="$d_detail $slug: got '$body', expected '$expected';"
+# call_function asks one project container for one function's text.
+call_function() {
+	local port="$1" slug="$2"
+	curl -s -m 10 "http://127.0.0.1:$port/$slug"
+}
+
+# Serves each mode from exactly one container, and remembers what came back.
+project_containers=0
+project_detail=""
+port=$((runtime_port + 1))
+for mode in api bundled; do
+	if ! start_project "$mode" "$port"; then
+		project_detail="$project_detail $mode: container did not start;"
+		port=$((port + 2))
+		continue
 	fi
+	project_containers=$((project_containers + 1))
+	for slug in plain withlib; do
+		expected=$plain_text
+		[ "$slug" = "withlib" ] && expected=$withlib_text
+		body=$(call_function "$port" "$slug")
+		printf '%s /%s -> %s\n' "$mode" "$slug" "$body"
+		if [ "$body" != "$expected" ]; then
+			project_detail="$project_detail $mode /$slug: got '$body', expected '$expected';"
+		fi
+	done
+	missing=$(call_function "$port" nosuchfunction)
+	if ! printf '%s' "$missing" | grep -q NOT_FOUND; then
+		project_detail="$project_detail $mode unknown slug: got '$missing', expected a NOT_FOUND answer;"
+	fi
+	port=$((port + 2))
 done
-if [ "$d_ok" -ne 1 ]; then
-	fail "D" "the Edge Runtime did not serve the bundled uploads:$d_detail"
+
+# G. One container per project, not one per function, from the --use-api
+# uploads: a single container routes /plain and /withlib to their own workers.
+if printf '%s' "$project_detail" | grep -q " api "; then
+	fail "G" "one container per project did not serve the --use-api uploads by path:$project_detail"
+elif [ "$project_containers" -ne 2 ]; then
+	fail "G" "expected one container per mode, started $project_containers of 2"
 else
-	pass "D" "supabase/edge-runtime served both functions from the default-mode uploads and each answered its expected text"
+	pass "G" "one Edge Runtime container served both --use-api functions, routing /plain and /withlib to their own workers"
 fi
 
-# E. The same from the --use-api uploads.
-e_ok=1
-e_detail=""
-for slug in plain withlib; do
-	port=$((runtime_port + 3))
-	expected=$plain_text
-	[ "$slug" = "withlib" ] && expected=$withlib_text
-	body=$(serve_and_call api "$slug" "$port")
-	if [ "$body" != "$expected" ]; then
-		e_ok=0
-		e_detail="$e_detail $slug: got '$body', expected '$expected';"
-	fi
-done
-if [ "$e_ok" -ne 1 ]; then
-	fail "E" "the Edge Runtime did not serve the --use-api uploads:$e_detail"
+# G2. The same from the default-mode uploads, where the worker has to start from
+# the decompressed eszip instead of a directory.
+if printf '%s' "$project_detail" | grep -q " bundled "; then
+	fail "G2" "userWorkers.create could not serve the bundled eszips by path:$project_detail"
 else
-	pass "E" "supabase/edge-runtime served both functions from the --use-api uploads and each answered its expected text"
+	pass "G2" "userWorkers.create starts a worker from an eszip through maybeEszip, so one container serves the default-mode uploads by path too"
+fi
+
+# D and E repeat the per-mode answers on their own lines, as the brief words them.
+if printf '%s' "$project_detail" | grep -q " bundled "; then
+	fail "D" "the Edge Runtime did not serve the bundled uploads:$project_detail"
+else
+	pass "D" "the Edge Runtime served both functions from the default-mode uploads, each answering its expected text"
+fi
+if printf '%s' "$project_detail" | grep -q " api "; then
+	fail "E" "the Edge Runtime did not serve the --use-api uploads:$project_detail"
+else
+	pass "E" "the Edge Runtime served both functions from the --use-api uploads, each answering its expected text"
+fi
+
+if [ "$project_containers" -ne 2 ]; then
+	project_detail="$project_detail started $project_containers of 2 project containers;"
 fi
 
 # F. No unexpected route.
@@ -346,11 +375,34 @@ else
 	pass "F" "the stub logged no UNHANDLED route"
 fi
 
-# G. Formatting, vet and unit tests.
-if [ -z "$(gofmt -l "$here")" ]; then
-	pass "G" "gofmt reports no files"
+# K. A client-supplied name that escapes the upload directory is refused, not
+# written: the CLI itself uploads `../`-relative names for out-of-workdir
+# imports, so a stub that trusts them writes outside its own directory.
+escape_status=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+	-H "Authorization: Bearer $token" \
+	-H 'Content-Type: multipart/form-data; boundary=spikeboundary' \
+	--data-binary $'--spikeboundary\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n{"entrypoint_path":"index.ts"}\r\n--spikeboundary\r\nContent-Disposition: form-data; name="file"; filename="../../../etc/escaped.ts"\r\n\r\nexport const x = 1;\r\n--spikeboundary--\r\n' \
+	"http://127.0.0.1:$stub_port/v1/projects/$ref/functions/deploy?slug=escape")
+escape_slug_status=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+	-H "Authorization: Bearer $token" \
+	-H 'Content-Type: application/vnd.denoland.eszip' \
+	--data-binary 'EZBRnotreallybrotli' \
+	"http://127.0.0.1:$stub_port/v1/projects/$ref/functions?slug=..%2Fescape")
+if [ "$escape_status" != "400" ]; then
+	fail "K" "a multipart file named ../../../etc/escaped.ts was not refused with 400 (got $escape_status)"
+elif [ "$escape_slug_status" != "400" ]; then
+	fail "K" "a slug of ../escape was not refused with 400 (got $escape_slug_status)"
+elif [ -e "$tmp/uploads/../escaped.ts" ] || [ -e "$tmp/etc/escaped.ts" ]; then
+	fail "K" "an escaping upload reached the filesystem"
 else
-	fail "G" "gofmt wants to reformat: $(gofmt -l "$here" | tr '\n' ' ')"
+	pass "K" "the stub refused a ../-relative file name and slug with 400 and wrote nothing outside its upload directory"
+fi
+
+# J. Formatting, vet and unit tests.
+if [ -z "$(gofmt -l "$here")" ]; then
+	pass "J" "gofmt reports no files"
+else
+	fail "J" "gofmt wants to reformat: $(gofmt -l "$here" | tr '\n' ' ')"
 fi
 if (cd "$here/stub" && go vet ./...); then
 	pass "H" "go vet passes in stub/"

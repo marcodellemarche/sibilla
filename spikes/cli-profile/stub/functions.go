@@ -11,16 +11,13 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 )
-
-// eszipContentType is what the CLI's own Docker bundler sends: the four bytes
-// "EZBR" followed by a brotli-compressed eszip.
-const eszipContentType = "application/vnd.denoland.eszip"
 
 // functionRecord is one deployed function, kept in memory for the length of
 // the stub's run. Bundle holds the bytes of a default-mode deploy, Files the
@@ -94,10 +91,28 @@ type uploadMeta struct {
 	Files          []string `json:"files,omitempty"`
 }
 
+// localNameOK reports whether a client-supplied name is safe to join under a
+// directory. The CLI uploads `../`-relative names for out-of-workdir imports.
+func localNameOK(name string) bool {
+	if name == "" {
+		return false
+	}
+	return filepath.IsLocal(filepath.FromSlash(path.Clean(name)))
+}
+
 // record writes one upload and returns the directory it went to, so the caller
 // can log it. files is empty for a bundled upload, body is empty for a source
 // upload.
 func (u *uploadStore) record(meta uploadMeta, body []byte, files map[string][]byte) (string, error) {
+	if !localNameOK(meta.Slug) {
+		return "", fmt.Errorf("refusing upload for slug %q: not a local name", meta.Slug)
+	}
+	for name := range files {
+		if !localNameOK(name) {
+			return "", fmt.Errorf("refusing upload file %q: not a local name", name)
+		}
+	}
+
 	u.mu.Lock()
 	u.seq++
 	seq := u.seq
@@ -253,8 +268,9 @@ func (s *server) handleFunctionCreate(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	slug := r.URL.Query().Get("slug")
-	if slug == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "slug is required"})
+	if !localNameOK(slug) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "slug must be a local name"})
+		log.Printf("functions: refused create with slug %q: not a local name", slug)
 		return
 	}
 	sha := sha256Hex(body)
@@ -360,8 +376,9 @@ func (s *server) handleFunctionUpdate(w http.ResponseWriter, r *http.Request, p 
 // workdir-relative path.
 func (s *server) handleFunctionDeployAPI(w http.ResponseWriter, r *http.Request, p *project) {
 	slug := r.URL.Query().Get("slug")
-	if slug == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "slug is required"})
+	if !localNameOK(slug) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "slug must be a local name"})
+		log.Printf("functions: refused deploy with slug %q: not a local name", slug)
 		return
 	}
 	reader, err := r.MultipartReader()
@@ -403,6 +420,11 @@ func (s *server) handleFunctionDeployAPI(w http.ResponseWriter, r *http.Request,
 			name := rawPartFileName(part)
 			if name == "" {
 				name = part.FormName()
+			}
+			if !localNameOK(name) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"message": "file name must be a local path: " + name})
+				log.Printf("functions: refused upload file %q: not a local name", name)
+				return
 			}
 			files[name] = contents
 		default:

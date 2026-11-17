@@ -1,4 +1,5 @@
-// Command fnprep turns a stub upload into a service the Edge Runtime serves.
+// Command fnprep turns a stub upload into a project the Edge Runtime serves as
+// one container: a main service that routes by path, plus one function per slug.
 package main
 
 import (
@@ -9,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,15 +18,20 @@ import (
 )
 
 const (
-	magic         = "EZBR"
-	modeBundled   = "bundled"
-	modeAPI       = "api"
-	metaFileName  = "meta.json"
-	bodyFileName  = "body.eszip"
-	filesDirName  = "files"
-	runFileName   = "run.json"
-	serviceMount  = "/service"
-	entrypointURL = "file://"
+	magic        = "EZBR"
+	modeBundled  = "bundled"
+	modeAPI      = "api"
+	metaFileName = "meta.json"
+	bodyFileName = "body.eszip"
+	filesDirName = "files"
+	runFileName  = "run.json"
+	mainFileName = "index.ts"
+	serviceMount = "/service"
+	// apiRoot is where the uploaded workdir-relative sources put the function
+	// directories, so relative imports inside them keep resolving.
+	apiRoot = "/service/supabase/functions"
+	// bundledRoot holds one decompressed eszip per slug.
+	bundledRoot = "/service/functions"
 )
 
 type uploadMeta struct {
@@ -36,32 +41,32 @@ type uploadMeta struct {
 	Files          []string `json:"files"`
 }
 
-// runSpec is what the verify script needs to start the runtime for one
-// function: the host directory to mount, where it lands in the container, and
-// the entrypoint module.
+// runSpec is what the verify script needs to start one runtime per project.
 type runSpec struct {
-	Slug       string `json:"slug"`
-	Mode       string `json:"mode"`
-	MountHost  string `json:"mount_host"`
-	Service    string `json:"service"`
-	Entrypoint string `json:"entrypoint"`
+	Mode         string   `json:"mode"`
+	MountHost    string   `json:"mount_host"`
+	Service      string   `json:"service"`
+	FunctionsDir string   `json:"functions_dir"`
+	RuntimeMode  string   `json:"runtime_mode"`
+	Slugs        []string `json:"slugs"`
 }
 
 func main() {
 	uploads := flag.String("uploads", "", "directory the stub wrote its uploads to")
-	out := flag.String("out", "", "directory to write the prepared services to")
+	out := flag.String("out", "", "directory to write the prepared projects to")
+	mainService := flag.String("main", "", "main service entrypoint to copy into each project")
 	flag.Parse()
-	if *uploads == "" || *out == "" {
-		fmt.Fprintln(os.Stderr, "fnprep: -uploads and -out are required")
+	if *uploads == "" || *out == "" || *mainService == "" {
+		fmt.Fprintln(os.Stderr, "fnprep: -uploads, -out and -main are required")
 		os.Exit(2)
 	}
-	if err := run(*uploads, *out); err != nil {
+	if err := run(*uploads, *out, *mainService); err != nil {
 		fmt.Fprintf(os.Stderr, "fnprep: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(uploadsDir, outDir string) error {
+func run(uploadsDir, outDir, mainService string) error {
 	entries, err := os.ReadDir(uploadsDir)
 	if err != nil {
 		return err
@@ -80,42 +85,70 @@ func run(uploadsDir, outDir string) error {
 		}
 		latest[meta.Mode+"/"+meta.Slug] = dir
 	}
-	keys := make([]string, 0, len(latest))
-	for key := range latest {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
 
-	for _, key := range keys {
-		dir := latest[key]
-		meta, err := readMeta(dir)
+	byMode := map[string][]string{}
+	for key := range latest {
+		mode, _, _ := strings.Cut(key, "/")
+		byMode[mode] = append(byMode[mode], key)
+	}
+	modes := make([]string, 0, len(byMode))
+	for mode := range byMode {
+		modes = append(modes, mode)
+	}
+	sort.Strings(modes)
+
+	for _, mode := range modes {
+		keys := byMode[mode]
+		sort.Strings(keys)
+		project := filepath.Join(outDir, mode)
+		if err := os.MkdirAll(project, 0o755); err != nil {
+			return err
+		}
+		mainBytes, err := os.ReadFile(mainService)
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(outDir, meta.Mode, meta.Slug)
-		if err := os.MkdirAll(target, 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(project, mainFileName), mainBytes, 0o644); err != nil {
 			return err
 		}
-		var spec runSpec
-		switch meta.Mode {
-		case modeBundled:
-			spec, err = prepareBundled(dir, target, meta)
-		case modeAPI:
-			spec, err = prepareAPI(dir, target, meta)
-		default:
-			err = fmt.Errorf("upload %s has unknown mode %q", dir, meta.Mode)
+		spec := runSpec{
+			Mode:         mode,
+			MountHost:    project,
+			Service:      serviceMount,
+			FunctionsDir: bundledRoot,
+			RuntimeMode:  "eszip",
 		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", dir, err)
+		if mode == modeAPI {
+			spec.FunctionsDir = apiRoot
+			spec.RuntimeMode = "dir"
+		}
+		for _, key := range keys {
+			dir := latest[key]
+			meta, err := readMeta(dir)
+			if err != nil {
+				return err
+			}
+			switch mode {
+			case modeBundled:
+				err = prepareBundled(dir, project, meta)
+			case modeAPI:
+				err = prepareAPI(dir, project)
+			default:
+				err = fmt.Errorf("upload %s has unknown mode %q", dir, meta.Mode)
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", dir, err)
+			}
+			spec.Slugs = append(spec.Slugs, meta.Slug)
+			fmt.Printf("prepared %s/%s -> %s\n", mode, meta.Slug, project)
 		}
 		encoded, err := json.MarshalIndent(spec, "", "  ")
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(target, runFileName), append(encoded, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(project, runFileName), append(encoded, '\n'), 0o644); err != nil {
 			return err
 		}
-		fmt.Printf("prepared %s/%s -> %s\n", meta.Mode, meta.Slug, target)
 	}
 	return nil
 }
@@ -132,74 +165,66 @@ func readMeta(dir string) (uploadMeta, error) {
 	if meta.Slug == "" || meta.Mode == "" {
 		return meta, errors.New("meta.json is missing slug or mode")
 	}
+	if !filepath.IsLocal(meta.Slug) {
+		return meta, fmt.Errorf("slug %q is not a local name", meta.Slug)
+	}
 	return meta, nil
 }
 
-// prepareBundled writes the decompressed eszip plus a spec naming the module
-// inside it, which is the recorded entrypoint after `supabase/functions/`.
-func prepareBundled(uploadDir, target string, meta uploadMeta) (runSpec, error) {
+// prepareBundled decompresses one upload into <project>/functions/<slug>.eszip.
+// The EZBR wrapper is the CLI's own: the runtime reads the eszip inside it.
+func prepareBundled(uploadDir, project string, meta uploadMeta) error {
 	body, err := os.ReadFile(filepath.Join(uploadDir, bodyFileName))
 	if err != nil {
-		return runSpec{}, err
+		return err
 	}
 	if len(body) < len(magic) || string(body[:len(magic)]) != magic {
-		return runSpec{}, fmt.Errorf("body does not start with %s", magic)
+		return fmt.Errorf("body does not start with %s", magic)
 	}
 	eszip, err := io.ReadAll(brotli.NewReader(bytes.NewReader(body[len(magic):])))
 	if err != nil {
-		return runSpec{}, fmt.Errorf("brotli: %w", err)
+		return fmt.Errorf("brotli: %w", err)
 	}
 	if len(eszip) < 4 || string(eszip[:4]) != "ESZI" {
-		return runSpec{}, fmt.Errorf("decompressed body does not start with ESZI")
+		return fmt.Errorf("decompressed body does not start with ESZI")
 	}
-	servicePath := filepath.Join(target, "output.eszip")
-	if err := os.WriteFile(servicePath, eszip, 0o644); err != nil {
-		return runSpec{}, err
+	dir := filepath.Join(project, "functions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
-	module := moduleName(meta.EntrypointPath)
-	return runSpec{
-		Slug:       meta.Slug,
-		Mode:       meta.Mode,
-		MountHost:  target,
-		Service:    path.Join(serviceMount, "output.eszip"),
-		Entrypoint: entrypointURL + path.Join(serviceMount, module),
-	}, nil
+	return os.WriteFile(filepath.Join(dir, meta.Slug+".eszip"), eszip, 0o644)
 }
 
-// moduleName reduces a recorded entrypoint to the eszip module name, e.g.
-// `file:///w/supabase/functions/hello/index.ts` to `hello/index.ts`.
-func moduleName(entrypointPath string) string {
-	trimmed := strings.TrimPrefix(entrypointPath, "file://")
-	if i := strings.Index(trimmed, "/supabase/functions/"); i >= 0 {
-		return trimmed[i+len("/supabase/functions/"):]
-	}
-	return path.Base(trimmed)
-}
-
-// prepareAPI keeps the uploaded source tree and points the runtime at the
-// entrypoint the CLI recorded, anchored the same way the upload was.
-func prepareAPI(uploadDir, target string, meta uploadMeta) (runSpec, error) {
+// prepareAPI copies the uploaded source tree into the project unchanged, so the
+// workdir-relative names the CLI used keep their meaning and relative imports
+// inside each function resolve.
+func prepareAPI(uploadDir, project string) error {
 	filesDir := filepath.Join(uploadDir, filesDirName)
-	if _, err := os.Stat(filesDir); err != nil {
-		return runSpec{}, err
-	}
-	entrypoint := meta.EntrypointPath
-	if entrypoint == "" {
-		return runSpec{}, errors.New("meta.json has no entrypoint_path")
-	}
-	anchor := strings.Index(entrypoint, "/supabase/functions/")
-	relative := entrypoint
-	if anchor >= 0 {
-		relative = entrypoint[anchor+1:]
-	}
-	if _, err := os.Stat(filepath.Join(filesDir, filepath.FromSlash(relative))); err != nil {
-		return runSpec{}, fmt.Errorf("entrypoint %s is not in the upload: %w", relative, err)
-	}
-	return runSpec{
-		Slug:       meta.Slug,
-		Mode:       meta.Mode,
-		MountHost:  filesDir,
-		Service:    serviceMount,
-		Entrypoint: entrypointURL + path.Join(serviceMount, relative),
-	}, nil
+	return filepath.WalkDir(filesDir, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(filesDir, name)
+		if err != nil {
+			return err
+		}
+		if relative == "." {
+			return nil
+		}
+		if !filepath.IsLocal(relative) {
+			return fmt.Errorf("upload file %q is not a local name", relative)
+		}
+		target := filepath.Join(project, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		contents, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, contents, 0o644)
+	})
 }
