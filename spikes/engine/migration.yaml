@@ -1,0 +1,45 @@
+# User schema for the clients spike, applied by the operator's Migration controller.
+# Applied after the project is first ready: storage.buckets only exists after the
+# storage-api container has run its own migrations.
+apiVersion: core.supabase.io/v1alpha1
+kind: Migration
+metadata:
+  name: sibilla-a-spike-schema
+  namespace: sibilla-a
+spec:
+  databaseRef:
+    kind: SingleDatabase
+    name: sibilla-a-supabase-project
+  migrations:
+    - name: notes.sql
+      sql: |
+        create table public.notes (
+          id bigint generated always as identity primary key,
+          owner uuid not null default auth.uid(),
+          body text not null
+        );
+
+        alter table public.notes enable row level security;
+
+        create policy notes_select_own on public.notes
+          for select to authenticated
+          using (owner = auth.uid());
+
+        create policy notes_insert_own on public.notes
+          for insert to authenticated
+          with check (owner = auth.uid());
+
+        alter publication supabase_realtime add table public.notes;
+    - name: storage-bucket.sql
+      sql: |
+        insert into storage.buckets (id, name, public)
+        values ('spike', 'spike', true)
+        on conflict (id) do nothing;
+
+        create policy spike_upload on storage.objects
+          for insert to authenticated
+          with check (bucket_id = 'spike');
+
+        create policy spike_read on storage.objects
+          for select to authenticated
+          using (bucket_id = 'spike');
