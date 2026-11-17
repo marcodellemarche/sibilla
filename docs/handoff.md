@@ -15,8 +15,8 @@ Written 2026-11-17, second session.
 
 ## Do next
 
-1. Task 008 (images pinned per project) is running with `model-b-pro`, worktree `.worktrees/008-engine-spike-per-project-images`, 90 minute timeout. When it finishes: rerun `verify-pinning.sh`, `verify.sh`, `verify-clients.sh`, review, record, merge.
-2. Then write the spike 3 brief (stock Studio per project behind the console).
+1. Task 009 (spike 3, Studio behind the console) is running with `model-b`, worktree `.worktrees/009-studio-spike-behind-console`, 90 minute timeout. When it finishes: rerun, review, record, merge.
+2. Then plan the test harness (`roadmap.md`).
 
 ## Things to know
 

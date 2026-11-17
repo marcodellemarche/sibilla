@@ -4,7 +4,7 @@ Last updated: 2026-11-16.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). A last engine check (images pinned per project) is running before spike 3.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) is running.
 
 | Item | State |
 |---|---|
@@ -17,14 +17,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Spike 1, part 5: `functions deploy` in both modes | done, passed: one stock Edge Runtime per project serves both upload shapes |
 | Spike 1 go or stop | go, 2026-11-17 |
 | Spike 2, part 1: two projects on k3d with the community operator | running, brief `tasks/006-engine-spike-two-projects.md` |
-| Spike 2, part 3: images pinned per project, one project upgraded at a time | running, brief `tasks/008-engine-spike-per-project-images.md` |
-| Spike 3: Studio per project | not started |
+| Spike 2, part 3: images pinned per project, one project upgraded at a time | done, passed: the `pod` overlay pins images per project and survives reconciles; upgrading one project left the other's pods untouched |
+| Spike 3: stock Studio per project behind the console | running, brief `tasks/009-studio-spike-behind-console.md` |
 | Test harness | not started |
 
 ## Next
 
-1. Verify and review task 008.
-2. Spike 3: stock Studio per project behind the console.
+1. Verify and review task 009 (spike 3).
+2. Then the test harness (`roadmap.md`).
 
 ## Open questions
 
@@ -47,3 +47,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 004 | `model-b-pro` | 1 | yes | 27 min + 4 min | Good result, but the final message was empty and a few FINDINGS claims came from reading, not running (one was wrong). Review also caught a readiness race in the scripts since task 002 that made `verify-db.sh` fail about half the time. |
 | 005 | `model-b` | 1 | yes | 29 min + 17 min | Strong pass. The one wrong conclusion (one runtime per function) came from not checking how upstream runs functions; the review pointed at upstream and Model B proved one runtime per project. Also fixed a path traversal in the stub's upload handling and a cleanup bug nobody asked about. |
 | 007 | `model-b` | 1 | no | 90 min (timed out after committing) + 43 min | Committed before the timeout this time. First version had a check that could not fail and a port-forward bug that looked like data loss; both fixed in one round. Planner corrected one untested claim in FINDINGS. |
+| 008 | `model-b-pro` | 1 | yes | 58 min + 13 min | Good analysis of the operator code. One check could not fail (a jsonpath that never iterated pods), fixed in one round. |

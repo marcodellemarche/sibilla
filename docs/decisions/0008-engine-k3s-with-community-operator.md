@@ -17,4 +17,4 @@ Spike 2 (`../research/spike-2-engine.md`) showed the operator, unmodified, doing
 - The install raises the host's `fs.inotify.max_user_instances` (512 works); Envoy does not start at the default 128.
 - The operator is `v1alpha1`. We pin its chart version, run it in the end-to-end suite, and read its release notes on every bump.
 - k3s costs about 1.5 GiB of fixed memory on top of about 0.9 to 1.2 GiB per idle project.
-- Still to verify: pinning images per project through the components' `pod` overlay, so tenants can be upgraded one at a time.
+- Each project's images can be pinned through the components' `pod` overlay (verified in task 008), so we can upgrade tenants one at a time. The control plane should generate those pins from a table per upstream release, not by hand.
