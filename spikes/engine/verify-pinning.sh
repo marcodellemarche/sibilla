@@ -135,6 +135,13 @@ install_project() { # namespace pin?("pin" or empty)
 		die "project chart did not install in $1"
 }
 
+
+# Prints "<pod> <restarts> <phase>" per pod, to prove a later step did not
+# recreate or restart any of them.
+pod_fingerprint() { # namespace
+	kubectl get pods -n "$1" -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.phase}{"\n"}{end}' 2>/dev/null
+}
+
 # --- k3d ------------------------------------------------------------------------
 
 download_k3d
@@ -179,7 +186,7 @@ else
 fi
 
 # Snapshot of B's pods, to prove C did not touch it.
-b_pods_before=$(kubectl get pods -n $ns_b -o jsonpath='{range .items}{.metadata.name}={.status.containerStatuses[0].restartCount}={.status.phase}{"\n"}{end}' 2>/dev/null)
+b_pods_before=$(pod_fingerprint $ns_b)
 
 # --- criterion B: the pin survives a forced reconcile ----------------------------
 
@@ -213,11 +220,16 @@ fi
 note "$ns_a images now:"
 found_images $ns_a | sed 's/^/       /'
 
-b_pods_after=$(kubectl get pods -n $ns_b -o jsonpath='{range .items}{.metadata.name}={.status.containerStatuses[0].restartCount}={.status.phase}{"\n"}{end}' 2>/dev/null)
-if [ -n "$b_pods_before" ] && [ "$b_pods_before" = "$b_pods_after" ]; then
-	pass "C untouched" "every pod in $ns_b has the same name and restart count as before: $(echo $b_pods_after | tr ' ' ',')"
+b_pods_after=$(pod_fingerprint $ns_b)
+pod_count=$(pod_states $ns_b | grep -c .)
+compared_ok=1
+[ "$(printf '%s\n' "$b_pods_before" | grep -c .)" -ge "$pod_count" ] || compared_ok=0
+[ "$(printf '%s\n' "$b_pods_after" | grep -c .)" -ge "$pod_count" ] || compared_ok=0
+[ -n "$b_pods_before" ] && [ "$b_pods_before" = "$b_pods_after" ] || compared_ok=0
+if [ $compared_ok = 1 ]; then
+	pass "C untouched" "$(echo "$b_pods_after" | awk '{printf "%s: %s restarts, ", $1, $2}')no pod in $ns_b changed"
 else
-	fail "C untouched" "$ns_b changed: before [$b_pods_before], after [$b_pods_after]"
+	fail "C untouched" "$ns_b changed or the list is short ($compared_ok, $pod_count pods): before [$b_pods_before], after [$b_pods_after]"
 fi
 
 # --- criterion D: Envoy answers through both projects ----------------------------
