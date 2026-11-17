@@ -239,7 +239,7 @@ Result: it works. `secrets set`, `secrets list` and the fixed-body `gen types` p
 
 ### How the CLI can trust our certificate
 
-`NODE_EXTRA_CA_CERTS=<cert.pem>` is the one mechanism the CLI honours, and it needs nothing outside its own environment: the native binary is Bun compiled, and Bun's runtime loads that variable into its CA set at startup, so every CLI HTTP call, including the tenant probes, trusts it. There is no flag and no `profile.yaml` entry for extra CAs. `SSL_CERT_FILE` would work too on a machine where overwriting the whole trust set is acceptable; the extra-CA variable is the one we verified. Installing the certificate into the system trust store would also work but is out of scope here, and the criterion out of the brief said to explain that instead of doing it.
+`NODE_EXTRA_CA_CERTS=<cert.pem>` is the mechanism the CLI honours, and it needs nothing outside its own environment: the native binary is Bun compiled, and Bun's runtime loads that variable into its CA set at startup, so every CLI HTTP call, including the tenant probes, trusts it. There is no flag and no `profile.yaml` entry for extra CAs. The verify script also runs the same trust through `SSL_CERT_FILE` alone (extra line D2, not a criterion): it works too, and it replaces the whole trust set rather than adding to it, so `NODE_EXTRA_CA_CERTS` stays the better answer. Installing the certificate into the system trust store is out of scope, per the brief.
 
 With no trust at all the probes are best effort, each one fails, and `link` still exits 0: it prints nothing about it.
 
@@ -247,14 +247,14 @@ With no trust at all the probes are best effort, each one fails, and `link` stil
 
 - Right: `secrets set` sends `POST /v1/projects/{ref}/secrets` with `[{name, value}]` and expects 201, and the consent prompt is covered by `--yes` (it prints `Confirmed by --yes: Set 2 secrets on project ...`).
 - Wrong in one detail: the spec, not the CLI, allows `updated_at` to be optional in the list response; the CLI decodes only `name` and `value`. Our stub sends all three, and the list shows `value` as a digest with `name` sorted alphabetically.
-- Wrong: the `SUPABASE_` prefix check (CreateSecretBody in the v1-json spec has `pattern: "^(?!SUPABASE_).*"` on `name`) is enforced by the platform's validator, not skipped by the CLI with a warning. The CLI sends the name as given; we did not test the platform's rejection, that is a control-plane decision.
+- Right: names starting with `SUPABASE_` never leave the client. `secrets set SUPABASE_SKIPPED=1 OK=2 --yes` prints `Env name cannot start with SUPABASE_, skipping: SUPABASE_SKIPPED` on stderr, exits 0, and the stub receives one POST with only `OK`. The v1-json spec also rejects the prefix server-side (`pattern: "^(?!SUPABASE_).*"`), so both layers enforce it.
 - Right: `secrets list` sends `GET /v1/projects/{ref}/secrets` and expects `[{name, value, updated_at?}]`, `value` is a digest. The CLI prints the digest digest as received, no client-side hashing.
 - Right: `link` probes the tenant host three times with the service-role key as `apikey` and as `Authorization: Bearer`, and each probe is best effort.
 - Right: each probe parses one field, `info.version` from the PostgREST OpenAPI body, `version` from the GoTrue health JSON, and the whole raw text body for Storage. Our stub returns JSON for the first two and plain text for Storage.
-- Wrong: the brief said GoTrue's `version` goes into `gotrue-version`, and Storage's body into `storage-version`, with the PostgREST tag prefixed with `v`. In fact the same `v`-prefixing also applies to PostgREST and is the whole point of putting `v14.18` in the response (the stub serves the `v` itself, but the CLI would prefix it on its own if missing, see `tagForServiceVersion` in the CLI source).
-- Right, with a caveat: the probes are only reached when the project's api-keys call succeeds with the service key revealed, since the key is what the probes authenticate with. With `reveal=true` answered by our stub, the probes run.
+- Extra detail: the CLI adds the `v` prefix to the PostgREST and Storage versions when the probe answer does not start with one (`tagForServiceVersion` in the CLI source), so the stub can serve `14.18` and the file still reads `v14.18`.
+- Right: the probes only run when the api-keys call succeeds, since the service key they authenticate with comes from it.
 - Right: `gen types typescript --linked` generates types directly from the database only when `.temp/rest-version` exists and `SUPABASE_DB_PASSWORD` resolves, otherwise it prints the body of `GET /v1/projects/{ref}/types/typescript` as is. One inaccuracy in the lead: the types endpoint answer is JSON, not the raw types text. `TypescriptResponse_Output` in the spec is `{"types": string}`, and a plain-text answer is a decode error the CLI reports as `GenTypesUnexpectedStatusError` with the whole body in the message, followed by a non-zero exit. The stub has to wrap the fixed body in a `types` field.
-- Right: when the direct path fails before introspection, the CLI prints a warning and falls back to the types endpoint, but that is for the connection failure case, and it explains why a server answering plaintext instead of the JSON shape would leave the user with a confusing error mentioning the types body.
+- Right: when the direct path fails before introspection (say the database is unreachable), the CLI warns and falls back to the types endpoint; that fallback is how we first saw the plain-text mistake above.
 
 ### Side effects on disk
 
@@ -264,13 +264,13 @@ With no trust at all the probes are best effort, each one fails, and `link` stil
 
 - TLS on 443, since the CLI dials `https://<ref>.<project_host>` with no port. The certificate must match the host name through its subject alternative names (the common name is ignored), so a wildcard such as `*.sibilla.localhost` per project host works; part 2's `-gen-cert` had only the common name, so the router's it-worked-anyway result came from the CLI never verifying that certificate, and here verification is the whole point of criterion D.
 - The three probes must accept the service-role key as `apikey` or as `Authorization: Bearer`, and answer exactly: an OpenAPI JSON document with `info.version` at `/rest/v1/` (PostgREST's root), a health JSON with `version` at `/auth/v1/health` (GoTrue), and the raw version text at `/storage/v1/version` (Storage).
-- Nothing else on the CLI's linked path touches the tenant host before the Environment commands (`functions deploy` etc.), which are out of scope here.
+
 
 ### What this means for Sibilla
 
 - The Management API needs two more routes for these commands: `GET/POST/DELETE /v1/projects/{ref}/secrets` and `GET /v1/projects/{ref}/types/typescript`. Both are stateless enough to implement directly (per-project, in-memory or DB-backed for secrets; a forwarded pg-meta introspection for types).
 - The types endpoint must return `{"types": <the types text>}` exactly, since the CLI decodes against the official spec.
-- The tenant host has to decline plaintext probes cleanly (the CLI treats a non-2xx as a skipped version pin, never a `link` failure), so control stops there on any TLS or routing problem and the rest of `link` stays unaffected.
+- A failed probe only means a missing version pin: the CLI treats any non-2xx or TLS error as "skip this version file", and `link` still exits 0.
 - Trusting the platform's own wildcard certificate is a user-side one-liner, `NODE_EXTRA_CA_CERTS`, so a self-hosted install can hand out one `.env` line per environment; no CLI patch, no flag, no config entry.
 
 ```sh

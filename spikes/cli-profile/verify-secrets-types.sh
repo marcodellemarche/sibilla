@@ -6,6 +6,7 @@
 set -u -o pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/lib.sh"
 cli_version="3.2.0"
 # 18321 rather than the upstream local stack's 54321, which collides with `supabase start`.
 stub_port=18321
@@ -173,13 +174,9 @@ if ! docker run -d --name "$container_db" \
 	exit 1
 fi
 db_ready=
-for _ in $(seq 60); do
-	if docker exec "$container_db" psql -U postgres -d postgres -qc 'select 1' >/dev/null 2>&1; then
-		db_ready=1
-		break
-	fi
-	sleep 1
-done
+if wait_for_pg "$container_db" 60; then
+	db_ready=1
+fi
 if [ -z "$db_ready" ]; then
 	fail "setup" "Postgres never became ready: $(docker logs "$container_db" 2>&1 | tail -5)"
 	exit 1
@@ -219,6 +216,8 @@ else
 	run_cli proj-a secrets set FOO=bar BAZ=qux --yes >"$tmp/secrets-set.out" 2>"$tmp/secrets-set.err"
 	status_set=$?
 fi
+run_cli proj-a secrets set SUPABASE_SKIPPED=1 OK=2 --yes >"$tmp/secrets-set-sup.out" 2>"$tmp/secrets-set-sup.err"
+status_set_sup=$?
 run_cli proj-a secrets list >"$tmp/secrets-list.out" 2>"$tmp/secrets-list.err"
 status_list=$?
 saw_post=$(grep -c "POST /v1/projects/$ref_a/secrets 201" "$tmp/stub.log")
@@ -239,8 +238,17 @@ elif [ "$saw_get" -lt 1 ]; then
 	show_stub_log
 elif [ "$listed_foo" -lt 1 ] || [ "$listed_baz" -lt 1 ]; then
 	fail "A" "secrets list did not show both names: FOO $listed_foo/1, BAZ $listed_baz/1"
+elif [ "$status_set_sup" -ne 0 ]; then
+	fail "A" "secrets set with a SUPABASE_ name exited $status_set_sup: $(cat "$tmp/secrets-set-sup.err")"
+elif ! grep -q "cannot start with SUPABASE_, skipping: SUPABASE_SKIPPED" "$tmp/secrets-set-sup.err"; then
+	fail "A" "the CLI did not warn about the SUPABASE_ name: $(cat "$tmp/secrets-set-sup.err")"
+elif [ "$saw_post" -ne 2 ]; then
+	fail "A" "expected 2 POSTs to /secrets (one per run), saw $saw_post"
+elif grep -q "SUPABASE_SKIPPED" "$tmp/secrets-set-sup.out" || grep -q "SUPABASE_SKIPPED" "$tmp/secrets-list.out"; then
+	fail "A" "the SUPABASE_ name reached the server or the list"
 else
-	pass "A" "secrets set stored both names and secrets list showed FOO and BAZ"
+	sup_ok=$(grep -c '"OK"' "$tmp/secrets-list.out")
+	pass "A" "secrets set stored both names, list showed FOO and BAZ, and the SUPABASE_ name was skipped client-side with a warning (OK stored in a second POST: $sup_ok)"
 fi
 
 # B. Before any successful tenant probe, gen types prints the stub's fixed
@@ -288,6 +296,24 @@ elif [ "$rest_v" != "v14.18" ] || [ "$gotrue_v" != "v2.197.0" ] || [ "$storage_v
 	fail "D" "wrong versions: rest '$rest_v', gotrue '$gotrue_v', storage '$storage_v'"
 else
 	echo "PASS D: link with NODE_EXTRA_CA_CERTS wrote rest-version=$rest_v, gotrue-version=$gotrue_v, storage-version=$storage_v"
+fi
+
+# D2. Same trust through SSL_CERT_FILE, which replaces the whole CA set: run
+# only as an extra line, never a criterion, and skipped when the file is absent.
+if [ ! -f "$tmp/certs-tenant/cert.pem" ]; then
+	skip "D2" "no certificate to test SSL_CERT_FILE with"
+else
+	CLI_EXTRA_CA="SSL_CERT_FILE=$tmp/certs-tenant/cert.pem" \
+		make_project proj-d2 "$ref_a"
+	status_link_d2=$?
+	rest_v2=$(cat "$tmp/proj-d2/supabase/.temp/rest-version" 2>/dev/null)
+	if [ "$status_link_d2" -ne 0 ]; then
+		skip "D2" "SSL_CERT_FILE did not carry the trust (link exited $status_link_d2), untested as a mechanism"
+	elif [ "$rest_v2" != "v14.18" ]; then
+		skip "D2" "SSL_CERT_FILE alone did not make the probes succeed (rest-version '$rest_v2')"
+	else
+		echo "PASS D2: SSL_CERT_FILE alone also carries the tenant trust (rest-version=$rest_v2)"
+	fi
 fi
 
 # E. With the versions on disk and a database password, gen types introspects

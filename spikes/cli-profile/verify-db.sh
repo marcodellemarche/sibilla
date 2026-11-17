@@ -5,6 +5,7 @@
 set -u -o pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/lib.sh"
 cli_version="3.2.0"
 # 18321 rather than the upstream local stack's 54321, which collides with `supabase start`.
 stub_port=18321
@@ -137,13 +138,9 @@ fi
 
 # Wait for the container to accept connections.
 pg_ready=
-for _ in $(seq 60); do
-	if docker exec "$container" psql -U postgres -d postgres -qc 'select 1' >/dev/null 2>&1; then
-		pg_ready=1
-		break
-	fi
-	sleep 1
-done
+if wait_for_pg "$container" 60; then
+	pg_ready=1
+fi
 if [ -z "$pg_ready" ]; then
 	fail "setup" "Postgres never became ready: $(docker logs "$container" 2>&1 | tail -5)"
 	exit 1
@@ -277,13 +274,9 @@ else
 		fail "C2" "docker could not start the TLS container: $(cat "$tmp/c2-docker.log")"
 	else
 		c2_ready=
-		for _ in $(seq 60); do
-			if docker exec "$c2_container" psql -U postgres -d postgres -qc 'select 1' >/dev/null 2>&1; then
-				c2_ready=1
-				break
-			fi
-			sleep 1
-		done
+		if wait_for_pg "$c2_container" 60; then
+			c2_ready=1
+		fi
 		if [ -z "$c2_ready" ]; then
 			fail "C2" "TLS Postgres never became ready: $(docker logs "$c2_container" 2>&1 | tail -5)"
 		else

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -221,7 +222,7 @@ func (s *server) handleSecretsList(w http.ResponseWriter, p *project) {
 	for name := range p.secrets {
 		names = append(names, name)
 	}
-	sortStrings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		out = append(out, map[string]any{
 			"name":       name,
@@ -230,14 +231,6 @@ func (s *server) handleSecretsList(w http.ResponseWriter, p *project) {
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }
 
 // tenantHandler answers the three probes `link` sends to

@@ -4,6 +4,7 @@
 set -u -o pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/lib.sh"
 cli_version="3.2.0"
 stub_port=18321
 port_a=47432
@@ -137,12 +138,9 @@ start_pg() {
 		fail "setup" "docker could not start $name: $(cat "$tmp/docker-$name.log")"
 		return 1
 	fi
-	for _ in $(seq 60); do
-		if docker exec "$name" psql -U postgres -d postgres -qc 'select 1' >/dev/null 2>&1; then
-			return 0
-		fi
-		sleep 1
-	done
+	if wait_for_pg "$name" 60; then
+		return 0
+	fi
 	fail "setup" "$name never became ready: $(docker logs "$name" 2>&1 | tail -5)"
 	return 1
 }
