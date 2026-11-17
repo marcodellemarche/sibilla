@@ -1,0 +1,20 @@
+# Chart values for one project, shared by sibilla-a and sibilla-b.
+
+supavisor:
+  enable: false
+
+analytics:
+  enable: false
+
+vector:
+  enable: false
+
+edgeRuntime:
+  enable: false
+
+auth:
+  config:
+    - name: GOTRUE_SITE_URL
+      value: http://localhost:8000
+    - name: GOTRUE_MAILER_AUTOCONFIRM
+      value: "true"
