@@ -6,11 +6,43 @@ Result: the unmodified operator runs two projects side by side on one k3s node, 
 
 ## Criteria (final run, default settings)
 
-FINAL_RUN_LINES
+```
+PASS A ready: every pod Ready (completed job pods excepted) and both Project resources status.conditions[type=Ready].status=True, 64s after the operator was ready
+FAIL B envoy: publishable key: a: health=200 rest=403, b: health=200 rest=403 (want 200 everywhere)
+   > a: /auth/v1/health without key=401, /rest/v1/ with secret-key=200, /rest/v1/nosuchtable with publishable key=404
+PASS C isolation: cross keys get 401, JWT secrets, publishable keys and DB passwords differ, one Postgres pod and volume per project
+PASS D network: OPEN: a pod in sibilla-a opened TCP to sibilla-b-supabase-project-postgres.sibilla-b.svc.cluster.local:5432, namespaces are not isolated
+PASS E memory: a=1202Mi b=856Mi operator=32Mi node=3750Mi
+PASS F cleanup: no container, volume or network named sibilla-spike-engine left
+```
+
+Criterion A uses `status.conditions[type=Ready].status` on each `Project` resource. The host had `fs.inotify.max_user_instances` already at 512 for this run (see below), so the script did not need to raise it.
 
 ## Memory after 5 minutes idle
 
-FINAL_MEMORY_TABLE
+From the metrics API (`kubectl top`), after both projects had been ready and idle for 300 seconds.
+
+| Pod | sibilla-a | sibilla-b |
+|---|---|---|
+| studio | 274 Mi | 229 Mi |
+| realtime | 250 Mi | 241 Mi |
+| storage (storage and imgproxy) | 231 Mi | 95 Mi |
+| meta | 140 Mi | 108 Mi |
+| postgres | 116 Mi | 99 Mi |
+| envoy | 92 Mi | 34 Mi |
+| rest | 60 Mi | 39 Mi |
+| auth | 39 Mi | 11 Mi |
+| project total | 1202 Mi | 856 Mi |
+
+| Shared | Memory |
+|---|---|
+| operator | 32 Mi |
+| kube-system pods (coredns, local-path, metrics-server, traefik) | 95 Mi |
+| node, metrics API | 3750 Mi |
+| node minus all pods (k3s, containerd) | 1565 Mi |
+| node container, `docker stats` | 3.66 GiB |
+
+Project A is higher partly because the script's HTTP checks and the network probe ran against it. Earlier runs on the same day gave 921 to 1188 Mi per project, so read it as about 0.9 to 1.2 GiB.
 
 ## What worked
 
@@ -26,7 +58,7 @@ FINAL_MEMORY_TABLE
 
 - `GET /rest/v1/` with the publishable key returns 403 `RBAC: access denied`. The operator's Envoy template (`internal/assets/envoy/lds.tmpl`, route `rest-v1-openapi-protected`) matches that exact path and allows only `SERVICE_ROLE_KEY` and `SERVICE_ROLE_KEY_ASYMMETRIC`. With `secret-key` the same request returns 200 and the OpenAPI document. This is deliberate upstream behaviour, so criterion B as written cannot pass without changing the operator; we left it failing. The criterion should test a real table, which needs a migration, so it belongs with the supabase-js part.
 - `/auth/v1/health` without any key returns 401: Envoy puts key auth in front of the whole `/auth/v1/` prefix except a few open routes (verify, callback, authorize, well-known). The script sends the publishable key, like any client would.
-- Envoy aborts at start with `assert failure: inotify_fd_ >= 0 ... Consider increasing value of fs.inotify.max_user_instances`, and both projects never become ready, when the host's `fs.inotify.max_user_instances` is the default 128. That limit is per user on the whole host, and everything running as root in any container (here also a kind cluster from another project) shares it. The previous WIP script raised it to 512 without saying so and never put it back, which is why the first live run worked and later runs after a reboot did not. `verify.sh` now raises it to 512 through the privileged node container only when it is lower, prints `HOST CHANGE` when it does, and restores the original value before deleting the cluster. A real install will need this as a documented host setting.
+- Envoy aborts at start with `assert failure: inotify_fd_ >= 0 ... Consider increasing value of fs.inotify.max_user_instances`, and both projects never become ready, when the host's `fs.inotify.max_user_instances` is the default 128. That limit is per user on the whole host, and everything running as root in any container (here also a kind cluster from another project) shares it. The previous WIP script raised it to 512 without saying so and never put it back, which is why the first live run worked and later runs after a reboot did not. `verify.sh` now raises it to 512 through the privileged node container only when it is lower, prints `HOST CHANGE` when it does, and restores the original value before deleting the cluster. If the script is killed before its exit trap runs, the raised value stays: that happened once while we paused, so the final run found 512 already set, and we put the host back to 128 by hand afterwards. A real install will need this as a documented host setting.
 - Every fresh k3d node pulls every image again. On the slow network of this run, pulling inside the node went at about 0.5 MB/s and the first project was still pulling `supabase/postgres` after 10 minutes, so criterion A was measuring the network. `verify.sh` now pulls the pinned images into the host's Docker once (kept between runs) and imports them with `k3d image import`, which takes about 150 seconds. The list is the operator's defaults in `internal/defaults/images.go`; if it drifts, pods just pull the missing image.
 
 ## Facts in the brief that were wrong or incomplete
@@ -47,6 +79,6 @@ None. There is no NetworkPolicy in the cluster, and a pod in `sibilla-a` opens a
 
 - The operator does the hard part for free: secrets, keys, migrations, readiness, one stack per namespace, and nothing had to be forked for two projects to run. That is a strong point for k3s plus the operator.
 - Isolation is ours to add: a default-deny NetworkPolicy per project namespace, allowing only the ingress path to Envoy. Docker Compose would need the same work with per-project networks, so this does not decide either way.
-- Memory: FINAL_MEMORY_SUMMARY
+- Memory: about 0.9 to 1.2 GiB per idle project, with studio, realtime and storage taking about two thirds. The fixed cost is about 3.7 GiB for the whole node, of which about 1.5 GiB is k3s and containerd outside pods, 0.1 GiB kube-system pods and 0.03 GiB the operator. Studio alone is about 0.25 GiB per project and is a candidate to share or start on demand in spike 3.
 - Operational cost: the inotify limit is a host setting we must document or set at install time, and images should be pulled once per server, not per cluster.
 - Open for part 2: supabase-js (sign-up, REST on a real table, storage, realtime) and an image version bump through the operator.
