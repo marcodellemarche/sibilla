@@ -1,16 +1,18 @@
 # Handoff
 
-Written 2026-11-16, second session.
+Written 2026-11-17, second session.
 
 ## What happened
 
 - Task 001 (spike 1, part 1) ran with `model-b`, one review round, merged to `main`. The unmodified CLI 3.2.0 works against our stub through a YAML profile with a plain `http://` API URL: `projects list` and `link` pass. Details and the leads that were wrong are in `spikes/cli-profile/FINDINGS.md`.
-- Brief 002 (`db push` against a stock Postgres, with a relay on 5432 that logs TLS and server name) written and started with `model-b-pro`, worktree `.worktrees/002-cli-spike-db-push`.
+- Task 002 (spike 1, part 2) ran with `model-b-pro`, two review rounds, merged. `db push` works against stock `supabase/postgres:17.6.1.136`; with TLS on, the CLI sends `db.<ref>.<host>` as server name and does not verify the certificate.
+- The research had the wrong Postgres pin (`17.12.0.000`); `research/phase-0.md` is fixed.
+- Brief 003 (two projects on one 5432, routed by server name, TLS end to end) written and started with `model-b`, worktree `.worktrees/003-cli-spike-route-5432`.
 
 ## Do next
 
-1. When 002 finishes: rerun its verification commands, review, record it in the comparison table in `status.md`, merge, move the brief to `tasks/done/`.
-2. Write 003 from 002's findings (routing two projects on one 5432).
+1. When 003 finishes: rerun its verification commands, review, record it in the comparison table in `status.md`, merge, move the brief to `tasks/done/`.
+2. Write the remaining spike 1 briefs: `secrets set`, `gen types`, `functions deploy`.
 
 ## Things to know
 
