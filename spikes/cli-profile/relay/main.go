@@ -4,14 +4,21 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"os"
 	"sync"
+	"time"
 )
 
 const (
@@ -173,11 +180,8 @@ func sniFromServerNameExt(ext []byte) string {
 }
 
 // connSeq is only ever touched by the accept loop, which hands each
-// connection its number; out is set once in main before the loop runs.
-var (
-	connSeq int
-	out     *log.Logger
-)
+// connection its number.
+var connSeq int
 
 func nextSeq() int {
 	connSeq++
@@ -254,17 +258,68 @@ func pipe(a, b net.Conn) {
 	wg.Wait()
 }
 
+// genCertDir writes a throwaway self-signed certificate and key into dir, so
+// verify-db.sh can enable TLS in Postgres without any host tool but Go.
+func genCertDir(dir, cn string) error {
+	if cn == "" {
+		return fmt.Errorf("-gen-cert needs -cn")
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	cert, err := os.Create(dir + "/cert.pem")
+	if err != nil {
+		return err
+	}
+	defer cert.Close()
+	if err := pem.Encode(cert, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+		return err
+	}
+	keyFile, err := os.OpenFile(dir+"/key.pem", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer keyFile.Close()
+	return pem.Encode(keyFile, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+}
+
 func main() {
 	addr := flag.String("addr", "127.0.0.1:5432", "listen address")
 	upstream := flag.String("upstream", "127.0.0.1:15432", "address to forward to")
+	genCert := flag.String("gen-cert", "", "write a self-signed <dir>/cert.pem and key.pem for CN, then exit")
+	cn := flag.String("cn", "", "common name for -gen-cert")
 	flag.Parse()
+
+	if *genCert != "" {
+		if err := genCertDir(*genCert, *cn); err != nil {
+			fmt.Fprintf(os.Stderr, "relay: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "relay: %v\n", err)
 		os.Exit(1)
 	}
-	out = log.New(os.Stdout, "", 0) // request log on stdout
+	out := log.New(os.Stdout, "", 0) // request log on stdout
 	fmt.Fprintf(os.Stderr, "relay listening on %s, forwarding to %s\n", ln.Addr(), *upstream)
 	for {
 		conn, err := ln.Accept()

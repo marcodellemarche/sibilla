@@ -84,7 +84,7 @@ Needs Go, Node and network access to the npm registry on the first run. Every ru
 
 Run on 2026-11-16 with `supabase` 3.2.0, `supabase/postgres:17.6.1.136` unmodified (the image the self-hosted stack release `self-hosted/v0.8.4` actually pins; the `17.12.0.000` in our earlier research was wrong), stub on 127.0.0.1:18321, relay on 127.0.0.1:5432 forwarding to the container published on 127.0.0.1:45432, the container's own default init (`POSTGRES_PASSWORD` only, no compose-adjacent mounts). `bash spikes/cli-profile/verify-db.sh` covers everything below, including a second run against a TLS-enabled container.
 
-Result: it works, without TLS. `db push` dials `db.sibillafirstprojecta.sibilla.localhost:5432` as user `postgres` over the plaintext fallback, applies migrations into `supabase_migrations.schema_migrations`, and a second push reports the database as up to date.
+Result: it works. `db push` dials `db.sibillafirstprojecta.sibilla.localhost:5432` as user `postgres`, applies migrations into `supabase_migrations.schema_migrations`, and a second push reports the database as up to date. Against the container as it ships (TLS off) the CLI silently falls back to plaintext after the server refuses TLS; with TLS on (criterion C2) it connects with TLS, sends the host name as SNI, and does not verify the server certificate.
 
 ### Criteria
 
@@ -104,7 +104,9 @@ Result: it works, without TLS. `db push` dials `db.sibillafirstprojecta.sibilla.
 
 The CLI's connections (one TCP probe, then the pool: several per push) open with `SSLRequest`, the Postgres container answers `N` (it ships with `ssl = off`), and the CLI downgrades to a `plain startup (protocol 3.0)` message, i.e. it connects in plaintext, printing the stderr warning `Connected to db.sibillafirstprojecta.sibilla.localhost without TLS: the TLS connection failed or was rejected. Set PGSSLMODE=require (or verify-full) to refuse unencrypted connections.` (CLI source `db-connection.sql-pg.layer.ts`: prefer = try TLS, then plaintext; warning printed on the downgrade, exit code still 0).
 
-No ClientHello ever followed any SSLRequest, because the server refused TLS first: so there is no SNI at all today. Whether the CLI would send the host name as SNI when the server offers TLS stays unmeasured; the CLI's `sslConfigsFor` passes the configured host to the `pg` driver as `ssl.servername / server_name` only in some sslmodes. If we ever enable TLS in Postgres, criterion C should be extended to check the SNI. On today's evidence, routing port 5432 by server name is not possible on the plaintext path (nothing to key on, the first payload is a startup message naming no host), and would need an `SSLRequest → S` answer followed by a ClientHello to become possible.
+Criterion C2 settles the server-name question with a TLS-enabled container (self-signed certificate generated at run time, `ssl=on` plus the cert and key paths as server settings, the CLI's TLS settings untouched). With TLS offered, the CLI sends `db.sibillafirstprojecta.sibilla.localhost` as the ClientHello SNI, exactly the host it dialed. It does not verify the server certificate: the certificate is self-signed and nothing anywhere is told to trust it, yet `db push` connects and exits 0, because with no `sslmode` configured the CLI's `sslConfigsFor` uses TLS without verification (its comment in `db-connection.sql-pg.layer.ts` spells out that `prefer`/`require`/unset never verify).
+
+Consequences for routing 5432: with TLS on, per-project routing by server name works, because the SNI arrives before any authentication and names the project (`db.<ref>.<host>`). On plaintext there is nothing to route by: the first payload is a startup message that names no host. And on the default settings the CLI never insists on either: when the server refuses TLS it silently falls back to plaintext (the warning above), so a plaintext front door keeps working.
 
 ### Fact-check of the brief's leads
 

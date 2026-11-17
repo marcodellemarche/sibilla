@@ -264,11 +264,9 @@ fi
 # CLI sends: a second TLS-on container on another port, relay pointed at it.
 c2_container="sibilla-spike-tls-$$"
 c2_dir="$tmp/c2-certs"
-mkdir -p "$c2_dir"
-if ! openssl req -new -x509 -days 1 -nodes \
-	-subj "/CN=db.$ref.sibilla.localhost" \
-	-keyout "$c2_dir/key.pem" -out "$c2_dir/cert.pem" 2>"$tmp/c2-openssl.err"; then
-	fail "C2" "openssl could not generate the self-signed certificate: $(cat "$tmp/c2-openssl.err")"
+if ! "$tmp/relay" -gen-cert "$c2_dir" -cn "db.$ref.sibilla.localhost" \
+	2>"$tmp/c2-certgen.err"; then
+	fail "C2" "the relay could not generate the self-signed certificate: $(cat "$tmp/c2-certgen.err")"
 else
 	if ! docker run -d --name "$c2_container" \
 		-e "POSTGRES_PASSWORD=$pg_password" \
@@ -317,6 +315,7 @@ EOF
 				printf 'PASS C2: db push against TLS-enabled Postgres exited 0; relay: %s
 ' "${sni_c2:-no SNI}"
 			fi
+			rm -f "$tmp/$work/supabase/migrations/20260101500000_c2.sql"
 			# Back to the plaintext container for the remaining criteria.
 			kill "$relay_pid" 2>/dev/null
 			wait "$relay_pid" 2>/dev/null
@@ -328,7 +327,6 @@ EOF
 				grep -q "relay listening on" "$tmp/relay.err" 2>/dev/null && break
 				sleep 0.1
 			done
-			# Get rid of the C2 migration file either way so later versions line up.
 		fi
 		docker rm -f "$c2_container" >/dev/null 2>&1
 	fi
@@ -417,8 +415,10 @@ fi
 
 # What the relay saw, for the report.
 echo
-first_messages=$(grep -o "first message: [^,]*" "$tmp/relay.log" | sort -u | tr '\n' ' ')
-snis=$(grep -o "SNI: .*" "$tmp/relay.log" | sort -u | tr '\n' ' ')
+relay_logs=("$tmp/relay.log")
+[ -f "$tmp/relay-c2.log" ] && relay_logs+=("$tmp/relay-c2.log")
+first_messages=$(grep -h -o "first message: [^,]*" "${relay_logs[@]}" | sort -u | tr '\n' ' ')
+snis=$(grep -h -o "SNI: .*" "${relay_logs[@]}" | sort -u | tr '\n' ' ')
 echo "relay first messages: ${first_messages:-none}"
 echo "relay SNIs: ${snis:-none}"
 
