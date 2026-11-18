@@ -1,0 +1,66 @@
+# Pinned tool versions and the shellcheck checksum. They live here and nowhere
+# else; change them together with the numbers in the comment.
+SHELLCHECK_VERSION := 0.11.0
+SHELLCHECK_SHA256 := 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+STATICCHECK_VERSION := v0.8.2
+
+GO ?= go
+CACHE ?= $(CURDIR)/.cache
+TOOLS := $(CACHE)/bin
+SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)/shellcheck
+
+# Sources the checks look at: the root module and the scripts. spikes/ and
+# .worktrees/ are throwaway and have their own modules.
+PRUNE := \( -name .git -o -name .cache -o -name node_modules -o -name spikes -o -name .worktrees \) -prune
+GO_SOURCES := find . $(PRUNE) -o -name '*.go' -print | sort
+SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
+
+SHELL := /usr/bin/env bash
+
+.DEFAULT_GOAL := check
+.PHONY: check check-selftest
+
+# Every step runs even when an earlier one fails. Each step prints a header,
+# then its own tool output, and the run ends with one PASS or FAIL line per step.
+check:
+	@results=$$(mktemp); \
+	trap 'rm -f "$$results"' EXIT; \
+	failed=0; \
+	record() { \
+		if [ "$$2" -eq 0 ]; then line="PASS $$1"; else line="FAIL $$1"; failed=1; fi; \
+		printf '%s\n' "$$line" >> "$$results"; \
+	}; \
+	printf '==> gofmt\n'; \
+	unformatted=$$($(GO_SOURCES) | xargs -r gofmt -l); \
+	if [ -n "$$unformatted" ]; then printf '%s\n' "$$unformatted"; fi; \
+	[ -z "$$unformatted" ]; record gofmt $$?; \
+	printf '\n==> go vet\n'; \
+	$(GO) vet ./...; record 'go vet' $$?; \
+	printf '\n==> staticcheck\n'; \
+	if [ ! -x "$(TOOLS)/staticcheck" ]; then \
+		mkdir -p "$(TOOLS)" && GOBIN="$(TOOLS)" $(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION); \
+	fi; \
+	staticcheck_rc=1; \
+	if [ -x "$(TOOLS)/staticcheck" ]; then \
+		staticcheck_rc=0; \
+		"$(TOOLS)/staticcheck" ./... || staticcheck_rc=1; \
+	fi; \
+	record staticcheck $$staticcheck_rc; \
+	printf '\n==> shellcheck\n'; \
+	if [ ! -x "$(SHELLCHECK)" ]; then \
+		scripts/fetch-shellcheck.sh $(SHELLCHECK_VERSION) $(SHELLCHECK_SHA256) "$(CACHE)"; \
+	fi; \
+	shellcheck_rc=1; \
+	if [ -x "$(SHELLCHECK)" ]; then \
+		shellcheck_rc=0; \
+		for script in $$($(SHELL_SOURCES)); do "$(SHELLCHECK)" "$$script" || shellcheck_rc=1; done; \
+	fi; \
+	record shellcheck $$shellcheck_rc; \
+	printf '\n==> go test\n'; \
+	$(GO) test ./...; record 'go test' $$?; \
+	printf '\n==> summary\n'; \
+	cat "$$results"; \
+	[ "$$failed" -eq 0 ]
+
+check-selftest:
+	@scripts/check-selftest.sh
