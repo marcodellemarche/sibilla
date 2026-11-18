@@ -4,7 +4,7 @@ Last updated: 2026-11-18.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done; next is the test harness.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done except CI: `make check` (with a self-test that proves deliberate breaks fail), a local environment, and `make e2e` with the CLI, supabase-js and Mailpit. CI waits for a remote.
 
 | Item | State |
 |---|---|
@@ -24,12 +24,13 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Platform API language | Go, decision 0009 |
 | Harness, task 010: `make check` and a Go skeleton | done: gofmt, go vet, staticcheck, shellcheck, go test; `make check-selftest` proves six deliberate breaks fail with the file named |
 | Harness, task 011: local environment | done: `make env-up`, `env-status`, `env-project-create`, `env-project-delete`, `env-smoke`, `env-down`; k3d with the operator 0.8.4 and Mailpit, projects on `<name>.sibilla.localhost:18000`, magic link mail through Mailpit |
-| Harness, task 012: end-to-end suite | in progress (`model-b`) |
+| Harness, task 012: end-to-end suite | done: `make e2e` creates a project, the CLI pushes migrations (`--remote`, not `--db-url`, in CLI 3.2.0), supabase-js covers magic link through Mailpit, REST with row-level security, storage, Realtime; a permissive policy makes the REST and Realtime tests fail with who saw what |
+| Harness, CI | waits for Marco's choice of remote |
 
 ## Next
 
-1. Task 012: the end-to-end suite with supabase-js, the CLI and the mail catcher.
-2. CI, once Marco picks a remote.
+1. CI running `make check` and `make e2e`, once Marco picks a remote.
+2. Plan milestone 1 (`roadmap.md`): the platform API with projects create, list and delete on the engine, the 5432 router, `supabase link`, `db push`, `db pull`, `gen types`, `secrets set` against it, and the data model for organizations, quotas and audit.
 
 ## Open questions
 
@@ -55,3 +56,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 009 | `model-b` | 1 | no | 80 min (model endpoint went down) + 77 min (model error at the end, work committed) + 50 min | Two runs cut by the model service, not by the task. Review found a SQL check that could not fail and a misleading table check; planner added the console cookie scope finding. |
 | 010 | `model-b` | 1 | yes | 22 min + 10 min | Clean first pass, the self-test is good. The review round (a checksum mismatch message, a stale comment) ended with no output and no change; planner applied the two fixes. |
 | 011 | `model-b-pro` | 1 | yes | 136 min + about 90 min (one hung run, one cut by a reboot) | Good first pass. Review found four real points (stale mail in the smoke, inotify after a reboot, network on every command, saved value lost on a failed restore). The second run spent an hour on a timing theory for a GoTrue `invalid format` error that was a missing `@` in its own address; planner stopped it, fixed that and an image list read only on its first line. |
+| 012 | `model-b` | 0 | yes | 66 min | Best run so far: seven tests green on the first full run, proved the RLS and Realtime tests can fail and fixed a Realtime check that could not, caught that the brief's `--db-url` flag does not exist. Planner fixed two minor points (dependencies not reinstalled on a lockfile change, unused exports) instead of a review round. |

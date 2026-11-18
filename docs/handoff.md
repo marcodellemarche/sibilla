@@ -1,25 +1,28 @@
 # Handoff
 
-Written 2026-11-18, end of the second session. The three spikes are done; the next session starts the test harness.
+Written 2026-11-18, end of the third session. The harness is done except CI.
 
 ## What happened
 
-- Spike 1 (tasks 001 to 005): the unmodified CLI 3.2.0 works against our API through a profile file: `projects list`, `link`, `db push`, `secrets`, `gen types`, `functions deploy` in both modes. One router on 5432 serves every project by TLS server name. Marco gave the go on 2026-11-17. Facts: `research/spike-1-cli.md`.
-- Spike 2 (tasks 006 to 008): the unmodified community operator on k3s runs one stack per project, supabase-js works against it, an upgrade 0.8.3 to 0.8.4 keeps data, and images can be pinned per project so tenants upgrade one at a time. Marco chose k3s with the operator (decision 0008). Facts: `research/spike-2-engine.md`.
-- Spike 3 (task 009): each project's stock Studio opens from the console on its own host, through our proxy, with no second login. Facts: `research/spike-3-studio.md`.
-- `research/phase-0.md` had the wrong Postgres pin; it is `supabase/postgres:17.6.1.136`.
+- The spikes (tasks 001 to 009) are closed; facts in `research/spike-1-cli.md`, `research/spike-2-engine.md`, `research/spike-3-studio.md`.
+- Decision 0009: the platform API and our other servers are Go, one module at the root; the end-to-end suite is TypeScript.
+- Task 010: `make check` runs gofmt, go vet, staticcheck, shellcheck, go test and the e2e typecheck; `make check-selftest` applies seven deliberate breaks and checks each fails with the file named. This meets the roadmap's harness exit criterion.
+- Task 011: `make env-up`, `env-status`, `env-project-create NAME=`, `env-project-delete NAME=`, `env-smoke`, `env-down`. k3d with the operator 0.8.4 and Mailpit; each project on `http://<name>.sibilla.localhost:18000`; keys in `.cache/local-env/project-<name>.env`. Every pin is in `deploy/versions.env`.
+- Task 012: `make e2e` (about 6 minutes from nothing with cached images) creates a project, pushes `e2e/supabase/migrations/` with the CLI, and tests magic link sign-in, REST with row-level security, storage and Realtime with supabase-js.
 - All work is merged on `main`. No worktree, no task branch, no cluster is left.
 
 ## Do next
 
-1. Read `roadmap.md` (Harness) and `testing.md`, then write the harness briefs: `make check`, a reproducible local environment (k3d with the operator, from `spikes/engine/lib.sh`), the end-to-end suite with real clients (the CLI, supabase-js, a mail catcher), CI running the same commands. The exit criterion: a deliberately broken change fails `make check` with output that names the cause.
-2. Before the platform API code starts, settle the open question on its language (lean: Go).
+1. Ask Marco for the remote (host and visibility), then write the CI brief: the same `make check` and `make e2e`, nothing CI-only.
+2. Plan milestone 1 (`roadmap.md`). The platform API replaces the env scripts' direct Helm calls for creating projects; the e2e fixture then creates projects through the API, and `supabase link` joins the suite.
 
 ## Things to know
 
 - Talk to Marco in Italian. The repository is in English.
 - Marco wants the loop driven without stopping, except for big problems or decisions that are his (license, remote, go or stop).
 - Implementation goes to `model-b` or `model-b-pro` through pi (decision 0007). A Claude subagent only if Marco asks; he allowed one once, for task 006.
+- CLI 3.2.0 takes `--remote <postgres url>` for `db push` and `migration list`; there is no `--db-url`.
+- GoTrue sends at most one mail per second per project (`GOTRUE_SMTP_MAX_FREQUENCY=1s`); the suite retries a 429 or 503 on the magic link request, nothing else.
 - Runs that build a cluster need more than 45 minutes: use `timeout 90m`. Tell the implementer to commit as soon as the script runs end to end once, and not to explore by hand in a kept cluster. When a run times out, save its work with a WIP commit before resuming.
 - pi can hang on its first model request with no output. Check that the session file under `~/.pi/agent/sessions/` keeps growing; if it has not changed for a while, stop the run and resume the same session id.
 - k3d networks keep the DNS server the host had when they were created. If the host changes network, the node cannot pull anything (`lookup registry-1.docker.io: Try again`); `make env-down` and `make env-up` fix it.
