@@ -1,0 +1,78 @@
+# Mailpit, the local mail catcher. Its SMTP service is what every project's
+# auth sends to; its UI and API come back to the host through the ingress.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: sibilla-system
+  labels:
+    app: mailpit
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+    spec:
+      containers:
+        # The tag is pinned in deploy/versions.env and substituted by
+        # scripts/env.sh, the only place scripts read versions from.
+        - name: mailpit
+          image: MAILPIT_IMAGE_PLACEHOLDER
+          args:
+            - "--smtp"
+            - "0.0.0.0:1025"
+            - "--listen"
+            - "0.0.0.0:8025"
+          ports:
+            - containerPort: 1025
+              name: smtp
+            - containerPort: 8025
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8025
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: sibilla-system
+  labels:
+    app: mailpit
+spec:
+  selector:
+    app: mailpit
+  ports:
+    - name: smtp
+      port: 25
+      targetPort: 1025
+    - name: http
+      port: 80
+      targetPort: 8025
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mailpit
+  namespace: sibilla-system
+  labels:
+    app: mailpit
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: mail.sibilla.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mailpit
+                port:
+                  number: 80

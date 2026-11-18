@@ -1,0 +1,406 @@
+#!/usr/bin/env bash
+# The local Sibilla environment: one k3d cluster, the pinned community
+# operator, the mail catcher and projects, driven through Make targets.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cache="$here/.cache/local-env"
+mkdir -p "$cache"
+
+cluster="sibilla-dev"
+operator_ns="supabase-operator"
+system_ns="sibilla-system"
+host_http_port=18000
+domain="sibilla.localhost"
+inotify_limit=/proc/sys/fs/inotify/max_user_instances
+
+# shellcheck disable=SC1091
+# the versions file is part of the repository
+source "$here/deploy/versions.env"
+# shellcheck disable=SC2153
+read -ra preload_images <<<"$PRELOAD_IMAGES"
+preload_images+=("$MAILPIT_IMAGE")
+
+k3d="$cache/bin/k3d"
+export KUBECONFIG="$cache/kubeconfig"
+node_name="k3d-$cluster-server-0"
+
+note() { printf '   > %s\n' "$*"; }
+die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+require_tools() {
+	for tool in docker kubectl helm curl awk; do
+		command -v "$tool" >/dev/null || die "missing tool: $tool"
+	done
+}
+
+# --- k3d ------------------------------------------------------------------------
+
+download_k3d() {
+	mkdir -p "$(dirname "$k3d")"
+	local url="https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION"
+	if [ ! -x "$k3d" ]; then
+		curl -fsSL "$url/k3d-linux-amd64" -o "$k3d.download" || die "cannot download k3d"
+		mv "$k3d.download" "$k3d"
+	fi
+	local want got
+	want=$(curl -fsSL "$url/checksums.txt" | awk '$2 ~ /(^|\/)k3d-linux-amd64$/ {print $1}')
+	got=$(sha256sum "$k3d" | awk '{print $1}')
+	if [ -z "$want" ] || [ "$got" != "$want" ]; then
+		rm -f "$k3d"
+		die "k3d checksum mismatch (got $got, want $want)"
+	fi
+	chmod +x "$k3d"
+}
+
+pull_image() {
+	docker image inspect "$1" >/dev/null 2>&1 && return 0
+	local attempt
+	for attempt in 1 2 3; do
+		timeout 1800 docker pull -q "$1" >/dev/null && return 0
+		sleep $((attempt * 10))
+	done
+	return 1
+}
+
+# Pulling into the host's Docker once and importing into the node keeps
+# readiness about the operator, not about download speed.
+pull_images() {
+	local started=$SECONDS image
+	for image in "${preload_images[@]}"; do
+		note "pulling $image"
+		pull_image "$image" || die "cannot pull $image"
+	done
+	note "images on the host after $((SECONDS - started))s"
+}
+
+import_images() {
+	note "importing the images into the node"
+	local started=$SECONDS
+	if ! timeout 1800 "$k3d" image import -c "$cluster" "${preload_images[@]}" >/dev/null 2>&1; then
+		die "cannot import the images into the cluster"
+	fi
+	note "images imported in $((SECONDS - started))s"
+}
+
+# --- the inotify limit ----------------------------------------------------------
+
+# The limit is per user on the whole host and not namespaced, so the
+# privileged node container can write it. The original value is saved under
+# the cache only when raised; env-down restores it.
+raise_inotify_limit() {
+	local original
+	original=$(cat "$inotify_limit")
+	[ "$original" -ge "$INOTIFY_WANTED" ] && return 0
+	docker exec "$node_name" sh -c "echo $INOTIFY_WANTED > $inotify_limit" ||
+		die "cannot raise fs.inotify.max_user_instances from $original; Envoy aborts without a free inotify instance"
+	printf '%s\n' "$original" >"$cache/inotify-original"
+	note "HOST CHANGE: fs.inotify.max_user_instances raised from $original to $(cat "$inotify_limit")"
+}
+
+restore_inotify_limit() {
+	local original
+	[ -f "$cache/inotify-original" ] || return 0
+	original=$(cat "$cache/inotify-original")
+	rm -f "$cache/inotify-original"
+	if [ -n "$original" ] && [ "$(cat "$inotify_limit")" != "$original" ]; then
+		docker exec "$node_name" sh -c "echo $original > $inotify_limit" 2>/dev/null &&
+			note "HOST CHANGE undone: fs.inotify.max_user_instances back to $(cat "$inotify_limit")"
+	fi
+}
+
+# --- cluster --------------------------------------------------------------------
+
+cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
+
+# A kubeconfig path that does not exist yet makes kubectl slow: write it
+# once so only the first command after cluster creation pays that wait.
+write_kubeconfig() { "$k3d" kubeconfig get "$cluster" >"$cache/kubeconfig.$$" && mv "$cache/kubeconfig.$$" "$KUBECONFIG"; chmod 600 "$KUBECONFIG"; }
+
+create_cluster() {
+	note "creating cluster $cluster ($K3S_IMAGE)"
+	timeout 600 "$k3d" cluster create "$cluster" --image "$K3S_IMAGE" \
+		-p "$host_http_port:80@loadbalancer" \
+		--kubeconfig-update-default=false --kubeconfig-switch-context=false >/dev/null ||
+		die "cannot create the cluster"
+	write_kubeconfig
+	# The node object appears a few seconds after k3d returns and kubectl
+	# wait fails on no match, so poll until it exists.
+	local _
+	for _ in $(seq 60); do
+		[ -n "$(kubectl get nodes -o name 2>/dev/null)" ] && break
+		sleep 2
+	done
+	kubectl wait --for=condition=Ready node --all --timeout=300s >/dev/null || die "node not ready"
+	note "node $node_name ready"
+}
+
+install_operator() {
+	note "installing $OPERATOR_CHART $CHART_VERSION"
+	timeout 600 helm install "$OPERATOR_CHART" "$OPERATOR_CHART" --repo "$CHART_REPO" \
+		--version "$CHART_VERSION" --namespace "$operator_ns" --create-namespace \
+		--wait --timeout 10m >/dev/null ||
+		die "operator chart did not install and become ready in 10 minutes"
+	kubectl wait -n "$operator_ns" --for=condition=Available deployment --all --timeout=300s >/dev/null ||
+		die "operator deployment not available"
+}
+
+install_mailpit() {
+	note "installing Mailpit"
+	local manifest="$cache/mailpit.yaml"
+	sed "s|MAILPIT_IMAGE_PLACEHOLDER|$MAILPIT_IMAGE|" "$here/deploy/dev/mailpit.yaml" >"$manifest"
+	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
+	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the Mailpit manifest"
+	kubectl wait -n "$system_ns" --for=condition=Available deployment/mailpit --timeout=300s >/dev/null ||
+		die "Mailpit did not become ready"
+}
+
+# --- env-up ---------------------------------------------------------------------
+
+operator_healthy() {
+	kubectl get deployment -n "$operator_ns" -o name 2>/dev/null | grep -q . &&
+		[ "$(kubectl get deployment -n "$operator_ns" -o jsonpath='{.items[*].status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
+}
+
+mailpit_healthy() {
+	[ "$(kubectl get deployment -n "$system_ns" mailpit -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
+}
+
+cluster_healthy() {
+	cluster_exists && [ "$(kubectl get nodes -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}')" = True ]
+}
+
+cmd_up() {
+	require_tools
+	download_k3d
+	if cluster_exists; then
+		write_kubeconfig
+		if cluster_healthy && operator_healthy && mailpit_healthy; then
+			printf 'already up: cluster %s healthy, operator and Mailpit ready\n' "$cluster"
+			return 0
+		fi
+		die "cluster $cluster exists but is not healthy; run: make env-down"
+	fi
+	create_cluster
+	raise_inotify_limit
+	pull_images
+	import_images
+	install_operator
+	install_mailpit
+	printf 'up: cluster %s, operator %s, Mailpit (%s), HTTP ingress on port %s\n' \
+		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$host_http_port"
+}
+
+# --- project state ---------------------------------------------------------------
+
+fullname() { printf '%s-supabase-project' "$1"; }
+
+# Prints "<pod> <phase> <ready>" per pod.
+pod_states() {
+	kubectl get pods -n "$1" -o go-template='{{range .items}}{{.metadata.name}} {{.status.phase}} {{range .status.conditions}}{{if eq .type "Ready"}}{{.status}}{{end}}{{end}}{{"\n"}}{{end}}' 2>/dev/null
+}
+
+# Pods of completed jobs are Succeeded and never Ready; every other pod must be Ready.
+pods_ready() {
+	local states
+	states=$(pod_states "$1") || return 1
+	[ -n "$states" ] || return 1
+	! printf '%s\n' "$states" | awk '$2 != "Succeeded" && $3 != "True"' | grep -q .
+}
+
+project_condition() { # namespace
+	kubectl get project -n "$1" "$(fullname "$1")" \
+		-o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null
+}
+
+project_ready_now() { [ "$(project_condition "$1")" = True ] && pods_ready "$1"; }
+
+wait_project_ready() { # namespace
+	local _ condition states
+	for _ in $(seq 120); do
+		condition=$(project_condition "$1")
+		states=$(pod_states "$1")
+		if [ "$condition" = True ] && [ -n "$states" ] &&
+			! printf '%s\n' "$states" | awk '$2 != "Succeeded" && $3 != "True"' | grep -q .; then
+			return 0
+		fi
+		sleep 5
+	done
+	return 1
+}
+
+secret_value() { # namespace secret key
+	kubectl get secret -n "$1" "$2" -o go-template="{{index .data \"$3\" | base64decode}}" 2>/dev/null
+}
+
+publishable_key() { secret_value "$1" "$(fullname "$1")-jwt" publishable-key; }
+
+project_url() { printf 'http://%s.%s:%s' "$1" "$domain" "$host_http_port"; }
+
+project_keys_file() { printf '%s/project-%s.env' "$cache" "$1"; }
+
+write_project_keys() { # namespace
+	local file
+	file=$(project_keys_file "$1")
+	{
+		printf 'PROJECT_URL=%s\n' "$(project_url "$1")"
+		printf 'PUBLISHABLE_KEY=%s\n' "$(publishable_key "$1")"
+		printf 'SECRET_KEY=%s\n' "$(secret_value "$1" "$(fullname "$1")-jwt" secret-key)"
+		printf 'JWT_SECRET=%s\n' "$(secret_value "$1" "$(fullname "$1")-jwt" jwt-secret)"
+		printf 'DB_PASSWORD=%s\n' "$(secret_value "$1" "$(fullname "$1")-postgres-auth" password)"
+	} >"$file"
+	chmod 600 "$file"
+	printf '%s' "$file"
+}
+
+valid_project_name() {
+	[[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "$1" != "$operator_ns" ] && [ "$1" != "$system_ns" ]
+}
+
+# --- project create and delete --------------------------------------------------
+
+cmd_project_create() {
+	local name="${NAME:-}"
+	valid_project_name "$name" || die "NAME must be set to a lowercase DNS name: make env-project-create NAME=<name>"
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	if kubectl get namespace "$name" >/dev/null 2>&1; then
+		die "namespace $name already exists"
+	fi
+	local values="$cache/values-$name.yaml"
+	sed "s/__NAME__/$name/g" "$here/deploy/dev/values-project.yaml" >"$values"
+	note "installing project $name (chart $PROJECT_CHART $CHART_VERSION)"
+	kubectl create namespace "$name" >/dev/null
+	if ! timeout 600 helm install "$name" "$PROJECT_CHART" --repo "$CHART_REPO" \
+		--version "$CHART_VERSION" --namespace "$name" -f "$values" \
+		--wait --timeout 10m >/dev/null; then
+		helm uninstall "$name" --namespace "$name" >/dev/null 2>&1 || true
+		kubectl delete namespace "$name" --wait=true >/dev/null 2>&1 || true
+		die "project chart did not install"
+	fi
+	note "waiting for the project to become ready"
+	wait_project_ready "$name" || die "project $name did not become ready in 10 minutes"
+	local file
+	file=$(write_project_keys "$name")
+	printf 'project %s ready\n' "$name"
+	printf '  url: %s\n' "$(project_url "$name")"
+	printf '  publishable key: %s\n' "$(publishable_key "$name")"
+	printf '  keys file: %s\n' "$file"
+}
+
+cmd_project_delete() {
+	local name="${NAME:-}"
+	valid_project_name "$name" || die "NAME must be set to a lowercase DNS name: make env-project-delete NAME=<name>"
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	if ! kubectl get namespace "$name" >/dev/null 2>&1; then
+		printf 'project %s gone\n' "$name"
+		return 0
+	fi
+	note "removing project $name"
+	helm uninstall "$name" --namespace "$name" >/dev/null 2>&1 || true
+	# The namespaces here belong to projects we created; the guard on the name
+	# above keeps other namespaces out.
+	kubectl delete namespace "$name" --wait=true --timeout=300s >/dev/null ||
+		die "namespace $name did not disappear in 5 minutes"
+	rm -f "$(project_keys_file "$name")" "$cache/values-$name.yaml"
+	printf 'project %s gone\n' "$name"
+}
+
+# --- env-status ------------------------------------------------------------------
+
+cmd_status() {
+	require_tools
+	download_k3d
+	local failed=0 line_value cluster_state
+	if cluster_exists; then
+		write_kubeconfig
+		if cluster_healthy; then cluster_state=ready; else cluster_state=unhealthy; failed=1; fi
+	else
+		cluster_state=missing
+		failed=1
+	fi
+	printf 'cluster %s: %s\n' "$cluster" "$cluster_state"
+
+	local inotify_state
+	if [ -f "$cache/inotify-original" ]; then inotify_state="raised to $(cat "$inotify_limit") (saved original: $(cat "$cache/inotify-original"))"
+	elif cluster_exists; then
+		if [ "$(cat "$inotify_limit")" -ge "$INOTIFY_WANTED" ]; then inotify_state="ok ($(cat "$inotify_limit"))"
+		else inotify_state="too low ($(cat "$inotify_limit"), need $INOTIFY_WANTED)"; failed=1; fi
+	else
+		inotify_state="ok ($(cat "$inotify_limit"))"
+	fi
+	printf 'inotify max_user_instances: %s\n' "$inotify_state"
+
+	if [ "$cluster_state" = ready ]; then
+		if operator_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'operator (%s %s): %s\n' "$OPERATOR_CHART" "$CHART_VERSION" "$line_value"
+
+		if mailpit_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'Mailpit (%s): %s, http://mail.%s:%s\n' "$MAILPIT_IMAGE" "$line_value" "$domain" "$host_http_port"
+
+		local ns condition
+		while IFS= read -r ns; do
+			[ -z "$ns" ] && continue
+			condition=$(project_condition "$ns")
+			case "$condition" in
+				True) if pods_ready "$ns"; then line_value=ready; else line_value="pods not ready"; failed=1; fi ;;
+				"") line_value="not ready"; failed=1 ;;
+				*) line_value="not ready ($condition)"; failed=1 ;;
+			esac
+			printf 'project %s: %s, %s\n' "$ns" "$line_value" "$(project_url "$ns")"
+		done < <(kubectl get namespaces -o name 2>/dev/null | cut -d/ -f2 | sort | while IFS= read -r ns; do
+			[ -n "$(kubectl get project -n "$ns" -o name 2>/dev/null)" ] && printf '%s\n' "$ns"
+		done)
+	else
+		printf 'operator: unknown\n'
+		printf 'Mailpit: unknown\n'
+		failed=1
+	fi
+	[ "$failed" -eq 0 ]
+}
+
+# --- env-down --------------------------------------------------------------------
+
+cmd_down() {
+	require_tools
+	download_k3d
+	if cluster_exists; then
+		note "deleting cluster $cluster"
+		restore_inotify_limit
+		timeout 300 "$k3d" cluster delete "$cluster" >/dev/null 2>&1 || die "cannot delete the cluster"
+	else
+		note "cluster $cluster already gone"
+		restore_inotify_limit
+	fi
+	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml
+	printf 'down: cluster %s removed, cache entries of the environment removed\n' "$cluster"
+}
+
+# --- usage -----------------------------------------------------------------------
+
+usage() {
+	cat <<'EOF'
+usage: scripts/env.sh <command>
+
+commands:
+  up                      create the cluster, operator and Mailpit; idempotent
+  status                  one line per component, non-zero when unhealthy
+  project-create NAME=n   create a project, print URL, key and keys file
+  project-delete NAME=n   remove a project and its namespace
+  down                    delete everything and restore the host
+EOF
+}
+
+case "${1:-}" in
+up) shift; cmd_up "$@" ;;
+status) shift; cmd_status "$@" ;;
+project-create) shift; cmd_project_create "$@" ;;
+project-delete) shift; cmd_project_delete "$@" ;;
+down) shift; cmd_down "$@" ;;
+*) usage >&2; exit 2 ;;
+esac

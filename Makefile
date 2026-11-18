@@ -18,7 +18,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-down
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -64,3 +64,21 @@ check:
 
 check-selftest:
 	@scripts/check-selftest.sh
+
+env-up:
+	@scripts/env.sh up
+
+env-status:
+	@scripts/env.sh status
+
+env-project-create:
+	@scripts/env.sh project-create NAME=$(NAME)
+
+env-project-delete:
+	@scripts/env.sh project-delete NAME=$(NAME)
+
+env-smoke:
+	@scripts/env-smoke.sh
+
+env-down:
+	@scripts/env.sh down

@@ -1,0 +1,60 @@
+# Chart values for one project; scripts/env.sh substitutes __NAME__ and
+# installs the project chart with the result. Default set of decision 0004.
+
+project:
+  publicUrl: "http://__NAME__.sibilla.localhost:18000"
+
+ingress:
+  enable: true
+  className: traefik
+  host: "__NAME__.sibilla.localhost"
+
+edgeRuntime:
+  enable: false
+
+supavisor:
+  enable: false
+
+analytics:
+  enable: false
+
+vector:
+  enable: false
+
+# auth.config is a list: it replaces the chart's whole default list.
+# Mail goes to Mailpit with no autoconfirm, so a sign-up or a magic link
+# really produces an email pointing at the project URL.
+auth:
+  config:
+    - name: GOTRUE_SITE_URL
+      value: "http://__NAME__.sibilla.localhost:18000"
+    - name: GOTRUE_URI_ALLOW_LIST
+      value: "http://__NAME__.sibilla.localhost:18000"
+    - name: GOTRUE_DISABLE_SIGNUP
+      value: "false"
+    - name: GOTRUE_EXTERNAL_EMAIL_ENABLED
+      value: "true"
+    - name: GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED
+      value: "false"
+    - name: GOTRUE_MAILER_AUTOCONFIRM
+      value: "false"
+    - name: GOTRUE_EXTERNAL_PHONE_ENABLED
+      value: "false"
+    - name: GOTRUE_SMTP_ADMIN_EMAIL
+      value: "admin@sibilla.localhost"
+    - name: GOTRUE_SMTP_HOST
+      value: "mailpit.sibilla-system.svc.cluster.local"
+    - name: GOTRUE_SMTP_PORT
+      value: "25"
+    - name: GOTRUE_SMTP_SENDER_NAME
+      value: "Sibilla dev"
+    - name: GOTRUE_SMTP_MAX_FREQUENCY
+      value: "1s"
+    - name: GOTRUE_MAILER_URLPATHS_INVITE
+      value: "/auth/v1/verify"
+    - name: GOTRUE_MAILER_URLPATHS_CONFIRMATION
+      value: "/auth/v1/verify"
+    - name: GOTRUE_MAILER_URLPATHS_RECOVERY
+      value: "/auth/v1/verify"
+    - name: GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE
+      value: "/auth/v1/verify"
