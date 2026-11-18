@@ -1,10 +1,10 @@
 # Status
 
-Last updated: 2026-11-16.
+Last updated: 2026-11-18.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) is running.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done; next is the test harness.
 
 | Item | State |
 |---|---|
@@ -16,15 +16,16 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Spike 1, part 4: `secrets`, `gen types`, tenant probes on 443 | done, passed: the CLI trusts our certificate through `NODE_EXTRA_CA_CERTS` (or `SSL_CERT_FILE`) |
 | Spike 1, part 5: `functions deploy` in both modes | done, passed: one stock Edge Runtime per project serves both upload shapes |
 | Spike 1 go or stop | go, 2026-11-17 |
-| Spike 2, part 1: two projects on k3d with the community operator | running, brief `tasks/006-engine-spike-two-projects.md` |
+| Spike 2, part 1: two projects on k3d with the community operator | done: ready in about a minute, unmodified operator, 0.9 to 1.2 GiB per idle project, no network isolation between namespaces, see `spikes/engine/FINDINGS.md` |
+| Spike 2, part 2: supabase-js and an upgrade from 0.8.3 to 0.8.4 | done, passed: every supabase-js check before and after, data kept, 32 s not ready |
+| Engine choice | k3s with the community operator, decision 0008 (2026-11-17) |
 | Spike 2, part 3: images pinned per project, one project upgraded at a time | done, passed: the `pod` overlay pins images per project and survives reconciles; upgrading one project left the other's pods untouched |
-| Spike 3: stock Studio per project behind the console | running, brief `tasks/009-studio-spike-behind-console.md` |
+| Spike 3: stock Studio per project behind the console | done, passed: one Studio host per project behind our proxy, no second login, no credential in the browser. A path under the console host does not work without rebuilding the image |
 | Test harness | not started |
 
 ## Next
 
-1. Verify and review task 009 (spike 3).
-2. Then the test harness (`roadmap.md`).
+1. Plan the test harness (`roadmap.md`): briefs for `make check`, a reproducible local environment, the end-to-end suite and CI.
 
 ## Open questions
 
@@ -48,3 +49,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 005 | `model-b` | 1 | yes | 29 min + 17 min | Strong pass. The one wrong conclusion (one runtime per function) came from not checking how upstream runs functions; the review pointed at upstream and Model B proved one runtime per project. Also fixed a path traversal in the stub's upload handling and a cleanup bug nobody asked about. |
 | 007 | `model-b` | 1 | no | 90 min (timed out after committing) + 43 min | Committed before the timeout this time. First version had a check that could not fail and a port-forward bug that looked like data loss; both fixed in one round. Planner corrected one untested claim in FINDINGS. |
 | 008 | `model-b-pro` | 1 | yes | 58 min + 13 min | Good analysis of the operator code. One check could not fail (a jsonpath that never iterated pods), fixed in one round. |
+| 009 | `model-b` | 1 | no | 80 min (model endpoint went down) + 77 min (model error at the end, work committed) + 50 min | Two runs cut by the model service, not by the task. Review found a SQL check that could not fail and a misleading table check; planner added the console cookie scope finding. |
