@@ -1,5 +1,5 @@
-# Pinned tool versions and the shellcheck checksum. They live here and nowhere
-# else; change them together with the numbers in the comment.
+# Pinned tool versions and the shellcheck checksum, written here and nowhere else.
+# A new shellcheck version needs the SHA-256 of its linux.x86_64 archive.
 SHELLCHECK_VERSION := 0.11.0
 SHELLCHECK_SHA256 := 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
 STATICCHECK_VERSION := v0.8.2

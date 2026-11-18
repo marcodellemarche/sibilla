@@ -20,7 +20,12 @@ if [ ! -f "$archive" ]; then
 	mv "$archive.part" "$archive"
 fi
 
-echo "$expected_sha256  $archive" | sha256sum -c --status
+actual_sha256=$(sha256sum "$archive" | cut -d' ' -f1)
+if [ "$actual_sha256" != "$expected_sha256" ]; then
+	rm -f "$archive"
+	echo "shellcheck checksum mismatch for $archive: got $actual_sha256, want $expected_sha256" >&2
+	exit 1
+fi
 
 mkdir -p "$install_dir"
 tar -xJf "$archive" -C "$install_dir" --strip-components=1
