@@ -1,0 +1,9 @@
+{
+  "name": "sibilla-studio-spike",
+  "private": true,
+  "type": "module",
+  "description": "Playwright for the Studio spike, pinned. verify.sh installs it into spikes/studio/node_modules.",
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}

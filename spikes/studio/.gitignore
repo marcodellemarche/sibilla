@@ -1,0 +1,5 @@
+.npm-cache/
+.playwright/
+node_modules/
+package-lock.json
+console/console

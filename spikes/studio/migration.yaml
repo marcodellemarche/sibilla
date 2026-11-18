@@ -1,0 +1,22 @@
+# Marker table per project, named after the project: what the browser looks for in
+# the table editor. Rendered by verify.sh with ${ns} and ${ns_underscore} filled in.
+apiVersion: core.supabase.io/v1alpha1
+kind: Migration
+metadata:
+  name: ${ns}-studio-marker
+  namespace: ${ns}
+spec:
+  databaseRef:
+    kind: SingleDatabase
+    name: ${ns}-supabase-project
+  migrations:
+    - name: marker.sql
+      sql: |
+        create table public.spike_marker_${ns_underscore} (
+          id bigint generated always as identity primary key,
+          note text not null default 'marker table of ${ns}'
+        );
+
+        insert into public.spike_marker_${ns_underscore} (note) values ('marker table of ${ns}');
+
+        alter table public.spike_marker_${ns_underscore} enable row level security;
