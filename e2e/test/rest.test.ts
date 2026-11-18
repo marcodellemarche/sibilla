@@ -11,12 +11,11 @@ test('each user reads back only its own notes', async () => {
 	const second = await signInWithMagicLink('rest-b')
 
 	const bodyFirst = `note of the first user ${randomUUID()}`
-	const insertedFirst = await first.client.from('notes').insert({ body: bodyFirst }).select().single()
+	const insertedFirst = await first.client.from('notes').insert({ body: bodyFirst })
 	assert.equal(insertedFirst.error, null, `inserting the first note failed: ${insertedFirst.error?.message}`)
-	assert.equal(insertedFirst.data?.owner, first.id, 'the inserted note is not owned by the user that wrote it')
 
 	const bodySecond = `note of the second user ${randomUUID()}`
-	const insertedSecond = await second.client.from('notes').insert({ body: bodySecond }).select().single()
+	const insertedSecond = await second.client.from('notes').insert({ body: bodySecond })
 	assert.equal(insertedSecond.error, null, `inserting the second note failed: ${insertedSecond.error?.message}`)
 
 	const readFirst = await first.client.from('notes').select('id, owner, body')
@@ -30,7 +29,7 @@ test('each user reads back only its own notes', async () => {
 		`a user saw another user's note: ${first.email} read ${foreign.length} row(s) owned by someone else, bodies ${JSON.stringify(foreign.map((row) => row.body))}`,
 	)
 	assert.ok(
-		rowsFirst.some((row) => row.body === bodyFirst),
+		rowsFirst.some((row) => row.body === bodyFirst && row.owner === first.id),
 		`the first user cannot read back its own note; it saw ${JSON.stringify(rowsFirst.map((row) => row.body))}`,
 	)
 	assert.ok(

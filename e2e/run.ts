@@ -1,7 +1,7 @@
 // The end-to-end run: one project for the whole suite, a port-forward to its
 // Postgres for the CLI, then the tests, then the project goes away again.
 
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createProject, databaseUrl, deleteProject, startPortForward, type PortForward } from './src/project.ts'
 import { e2eRoot, mailpitApi, readProjectKeys } from './src/env.ts'
 
@@ -39,7 +39,9 @@ function runTests(env: NodeJS.ProcessEnv): Promise<number> {
 			['--test', '--test-concurrency=1', '--test-reporter=spec', ...testFiles],
 			{ cwd: e2eRoot, env, stdio: 'inherit' },
 		)
+		running = child
 		child.once('exit', (code, signal) => {
+			running = null
 			if (signal !== null) {
 				console.error(`the test runner was killed by ${signal}`)
 				resolve(1)
@@ -50,39 +52,50 @@ function runTests(env: NodeJS.ProcessEnv): Promise<number> {
 	})
 }
 
+let running: ChildProcess | null = null
+
 async function main(): Promise<number> {
 	const name = projectName()
 	let forward: PortForward | null = null
 	let created = false
-	let interrupted = false
+	let stopping = false
 
-	const cleanup = (): void => {
+	// Returns false when the project could not be deleted, so the run fails even
+	// if every test passed.
+	const cleanup = (): boolean => {
 		if (forward !== null) {
 			forward.stop()
 			forward = null
 		}
-		if (!created) return
+		if (!created) return true
 		if (keep) {
 			console.log(`\nSIBILLA_E2E_KEEP=1: project ${name} kept, delete it with: make env-project-delete NAME=${name}`)
-			return
+			return true
 		}
 		try {
 			deleteProject(name)
 			console.log(`project ${name} deleted`)
+			return true
 		} catch (error) {
 			console.error(`cannot delete project ${name}: ${error instanceof Error ? error.message : String(error)}`)
-			interrupted = true
+			return false
 		}
 	}
 
+	// Not `once`: a second Ctrl-C while the project is being deleted would kill
+	// the process in the middle of the cleanup.
 	const onSignal = (signal: NodeJS.Signals): void => {
+		if (stopping) return
+		stopping = true
 		console.log(`\n${signal}: stopping the suite`)
-		cleanup()
-		process.exit(130)
+		if (running !== null) running.kill('SIGTERM')
+		const clean = cleanup()
+		process.exit(clean ? 130 : 1)
 	}
-	process.once('SIGINT', onSignal)
-	process.once('SIGTERM', onSignal)
+	process.on('SIGINT', onSignal)
+	process.on('SIGTERM', onSignal)
 
+	let status = 1
 	try {
 		console.log(`creating project ${name}`)
 		createProject(name)
@@ -104,13 +117,13 @@ async function main(): Promise<number> {
 		}
 
 		console.log('')
-		const status = await runTests(env)
-		return interrupted ? 1 : status
+		status = await runTests(env)
 	} finally {
 		process.off('SIGINT', onSignal)
 		process.off('SIGTERM', onSignal)
-		cleanup()
+		if (!stopping && !cleanup()) status = 1
 	}
+	return status
 }
 
 main().then(

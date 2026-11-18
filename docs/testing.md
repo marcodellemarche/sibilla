@@ -21,7 +21,8 @@ The host change: the environment raises `fs.inotify.max_user_instances` to 512 t
 
 Projects answer at `http://<name>.sibilla.localhost:18000`; a client on the host uses the publishable key as `apikey`. Mailpit's UI and query API are at `http://mail.sibilla.localhost:18000` (`/api/v1/messages`), and every project's auth sends its mail there with `GOTRUE_MAILER_AUTOCONFIRM=false`, so sign-ups and magic links really produce an email whose links point back at the project URL. The keys file `.cache/local-env/project-<name>.env` holds `PROJECT_URL`, `PUBLISHABLE_KEY`, `SECRET_KEY`, `JWT_SECRET` and `DB_PASSWORD` for tests.
 
-The environment exists for `make e2e` (next) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
+The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
+
 ## Today
 
 `make check` is the one fast command that says whether the code is fine. It runs every step, even when an earlier one fails, prints a header and the tool's own output for each, then one `PASS` or `FAIL` line per step, and exits non-zero if any step failed.
@@ -33,23 +34,47 @@ The environment exists for `make e2e` (next) and local development; the ingress 
 | `staticcheck` | `staticcheck ./...`, pinned | static analysis `go vet` does not do |
 | `shellcheck` | every tracked `*.sh` outside `spikes/`, pinned | shell scripts |
 | `go test` | `go test ./...` | unit tests |
+| `e2e typecheck` | `tsc --noEmit` over `e2e/` | the types of the end-to-end suite |
 
 `spikes/` and `.worktrees/` are not checked: the spikes are throwaway and have their own modules.
+
+The `e2e typecheck` step installs the suite's dependencies from `e2e/package-lock.json` into `e2e/node_modules` when they are missing, so the first `make check` on a fresh clone needs the npm registry and every run after that does not. The versions are exact and live only in `e2e/package.json`: `@supabase/supabase-js` 2.119.0, the `supabase` CLI 3.2.0, `typescript` 5.9.3 and `@types/node` 24.19.2. `node_modules` is gitignored.
 
 The pinned versions are `SHELLCHECK_VERSION`, `SHELLCHECK_SHA256` and `STATICCHECK_VERSION` at the top of the `Makefile`, and nowhere else. They live in `.cache/`, which is gitignored: the first `make check` fetches staticcheck through the Go module proxy and the shellcheck release from GitHub, verifies its SHA-256, and every run after that reuses the cache without network access.
 
 To add a step, add a block to the `check` recipe in the `Makefile`: print a header, run the tool so its own output reaches the terminal, then call `record <step name> <exit code>`. The summary line and the exit code follow from that. A tool that has to be downloaded goes in `.cache/` with its version at the top of the `Makefile`.
 
-`make check-selftest` proves the checks can fail. It copies the repository into a temporary directory, checks that `make check` passes on the unchanged copy, then applies one break at a time to a fresh copy: wrong formatting, a wrong `Printf` verb, an unused function, a failing test, an unquoted variable in a shell script, and a file that does not compile. For each it asserts that `make check` exits non-zero, that the summary marks the expected step `FAIL`, and that the output names the broken file. It prints one `PASS` or `FAIL` line per case, prints the whole `make check` output of a failing case, removes its temporary directories on exit, and exits non-zero if any case failed.
+`make check-selftest` proves the checks can fail. It copies the repository into a temporary directory, checks that `make check` passes on the unchanged copy, then applies one break at a time to a fresh copy: wrong formatting, a wrong `Printf` verb, an unused function, a failing test, an unquoted variable in a shell script, a file that does not compile, and a test file in `e2e/` with a type error. For each it asserts that `make check` exits non-zero, that the summary marks the expected step `FAIL`, and that the output names the broken file. It prints one `PASS` or `FAIL` line per case, prints the whole `make check` output of a failing case, removes its temporary directories on exit, and exits non-zero if any case failed. Each copy links the real `e2e/node_modules`, so the self-test typechecks without the network.
 
 Spikes verify themselves with one script each, `spikes/<name>/verify.sh`, which exits 0 only when every pass criterion holds and prints which criterion failed otherwise. They are not part of `make check`.
+
+## End to end
+
+`make e2e` runs `env-up` first, so it works on a machine where the environment is not up yet, then installs the suite's dependencies when they are missing and runs `e2e/run.ts`. From no environment it takes about 15 minutes, most of it `env-up` and the project becoming ready; on a running environment it takes about 3 minutes, of which about a minute and a half is the project being created and deleted.
+
+The run creates one project with a unique name through `make env-project-create`, reads its keys file, and starts a `kubectl port-forward` to the project's Postgres service on a free local port: the cluster does not expose 5432, and the CLI needs a database URL. Nothing in the suite restarts Postgres, so the one forward lasts the whole run. At the end, also when a test fails or the run is interrupted, the forward stops and the project is deleted. `SIBILLA_E2E_KEEP=1 make e2e` keeps the project instead and prints the name to delete it with.
+
+The suite is a Node package in `e2e/` with the built-in `node:test` runner. Node 24 runs the TypeScript files directly. The tests run one file at a time, and the run prints one line per test with its name.
+
+| Test | What it proves |
+|---|---|
+| `the CLI applies the migrations and a second push finds nothing to apply` | `supabase db push --remote <db url>` applies `e2e/supabase/migrations/`, and the second push reports the database as up to date |
+| `the CLI lists the migration as applied on the database` | `supabase migration list --remote <db url>` has a row with both sides filled for the migration |
+| `two new users sign in with a magic link caught in Mailpit` | the mail reaches each recipient in Mailpit, its link gives a session through supabase-js, and `auth.getUser()` returns that address |
+| `each user reads back only its own notes` | row-level security: each user inserts a note and reads back only its own, never another user's |
+| `a client with only the publishable key reads no notes` | the publishable key alone sees nothing in a table behind row-level security |
+| `a user round-trips a file under its own prefix and the other user cannot read it` | the storage policies: a user uploads and downloads its own bytes, and the other user's download fails |
+| `a user receives its own insert and the other user does not` | Realtime `postgres_changes` delivers an insert to its owner's subscription and not to the other user's |
+
+Realtime on a fresh project sometimes drops the first change for a few seconds. The fixture subscribes, then inserts probe rows until one arrives, with a 60 second deadline and a failure that says how many probes arrived. Once a probe has arrived the real test runs once: no retry hides a broken subscription.
+
+To read a failure, look at the line the runner printed for the test: it carries the assertion message, and where the assertion is about a response it carries the error or the rows that came back. A failure that says the project was not created or the port-forward did not start is the environment, not the suite, and the message shows the command and its output. A mail that never arrives lists the recipients Mailpit saw, and a magic link that is refused prints the auth error.
 
 ## Planned
 
 | Layer | Command | Covers |
 |---|---|---|
 | Everything fast | `make check` | format, lint, typecheck, unit tests, fast integration tests |
-| End to end | `make e2e` | a local environment, a created project, real clients: supabase-js, the `supabase` CLI, a mail catcher for magic links |
 | CI | same two commands | nothing CI-only |
 
 ## Rules for failure output

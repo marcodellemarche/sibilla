@@ -25,6 +25,11 @@ copy_repo() {
 	(cd "$repo" && git ls-files -z --cached --others --exclude-standard) |
 		(cd "$repo" && tar --null -T - -c -f -) |
 		tar -xf - -C "$dest"
+	# The copy typechecks its own sources but reuses the installed dependencies,
+	# so a self-test case does not need the network.
+	if [ -d "$repo/e2e/node_modules" ]; then
+		ln -s "$repo/e2e/node_modules" "$dest/e2e/node_modules"
+	fi
 }
 
 run_check() {
@@ -92,6 +97,17 @@ func broken() {
 EOF
 }
 
+break_e2etypecheck() {
+	cat >"$1/e2e/test/badtype.test.ts" <<'EOF'
+import test from 'node:test'
+
+test('a test with a type error', () => {
+	const count: number = 'not a number'
+	console.log(count)
+})
+EOF
+}
+
 case_check() {
 	local name=$1 expected_step=$2 apply=$3
 	shift 3
@@ -147,6 +163,8 @@ case_check shellcheck shellcheck break_shellcheck scripts/bad-shell.sh
 # path on the FAIL line is what carries the directory.
 case_check gotest "go test" break_gotest badtest_test.go sibilla/cmd/sibilla-api
 case_check compile "go vet" break_compile cmd/sibilla-api/badcompile.go
+# tsc prints the path relative to e2e/, which is where the check runs it.
+case_check e2etypecheck "e2e typecheck" break_e2etypecheck test/badtype.test.ts
 
 if [ "$failures" -ne 0 ]; then
 	printf '\n%d self-test case(s) failed\n' "$failures"
