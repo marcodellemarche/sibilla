@@ -15,7 +15,7 @@ Written 2026-11-17, second session.
 
 ## Do next
 
-1. Task 009 (spike 3, Studio behind the console) is running with `model-b`, worktree `.worktrees/009-studio-spike-behind-console`, 90 minute timeout. When it finishes: rerun, review, record, merge.
+1. Task 009 (spike 3, Studio behind the console) is waiting: `model-b` stopped after about 80 minutes because its model endpoint became unreachable (HTTP 502, connection refused). Its work is saved as a WIP commit on `task/009-studio-spike-behind-console` (worktree `.worktrees/009-studio-spike-behind-console`). Last run: no credential leak (C passes); Studio hosts still serve the console page instead of Studio, and alice gets 200 on the root of project B's Studio host. Resume with the same pi session when Model B is reachable again.
 2. Then plan the test harness (`roadmap.md`).
 
 ## Things to know
