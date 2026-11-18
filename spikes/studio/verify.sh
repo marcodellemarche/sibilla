@@ -40,6 +40,8 @@ markers="{\"$ns_a\":\"$table_a\",\"$ns_b\":\"$table_b\"}"
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/sibilla-studio-spike.XXXXXX")
+# SIBILLA_SPIKE_LOG=<file> keeps the browser and console logs after the run.
+keep_logs=${SIBILLA_SPIKE_LOG:-}
 console_bin="$work/console"
 console_log="$work/console.log"
 console_pid=
@@ -50,6 +52,12 @@ path_verdict=""
 extra_cleanup=remove_work
 remove_work() {
 	stop_console
+	if [ -n "$keep_logs" ]; then
+		mkdir -p "$(dirname "$keep_logs")"
+		cat "$work"/*.log >"$keep_logs" 2>/dev/null
+		cp "$work"/*.json "$(dirname "$keep_logs")/" 2>/dev/null
+		note "logs kept in $keep_logs"
+	fi
 	rm -rf "$work"
 }
 mkdir -p "$work"
@@ -134,8 +142,22 @@ note "marker tables applied: $ns_a.$table_a, $ns_b.$table_b"
 
 # --- port-forwards, one per project ----------------------------------------------
 
-forward_envoy $ns_a $port_a || die "cannot port-forward to the Envoy of $ns_a"
-forward_envoy $ns_b $port_b || die "cannot port-forward to the Envoy of $ns_b"
+# kubectl port-forward listens on both loopback families by itself, and which one
+# wins is not ours to guess, so it is asked for 127.0.0.1 explicitly and the
+# readiness probe uses the same address the console will dial.
+forward_envoy_v4() { # namespace local_port
+	kubectl port-forward --address 127.0.0.1 -n "$1" "svc/$(fullname "$1")-envoy" "$2:8000" >/dev/null 2>&1 &
+	forward_pids+=($!)
+	local _
+	for _ in $(seq 30); do
+		[ "$(http_code "$2" /)" != 000 ] && return 0
+		sleep 1
+	done
+	return 1
+}
+
+forward_envoy_v4 $ns_a $port_a || die "cannot port-forward to the Envoy of $ns_a"
+forward_envoy_v4 $ns_b $port_b || die "cannot port-forward to the Envoy of $ns_b"
 note "port-forwards: $ns_a on 127.0.0.1:$port_a, $ns_b on 127.0.0.1:$port_b"
 
 # --- the console ----------------------------------------------------------------
@@ -146,12 +168,12 @@ note "port-forwards: $ns_a on 127.0.0.1:$port_a, $ns_b on 127.0.0.1:$port_b"
 config="$work/console.json"
 {
 	printf '{"projects":['
-	printf '{"ref":"%s","upstream":"http://127.0.0.1:%s","username":"%s","password":"%s","studio_host":"studio-%s.sibilla.localhost:%s","prefix":"/projects/%s/studio"},' \
+	printf '{"ref":"%s","upstream":"http://127.0.0.1:%s","username":"%s","password":"%s","studio_host":"studio-%s.sibilla.localhost","prefix":"/projects/%s/studio"},' \
 		"$ns_a" "$port_a" "$(secret_value $ns_a "$(fullname $ns_a)-envoy-auth" username)" \
-		"$(secret_value $ns_a "$(fullname $ns_a)-envoy-auth" password)" "$ns_a" "$console_port" "$ns_a"
-	printf '{"ref":"%s","upstream":"http://127.0.0.1:%s","username":"%s","password":"%s","studio_host":"studio-%s.sibilla.localhost:%s","prefix":"/projects/%s/studio"}' \
+		"$(secret_value $ns_a "$(fullname $ns_a)-envoy-auth" password)" "$ns_a" "$ns_a"
+	printf '{"ref":"%s","upstream":"http://127.0.0.1:%s","username":"%s","password":"%s","studio_host":"studio-%s.sibilla.localhost","prefix":"/projects/%s/studio"}' \
 		"$ns_b" "$port_b" "$(secret_value $ns_b "$(fullname $ns_b)-envoy-auth" username)" \
-		"$(secret_value $ns_b "$(fullname $ns_b)-envoy-auth" password)" "$ns_b" "$console_port" "$ns_b"
+		"$(secret_value $ns_b "$(fullname $ns_b)-envoy-auth" password)" "$ns_b" "$ns_b"
 	printf '],"users":['
 	printf '{"name":"alice","password":"alice-spike","sees":["%s"]},' "$ns_a"
 	printf '{"name":"bob","password":"bob-spike","sees":["%s","%s"]}' "$ns_a" "$ns_b"
@@ -167,6 +189,12 @@ printf '{"passwords":["%s","%s"],"login":{"alice":"alice-spike","bob":"bob-spike
 	"$(secret_value $ns_b "$(fullname $ns_b)-envoy-auth" password)" >"$secrets"
 chmod 600 "$secrets"
 
+# A console left over from an earlier run would answer for this one, so the port
+# has to be free before we start.
+if curl -fsS -o /dev/null -m 2 "$console_url/login" 2>/dev/null; then
+	die "something already answers on $console_url, stop it first"
+fi
+
 "$console_bin" -addr "$console_addr" -addr6 "$console_addr6" -cookie-domain sibilla.localhost -projects "$config" >"$console_log" 2>&1 &
 console_pid=$!
 for _ in $(seq 60); do
@@ -179,7 +207,6 @@ note "console on $console_url"
 # --- the browser, as bob and as alice -------------------------------------------
 
 projects_arg="$ns_a=studio-$ns_a.sibilla.localhost:$console_port,$ns_b=studio-$ns_b.sibilla.localhost:$console_port"
-browser_log="$work/browser.log"
 
 # Playwright's Chromium is a downloaded, dynamically linked build; on a machine
 # where LD_LIBRARY_PATH points at another libc (nix here) it dies with a symbol
@@ -189,24 +216,40 @@ browser_env() {
 	env -u LD_LIBRARY_PATH PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" "$@"
 }
 
-run_browser() { # user mode
-	(cd "$here" && browser_env timeout 900 node browser.mjs \
-		--user "$1" --mode "$2" --projects "$projects_arg" --tables "$markers" --secrets "$secrets") 2>&1 | tee -a "$browser_log"
+run_browser() { # user mode log
+	local log=$3
+	(cd "$here" && browser_env timeout 1200 node browser.mjs \
+		--user "$1" --mode "$2" --projects "$projects_arg" --tables "$markers" \
+		--sees "$(sees_of "$1")" --secrets "$secrets") 2>&1 | tee -a "$log"
 	return "${PIPESTATUS[0]}"
 }
 
-# Criterion A: bob sees both projects.
+sees_of() { # user
+	case "$1" in
+	alice) printf '%s' "$ns_a" ;;
+	*) printf '%s,%s' "$ns_a" "$ns_b" ;;
+	esac
+}
+
+# Prints the FAIL lines of one browser run, without the user and mode prefix.
+browser_failures() { # log
+	grep '^FAIL ' "$1" | sed 's/^FAIL \[[^]]*\] //' | paste -sd';' - | sed 's/;/; /g'
+}
+
+# Criterion A: bob sees both projects and both Studios work for him.
+a_log="$work/browser-bob.log"
 a_ok=0
-if run_browser bob host; then a_ok=1; fi
+if run_browser bob host "$a_log"; then a_ok=1; fi
 if [ $a_ok = 1 ]; then
 	pass "A bob" "both Studios open from the console with no basic auth prompt, each lists only its own marker table, and select 1 returns 1 in each"
 else
-	fail "A bob" "one of the checks above failed, see the browser lines"
+	fail "A bob" "$(browser_failures "$a_log")"
 fi
 
-# Criterion B: alice sees project A, and project B's Studio host refuses her.
+# Criterion B: alice sees project A only, and every path on project B's Studio host refuses her.
+b_log="$work/browser-alice.log"
 b_ok=0
-if run_browser alice host; then b_ok=1; fi
+if run_browser alice host "$b_log"; then b_ok=1; fi
 
 cookie=$(curl -s -o /dev/null -D - -X POST -d 'user=alice&pass=alice-spike' "$console_url/login" |
 	awk 'tolower($1) == "set-cookie:" {print $2}' | cut -d';' -f1)
@@ -222,18 +265,21 @@ if printf '%s\n' "${refusals[@]}" | grep -qv '=403$'; then
 elif [ "$without_cookie" != 403 ]; then
 	fail "B alice" "$ns_a's Studio host answered $without_cookie with no session, want 403"
 elif [ $b_ok = 1 ]; then
-	pass "B alice" "project A's Studio works as for bob, and every request to $ns_b's Studio host gets 403 from the console proxy, including Studio API paths (${refusals[*]})"
+	pass "B alice" "project A's Studio works as for bob, $ns_b is not in her project list, and every request to $ns_b's Studio host gets 403 from the console proxy, including Studio API paths (${refusals[*]})"
 else
-	fail "B alice" "project A's Studio failed for alice, see the browser lines"
+	fail "B alice" "$(browser_failures "$b_log")"
 fi
 
 # Criterion C is inside browser.mjs, which fails if a credential reached a page or
 # the browser left the console and the Studio hosts. Repeat the tally here so the
 # criterion has its own line.
-stray_hosts=$(grep 'all hosts contacted' "$browser_log" | sed 's/.*: //' | tr ',' '\n' | tr -d ' ' |
+# Criterion C is checked inside every browser run; this line gathers all of them.
+c_log="$work/browser-c.log"
+cat "$a_log" "$b_log" >"$c_log"
+stray_hosts=$(grep 'all hosts contacted' "$c_log" | sed 's/.*: //' | tr ',' '\n' | tr -d ' ' |
 	grep -v -e '^$' -e "^$console_host$" -e "^studio-sibilla-a.sibilla.localhost:$console_port$" -e "^studio-sibilla-b.sibilla.localhost:$console_port$")
-if grep -q '^FAIL .*no basic auth credential' "$browser_log" || grep -q '^FAIL .*browser stayed on' "$browser_log"; then
-	fail "C no leak" "$(grep '^FAIL .*no basic auth credential\|^FAIL .*browser stayed on' "$browser_log" | sed 's/^FAIL \[[^]]*\] //' | tr '\n' ' ')"
+if grep -q '^FAIL .*no basic auth credential' "$c_log" || grep -q '^FAIL .*browser stayed on' "$c_log"; then
+	fail "C no leak" "$(grep '^FAIL .*no basic auth credential\|^FAIL .*browser stayed on' "$c_log" | sed 's/^FAIL \[[^]]*\] //' | tr '\n' ' ')"
 elif [ -n "$stray_hosts" ]; then
 	fail "C no leak" "the browser also contacted: $(echo $stray_hosts)"
 else
@@ -244,19 +290,15 @@ fi
 
 path_log="$work/browser-path.log"
 path_ok=0
-if (cd "$here" && browser_env timeout 900 node browser.mjs \
-	--user bob --mode path --projects "$projects_arg" --tables "$markers" --secrets "$secrets") >"$path_log" 2>&1; then
-	path_ok=1
-fi
+if run_browser bob path "$path_log"; then path_ok=1; fi
 grep -e '^PASS' -e '^FAIL' "$path_log" | sed 's/^/   /'
 if [ $path_ok = 1 ]; then
 	path_verdict="works"
 	pass "D path prefix" "the path-prefix variant works with the same checks as A: $console_url/projects/<ref>/studio/"
 else
 	path_verdict="fails"
-	pass "D path prefix" "the path-prefix variant fails, which is a valid result: $(grep '^FAIL' "$path_log" | head -3 | sed 's/^FAIL \[[^]]*\] //' | tr '\n' ';')"
-	note "the full path-prefix run is in $path_log until this script exits"
-	note "first failing check: $(grep '^FAIL' "$path_log" | head -1)"
+	pass "D path prefix" "the path-prefix variant fails, which is a valid result (FINDINGS.md says what breaks): $(browser_failures "$path_log")"
+	note "first failing check: $(grep '^FAIL ' "$path_log" | head -1)"
 fi
 
 # --- E: cleanup ------------------------------------------------------------------

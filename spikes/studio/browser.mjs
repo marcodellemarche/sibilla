@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 const consoleURL = process.env.CONSOLE_URL ?? 'http://console.sibilla.localhost:18080'
 
 function parseArgs(argv) {
-  const args = { user: '', mode: 'host', projects: [], tables: {}, secretFile: '' }
+  const args = { user: '', mode: 'host', projects: [], tables: {}, sees: [], secretFile: '' }
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]
     const value = argv[++i]
@@ -27,6 +27,9 @@ function parseArgs(argv) {
         break
       case '--tables':
         args.tables = JSON.parse(value)
+        break
+      case '--sees':
+        args.sees = value.split(',').filter(Boolean)
         break
       case '--secrets':
         args.secretFile = value
@@ -99,6 +102,8 @@ context.on('response', async (response) => {
 const page = await context.newPage()
 page.on('request', (request) => {
   const url = new URL(request.url())
+  // data: and blob: URLs belong to the page itself and have no host.
+  if (!url.host) return
   requests.push({ host: url.host, path: url.pathname + url.search, status: null })
   const last = requests[requests.length - 1]
   request.response().then((response) => {
@@ -123,14 +128,34 @@ note('projects listed', listed.join(', ') || 'none')
 
 const seenTables = {}
 
+// The project list shows exactly the projects this account may open.
+const shouldSee = args.sees.length ? args.sees : args.projects.map((entry) => entry.split('=')[0])
+const missing = shouldSee.filter((ref) => !listed.includes(ref))
+const extra = listed.filter((ref) => !shouldSee.includes(ref))
+check(
+  missing.length === 0 && extra.length === 0,
+  `${args.user} sees ${shouldSee.join(', ') || 'nothing'} in the project list`,
+  `listed ${listed.join(', ') || 'nothing'}${missing.length ? `, missing ${missing.join(', ')}` : ''}${extra.length ? `, should not see ${extra.join(', ')}` : ''}`,
+)
+
 for (const entry of args.projects) {
   const [ref, host] = entry.split('=')
   const prefix = args.mode === 'path' ? `/projects/${ref}/studio` : ''
   const url = args.mode === 'path' ? `${consoleURL}${prefix}/` : `http://${host}/`
   const table = args.tables[ref]
 
-  if (!listed.includes(ref)) {
-    check(false, `${ref} listed for ${args.user}`, `the project list has ${listed.join(', ') || 'nothing'}`)
+  if (!shouldSee.includes(ref)) {
+    // Not this account's project: every path on its Studio host must be refused
+    // by the console, and the browser must never get a page of it.
+    const probes = ['/', '/project/default', '/api/platform/profile', '/api/platform/projects/default/database/tables', '/rest/v1/1']
+    const answers = []
+    for (const probe of probes) {
+      const target = args.mode === 'path' ? `${consoleURL}${prefix}${probe}` : `http://${host}${probe}`
+      const response = await page.request.get(target, { maxRedirects: 0 })
+      answers.push(`${probe}=${response.status()}`)
+    }
+    const leakedPage = answers.filter((answer) => !answer.endsWith('=403'))
+    check(leakedPage.length === 0, `${ref} refused to ${args.user} on every path`, answers.join(' '))
     continue
   }
 
@@ -144,11 +169,24 @@ for (const entry of args.projects) {
   }
   const title = await page.title().catch(() => '')
   const bodyText = await page.locator('body').innerText().catch(() => '')
+  const studioLoaded =
+    navigation.status() === 200 &&
+    !/looking for something/i.test(bodyText) &&
+    !/^Projects for /.test(bodyText.trim()) &&
+    !/^\s*User\s*Password\s*Sign in/.test(bodyText.trim())
+  const answer = await navigation.allHeaders().catch(() => ({}))
+  const who = /^404 page not found/.test(bodyText.trim()) ? 'the console router' : 'Studio'
+  const redirect = navigation.request().redirectedFrom()
+  if (redirect) note(`${ref} redirect`, `${redirect.url()} -> ${navigation.url()} (location ${JSON.stringify(answer['location'] ?? '')})`)
   check(
-    navigation.status() === 200 && !/looking for something/i.test(bodyText),
+    studioLoaded,
     `${ref} opens`,
-    `HTTP ${navigation.status()}, title ${JSON.stringify(title)}, body starts ${JSON.stringify(bodyText.replace(/\s+/g, ' ').slice(0, 120))}`,
+    `HTTP ${navigation.status()} from ${who}, title ${JSON.stringify(title)}, content-type ${JSON.stringify(answer['content-type'] ?? '')}, body starts ${JSON.stringify(bodyText.replace(/\s+/g, ' ').slice(0, 120))}`,
   )
+  if (!studioLoaded) {
+    note(`${ref} skipped`, 'Studio did not load, so its editors are not checked')
+    continue
+  }
 
   // --- table editor: the project's own marker table must be listed --------------
 
@@ -186,41 +224,38 @@ for (const entry of args.projects) {
       `${ref} table editor lists ${table} and nothing of another project`,
       `listed ${JSON.stringify(tablesSeen)}${others.length ? ', also ' + JSON.stringify(others) : ''}`,
     )
-    const otherStudio = Object.entries(seenTables).find(([other, seen]) => other !== ref && seen.table && seen.pageText.includes(seen.table))
-    if (otherStudio) {
-      note('overlap', `this page also shows ${otherStudio[1].table}, the marker of ${otherStudio[0]}`)
-    }
   }
 
   // --- SQL editor: `select 1` returns 1 ------------------------------------------
 
   const sqlURL = args.mode === 'path' ? `${consoleURL}${prefix}/project/default/sql/new` : `http://${host}/project/default/sql/new`
   let sqlResult = ''
+  let sqlOK = false
   try {
     await page.goto(sqlURL, { waitUntil: 'domcontentloaded', timeout: 90_000 })
-    const editor = page.locator('.monaco-editor').first()
-    await editor.waitFor({ timeout: 60_000 })
-    await editor.click()
+    // The editor is monaco; wait for it to have mounted and taken the focus.
+    const editor = page.locator('.monaco-editor textarea.inputarea').first()
+    await editor.waitFor({ state: 'attached', timeout: 90_000 })
+    await page.locator('.monaco-editor').first().click()
+    await page.waitForTimeout(1000)
     await page.keyboard.press('ControlOrMeta+A')
-    await page.keyboard.type('select 1;')
+    await page.keyboard.press('Delete')
+    await page.keyboard.insertText('select 1 as spike_marker_value;')
+    // Studio runs the query with Ctrl/Cmd+Enter, or the Run button.
+    await page.keyboard.press('ControlOrMeta+Enter')
     const runButton = page.getByRole('button', { name: /^run/i }).first()
-    if (await runButton.count()) {
-      await runButton.click()
-    } else {
-      await page.keyboard.press('ControlOrMeta+Enter')
-    }
-    // The result grid of the SQL editor, or an error banner if the query failed.
-    await page.waitForFunction(
-      () => /select 1|1 row|Rows|Error|error|Success/i.test(document.body.innerText),
-      undefined,
-      { timeout: 60_000 },
-    )
+    if (await runButton.count()) await runButton.click().catch(() => {})
+    // The results grid renders the column name the query asked for.
+    await page
+      .waitForFunction(() => /spike_marker_value/i.test(document.body.innerText), undefined, { timeout: 90_000 })
+      .catch(() => {})
     await page.waitForTimeout(4000)
-    sqlResult = (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 400)
+    sqlResult = (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(-600)
+    sqlOK = /spike_marker_value/.test(sqlResult) && /\b1\b/.test(sqlResult) && !/failed to run sql|error/i.test(sqlResult)
   } catch (err) {
-    check(false, `${ref} sql editor runs select 1`, err.message.split('\n')[0])
+    sqlResult = err.message.split('\n')[0]
   }
-  check(/\b1\b/.test(sqlResult) && !/error/i.test(sqlResult), `${ref} sql editor runs select 1`, sqlResult)
+  check(sqlOK, `${ref} sql editor runs select 1`, sqlResult)
 
   // --- where did the page go ----------------------------------------------------
 

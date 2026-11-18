@@ -93,14 +93,26 @@ func (s *server) hostAware(mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// r.Host still carries the port, the configured Studio hosts do not.
 		host := strings.Split(r.Host, ":")[0]
+		rec := &statusRecorder{ResponseWriter: w, status: 200}
+		defer func() { log.Printf("%s %s%s -> %d", r.Method, r.Host, r.URL.Path, rec.status) }()
 		for _, p := range s.projects {
 			if strings.EqualFold(host, p.studioHost) {
-				s.serveStudio(w, r, p)
+				s.serveStudio(rec, r, p)
 				return
 			}
 		}
-		mux.ServeHTTP(w, r)
+		mux.ServeHTTP(rec, r)
 	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
 }
 
 func (s *server) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +222,16 @@ func (s *server) handlePrefixed(w http.ResponseWriter, r *http.Request) {
 		proxy(w, r, p, rest)
 		return
 	}
+	log.Printf("no project prefix for %q, known: %s", r.URL.Path, s.prefixes())
 	http.NotFound(w, r)
+}
+
+func (s *server) prefixes() string {
+	var out []string
+	for _, p := range s.projects {
+		out = append(out, p.prefix)
+	}
+	return strings.Join(out, " ")
 }
 
 func refuse(w http.ResponseWriter, p *project) {
