@@ -56,10 +56,10 @@ func main() {
 		log.Fatal("console: -projects is required")
 	}
 	s, err := load(*projectsFile)
-	s.cookieDomain = *cookieDomain
 	if err != nil {
 		log.Fatalf("console: %v", err)
 	}
+	s.cookieDomain = *cookieDomain
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleHome)
