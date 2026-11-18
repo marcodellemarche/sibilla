@@ -11,9 +11,9 @@ TOOLS := $(CACHE)/bin
 SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)/shellcheck
 E2E_DIR := $(CURDIR)/e2e
 
-# Installs the suite's dependencies from the lockfile when they are missing.
-# npm ci also removes what the lockfile does not list, so node_modules matches it.
-E2E_DEPS = (cd "$(E2E_DIR)" && [ -x node_modules/.bin/tsc ] || $(NPM) ci --no-fund --no-audit)
+# Installs the suite's dependencies from the lockfile when they are missing or
+# older than it. npm ci also removes what the lockfile does not list.
+E2E_DEPS = (cd "$(E2E_DIR)" && { { [ -x node_modules/.bin/tsc ] && [ node_modules/.package-lock.json -nt package-lock.json ]; } || $(NPM) ci --no-fund --no-audit; })
 
 # Sources the checks look at: the root module and the scripts. spikes/ and
 # .worktrees/ are throwaway and have their own modules.

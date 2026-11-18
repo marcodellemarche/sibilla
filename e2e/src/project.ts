@@ -2,9 +2,9 @@
 // environment's Make targets, and the port-forward the CLI needs to reach the
 // project's Postgres, which the cluster does not expose.
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { repoRoot, kubeconfigPath, keysFile, readProjectKeys, type ProjectKeys } from './env.ts'
+import { repoRoot, kubeconfigPath, readProjectKeys, type ProjectKeys } from './env.ts'
 
 const portForwardReadyMs = 30000
 
@@ -84,5 +84,3 @@ export function databaseUrl(keys: ProjectKeys, localPort: number): string {
 	return `postgresql://postgres:${encodeURIComponent(keys.dbPassword)}@127.0.0.1:${localPort}/postgres`
 }
 
-export type { ChildProcess }
-export { keysFile }
