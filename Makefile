@@ -5,9 +5,15 @@ SHELLCHECK_SHA256 := 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e2
 STATICCHECK_VERSION := v0.8.2
 
 GO ?= go
+NPM ?= npm
 CACHE ?= $(CURDIR)/.cache
 TOOLS := $(CACHE)/bin
 SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)/shellcheck
+E2E_DIR := $(CURDIR)/e2e
+
+# Installs the suite's dependencies from the lockfile when they are missing.
+# npm ci also removes what the lockfile does not list, so node_modules matches it.
+E2E_DEPS = (cd "$(E2E_DIR)" && [ -x node_modules/.bin/tsc ] || $(NPM) ci --no-fund --no-audit)
 
 # Sources the checks look at: the root module and the scripts. spikes/ and
 # .worktrees/ are throwaway and have their own modules.
@@ -18,7 +24,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-down
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-down e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -58,6 +64,13 @@ check:
 	record shellcheck $$shellcheck_rc; \
 	printf '\n==> go test\n'; \
 	$(GO) test ./...; record 'go test' $$?; \
+	printf '\n==> e2e typecheck\n'; \
+	e2e_rc=1; \
+	if $(E2E_DEPS); then \
+		e2e_rc=0; \
+		(cd "$(E2E_DIR)" && node_modules/.bin/tsc --noEmit) || e2e_rc=1; \
+	fi; \
+	record 'e2e typecheck' $$e2e_rc; \
 	printf '\n==> summary\n'; \
 	cat "$$results"; \
 	[ "$$failed" -eq 0 ]
@@ -82,3 +95,8 @@ env-smoke:
 
 env-down:
 	@scripts/env.sh down
+
+e2e:
+	@$(MAKE) --no-print-directory env-up
+	@$(E2E_DEPS)
+	@cd "$(E2E_DIR)" && node run.ts

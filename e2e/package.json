@@ -1,0 +1,18 @@
+{
+  "name": "sibilla-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end suite: a real project driven by the supabase CLI and supabase-js",
+  "scripts": {
+    "test": "node --experimental-strip-types run.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.119.0",
+    "supabase": "3.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "5.9.3"
+  }
+}

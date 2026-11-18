@@ -1,0 +1,6 @@
+project_id = "sibilla-e2e"
+
+# The CLI reads a config before it touches the database. This suite pushes
+# classic migrations only, so the declarative schema paths stay empty.
+[db.migrations]
+schema_paths = []
