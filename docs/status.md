@@ -22,14 +22,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Spike 2, part 3: images pinned per project, one project upgraded at a time | done, passed: the `pod` overlay pins images per project and survives reconciles; upgrading one project left the other's pods untouched |
 | Spike 3: stock Studio per project behind the console | done, passed: one Studio host per project behind our proxy, no second login, no credential in the browser. A path under the console host does not work without rebuilding the image |
 | Platform API language | Go, decision 0009 |
-| Harness, task 010: `make check` and a Go skeleton | in progress (`model-b`) |
+| Harness, task 010: `make check` and a Go skeleton | done: gofmt, go vet, staticcheck, shellcheck, go test; `make check-selftest` proves six deliberate breaks fail with the file named |
+| Harness, task 011: local environment | in progress (`model-b-pro`) |
 
 ## Next
 
-1. Task 010: `make check`.
-2. Task 011: a reproducible local environment (k3d with the operator and a mail catcher).
-3. Task 012: the end-to-end suite with supabase-js, the CLI and the mail catcher.
-4. CI, once Marco picks a remote.
+1. Task 011: a reproducible local environment (k3d with the operator and a mail catcher).
+2. Task 012: the end-to-end suite with supabase-js, the CLI and the mail catcher.
+3. CI, once Marco picks a remote.
 
 ## Open questions
 
@@ -53,3 +53,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 007 | `model-b` | 1 | no | 90 min (timed out after committing) + 43 min | Committed before the timeout this time. First version had a check that could not fail and a port-forward bug that looked like data loss; both fixed in one round. Planner corrected one untested claim in FINDINGS. |
 | 008 | `model-b-pro` | 1 | yes | 58 min + 13 min | Good analysis of the operator code. One check could not fail (a jsonpath that never iterated pods), fixed in one round. |
 | 009 | `model-b` | 1 | no | 80 min (model endpoint went down) + 77 min (model error at the end, work committed) + 50 min | Two runs cut by the model service, not by the task. Review found a SQL check that could not fail and a misleading table check; planner added the console cookie scope finding. |
+| 010 | `model-b` | 1 | yes | 22 min + 10 min | Clean first pass, the self-test is good. The review round (a checksum mismatch message, a stale comment) ended with no output and no change; planner applied the two fixes. |
