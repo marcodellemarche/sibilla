@@ -8,11 +8,15 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 project="smoke"
 url="http://$project.sibilla.localhost:18000"
 mail_api="http://mail.sibilla.localhost:18000/api/v1"
-address="smoke@example.com"
+# Unique per run: a leftover mail from an earlier smoke must never be
+# read as this run's magic link.
+address="smoke-$(date +%Y%m%d%H%M%S)-$$@example.com"
 
 failures=0
 key=
 magic_link=
+step_out=$(mktemp)
+trap 'rm -f "$step_out"' EXIT
 note() { printf '   > %s\n' "$*"; }
 
 cleanup() { make -C "$here" env-project-delete NAME="$project" >/dev/null 2>&1 || true; }
@@ -22,11 +26,11 @@ cleanup() { make -C "$here" env-project-delete NAME="$project" >/dev/null 2>&1 |
 step() {
 	local name=$1
 	shift
-	if "$@" >/tmp/env-smoke.out 2>&1; then
+	if "$@" >"$step_out" 2>&1; then
 		printf 'PASS %s\n' "$name"
 	else
 		printf 'FAIL %s\n' "$name"
-		sed 's/^/   > /' /tmp/env-smoke.out
+		sed 's/^/   > /' "$step_out"
 		failures=$((failures + 1))
 	fi
 }
@@ -104,3 +108,4 @@ if [ "$failures" -ne 0 ]; then
 	exit 1
 fi
 printf 'smoke: every step passed, project deleted\n'
+rm -f "$step_out"

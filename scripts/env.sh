@@ -18,7 +18,7 @@ inotify_limit=/proc/sys/fs/inotify/max_user_instances
 # the versions file is part of the repository
 source "$here/deploy/versions.env"
 # shellcheck disable=SC2153
-read -ra preload_images <<<"$PRELOAD_IMAGES"
+read -ra preload_images -d "" <<<"$PRELOAD_IMAGES" || true
 preload_images+=("$MAILPIT_IMAGE")
 
 k3d="$cache/bin/k3d"
@@ -38,19 +38,18 @@ require_tools() {
 
 download_k3d() {
 	mkdir -p "$(dirname "$k3d")"
+	[ -x "$k3d" ] && return 0
 	local url="https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION"
-	if [ ! -x "$k3d" ]; then
-		curl -fsSL "$url/k3d-linux-amd64" -o "$k3d.download" || die "cannot download k3d"
-		mv "$k3d.download" "$k3d"
-	fi
+	curl -fsSL "$url/k3d-linux-amd64" -o "$k3d.download" || die "cannot download k3d"
 	local want got
 	want=$(curl -fsSL "$url/checksums.txt" | awk '$2 ~ /(^|\/)k3d-linux-amd64$/ {print $1}')
-	got=$(sha256sum "$k3d" | awk '{print $1}')
+	got=$(sha256sum "$k3d.download" | awk '{print $1}')
 	if [ -z "$want" ] || [ "$got" != "$want" ]; then
-		rm -f "$k3d"
+		rm -f "$k3d.download"
 		die "k3d checksum mismatch (got $got, want $want)"
 	fi
-	chmod +x "$k3d"
+	chmod +x "$k3d.download"
+	mv "$k3d.download" "$k3d"
 }
 
 pull_image() {
@@ -85,16 +84,16 @@ import_images() {
 
 # --- the inotify limit ----------------------------------------------------------
 
-# The limit is per user on the whole host and not namespaced, so the
-# privileged node container can write it. The original value is saved under
-# the cache only when raised; env-down restores it.
+# Per-user, host-wide and not namespaced: the privileged node container
+# can write it. The original is saved only when first raised (a reboot
+# resets the host but must not overwrite the record).
 raise_inotify_limit() {
 	local original
 	original=$(cat "$inotify_limit")
 	[ "$original" -ge "$INOTIFY_WANTED" ] && return 0
-	docker exec "$node_name" sh -c "echo $INOTIFY_WANTED > $inotify_limit" ||
+	docker exec "$node_name" sh -c "echo $INOTIFY_WANTED > $inotify_limit" 2>/dev/null ||
 		die "cannot raise fs.inotify.max_user_instances from $original; Envoy aborts without a free inotify instance"
-	printf '%s\n' "$original" >"$cache/inotify-original"
+	[ -f "$cache/inotify-original" ] || printf '%s\n' "$original" >"$cache/inotify-original"
 	note "HOST CHANGE: fs.inotify.max_user_instances raised from $original to $(cat "$inotify_limit")"
 }
 
@@ -102,11 +101,16 @@ restore_inotify_limit() {
 	local original
 	[ -f "$cache/inotify-original" ] || return 0
 	original=$(cat "$cache/inotify-original")
-	rm -f "$cache/inotify-original"
 	if [ -n "$original" ] && [ "$(cat "$inotify_limit")" != "$original" ]; then
-		docker exec "$node_name" sh -c "echo $original > $inotify_limit" 2>/dev/null &&
+		if docker exec "$node_name" sh -c "echo $original > $inotify_limit" 2>/dev/null; then
 			note "HOST CHANGE undone: fs.inotify.max_user_instances back to $(cat "$inotify_limit")"
+		else
+			# The record stays so the value can still be restored by hand.
+			printf 'warning: cannot restore fs.inotify.max_user_instances; run: sudo sysctl fs.inotify.max_user_instances=%s\n' "$original" >&2
+			return 1
+		fi
 	fi
+	rm -f "$cache/inotify-original"
 }
 
 # --- cluster --------------------------------------------------------------------
@@ -176,6 +180,7 @@ cmd_up() {
 	if cluster_exists; then
 		write_kubeconfig
 		if cluster_healthy && operator_healthy && mailpit_healthy; then
+			raise_inotify_limit
 			printf 'already up: cluster %s healthy, operator and Mailpit ready\n' "$cluster"
 			return 0
 		fi
@@ -327,10 +332,11 @@ cmd_status() {
 	printf 'cluster %s: %s\n' "$cluster" "$cluster_state"
 
 	local inotify_state
-	if [ -f "$cache/inotify-original" ]; then inotify_state="raised to $(cat "$inotify_limit") (saved original: $(cat "$cache/inotify-original"))"
-	elif cluster_exists; then
-		if [ "$(cat "$inotify_limit")" -ge "$INOTIFY_WANTED" ]; then inotify_state="ok ($(cat "$inotify_limit"))"
-		else inotify_state="too low ($(cat "$inotify_limit"), need $INOTIFY_WANTED)"; failed=1; fi
+	if cluster_exists && [ "$(cat "$inotify_limit")" -lt "$INOTIFY_WANTED" ]; then
+		inotify_state="too low ($(cat "$inotify_limit"), need $INOTIFY_WANTED)"
+		failed=1
+	elif [ -f "$cache/inotify-original" ]; then
+		inotify_state="raised to $(cat "$inotify_limit") (saved original: $(cat "$cache/inotify-original"))"
 	else
 		inotify_state="ok ($(cat "$inotify_limit"))"
 	fi
@@ -353,9 +359,7 @@ cmd_status() {
 				*) line_value="not ready ($condition)"; failed=1 ;;
 			esac
 			printf 'project %s: %s, %s\n' "$ns" "$line_value" "$(project_url "$ns")"
-		done < <(kubectl get namespaces -o name 2>/dev/null | cut -d/ -f2 | sort | while IFS= read -r ns; do
-			[ -n "$(kubectl get project -n "$ns" -o name 2>/dev/null)" ] && printf '%s\n' "$ns"
-		done)
+		done < <(kubectl get project -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sort -u)
 	else
 		printf 'operator: unknown\n'
 		printf 'Mailpit: unknown\n'
