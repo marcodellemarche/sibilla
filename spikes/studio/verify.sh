@@ -241,7 +241,7 @@ a_log="$work/browser-bob.log"
 a_ok=0
 if run_browser bob host "$a_log"; then a_ok=1; fi
 if [ $a_ok = 1 ]; then
-	pass "A bob" "both Studios open from the console with no basic auth prompt, each lists only its own marker table, and select 1 returns 1 in each"
+	pass "A bob" "both Studios open from the console with no basic auth prompt, each table editor lists only its own marker table, and the SQL editor of each returns 42 for select 6 * 7"
 else
 	fail "A bob" "$(browser_failures "$a_log")"
 fi
@@ -265,7 +265,7 @@ if printf '%s\n' "${refusals[@]}" | grep -qv '=403$'; then
 elif [ "$without_cookie" != 403 ]; then
 	fail "B alice" "$ns_a's Studio host answered $without_cookie with no session, want 403"
 elif [ $b_ok = 1 ]; then
-	pass "B alice" "project A's Studio works as for bob, $ns_b is not in her project list, and every request to $ns_b's Studio host gets 403 from the console proxy, including Studio API paths (${refusals[*]})"
+	pass "B alice" "project A's Studio works as for bob (own marker table, select 6 * 7 gives 42), $ns_b is not in her project list, and every request to $ns_b's Studio host gets 403 from the console proxy, including Studio API paths (${refusals[*]})"
 else
 	fail "B alice" "$(browser_failures "$b_log")"
 fi

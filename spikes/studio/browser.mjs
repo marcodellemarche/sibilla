@@ -190,72 +190,89 @@ for (const entry of args.projects) {
 
   // --- table editor: the project's own marker table must be listed --------------
 
+  // The name cell of each row of Studio's table list, read from the row's own
+  // <td>s: the last cell holds "View columns", the second one the table name.
+  const tableRows = () =>
+    page.$$eval('tr', (rows) =>
+      rows
+        .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.innerText.trim()))
+        .filter((cells) => cells.length > 2 && cells[cells.length - 1].toLowerCase().includes('view columns'))
+        .map((cells) => cells[1]),
+    )
+
   let tablesSeen = []
+  let tableError = ''
   try {
     const tablesURL = args.mode === 'path' ? `${consoleURL}${prefix}/project/default/database/tables` : `http://${host}/project/default/database/tables`
     await page.goto(tablesURL, { waitUntil: 'domcontentloaded', timeout: 90_000 })
-    await page.waitForFunction(
-      () => document.body.innerText.includes('Tables') && !/loading/i.test(document.body.innerText.slice(0, 400)),
-      undefined,
-      { timeout: 60_000 },
-    )
+    // Wait for the list to settle: either a row with a name, or the empty state.
+    await page
+      .waitForFunction(
+        () => {
+          const text = document.body.innerText
+          return /No tables created yet|No results found/i.test(text) || /View columns/i.test(text)
+        },
+        undefined,
+        { timeout: 90_000 },
+      )
+      .catch(() => {})
     await page.waitForTimeout(2000)
-    tablesSeen = await page.locator('a[href*="/database/tables/"]').evaluateAll((els) => els.map((el) => el.innerText.trim()))
-    if (tablesSeen.length === 0) {
-      // no table rows yet: the empty state names the tables it found in its filter
-      tablesSeen = (await page.locator('body').innerText())
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => /^[a-z_][a-z0-9_]*$/.test(line))
-    }
+    tablesSeen = (await tableRows()).filter(Boolean)
   } catch (err) {
-    check(false, `${ref} table editor loads`, err.message.split('\n')[0])
+    tableError = err.message.split('\n')[0]
   }
-  const pageText = await page.locator('body').innerText().catch(() => '')
-  seenTables[ref] = { table, pageText }
+  if (tableError) check(false, `${ref} table editor loads`, tableError)
 
   if (!table) {
     note(`${ref} table editor`, `no marker table given, saw ${JSON.stringify(tablesSeen)}`)
   } else {
-    const hasOwn = tablesSeen.includes(table) || pageText.includes(table)
-    const others = Object.entries(args.tables).filter(([other, name]) => other !== ref && name && (tablesSeen.includes(name) || pageText.includes(name)))
+    const others = Object.entries(args.tables).filter(([other, name]) => other !== ref && name && tablesSeen.includes(name))
     check(
-      hasOwn && others.length === 0,
+      tablesSeen.includes(table) && others.length === 0,
       `${ref} table editor lists ${table} and nothing of another project`,
-      `listed ${JSON.stringify(tablesSeen)}${others.length ? ', also ' + JSON.stringify(others) : ''}`,
+      `the table list holds ${JSON.stringify(tablesSeen)}${others.length ? ', which includes ' + JSON.stringify(others) : ''}`,
     )
   }
 
-  // --- SQL editor: `select 1` returns 1 ------------------------------------------
+  // --- SQL editor: a query whose answer cannot be in its own text ----------------
 
   const sqlURL = args.mode === 'path' ? `${consoleURL}${prefix}/project/default/sql/new` : `http://${host}/project/default/sql/new`
-  let sqlResult = ''
+  // 42 appears nowhere in the query, so a cell holding 42 can only come from the database.
+  const query = 'select 6 * 7 as spike_answer;'
+  const expectedColumn = 'spike_answer'
+  const expectedValue = '42'
+  let sqlDetail = ''
   let sqlOK = false
   try {
     await page.goto(sqlURL, { waitUntil: 'domcontentloaded', timeout: 90_000 })
-    // The editor is monaco; wait for it to have mounted and taken the focus.
     const editor = page.locator('.monaco-editor textarea.inputarea').first()
     await editor.waitFor({ state: 'attached', timeout: 90_000 })
     await page.locator('.monaco-editor').first().click()
     await page.waitForTimeout(1000)
     await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.press('Delete')
-    await page.keyboard.insertText('select 1 as spike_marker_value;')
+    await page.keyboard.insertText(query)
     // Studio runs the query with Ctrl/Cmd+Enter, or the Run button.
     await page.keyboard.press('ControlOrMeta+Enter')
     const runButton = page.getByRole('button', { name: /^run/i }).first()
     if (await runButton.count()) await runButton.click().catch(() => {})
-    // The results grid renders the column name the query asked for.
+    // The results grid is a react-data-grid: one gridcell per value, header cells
+    // per column. Read the cells, never the page text, which also holds the query.
     await page
-      .waitForFunction(() => /spike_marker_value/i.test(document.body.innerText), undefined, { timeout: 90_000 })
+      .waitForFunction(
+        () => document.querySelectorAll('.rdg-cell').length > 0 || /error|failed/i.test(document.body.innerText),
+        undefined,
+        { timeout: 90_000 },
+      )
       .catch(() => {})
-    await page.waitForTimeout(4000)
-    sqlResult = (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(-600)
-    sqlOK = /spike_marker_value/.test(sqlResult) && /\b1\b/.test(sqlResult) && !/failed to run sql|error/i.test(sqlResult)
+    await page.waitForTimeout(3000)
+    const grid = await page.$$eval('.rdg-cell', (cells) => cells.map((cell) => cell.innerText.trim()))
+    sqlOK = grid.includes(expectedValue)
+    sqlDetail = `results grid cells ${JSON.stringify(grid.slice(0, 8))}`
   } catch (err) {
-    sqlResult = err.message.split('\n')[0]
+    sqlDetail = err.message.split('\n')[0]
   }
-  check(sqlOK, `${ref} sql editor runs select 1`, sqlResult)
+  check(sqlOK, `${ref} sql editor runs ${query} and the grid shows ${expectedColumn}=${expectedValue}`, sqlDetail)
 
   // --- where did the page go ----------------------------------------------------
 

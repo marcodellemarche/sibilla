@@ -6,14 +6,12 @@ Result: it works. Two projects, one console, one Studio per project on a host of
 
 ## Criteria (final run)
 
-```
-PASS A bob: both Studios open from the console with no basic auth prompt, each lists only its own marker table, and select 1 returns 1 in each
-PASS B alice: project A's Studio works as for bob, sibilla-b is not in her project list, and every request to sibilla-b's Studio host gets 403 from the console proxy, including Studio API paths (/=403 /project/default=403 /api/platform/profile=403 /api/platform/projects/default/database/tables=403 /rest/v1/spike_marker_sibilla_b=403)
-PASS C no leak: no response that reached the browser carried the basic auth credentials or a WWW-Authenticate header, and every request went to the console or a Studio host
-PASS D path prefix: the path-prefix variant fails, which is a valid result (FINDINGS.md says what breaks)
-PASS E cleanup: no container, volume or network named sibilla-spike-engine left, no console or port-forward process left, fs.inotify.max_user_instances back to 128
-Result: all criteria passed (path prefix: fails)
-```
+- `PASS A bob`: both Studios open from the console with no basic auth prompt, each table editor lists only its own marker table, and the SQL editor of each returns 42 for `select 6 * 7`.
+- `PASS B alice`: project A's Studio works as for bob, `sibilla-b` is not in her project list, and every request to `sibilla-b`'s Studio host gets 403 from the console proxy, including the Studio API paths `/api/platform/profile`, `/api/platform/projects/default/database/tables` and `/rest/v1/...`.
+- `PASS C no leak`: no response that reached the browser carried the basic auth credentials or a `WWW-Authenticate` header, and every request went to the console or a Studio host.
+- `PASS D path prefix`: the path-prefix variant fails, which is a valid result, and the section on question 2 says what breaks.
+- `PASS E cleanup`: no container, volume or network named `sibilla-spike-engine` left, no console or port-forward process left, and `fs.inotify.max_user_instances` back to 128.
+- `Result: all criteria passed (path prefix: fails)`.
 
 The run: both projects ready 68 seconds after the operator, marker migrations applied, port-forwards on 18001 and 18002, the console on `console.sibilla.localhost:18080`.
 
@@ -62,7 +60,7 @@ No. Two things are worth writing down:
 
 - **The path-prefix variant** (question 2), for the reason above. Left failing, recorded here.
 - **Chromium on a nix host.** The downloaded Playwright Chromium is a dynamically linked build, and on this machine `LD_LIBRARY_PATH` points at a different libc; the browser dies at launch with `symbol lookup error: ... librt.so.1: undefined symbol: __pointer_chk_guard, version GLIBC_PRIVATE`. `verify.sh` runs the browser with `env -u LD_LIBRARY_PATH`, which is enough. A machine without nix does not need it.
-- **The session cookie has to be set for a parent domain.** The console and the Studio hosts are separate hosts, so a cookie set by the console on `127.0.0.1` never reaches `studio-<ref>.sibilla.localhost`. The spike puts the console on `console.sibilla.localhost` and sets the cookie for `sibilla.localhost`. In production the console and the Studio hosts would share a registrable domain, so this is a configuration point, not a blocker.
+- **The session cookie has to be set for a parent domain, which is not what Sibilla can do.** The console and the Studio hosts are separate hosts, so a cookie set by the console on `127.0.0.1` never reaches `studio-<ref>.sibilla.localhost`. The spike puts the console on `console.sibilla.localhost` and sets the cookie for `sibilla.localhost`. That works here, but it puts the console session on the same parent domain as the tenant hosts, and a tenant's Edge Function would then be handed it: see point 8 under "What the console must do".
 - **A leftover process can silently serve a run.** One run passed the wrong console to the browser because an older one still held the port. `verify.sh` now refuses to start if something already answers on the console address.
 - Studio cancels in-flight requests when it navigates, so the console logs a few `502` lines with `context canceled`. They are the browser closing the connection, not a failure; no check depends on them.
 
@@ -75,6 +73,7 @@ No. Two things are worth writing down:
 5. **Never proxy a Studio request to the wrong project.** The upstream is per project, and the console must keep it that way; a single shared upstream would let one project's Studio read another's.
 6. **Listen on every loopback address the hostname resolves to**, or the browser's choice of `127.0.0.1` and `::1` will break half the requests.
 7. Do not plan on a path prefix. If we ever want Studio under a path, it means building our own Studio image, which decision 0003 rules out.
+8. **Do not scope the session cookie to a parent domain shared with tenant hosts.** The spike sets it on `sibilla.localhost` so that `console.sibilla.localhost` and `studio-<ref>.sibilla.localhost` share one session, and the browser then sends it to every host under that domain. In Sibilla a tenant host is `<ref>.<host>`, and it runs tenant code: an Edge Function served there would receive the console session cookie of anyone who opens it. The real console must keep its session off the tenant domain: Studio hosts on a domain of their own, or a host-only cookie set on each Studio host through a one-time token handed out by the console.
 
 ## Hosts the browser contacted
 
@@ -91,8 +90,9 @@ No other host was contacted in any run.
 ## What worked
 
 - The stock Studio image, unmodified, serves a complete project page behind the operator's Envoy, with our proxy in front and our own session in place of the basic auth prompt.
-- The table editor lists the tables of the project the Studio belongs to and nothing of the other project: `spike_marker_sibilla_a` in A, `spike_marker_sibilla_b` in B, never both.
-- The SQL editor runs `select 1 as spike_marker_value;` and shows `1 row` with the column and the value. This goes through Studio's `/api/platform/pg-meta/default/query`, which talks to postgres-meta from the cluster.
+- The table editor lists the tables of the project the Studio belongs to and nothing of the other project: the table list holds `["spike_marker_sibilla_a"]` in A and `["spike_marker_sibilla_b"]` in B, read from the name cell of each row that has a "View columns" button.
+- The SQL editor runs a query whose answer cannot appear in its own text, `select 6 * 7 as spike_answer;`, and the results grid holds `["spike_answer", "42"]`. The grid is a `react-data-grid`, so the check reads its cells, not the page text. This goes through Studio's `/api/platform/pg-meta/default/query`, which talks to postgres-meta from the cluster.
+- Both checks can fail. Run with `select * from no_such_table_xyz;` the SQL check reports `results grid cells []` and fails; run asking A for B's marker table the table check fails and names the table it found instead. The spike does not run these negative cases itself, because they need a cluster and a console that are already up; they were run by hand against a kept cluster.
 - The operator's `Migration` resource applies a marker table per project, as in the engine spike.
 - One console process proxies both projects, with two port-forwards behind it, and `bob` and `alice` see different projects.
 
