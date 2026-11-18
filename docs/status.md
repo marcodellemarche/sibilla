@@ -21,18 +21,21 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Engine choice | k3s with the community operator, decision 0008 (2026-11-17) |
 | Spike 2, part 3: images pinned per project, one project upgraded at a time | done, passed: the `pod` overlay pins images per project and survives reconciles; upgrading one project left the other's pods untouched |
 | Spike 3: stock Studio per project behind the console | done, passed: one Studio host per project behind our proxy, no second login, no credential in the browser. A path under the console host does not work without rebuilding the image |
-| Test harness | not started |
+| Platform API language | Go, decision 0009 |
+| Harness, task 010: `make check` and a Go skeleton | in progress (`model-b`) |
 
 ## Next
 
-1. Plan the test harness (`roadmap.md`): briefs for `make check`, a reproducible local environment, the end-to-end suite and CI.
+1. Task 010: `make check`.
+2. Task 011: a reproducible local environment (k3d with the operator and a mail catcher).
+3. Task 012: the end-to-end suite with supabase-js, the CLI and the mail catcher.
+4. CI, once Marco picks a remote.
 
 ## Open questions
 
 | Question | Who decides | Current lean |
 |---|---|---|
 | License | Marco | Apache-2.0, same as most of upstream |
-| Language of the platform API | planner | Go; the spike stub is in Go to try it |
 | Edge Runtime version: follow the CLI's bundler tag or the self-hosted stack's | planner, before milestone 2 | undecided; they differ today (`v1.79.1` and `v1.77.9`) |
 | Remote repository and visibility | Marco | none yet, local only |
 
