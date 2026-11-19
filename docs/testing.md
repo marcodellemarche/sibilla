@@ -16,7 +16,8 @@ Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resol
 | `make env-project-delete NAME=<ref>` | Deletes the project through the API and waits for `GET /v1/projects/{ref}` to answer 404. |
 | `make env-smoke` | Creates a project named `smoke` through the API, does a full magic-link login through Mailpit against it, deletes it through the API. One `PASS`/`FAIL` line per step. |
 | `make env-api` | Rebuilds only the `sibilla-api` image and redeploys it, for development on a running environment. |
-| `make env-bootstrap EMAIL=<e>` | Runs the admin bootstrap in the API pod and writes the token to `.cache/local-env/platform-token` (mode 600). `ORG_SLUG` and `ORG_NAME` default to `personal`/`Personal`, `EMAIL` to `admin@sibilla.localhost`. |
+| `make env-console` | Rebuilds only the `sibilla-console` image and redeploys it. |
+| `make env-bootstrap EMAIL=<e>` | Runs the admin bootstrap in the API pod and writes the token to `.cache/local-env/platform-token` (mode 600), the console password to `platform-password` and the address it belongs to to `platform-email`. `ORG_SLUG` and `ORG_NAME` default to `personal`/`Personal`, `EMAIL` to `admin@sibilla.localhost`. The password is generated once and kept, or set with `PASSWORD=`, and it reaches the pod on stdin so it is never in a command line. |
 | `make platform-smoke` | Bootstraps, does one authenticated and one refused request, checks the RBAC, creates a project through `POST /v1/projects` and waits for `ACTIVE_HEALTHY`, reads its keys, probes the project's auth, checks another organization gets 404 and cannot mint a login role, deletes it and waits for the namespace to go, checks the audit log, restarts the API and database pods, checks the same token still works. One `PASS`/`FAIL` line per step. |
 | `make env-down` | Deletes the cluster and everything it created, restores the host, removes the cache entries of the environment. |
 
@@ -28,6 +29,14 @@ A project's database is reachable from the host at `db.<ref>.sibilla.localhost:5
 
 The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
 
+## The console
+
+The console runs in the cluster next to the API, at `http://console.sibilla.localhost:18000`, and is built and deployed by `env-up` like the rest; `make env-console` rebuilds only it. It has its own line in `make env-status`. `docs/spec/console.md` has the pages and the `/platform/` routes.
+
+The console's own tests are `go test ./cmd/sibilla-console`: they run the pages against a fake platform API with a cookie jar, so they cover the sessions, the forgery check, every page's happy path, an API failure shown instead of swallowed, and that no password, token or session id reaches the console's log.
+
+Signing in needs a password. `make env-bootstrap` sets one and keeps it in `.cache/local-env/platform-password` (mode 600), with the address it belongs to in `platform-email`. A person can sign in with those two; the e2e suite does.
+
 ## The platform in the local environment
 
 The platform itself runs in the cluster: its Postgres (`sibilla-db`, a StatefulSet with a volume) and the `sibilla-api` image built from `deploy/api/Dockerfile`, both in `sibilla-system`, deployed by `deploy/dev/platform.yaml`. The image builds statically on the pinned Go image and runs as non-root in a distroless static image pinned by digest; every pin lives in `deploy/versions.env`.
@@ -36,7 +45,9 @@ A k3d registry (`sibilla-dev-registry`, host port 12345) receives the built imag
 
 The API is reachable at `http://api.sibilla.localhost:18000`: `GET /healthz` answers `ok` when the store answers a ping, and `GET /v1/organizations` with `Authorization: Bearer <token>` answers the token's organizations as `[{"id": <slug>, "name": <name>}]`; every refusal, missing, malformed, unknown, revoked or expired, is 401 with a JSON `message` body. Requests are logged one line each (method, path, status, duration) and the token never appears in a log.
 
-`make env-bootstrap EMAIL=<e>` runs `sibilla-api admin bootstrap` in the API pod: it creates the user and the organization if they do not exist (as `store.SystemActor`), issues a new token as that user and prints only the token on stdout, which the script captures. Running it twice issues a second token and leaves the first working.
+`make env-bootstrap EMAIL=<e>` runs `sibilla-api admin bootstrap` in the API pod: it creates the user and the organization if they do not exist (as `store.SystemActor`), sets the user's password from stdin, issues a new token as that user and prints only the token on stdout, which the script captures. Running it twice issues a second token, keeps the first working and sets the password again to the same one.
+
+`POST /platform/sign-in` with that address and password answers a console token valid 12 hours; an unknown email and a wrong password get the same 401 with one message, and a wrong one is the same shape as an unknown one. `POST /platform/sign-out` revokes the calling token, and `GET`, `POST` and `DELETE /platform/access-tokens` list, create and revoke the caller's own tokens, with the plaintext only in the create answer. Another user's token is 404. The sign-ins, the refusals and the token changes are in the audit log without a secret.
 
 ### Projects through the API
 
@@ -107,6 +118,9 @@ The CLI tests need two things besides the CLI itself: the profile `deploy/dev/cl
 | `the CLI lists the migration as applied on the database` | `supabase migration list --remote` has a row with both sides filled for the migration |
 | `the CLI pulls the linked project's schema` | in a temporary copy of `e2e/supabase` with the migration removed, `migration repair --status reverted` clears the history entry (the pull refuses while local files and the remote history disagree), then `db pull --remote --yes` exits 0, writes one migration file that creates the `notes` table, and `migration list` then shows the pulled file's version in the remote history. The pull runs the CLI's bundled pg-delta engine, which starts the shadow Postgres pinned as `CLI_SHADOW_POSTGRES_IMAGE` on the host's Docker, so `env-up` preloads it like the others |
 | `the CLI sets, lists and unsets secrets` | `supabase secrets set FOO=...` exits 0, `secrets list` shows the name and the SHA-256 digest of the value and never the value, `secrets unset` removes it |
+| `a wrong password is refused with the sign-in page and no session` | posting the sign-in form with a wrong password answers 401 with the one message and sets no session cookie |
+| `a form posted without the forgery token is refused` | a signed-in form post with no `csrf` field answers 403 and changes nothing |
+| `the console signs in, shows the organization and creates a project that becomes healthy` | through the forms with a cookie jar: sign in, see the organization, create a project, reload its page until `ACTIVE_HEALTHY`, read the publishable key and check it answers `/auth/v1/health`, make an access token, run `supabase projects list` with it, revoke it and see the CLI refused, delete the project and watch it leave the list, sign out and get the sign-in page back. Signing out is also checked against the API: the user has one console token fewer afterwards |
 | `the CLI generates types for the linked project` | `supabase gen types typescript --linked` with no password and no version file prints the types the project's postgres-meta generated, including the `notes` table the migrations create |
 | `a TLS connection through the router reaches the project's own database` | `psql` in the project's Postgres pod reads the instance's `system_identifier` directly and through the router with `sslmode=require`, logging in with a login role the platform minted: the same value can only come from that project's database |
 | `a plaintext connection through the router is refused with its message` | the same `psql` with `sslmode=disable` exits non-zero with the router's `this port needs TLS and the server name of a known project` |

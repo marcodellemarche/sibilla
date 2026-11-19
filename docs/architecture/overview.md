@@ -30,7 +30,7 @@ flowchart LR
 | Front proxy | upstream software, our config | TLS, routing `<ref>.<host>` to the right project, `api.<host>` to the platform API |
 | Platform API | ours | The subset of the Management API the CLI needs, plus what the console needs. It also runs the reconciler, which drives each project through its lifecycle |
 | Reconciler | ours, in the platform API process | Reads the projects in `creating` and `deleting` from the platform database and calls the engine for each. See `../spec/projects.md` |
-| Console | ours | Organizations, project list, create and delete, link to each project's Studio |
+| Console | ours | Server-rendered pages over the platform API: sign-in, organizations, project list, create and delete, access tokens, link to each project's Studio. See `../spec/console.md` |
 | Engine | upstream community operator on k3s, our config | Turns "project X should exist" into running containers, one namespace per project. See `../decisions/0008-engine-k3s-with-community-operator.md` |
 | Project stack | upstream | The official self-hosted services, one set per project |
 
