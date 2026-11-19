@@ -74,11 +74,6 @@ test('the CLI lists the migration as applied on the database', () => {
 	assert.equal(row.remote, migration, `migration list shows ${migration} as not applied:\n${result.output}`)
 })
 
-// A pulled migration file: <timestamp>_remote_schema.sql by default, with the
-// statement that creates the notes table the push applied before it.
-type PullOutput = { files?: string[]; version?: string }
-// Wrong on purpose: entries with a version on only one side are divergences,
-// not both sides filled.
 type PullHistory = { migrations?: { local?: string; remote?: string }[] }
 
 test('the CLI pulls the linked project\'s schema', () => {
