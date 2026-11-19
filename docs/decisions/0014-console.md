@@ -1,0 +1,24 @@
+# 0014: The console is a server-rendered client of the platform API
+
+Date: 2026-11-19. Status: accepted by the planner.
+
+## Decision
+
+The console is a Go binary, `cmd/sibilla-console`, that renders HTML on the server with `html/template` and plain forms, served at `console.<domain>`. It holds no state of its own and never touches the platform database, the cluster or the engine: everything goes through the platform API with the signed-in user's access token, the same routes and checks the CLI goes through.
+
+- Sign-in is email and password. The API stores a slow hash of the password (argon2id), sets it in `admin bootstrap`, and answers a sign-in with a new access token named for the console, with an expiry. Sign-up is closed; new users come from the admin command for now.
+- The console keeps that token server side, in memory, behind a random session id in a host-only, `HttpOnly`, `Secure` (when served over HTTPS), `SameSite=Lax` cookie. Sign-out revokes the token. A console restart signs everyone out, which is acceptable with one replica.
+- Every state-changing form carries a per-session token against cross-site request forgery.
+- Routes the console needs and the CLI does not (sign-in, sign-out, the user's own access tokens) live on the API under `/platform/`, outside `/v1/`, so the Management API surface stays what the CLI expects.
+
+## Why
+
+- Going through the API keeps one place for authorization and audit: a console bug cannot reach a project the user's token could not.
+- Server-rendered HTML needs no JavaScript build, no Node at runtime and no extra pins; the pages are a list, a form and a status.
+- A password works on a fresh server with no mail set up, which the milestone 1 exit criterion (one install command on a fresh server) needs. Magic links can come when an install configures mail.
+
+## Consequences
+
+- The console is as fast as the API; a project's status updates on page reload, not live.
+- Studio (decision 0003, spike 3) sits on its own host per project with its own host-only cookie, handed over from the console with a one-time token. That is the next task, not this one.
+- One console replica, like the API, until sessions move out of memory.

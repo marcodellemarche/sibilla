@@ -21,7 +21,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. Marco asked for a pause after task 022. Next is the console (`status.md`, Next): it needs a brief, probably split in two or three tasks (sign-in and organizations; create, list and delete projects; the Studio link).
+1. Task 023, the console (in progress, brief `docs/tasks/023-console.md`, decision 0014), then task 024 (Studio) and the install command.
 
 ## Things to know
 
