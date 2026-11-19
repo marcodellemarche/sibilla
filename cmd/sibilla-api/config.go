@@ -1,0 +1,89 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Config is everything the API takes from its environment.
+type Config struct {
+	DatabaseURL     string
+	ListenAddr      string
+	ProjectDomain   string
+	PublicURLScheme string
+	PublicURLPort   int
+	IngressClass    string
+	SMTPHost        string
+	SMTPPort        int
+	SMTPSender      string
+}
+
+// FromEnv reads the environment, with the same names the deployment sets. An
+// empty required variable is an error naming it.
+func FromEnv() (Config, error) {
+	var config Config
+	var missing []string
+
+	config.DatabaseURL = strings.TrimSpace(os.Getenv("SIBILLA_DATABASE_URL"))
+	config.ListenAddr = strings.TrimSpace(os.Getenv("SIBILLA_LISTEN_ADDR"))
+	config.ProjectDomain = strings.TrimSpace(os.Getenv("SIBILLA_PROJECT_DOMAIN"))
+	config.PublicURLScheme = strings.TrimSpace(os.Getenv("SIBILLA_PUBLIC_URL_SCHEME"))
+	config.IngressClass = strings.TrimSpace(os.Getenv("SIBILLA_INGRESS_CLASS"))
+	config.SMTPHost = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_HOST"))
+	config.SMTPSender = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_SENDER"))
+
+	for name, value := range map[string]string{
+		"SIBILLA_DATABASE_URL":      config.DatabaseURL,
+		"SIBILLA_LISTEN_ADDR":       config.ListenAddr,
+		"SIBILLA_PROJECT_DOMAIN":    config.ProjectDomain,
+		"SIBILLA_PUBLIC_URL_SCHEME": config.PublicURLScheme,
+		"SIBILLA_INGRESS_CLASS":     config.IngressClass,
+		"SIBILLA_SMTP_HOST":         config.SMTPHost,
+		"SIBILLA_SMTP_SENDER":       config.SMTPSender,
+	} {
+		if value == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return Config{}, fmt.Errorf("SIBILLA_DATABASE_URL, SIBILLA_LISTEN_ADDR and the engine's settings come from the environment; missing: %s",
+			strings.Join(missing, ", "))
+	}
+
+	var err error
+	if config.PublicURLPort, err = optionalPort("SIBILLA_PUBLIC_URL_PORT"); err != nil {
+		return Config{}, err
+	}
+	if config.SMTPPort, err = requiredPort("SIBILLA_SMTP_PORT"); err != nil {
+		return Config{}, err
+	}
+	if config.ListenAddr == "" {
+		config.ListenAddr = "0.0.0.0:8080"
+	}
+	return config, nil
+}
+
+func optionalPort(name string) (int, error) {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return 0, nil
+	}
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("%s must be a port number, not %q", name, value)
+	}
+	return port, nil
+}
+
+func requiredPort(name string) (int, error) {
+	port, err := optionalPort(name)
+	if err != nil {
+		return 0, err
+	}
+	if port == 0 {
+		return 0, fmt.Errorf("%s must be a port number", name)
+	}
+	return port, nil
+}

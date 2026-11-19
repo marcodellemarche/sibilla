@@ -6,7 +6,7 @@ How to verify anything. This file grows with the harness; today it describes `ma
 
 `scripts/env.sh`, driven through Make targets, brings up everything a project needs on a development machine: a k3d cluster `sibilla-dev`, the pinned community operator, the Mailpit mail catcher, one namespace per project and one host name per project. `deploy/versions.env` holds every pinned version; scripts read it and nothing else.
 
-Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host port 18000 free. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
+Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host ports 18000 (the ingress) and 12345 (the API image registry) free. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
 
 | Target | What it does |
 |---|---|
@@ -15,6 +15,9 @@ Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resol
 | `make env-project-create NAME=<name>` | Installs a project in namespace `<name>`, waits until ready, prints its URL, publishable key and a keys file under `.cache/local-env/`. |
 | `make env-project-delete NAME=<name>` | Removes the project, its namespace and its keys file. |
 | `make env-smoke` | Creates a project `smoke`, does a full magic-link login through Mailpit against it, deletes it. One `PASS`/`FAIL` line per step. |
+| `make env-api` | Rebuilds only the `sibilla-api` image and redeploys it, for development on a running environment. |
+| `make env-bootstrap EMAIL=<e>` | Runs the admin bootstrap in the API pod and writes the token to `.cache/local-env/platform-token` (mode 600). `ORG_SLUG` and `ORG_NAME` default to `personal`/`Personal`, `EMAIL` to `admin@sibilla.localhost`. |
+| `make platform-smoke` | Bootstraps, does one authenticated and one refused request, checks the RBAC, restarts the API and database pods, checks the same token still works. One `PASS`/`FAIL` line per step. |
 | `make env-down` | Deletes the cluster and everything it created, restores the host, removes the cache entries of the environment. |
 
 The host change: the environment raises `fs.inotify.max_user_instances` to 512 through the privileged node container when it is lower (Envoy aborts at the Linux default 128, and the limit is per user on the whole host, not namespaced). It prints `HOST CHANGE`, saves the original value under `.cache/local-env/inotify-original`, and `make env-down` restores it. After `env-down` the value is what it was before, and no container, volume or network named `sibilla-dev` is left.
@@ -22,6 +25,18 @@ The host change: the environment raises `fs.inotify.max_user_instances` to 512 t
 Projects answer at `http://<name>.sibilla.localhost:18000`; a client on the host uses the publishable key as `apikey`. Mailpit's UI and query API are at `http://mail.sibilla.localhost:18000` (`/api/v1/messages`), and every project's auth sends its mail there with `GOTRUE_MAILER_AUTOCONFIRM=false`, so sign-ups and magic links really produce an email whose links point back at the project URL. The keys file `.cache/local-env/project-<name>.env` holds `PROJECT_URL`, `PUBLISHABLE_KEY`, `SECRET_KEY`, `JWT_SECRET` and `DB_PASSWORD` for tests.
 
 The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
+
+## The platform in the local environment
+
+The platform itself runs in the cluster: its Postgres (`sibilla-db`, a StatefulSet with a volume) and the `sibilla-api` image built from `deploy/api/Dockerfile`, both in `sibilla-system`, deployed by `deploy/dev/platform.yaml`. The image builds statically on the pinned Go image and runs as non-root in a distroless static image pinned by digest; every pin lives in `deploy/versions.env`.
+
+A k3d registry (`sibilla-dev-registry`, host port 12345) receives the built image, so `env-api` is a build, a push and a rollout restart, seconds when the caches are warm. The database password is generated at `env-up` into the `sibilla-db` Secret and never written to the repository or printed; `env-bootstrap` writes the bootstrap token to `.cache/local-env/platform-token` with mode 600.
+
+The API is reachable at `http://api.sibilla.localhost:18000`: `GET /healthz` answers `ok` when the store answers a ping, and `GET /v1/organizations` with `Authorization: Bearer <token>` answers the token's organizations as `[{"id": <slug>, "name": <name>}]`; every refusal, missing, malformed, unknown, revoked or expired, is 401 with a JSON `message` body. Requests are logged one line each (method, path, status, duration) and the token never appears in a log.
+
+`make env-bootstrap EMAIL=<e>` runs `sibilla-api admin bootstrap` in the API pod: it creates the user and the organization if they do not exist (as `store.SystemActor`), issues a new token as that user and prints only the token on stdout, which the script captures. Running it twice issues a second token and leaves the first working.
+
+The engine's permissions are two ClusterRoles plus an admission policy (decision 0012). `sibilla-engine` is bound to the API's ServiceAccount and is the cluster-wide part: namespaces, creating RoleBindings, and `bind` limited by `resourceNames` to the other role. That other role, `sibilla-project`, holds everything the Helm SDK and the readiness rules need inside one project namespace (secrets, pods, jobs, ingresses, the operator's custom resources) and is never bound by the manifest: the engine creates a RoleBinding in each project namespace, labeled `sibilla.dev/project=true` at creation, when it creates that namespace. A ValidatingAdmissionPolicy denies the account's RoleBinding and namespace-deletion requests outside such labeled namespaces, so it cannot grant itself more anywhere else. `make platform-smoke` proves the split with `kubectl auth can-i`: no secret access in `sibilla-system`, `kube-system` or `supabase-operator`, the self-binding and a foreign namespace deletion are denied, and the account itself creates a labeled namespace with its RoleBinding and reads secrets only there.
 
 ## Today
 

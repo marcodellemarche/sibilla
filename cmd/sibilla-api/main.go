@@ -1,24 +1,180 @@
-// Command sibilla-api is the platform API. Today it only answers a health check.
+// Command sibilla-api is the platform API server, with an admin subcommand.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+
+	"sibilla/internal/store"
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
-	flag.Parse()
+	log.SetFlags(log.LstdFlags | log.LUTC)
 
-	server := &http.Server{Addr: *addr, Handler: newHandler()}
-	log.Fatal(server.ListenAndServe())
+	// The subcommand comes before the flags flag package would want to see,
+	// so it is read from os.Args and each subcommand parses its own flags.
+	if len(os.Args) > 2 && os.Args[1] == "admin" && os.Args[2] == "bootstrap" {
+		adminBootstrap(os.Args[3:])
+		return
+	}
+
+	config, err := FromEnv()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	s, err := store.Open(ctx, config.DatabaseURL)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer s.Close()
+
+	server := &http.Server{
+		Addr:              config.ListenAddr,
+		Handler:           newAPIHandler(s, log.Default()),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("listening on %s", config.ListenAddr)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("%v", err)
+	}
 }
 
-func newHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("ok"))
+// adminBootstrap creates the first user and organization if they do not exist
+// and issues a token as that user, printing the plaintext token on stdout and
+// nothing else. All diagnostics go to stderr, so the token can be captured.
+func adminBootstrap(args []string) {
+	flags := flag.NewFlagSet("sibilla-api admin bootstrap", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	email := flags.String("email", "", "the user's email address")
+	orgSlug := flags.String("org-slug", "", "the organization's slug")
+	orgName := flags.String("org-name", "", "the organization's name")
+	maxProjects := flags.Int("max-projects", 10, "how many projects the organization may have")
+	tokenName := flags.String("token-name", "bootstrap", "the access token's name")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *email == "" || *orgSlug == "" || *orgName == "" {
+		fmt.Fprintln(os.Stderr, "admin bootstrap needs --email, --org-slug and --org-name")
+		os.Exit(2)
+	}
+
+	config, err := FromEnv()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	s, err := store.Open(ctx, config.DatabaseURL)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer s.Close()
+
+	token, err := runBootstrap(ctx, s, bootstrapParams{
+		Email:       *email,
+		OrgSlug:     *orgSlug,
+		OrgName:     *orgName,
+		MaxProjects: *maxProjects,
+		TokenName:   *tokenName,
 	})
-	return mux
+	if err != nil {
+		log.Fatalf("bootstrap: %v", err)
+	}
+	fmt.Println(token)
+}
+
+// bootstrapParams is what the bootstrap needs.
+type bootstrapParams struct {
+	Email       string
+	OrgSlug     string
+	OrgName     string
+	MaxProjects int
+	TokenName   string
+}
+
+// runBootstrap ensures the first user and its organization exist and issues a
+// fresh token as that user. Existing rows are left as they are, so bootstrap
+// is safe to run twice.
+func runBootstrap(ctx context.Context, s *store.Store, p bootstrapParams) (string, error) {
+	user, err := ensureUser(ctx, s, p.Email)
+	if err != nil {
+		return "", err
+	}
+	if err := ensureOrganization(ctx, s, p, user.ID); err != nil {
+		return "", err
+	}
+
+	// The token is issued as the user: the audit log shows the bootstrap as
+	// this user acting for itself.
+	_, token, err := s.IssueToken(ctx, store.Actor{UserID: user.ID}, store.IssueTokenParams{
+		UserID: user.ID,
+		Name:   p.TokenName,
+	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// ensureUser returns the user with this email, creating it as the system when
+// it does not exist.
+func ensureUser(ctx context.Context, s *store.Store, email string) (store.User, error) {
+	user, err := s.UserByEmail(ctx, email)
+	if errors.Is(err, store.ErrNotFound) {
+		return s.CreateUser(ctx, store.SystemActor, email)
+	}
+	return user, err
+}
+
+// ensureOrganization makes sure the organization exists with this owner and
+// quota and that the user belongs to it, creating what is missing as the
+// system. Bootstrap can run again with the same slug and a different email.
+func ensureOrganization(ctx context.Context, s *store.Store, p bootstrapParams, ownerID uuid.UUID) error {
+	org, err := s.OrganizationBySlug(ctx, p.OrgSlug)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		_, err = s.CreateOrganization(ctx, store.SystemActor, store.CreateOrganizationParams{
+			Slug:        p.OrgSlug,
+			Name:        p.OrgName,
+			OwnerID:     ownerID,
+			MaxProjects: p.MaxProjects,
+		})
+		return err
+	case err != nil:
+		return err
+	}
+	memberships, err := s.OrganizationsForUser(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	for _, m := range memberships {
+		if m.ID == org.ID {
+			return nil
+		}
+	}
+	return s.AddOrganizationMember(ctx, store.SystemActor, org.ID, ownerID, store.RoleOwner)
 }
