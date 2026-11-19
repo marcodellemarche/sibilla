@@ -39,9 +39,10 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Task 023: the console, sign-in, organizations, projects and access tokens (decision 0014). In progress (`model-b`).
-2. Task 024: each project's Studio behind the console session, on its own host (spike 3).
-3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 023: the console, sign-in, organizations, projects and access tokens (decision 0014). Implemented on `task/023-console`, waiting for task 024 to be verified.
+2. Task 024: install projects from the pinned chart embedded in the engine, with no download at install time. In progress (`model-b`). On the network of 2026-11-20 the Go resolver in the cluster gets only IPv6 for the chart repository and every install fails; task 023 waits for this to be verified.
+3. Task 025: each project's Studio behind the console session, on its own host (spike 3).
+4. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 

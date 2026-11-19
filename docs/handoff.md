@@ -21,7 +21,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. Task 023, the console (in progress, brief `docs/tasks/023-console.md`, decision 0014), then task 024 (Studio) and the install command.
+1. Task 024 (chart embedded in the engine, brief `docs/tasks/024-chart-in-the-image.md`), then rebase `task/023-console` on it, verify and close 023, then task 025 (Studio) and the install command. On the network of 2026-11-20 the Go resolver in pods gets no IPv4 address for `supabase-community.github.io`; that is why installs failed.
 
 ## Things to know
 
