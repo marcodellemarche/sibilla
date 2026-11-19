@@ -36,9 +36,10 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-2. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 020: `cli/login-role`, `secrets`, `gen types`. In progress (`model-b`).
+2. `db pull`.
+3. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+4. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 

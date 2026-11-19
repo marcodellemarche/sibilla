@@ -18,7 +18,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. The order in `status.md` under Next: `cli/login-role`, `secrets set`, `gen types`, `db pull`, then the console.
+1. Task 020 (in progress, brief `docs/tasks/020-login-role-secrets-types.md`), then the order in `status.md` under Next.
 
 ## Things to know
 
