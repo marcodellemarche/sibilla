@@ -109,7 +109,20 @@ check_permissions() {
 # the account itself to prove the bind permission really is enough.
 check_rolebinding_flow() {
 	local ns="smoke-rbac-$$" sa=system:serviceaccount:sibilla-system:sibilla-api
-	kubectl create namespace "$ns" --as="$sa" >/dev/null 2>&1 || { note "cannot create namespace $ns"; return 1; }
+	# The label at creation time, the way the engine creates a project
+	# namespace; the account cannot add labels to an existing namespace.
+	if ! kubectl create -f - --as="$sa" <<EOF >/dev/null 2>&1
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $ns
+  labels:
+    sibilla.dev/project: "true"
+EOF
+	then
+		note "cannot create namespace $ns"
+		return 1
+	fi
 	if ! kubectl create rolebinding "$ns-engine" -n "$ns" --clusterrole=sibilla-project \
 		--serviceaccount=sibilla-system:sibilla-api --as="$sa" >/dev/null 2>&1; then
 		note "the account cannot create the RoleBinding in $ns"
@@ -147,8 +160,40 @@ token_never_logged() {
 	fi
 }
 
-# restarts_delete <selector> && list: what the restart steps run, inside the
-# same shell so the helper functions stay in scope.
+# The two escalations the admission policy closes; each step failed against
+# the same environment with the policy removed. A namespace the account did
+# not create is only ever touched with --dry-run=server.
+check_no_self_binding() {
+	local sa=system:serviceaccount:sibilla-system:sibilla-api
+	local out
+	if out=$(kubectl create rolebinding denied-self-bind -n sibilla-system \
+		--clusterrole=sibilla-project --serviceaccount=sibilla-system:sibilla-api \
+		--as="$sa" 2>&1); then
+		note "the RoleBinding was created: $out"
+		kubectl delete rolebinding denied-self-bind -n sibilla-system >/dev/null 2>&1
+		return 1
+	fi
+	if ! grep -q "sibilla.dev/project" <<<"$out"; then
+		note "the RoleBinding failed for the wrong reason: $out"
+		return 1
+	fi
+}
+
+check_no_foreign_namespace_delete() {
+	local sa=system:serviceaccount:sibilla-system:sibilla-api
+	local out
+	if out=$(kubectl delete namespace supabase-operator --dry-run=server --as="$sa" 2>&1); then
+		note "the dry-run deletion of supabase-operator went through: $out"
+		return 1
+	fi
+	if ! grep -q "sibilla.dev/project" <<<"$out"; then
+		note "the deletion failed for the wrong reason: $out"
+		return 1
+	fi
+}
+
+# restart_then_list: delete the pods behind the selector, wait for the API to
+# answer, prove the same token still works.
 restart_then_list() {
 	restart_and_wait "$1" && list_organizations 1
 }
@@ -159,6 +204,8 @@ step "healthz answers ok" test "$(curl -s -m 10 "$api_url/healthz")" = ok
 step "GET /v1/organizations with the token returns the bootstrapped organization" list_organizations 1
 step "GET /v1/organizations without a token gets 401 with a JSON error" refused_without_token
 step "the ServiceAccount has exactly the engine's permissions" check_permissions
+step "the account cannot give itself the project role in sibilla-system" check_no_self_binding
+step "the account cannot delete namespaces that are not projects" check_no_foreign_namespace_delete
 step "the account binds sibilla-project in one new namespace and reads secrets only there" check_rolebinding_flow
 step "the same token works after the API pod restarts" restart_then_list app=sibilla-api
 step "the same token works after the database pod restarts" restart_then_list app=sibilla-db

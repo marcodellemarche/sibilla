@@ -327,9 +327,13 @@ func lastStatus(history []release.Releaser) string {
 // createNamespace creates a project's namespace and, when the engine runs
 // under its own ServiceAccount, the RoleBinding that turns the
 // sibilla-project role on in that namespace.
+// ProjectNamespaceLabel marks a namespace as one the engine created for a
+// project. The admission policy on the cluster lets the engine's account
+// manage RoleBindings and delete only namespaces carrying it.
+const ProjectNamespaceLabel = "sibilla.dev/project"
+
 func (e *Engine) createNamespace(ctx context.Context, ref string) error {
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ref}}
-	if _, err := e.clientset.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil {
+	if _, err := e.clientset.CoreV1().Namespaces().Create(ctx, ProjectNamespace(ref), metav1.CreateOptions{}); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("engine: create namespace %s: %w", ref, err)
 		}
@@ -345,6 +349,15 @@ func (e *Engine) createNamespace(ctx context.Context, ref string) error {
 		}
 	}
 	return nil
+}
+
+// ProjectNamespace is the namespace a project's stack runs in, labeled as
+// engine-created.
+func ProjectNamespace(ref string) *corev1.Namespace {
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   ref,
+		Labels: map[string]string{ProjectNamespaceLabel: "true"},
+	}}
 }
 
 // ProjectRoleBinding is the role binding that grants the engine's account the

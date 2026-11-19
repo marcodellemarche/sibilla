@@ -166,6 +166,50 @@ subjects:
     name: sibilla-api
     namespace: sibilla-system
 ---
+# The ValidatingAdmissionPolicy closes what RBAC cannot: RoleBindings and
+# namespace deletions by the engine account are allowed only in namespaces
+# carrying the sibilla.dev/project label the engine sets at creation.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sibilla-engine-projects-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, DELETE]
+        resources: [rolebindings]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [namespaces]
+  matchConditions:
+    - name: only-the-engine-account
+      expression: "request.userInfo.username == 'system:serviceaccount:sibilla-system:sibilla-api'"
+  validations:
+    # RoleBindings are namespaced: namespaceObject is the namespace the
+    # binding would land in. Namespaces are cluster-scoped: oldObject is the
+    # namespace being deleted.
+    - expression: >-
+        request.resource.resource == 'namespaces'
+        ? 'sibilla.dev/project' in oldObject.metadata.labels && oldObject.metadata.labels['sibilla.dev/project'] == 'true'
+        : namespaceObject != null && 'sibilla.dev/project' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['sibilla.dev/project'] == 'true'
+      messageExpression: >-
+        request.resource.resource == 'namespaces'
+        ? 'the engine account may delete only project namespaces (labeled sibilla.dev/project=true), not ' + oldObject.metadata.name
+        : 'the engine account may manage RoleBindings only in project namespaces (labeled sibilla.dev/project=true), not ' + request.namespace
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sibilla-engine-projects-only
+spec:
+  policyName: sibilla-engine-projects-only
+  validationActions: [Deny]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

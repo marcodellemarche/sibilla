@@ -6,6 +6,18 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 )
 
+func TestProjectNamespace(t *testing.T) {
+	ref := "abcdefghijklmnopqrst"
+	namespace := ProjectNamespace(ref)
+
+	if namespace.Name != ref {
+		t.Errorf("the namespace is %q, want %q", namespace.Name, ref)
+	}
+	if got := namespace.Labels[ProjectNamespaceLabel]; got != "true" {
+		t.Errorf("label %s = %q, want true", ProjectNamespaceLabel, got)
+	}
+}
+
 func TestProjectRoleBinding(t *testing.T) {
 	config := Config{
 		ProjectDomain:           "sibilla.localhost",
