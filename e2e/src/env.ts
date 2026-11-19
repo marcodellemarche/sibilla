@@ -23,6 +23,10 @@ export function databaseHost(ref: string): string {
 	return `db.${ref}.sibilla.localhost`
 }
 
+// The platform API's own URL, which the suite calls directly for the routes the
+// CLI does not exercise.
+export const apiUrl = 'http://api.sibilla.localhost:18000'
+
 // The token the fixture talks to the platform API with, from env-bootstrap.
 export function platformToken(): string {
 	const file = join(cacheDir, 'platform-token')
@@ -47,7 +51,6 @@ export type ProjectKeys = {
 	projectName: string
 	publishableKey: string
 	secretKey: string
-	dbPassword: string
 	projectUrl: string
 }
 
@@ -59,7 +62,6 @@ export type SuiteContext = {
 	secretKey: string
 	dbHost: string
 	dbPort: number
-	dbPassword: string
 	mailpitApi: string
 	platformToken: string
 	cliProfile: string
@@ -80,7 +82,6 @@ export function suiteContext(): SuiteContext {
 		secretKey: read('SIBILLA_E2E_SECRET_KEY'),
 		dbHost: read('SIBILLA_E2E_DB_HOST'),
 		dbPort: Number(read('SIBILLA_E2E_DB_PORT')),
-		dbPassword: read('SIBILLA_E2E_DB_PASSWORD'),
 		mailpitApi: read('SIBILLA_E2E_MAILPIT_API'),
 		platformToken: read('SIBILLA_E2E_PLATFORM_TOKEN'),
 		cliProfile: read('SIBILLA_E2E_CLI_PROFILE'),

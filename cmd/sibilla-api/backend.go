@@ -61,3 +61,7 @@ func (b storeBackend) MarkProjectDeleted(ctx context.Context, actor store.Actor,
 func (b storeBackend) ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error) {
 	return b.s.ProjectsByStatus(ctx, statuses...)
 }
+
+func (b storeBackend) RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error {
+	return b.s.RecordAudit(ctx, actor, organizationID, projectRef, action, details)
+}

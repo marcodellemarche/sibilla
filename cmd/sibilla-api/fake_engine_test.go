@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"sort"
 	"sync"
+	"time"
 
 	"sibilla/deploy"
 	"sibilla/internal/engine"
@@ -40,6 +42,20 @@ type fakeEngine struct {
 	// can prove one slow install does not hold up the others.
 	createBlock map[string]chan struct{}
 
+	// The database side: the login role and the secrets a test asked for, and
+	// the errors it wants back.
+	loginRole         engine.LoginRole
+	loginRoleError    error
+	loginRoleTTL      time.Duration
+	loginRoleReadOnly []bool
+	secrets           map[string]engine.Secret
+	secretsError      error
+	secretsSet        []map[string]string
+	secretsDeleted    [][]string
+	types             string
+	typesError        error
+	typesSchemas      [][]string
+
 	created []string
 	deleted []string
 }
@@ -51,6 +67,13 @@ func newFakeEngine() *fakeEngine {
 		statusErrors: map[string]error{},
 		deleteErrors: map[string]error{},
 		createBlock:  map[string]chan struct{}{},
+		secrets:      map[string]engine.Secret{},
+		loginRole: engine.LoginRole{
+			Role:     "cli_login_test",
+			Password: "login-role-password",
+			TTL:      loginRoleTTL,
+		},
+		types: "export type Database = { public: { Tables: {} } }\n",
 		keys: engine.Keys{
 			PublishableKey: "sb_publishable_test",
 			SecretKey:      "sb_secret_test",
@@ -162,3 +185,87 @@ func (f *fakeEngine) deletedRefs() []string {
 // errEngineUnavailable is the engine failing for a reason the reconciler can
 // only log.
 var errEngineUnavailable = errors.New("the cluster is not reachable")
+
+func (f *fakeEngine) CreateLoginRole(ctx context.Context, ref string, ttl time.Duration, readOnly bool) (engine.LoginRole, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loginRoleTTL = ttl
+	f.loginRoleReadOnly = append(f.loginRoleReadOnly, readOnly)
+	if f.loginRoleError != nil {
+		return engine.LoginRole{}, f.loginRoleError
+	}
+	role := f.loginRole
+	role.TTL = ttl
+	return role, nil
+}
+
+func (f *fakeEngine) Secrets(ctx context.Context, ref string) ([]engine.Secret, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.secretsError != nil {
+		return nil, f.secretsError
+	}
+	out := make([]engine.Secret, 0, len(f.secrets))
+	for _, secret := range f.secrets {
+		out = append(out, secret)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (f *fakeEngine) SetSecrets(ctx context.Context, ref string, values map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.secretsError != nil {
+		return f.secretsError
+	}
+	f.secretsSet = append(f.secretsSet, values)
+	for name, value := range values {
+		f.secrets[name] = engine.Secret{Name: name, Value: value, UpdatedAt: time.Now().UTC()}
+	}
+	return nil
+}
+
+func (f *fakeEngine) DeleteSecrets(ctx context.Context, ref string, names []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.secretsError != nil {
+		return f.secretsError
+	}
+	f.secretsDeleted = append(f.secretsDeleted, names)
+	for _, name := range names {
+		delete(f.secrets, name)
+	}
+	return nil
+}
+
+func (f *fakeEngine) TypeScriptTypes(ctx context.Context, ref string, includedSchemas []string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typesSchemas = append(f.typesSchemas, includedSchemas)
+	if f.typesError != nil {
+		return "", f.typesError
+	}
+	return f.types, nil
+}
+
+// setSecretsError makes every secrets call fail.
+func (f *fakeEngine) setSecretsError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.secretsError = err
+}
+
+// setLoginRoleError makes the login role mint fail.
+func (f *fakeEngine) setLoginRoleError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loginRoleError = err
+}
+
+// setTypesError makes the types call fail.
+func (f *fakeEngine) setTypesError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typesError = err
+}

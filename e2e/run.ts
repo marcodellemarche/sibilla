@@ -9,6 +9,7 @@ const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
 const testFiles = [
 	'test/cli.test.ts',
+	'test/secrets.test.ts',
 	'test/router.test.ts',
 	'test/api.test.ts',
 	'test/auth.test.ts',
@@ -110,7 +111,6 @@ async function main(): Promise<number> {
 			SIBILLA_E2E_SECRET_KEY: keys.secretKey,
 			SIBILLA_E2E_DB_HOST: databaseHost(ref),
 			SIBILLA_E2E_DB_PORT: String(databasePort),
-			SIBILLA_E2E_DB_PASSWORD: keys.dbPassword,
 			SIBILLA_E2E_MAILPIT_API: mailpitApi,
 			SIBILLA_E2E_PLATFORM_TOKEN: readPlatformToken(),
 			SIBILLA_E2E_CLI_PROFILE: cliProfile,

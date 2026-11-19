@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // AuditEvent is one recorded action, with who did it and what it touched.
@@ -18,6 +19,27 @@ type AuditEvent struct {
 	ProjectRef     *string
 	Action         string
 	Details        map[string]any
+}
+
+// RecordAudit writes one audit event for something the platform did outside
+// its own tables, such as a change to a project's database or its secrets. The
+// actor must belong to the project's organization.
+func (s *Store) RecordAudit(ctx context.Context, actor Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error {
+	if err := actor.validate(); err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := requireMember(ctx, tx, actor, organizationID); err != nil {
+			return err
+		}
+		return writeAudit(ctx, tx, auditEvent{
+			actor:        actor,
+			organization: &organizationID,
+			projectRef:   &projectRef,
+			action:       action,
+			details:      details,
+		})
+	})
 }
 
 // AuditEventsForOrganization lists the audit log of an organization, newest

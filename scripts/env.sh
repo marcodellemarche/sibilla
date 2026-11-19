@@ -280,11 +280,7 @@ project_url() { printf 'http://%s.%s:%s' "$1" "$domain" "$host_http_port"; }
 
 project_keys_file() { printf '%s/project-%s.env' "$cache" "$1"; }
 
-# The Management API does not expose the database password, which the tests'
-# port-forward still needs: read it from the project's secret (dev only).
-db_password() { secret_value "$1" "$(fullname "$1")-postgres-auth" password; }
-
-# write_project_keys <ref> <publishable> <secret> <db password>
+# write_project_keys <ref> <publishable> <secret>
 write_project_keys() {
 	local file
 	file=$(project_keys_file "$1")
@@ -293,7 +289,6 @@ write_project_keys() {
 		printf 'PROJECT_URL=%s\n' "$(project_url "$1")"
 		printf 'PUBLISHABLE_KEY=%s\n' "$2"
 		printf 'SECRET_KEY=%s\n' "$3"
-		printf 'DB_PASSWORD=%s\n' "$4"
 	} >"$file"
 	chmod 600 "$file"
 	printf '%s' "$file"
@@ -444,14 +439,9 @@ cmd_project_create() {
 	local publishable secret
 	publishable=$(python3 -c 'import json,sys; print(next(k["api_key"] for k in json.loads(sys.stdin.read()) if k["type"]=="publishable"))' <"$tmp") || die "no publishable key for $ref"
 	secret=$(python3 -c 'import json,sys; print(next(k["api_key"] for k in json.loads(sys.stdin.read()) if k["type"]=="secret"))' <"$tmp") || die "no secret key for $ref"
-	# Dev only: the Management API does not carry the database password, which
-	# the port-forward of the tests still needs.
-	local password
-	password=$(db_password "$ref")
-	[ -n "$password" ] || die "the database secret of $ref has no password"
 	rm -f "$tmp"
 	local file
-	file=$(write_project_keys "$ref" "$publishable" "$secret" "$password")
+	file=$(write_project_keys "$ref" "$publishable" "$secret")
 	printf 'project %s ready\n' "$name"
 	printf '  ref: %s\n' "$ref"
 	printf '  url: %s\n' "$(project_url "$ref")"

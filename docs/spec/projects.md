@@ -30,6 +30,11 @@ Every route is behind the access token and checks that the token's user belongs 
 | `GET /v1/projects/{ref}/api-keys` | the four keys; 409 while the project is not healthy |
 | `GET /v1/projects/{ref}/config/storage` | the constant storage config |
 | `GET /v1/projects/{ref}/config/database/pooler` | an empty list: the stack runs no Supavisor |
+| `POST /v1/projects/{ref}/cli/login-role` | 201 with `role`, `password` and `ttl_seconds`: a temporary database role for `db push` |
+| `GET /v1/projects/{ref}/secrets` | the secret names with a SHA-256 digest of each value |
+| `POST /v1/projects/{ref}/secrets` | 201, the secrets written |
+| `DELETE /v1/projects/{ref}/secrets` | 200, the named secrets removed |
+| `GET /v1/projects/{ref}/types/typescript` | `{"types": "..."}`, read from the project's postgres-meta |
 
 The fields we cannot read from the store come from the pins in `deploy/versions.env` and the API's configuration.
 
@@ -58,6 +63,36 @@ Quota exceeded and not being a member are 403 with a JSON `message`.
 `GET /v1/projects/{ref}/api-keys` answers the legacy `anon` and `service_role` JWTs and the newer `default` `publishable` and `secret` keys, all read from the project's `<fullname>-jwt` secret. The values are null unless the request carries `reveal=true`, which is what `link` sends. The `secret` key carries `secret_jwt_template: {"role": "service_role"}`, which is how the CLI tells it apart from a publishable one.
 
 The project has to be healthy: a key read from a stack that is still coming up is not a key yet, so the route answers 409 (not healthy) or 503 (the cluster did not answer).
+
+### Login roles
+
+`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`.
+
+The API connects to the project's Postgres from inside the cluster as `supabase_admin`, not `postgres`: in the upstream image `postgres` is a non-superuser role without the admin option on itself, so it cannot grant `postgres` to anyone, while `supabase_admin` is a superuser and both roles carry the same password the operator generated. It then runs
+
+```sql
+create role "cli_login_<16 hex>" login password '<32 random bytes>' valid until '<now + ttl>' in role postgres
+```
+
+and answers 201. The role name is `cli_login_` and 16 hex characters; the password is 32 random bytes in hex. `ttl_seconds` is 300. `read_only` in the request body (the only field the CLI sends, always `false` today) adds `default_transaction_read_only`, so such a role can log in but not write.
+
+Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. The roles are also removed, on the next mint for that project: every mint first drops the roles whose `rolvaliduntil` has passed, and a role that cannot be dropped because it owns something is set `nologin` instead. A project that is never pushed to again keeps its expired roles, which cannot log in.
+
+The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the database does not answer. Each mint is audited as `login_role.created` with the role's name and the TTL, never the password.
+
+### Secrets
+
+A project's secrets live in one Secret in the project's namespace, `sibilla-secrets`, one key per name. The API creates it on the first write; that Secret is where the Edge Runtime will read them as its environment. The write time of each key is kept in the `sibilla.dev/updated-at` annotation, because a Secret's own timestamp moves on every write.
+
+`GET` answers `[{"name": ..., "value": "sha256:<hex>", "updated_at": ...}]`, sorted by name, where `value` is the SHA-256 digest of the secret's value: the value itself never leaves the platform. `POST` takes `[{"name": ..., "value": ...}]`, writes them all and answers 201. `DELETE` takes a list of names and answers 200; a name that is not there is not an error.
+
+A name starting with `SUPABASE_` is refused with 400, the same rule the CLI applies on its side, because the platform sets those variables itself. A name that is not a variable name (letters, digits and underscores, not starting with a digit) is 400 as well. Each write is audited as `secrets.set` or `secrets.deleted` with the names only.
+
+### Types
+
+`GET /v1/projects/{ref}/types/typescript` forwards to the project's own postgres-meta and answers `{"types": "..."}`. The CLI decodes that object; a plain body is a decode error on its side.
+
+The call is `GET http://<fullname>-meta.<ref>.svc.cluster.local:8080/generators/typescript`, with `included_schemas` passed through as a comma-separated query parameter when the request carries one. The operator names the Service `<fullname>-meta` and gives it port 8080, and the route is the generator route of the pinned `supabase/postgres-meta:v0.100.0` (`src/server/routes/generators/index.ts`, registered under `/generators/<language>` for every language marked `inProcess`, TypeScript among them). It needs no header: the container's own `PG_META_DB_*` environment already names the project's database, so no connection string is passed. A non-200 from meta, or no answer at all, is 502 with a JSON error, never a 200 with an empty body.
 
 ## The reconciler
 
