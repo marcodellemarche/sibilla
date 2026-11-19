@@ -14,16 +14,18 @@ var versionsFile string
 
 // Versions is the parsed content of versions.env.
 type Versions struct {
-	K3DVersion            string
-	K3SImage              string
-	ChartRepo             string
-	OperatorChart         string
-	ProjectChart          string
-	ChartVersion          string
-	MailpitImage          string
-	PlatformPostgresImage string
-	InotifyWanted         int
-	PreloadImages         []string
+	K3DVersion             string
+	K3SImage               string
+	ChartRepo              string
+	OperatorChart          string
+	ProjectChart           string
+	ChartVersion           string
+	MailpitImage           string
+	PlatformPostgresImage  string
+	SibillaAPIBuildImage   string
+	SibillaAPIRuntimeImage string
+	InotifyWanted          int
+	PreloadImages          []string
 }
 
 // required lists the keys Load refuses to go without, so a missing pin is an
@@ -37,6 +39,8 @@ var required = []string{
 	"CHART_VERSION",
 	"MAILPIT_IMAGE",
 	"PLATFORM_POSTGRES_IMAGE",
+	"SIBILLA_API_BUILD_IMAGE",
+	"SIBILLA_API_RUNTIME_IMAGE",
 	"INOTIFY_WANTED",
 	"PRELOAD_IMAGES",
 }
@@ -65,16 +69,18 @@ func Load() (Versions, error) {
 	}
 
 	return Versions{
-		K3DVersion:            values["K3D_VERSION"],
-		K3SImage:              values["K3S_IMAGE"],
-		ChartRepo:             values["CHART_REPO"],
-		OperatorChart:         values["OPERATOR_CHART"],
-		ProjectChart:          values["PROJECT_CHART"],
-		ChartVersion:          values["CHART_VERSION"],
-		MailpitImage:          values["MAILPIT_IMAGE"],
-		PlatformPostgresImage: values["PLATFORM_POSTGRES_IMAGE"],
-		InotifyWanted:         wanted,
-		PreloadImages:         strings.Fields(values["PRELOAD_IMAGES"]),
+		K3DVersion:             values["K3D_VERSION"],
+		K3SImage:               values["K3S_IMAGE"],
+		ChartRepo:              values["CHART_REPO"],
+		OperatorChart:          values["OPERATOR_CHART"],
+		ProjectChart:           values["PROJECT_CHART"],
+		ChartVersion:           values["CHART_VERSION"],
+		MailpitImage:           values["MAILPIT_IMAGE"],
+		PlatformPostgresImage:  values["PLATFORM_POSTGRES_IMAGE"],
+		SibillaAPIBuildImage:   values["SIBILLA_API_BUILD_IMAGE"],
+		SibillaAPIRuntimeImage: values["SIBILLA_API_RUNTIME_IMAGE"],
+		InotifyWanted:          wanted,
+		PreloadImages:          strings.Fields(values["PRELOAD_IMAGES"]),
 	}, nil
 }
 

@@ -12,6 +12,9 @@ operator_ns="supabase-operator"
 system_ns="sibilla-system"
 host_http_port=18000
 domain="sibilla.localhost"
+registry_name="sibilla-dev-registry"
+registry_port=12345
+api_image="localhost:$registry_port/sibilla-api:dev"
 inotify_limit=/proc/sys/fs/inotify/max_user_instances
 
 # shellcheck disable=SC1091
@@ -120,14 +123,25 @@ restore_inotify_limit() {
 
 cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 
+registry_healthy() { docker inspect -f '{{.State.Running}}' "k3d-$registry_name" 2>/dev/null | grep -q true; }
+
+create_registry() {
+	note "creating registry $registry_name on port $registry_port"
+	"$k3d" registry create "$registry_name" -p "$registry_port" >/dev/null || die "cannot create the registry"
+}
+
 # A kubeconfig path that does not exist yet makes kubectl slow: write it
 # once so only the first command after cluster creation pays that wait.
 write_kubeconfig() { "$k3d" kubeconfig get "$cluster" >"$cache/kubeconfig.$$" && mv "$cache/kubeconfig.$$" "$KUBECONFIG"; chmod 600 "$KUBECONFIG"; }
 
 create_cluster() {
 	note "creating cluster $cluster ($K3S_IMAGE)"
+	# The registry is created first so the cluster can pull the API image
+	# from it; its host port is fixed, so both addresses are stable.
+	registry_healthy || create_registry
 	timeout 600 "$k3d" cluster create "$cluster" --image "$K3S_IMAGE" \
 		-p "$host_http_port:80@loadbalancer" \
+		--registry-use "k3d-$registry_name:$registry_port" \
 		--kubeconfig-update-default=false --kubeconfig-switch-context=false >/dev/null ||
 		die "cannot create the cluster"
 	write_kubeconfig
@@ -140,6 +154,18 @@ create_cluster() {
 	done
 	kubectl wait --for=condition=Ready node --all --timeout=300s >/dev/null || die "node not ready"
 	note "node $node_name ready"
+}
+
+build_api_image() {
+	note "building the sibilla-api image"
+	local started=$SECONDS
+	docker build -q -f deploy/api/Dockerfile \
+		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
+		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
+		-t "$api_image" . >/dev/null ||
+		die "cannot build the sibilla-api image"
+	docker push -q "$api_image" >/dev/null || die "cannot push $api_image"
+	note "sibilla-api image built and pushed in $((SECONDS - started))s"
 }
 
 install_operator() {
@@ -182,9 +208,9 @@ cmd_up() {
 	download_k3d
 	if cluster_exists; then
 		write_kubeconfig
-		if cluster_healthy && operator_healthy && mailpit_healthy; then
+		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy; then
 			raise_inotify_limit
-			printf 'already up: cluster %s healthy, operator and Mailpit ready\n' "$cluster"
+			printf 'already up: cluster %s healthy, operator, Mailpit and the platform ready\n' "$cluster"
 			return 0
 		fi
 		die "cluster $cluster exists but is not healthy; run: make env-down"
@@ -195,8 +221,11 @@ cmd_up() {
 	import_images
 	install_operator
 	install_mailpit
-	printf 'up: cluster %s, operator %s, Mailpit (%s), HTTP ingress on port %s\n' \
-		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$host_http_port"
+	registry_healthy || create_registry
+	build_api_image
+	install_platform
+	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTP ingress on port %s\n' \
+		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_http_port"
 }
 
 # --- project state ---------------------------------------------------------------
@@ -263,6 +292,59 @@ write_project_keys() { # namespace
 
 valid_project_name() {
 	[[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "$1" != "$operator_ns" ] && [ "$1" != "$system_ns" ]
+}
+
+# --- the platform ---------------------------------------------------------------
+
+# The image reference the cluster sees: the registry's name from inside the
+# cluster network, with the same repository path the push used.
+cluster_api_image() { printf 'k3d-%s:%s/sibilla-api:dev' "$registry_name" "$registry_port"; }
+
+api_healthy() {
+	[ "$(kubectl get deployment -n "$system_ns" sibilla-api -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
+}
+
+db_healthy() {
+	[ "$(kubectl get pod -n "$system_ns" -l app=sibilla-db -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]
+}
+
+api_url() { printf 'http://api.%s:%s' "$domain" "$host_http_port"; }
+
+wait_api_ready() {
+	local _ code
+	for _ in $(seq 60); do
+		code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$(api_url)/healthz" 2>/dev/null)
+		[ "$code" = 200 ] && return 0
+		sleep 5
+	done
+	return 1
+}
+
+install_platform() {
+	# The database password is generated once, only ever lives in the cluster's
+	# sibilla-db Secret, and is never in the manifest: applying the manifest
+	# again cannot reset it.
+	local password manifest
+	if kubectl get secret -n "$system_ns" sibilla-db >/dev/null 2>&1; then
+		password=$(secret_value "$system_ns" sibilla-db password)
+		[ -n "$password" ] || die "the sibilla-db secret exists but has no password"
+	else
+		password=$(head -c 32 /dev/urandom | base64 | tr -d '=+/' | head -c 40)
+		kubectl create secret generic -n "$system_ns" sibilla-db --from-literal=password="$password" >/dev/null ||
+			die "cannot create the database password secret"
+	fi
+	manifest="$cache/platform.yaml"
+	sed -e "s|PLATFORM_POSTGRES_IMAGE_PLACEHOLDER|$PLATFORM_POSTGRES_IMAGE|" \
+		-e "s|SIBILLA_API_IMAGE_PLACEHOLDER|$(cluster_api_image)|" \
+		"$here/deploy/dev/platform.yaml" >"$manifest"
+	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the platform manifest"
+	note "waiting for the platform database and the API"
+	kubectl wait -n "$system_ns" --for=condition=Ready pod -l app=sibilla-db --timeout=300s >/dev/null ||
+		die "the platform database did not become ready"
+	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-api --timeout=300s >/dev/null ||
+		die "the API deployment did not become available"
+	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
+	note "platform ready: $(api_url)"
 }
 
 # --- project create and delete --------------------------------------------------
@@ -352,6 +434,12 @@ cmd_status() {
 		if mailpit_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
 		printf 'Mailpit (%s): %s, http://mail.%s:%s\n' "$MAILPIT_IMAGE" "$line_value" "$domain" "$host_http_port"
 
+		if db_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'platform database (%s): %s\n' "$PLATFORM_POSTGRES_IMAGE" "$line_value"
+
+		if api_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'platform API: %s, %s\n' "$line_value" "$(api_url)"
+
 		local ns condition
 		while IFS= read -r ns; do
 			[ -z "$ns" ] && continue
@@ -366,9 +454,55 @@ cmd_status() {
 	else
 		printf 'operator: unknown\n'
 		printf 'Mailpit: unknown\n'
+		printf 'platform database: unknown\n'
+		printf 'platform API: unknown\n'
 		failed=1
 	fi
 	[ "$failed" -eq 0 ]
+}
+
+# --- the API only -----------------------------------------------------------------
+
+# Rebuild the API image and roll the Deployment, for development on a running
+# environment; nothing else is touched.
+cmd_api() {
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	build_api_image
+	kubectl rollout restart deployment/sibilla-api -n "$system_ns" >/dev/null || die "cannot restart the API"
+	kubectl rollout status deployment/sibilla-api -n "$system_ns" --timeout=300s >/dev/null || die "the API did not come back"
+	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
+	printf 'api redeployed: %s\n' "$(api_url)"
+}
+
+# Run the bootstrap in the API pod and write the token to the cache, for the
+# tests and for trying the API by hand.
+cmd_bootstrap() {
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	api_healthy || die "the API is not up; run: make env-up"
+	local email="${EMAIL:-admin@sibilla.localhost}"
+	local org_slug="${ORG_SLUG:-personal}"
+	local org_name="${ORG_NAME:-Personal}"
+	local token
+	local pod
+	pod=$(kubectl get pod -n "$system_ns" -l app=sibilla-api -o jsonpath='{.items[0].metadata.name}')
+	[ -n "$pod" ] || die "no API pod found"
+	note "running admin bootstrap as $email in org $org_slug"
+	if ! token=$(kubectl exec -n "$system_ns" "$pod" -- \
+		/sibilla-api admin bootstrap --email "$email" --org-slug "$org_slug" \
+		--org-name "$org_name" --max-projects 10 --token-name "env-$(date +%Y%m%d%H%M%S)" 2>/dev/null); then
+		die "the bootstrap command failed in the pod"
+	fi
+	[ -n "$token" ] || die "the bootstrap printed no token"
+	local file="$cache/platform-token"
+	printf '%s\n' "$token" >"$file"
+	chmod 600 "$file"
+	printf 'bootstrap ok, token in %s\n' "$file"
 }
 
 # --- env-down --------------------------------------------------------------------
@@ -384,7 +518,11 @@ cmd_down() {
 		note "cluster $cluster already gone"
 		restore_inotify_limit
 	fi
-	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml
+	if docker inspect "k3d-$registry_name" >/dev/null 2>&1; then
+		note "deleting registry $registry_name"
+		docker rm -f "k3d-$registry_name" >/dev/null || die "cannot delete the registry"
+	fi
+	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" "$cache/platform-token"
 	printf 'down: cluster %s removed, cache entries of the environment removed\n' "$cluster"
 }
 
@@ -395,10 +533,12 @@ usage() {
 usage: scripts/env.sh <command>
 
 commands:
-  up                      create the cluster, operator and Mailpit; idempotent
+  up                      create the cluster, operator, Mailpit and the platform; idempotent
   status                  one line per component, non-zero when unhealthy
   project-create NAME=n   create a project, print URL, key and keys file
   project-delete NAME=n   remove a project and its namespace
+  api                     rebuild and redeploy only the API image
+  bootstrap EMAIL=e       create the first user and org, write the token
   down                    delete everything and restore the host
 EOF
 }
@@ -408,6 +548,8 @@ up) shift; cmd_up "$@" ;;
 status) shift; cmd_status "$@" ;;
 project-create) shift; cmd_project_create "$@" ;;
 project-delete) shift; cmd_project_delete "$@" ;;
+api) shift; cmd_api "$@" ;;
+bootstrap) shift; cmd_bootstrap "$@" ;;
 down) shift; cmd_down "$@" ;;
 *) usage >&2; exit 2 ;;
 esac

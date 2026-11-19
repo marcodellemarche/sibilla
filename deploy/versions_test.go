@@ -1,6 +1,9 @@
 package deploy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadSetsEveryKeyTheEngineNeeds(t *testing.T) {
 	versions, err := Load()
@@ -37,11 +40,16 @@ func TestLoadPinsNoMovingTag(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage}, versions.PreloadImages...)
+	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage, versions.SibillaAPIBuildImage}, versions.PreloadImages...)
 	for _, image := range images {
 		if image == "latest" || len(image) > 7 && image[len(image)-7:] == ":latest" {
 			t.Errorf("image %q uses the latest tag, every version is pinned", image)
 		}
+	}
+	// The runtime base of the API image is pinned by digest: with only a tag the
+	// image we ship can change underneath the pin.
+	if !strings.Contains(versions.SibillaAPIRuntimeImage, "@sha256:") {
+		t.Errorf("SIBILLA_API_RUNTIME_IMAGE %q is not pinned by digest", versions.SibillaAPIRuntimeImage)
 	}
 }
 

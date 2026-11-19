@@ -1,0 +1,144 @@
+// Package main is the platform API: authentication by access token, the
+// Management API routes the CLI needs, and a health check on the store.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"sibilla/internal/store"
+)
+
+// backend is the part of the store the routes use. The API holds this instead
+// of the store itself so the tests can run the HTTP layer against a fake.
+type backend interface {
+	Ping(ctx context.Context) error
+	Authenticate(ctx context.Context, token string) (store.User, store.AccessToken, error)
+	OrganizationsForUser(ctx context.Context, userID uuid.UUID) ([]store.OrganizationMembership, error)
+}
+
+// api is the HTTP server over the platform store.
+type api struct {
+	backend backend
+	logger  *log.Logger
+}
+
+// newAPIHandler builds the routes.
+func newAPIHandler(b backend, logger *log.Logger) http.Handler {
+	a := &api{backend: b, logger: logger}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", a.handleHealth)
+	mux.Handle("GET /v1/organizations", a.withToken(a.handleOrganizations))
+	return a.logRequests(mux)
+}
+
+func (a *api) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if err := a.backend.Ping(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "the platform database is not reachable")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("ok"))
+}
+
+// withToken authenticates the bearer token and refuses the request otherwise.
+// The handler receives the user the request is authenticated as.
+func (a *api) withToken(next func(http.ResponseWriter, *http.Request, store.User)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, err := bearerToken(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		user, _, err := a.backend.Authenticate(r.Context(), token)
+		if err != nil {
+			// Every refusal is the same 401 to the client, whatever the
+			// reason: malformed, unknown, revoked, expired.
+			writeError(w, http.StatusUnauthorized, "the access token is not valid")
+			return
+		}
+		next(w, r, user)
+	})
+}
+
+// bearerToken reads the Authorization header. The header value never reaches
+// a log line: requests are logged by method, path and status only.
+func bearerToken(r *http.Request) (string, error) {
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		return "", errors.New("the Authorization header is missing")
+	}
+	scheme, rest, _ := strings.Cut(header, " ")
+	if !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(rest) == "" {
+		return "", errors.New("the Authorization header must be a bearer token")
+	}
+	token := strings.TrimSpace(rest)
+	if !strings.HasPrefix(token, store.TokenPrefix) {
+		return "", errors.New("the access token has the wrong shape")
+	}
+	return token, nil
+}
+
+// organization is one element of the response, the shape the published schema
+// asks for and the CLI expects: only id and name.
+type organization struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (a *api) handleOrganizations(w http.ResponseWriter, r *http.Request, user store.User) {
+	memberships, err := a.backend.OrganizationsForUser(r.Context(), user.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot read the organizations")
+		return
+	}
+	organizations := make([]organization, 0, len(memberships))
+	for _, m := range memberships {
+		organizations = append(organizations, organization{ID: m.Slug, Name: m.Name})
+	}
+	writeJSON(w, http.StatusOK, organizations)
+}
+
+// apiError is the JSON error body the API answers a client error with.
+type apiError struct {
+	Message string `json:"message"`
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, apiError{Message: message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// logRequests writes one line per request: method, path, status, duration.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (a *api) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		recorder := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(recorder, r)
+		a.logger.Printf("%s %s %d %s", r.Method, r.URL.Path, recorder.status, time.Since(started).Round(time.Microsecond))
+	})
+}

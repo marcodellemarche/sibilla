@@ -1,0 +1,231 @@
+# The platform in the local environment: the platform Postgres and the API.
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sibilla-api-config
+  namespace: sibilla-system
+data:
+  SIBILLA_PROJECT_DOMAIN: sibilla.localhost
+  SIBILLA_PUBLIC_URL_SCHEME: http
+  SIBILLA_PUBLIC_URL_PORT: "18000"
+  SIBILLA_INGRESS_CLASS: traefik
+  SIBILLA_SMTP_HOST: mailpit.sibilla-system.svc
+  SIBILLA_SMTP_PORT: "25"
+  SIBILLA_SMTP_SENDER: Sibilla dev
+---
+# The database password never goes through this manifest: scripts/env.sh
+# creates the sibilla-db Secret (with a generated password) if it is missing.
+# Applying this file twice cannot reset a live password.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sibilla-db
+  namespace: sibilla-system
+  labels:
+    app: sibilla-db
+spec:
+  serviceName: sibilla-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sibilla-db
+  template:
+    metadata:
+      labels:
+        app: sibilla-db
+    spec:
+      containers:
+        # The tag is pinned in deploy/versions.env and substituted by
+        # scripts/env.sh.
+        - name: postgres
+          image: PLATFORM_POSTGRES_IMAGE_PLACEHOLDER
+          env:
+            - name: POSTGRES_DB
+              value: sibilla
+            - name: POSTGRES_USER
+              value: sibilla
+            # The generated password reference: the value the API will open
+            # the store with.
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sibilla-db
+                  key: password
+          ports:
+            - containerPort: 5432
+              name: postgres
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "sibilla", "-d", "sibilla"]
+            periodSeconds: 2
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+              subPath: data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sibilla-db
+  namespace: sibilla-system
+  labels:
+    app: sibilla-db
+spec:
+  selector:
+    app: sibilla-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sibilla-api
+  namespace: sibilla-system
+---
+# Exactly what the engine does cluster-wide, and nothing more.
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: sibilla-engine
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [core.supabase.io]
+    resources:
+      - projects
+      - singledatabases
+      - analytics
+      - auths
+      - edgeruntimes
+      - envoys
+      - metas
+      - realtimes
+      - rests
+      - storages
+      - studios
+      - supavisors
+      - vectors
+    verbs: ["*"]
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: sibilla-engine
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sibilla-engine
+subjects:
+  - kind: ServiceAccount
+    name: sibilla-api
+    namespace: sibilla-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sibilla-api
+  namespace: sibilla-system
+  labels:
+    app: sibilla-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sibilla-api
+  template:
+    metadata:
+      labels:
+        app: sibilla-api
+    spec:
+      serviceAccountName: sibilla-api
+      containers:
+        - name: api
+          # The tag is pinned in deploy/versions.env and substituted by
+          # scripts/env.sh; the digested variant of the runtime base is what
+          # the pinned digest in versions.env itself points at.
+          image: SIBILLA_API_IMAGE_PLACEHOLDER
+          # The tag is mutable in the local registry, so every rollout pulls it.
+          imagePullPolicy: Always
+          envFrom:
+            - configMapRef:
+                name: sibilla-api-config
+          env:
+            - name: SIBILLA_LISTEN_ADDR
+              value: 0.0.0.0:8080
+            # The $(VAR) expansion is the container runtime's own, not a shell;
+            # the referenced variable has to come earlier in this list.
+            - name: SIBILLA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sibilla-db
+                  key: password
+            - name: SIBILLA_DATABASE_URL
+              value: postgres://sibilla:$(SIBILLA_PASSWORD)@sibilla-db:5432/sibilla?sslmode=disable
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sibilla-api
+  namespace: sibilla-system
+  labels:
+    app: sibilla-api
+spec:
+  selector:
+    app: sibilla-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sibilla-api
+  namespace: sibilla-system
+  labels:
+    app: sibilla-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: api.sibilla.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sibilla-api
+                port:
+                  number: 80
