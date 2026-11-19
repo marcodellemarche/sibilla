@@ -25,12 +25,20 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Harness, task 010: `make check` and a Go skeleton | done: gofmt, go vet, staticcheck, shellcheck, go test; `make check-selftest` proves six deliberate breaks fail with the file named |
 | Harness, task 011: local environment | done: `make env-up`, `env-status`, `env-project-create`, `env-project-delete`, `env-smoke`, `env-down`; k3d with the operator 0.8.4 and Mailpit, projects on `<name>.sibilla.localhost:18000`, magic link mail through Mailpit |
 | Harness, task 012: end-to-end suite | done: `make e2e` creates a project, the CLI pushes migrations (`--remote`, not `--db-url`, in CLI 3.2.0), supabase-js covers magic link through Mailpit, REST with row-level security, storage, Realtime; a permissive policy makes the REST and Realtime tests fail with who saw what |
+| Platform state and engine driver | Postgres (decision 0010), Helm SDK (decision 0011) |
 | Harness, task 013: CI | in progress (`model-b-pro`); remote `marcodellemarche/sibilla`, private (Marco, 2026-11-19) |
 
 ## Next
 
 1. Task 013: CI running `make check` and `make e2e` on GitHub Actions.
-2. Plan milestone 1 (`roadmap.md`): the platform API with projects create, list and delete on the engine, the 5432 router, `supabase link`, `db push`, `db pull`, `gen types`, `secrets set` against it, and the data model for organizations, quotas and audit.
+2. Milestone 1, in this order (decisions 0010 and 0011):
+   1. Task 014: the platform store in Postgres (users, organizations, projects, tokens, quotas, audit). In progress (`model-b`).
+   2. The engine package: create, upgrade, delete and readiness of a project through the Helm SDK, against the local environment.
+   3. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
+   4. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
+   5. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+   6. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+   7. One install command on a fresh server, and the end-to-end suite against it (the exit criterion).
 
 ## Open questions
 
