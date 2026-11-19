@@ -1,0 +1,115 @@
+// Package deploy holds the pinned versions of everything we install, read from
+// versions.env, the only place a version is written.
+package deploy
+
+import (
+	_ "embed"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+//go:embed versions.env
+var versionsFile string
+
+// Versions is the parsed content of versions.env.
+type Versions struct {
+	K3DVersion            string
+	K3SImage              string
+	ChartRepo             string
+	OperatorChart         string
+	ProjectChart          string
+	ChartVersion          string
+	MailpitImage          string
+	PlatformPostgresImage string
+	InotifyWanted         int
+	PreloadImages         []string
+}
+
+// required lists the keys Load refuses to go without, so a missing pin is an
+// error at startup instead of an empty value on a server.
+var required = []string{
+	"K3D_VERSION",
+	"K3S_IMAGE",
+	"CHART_REPO",
+	"OPERATOR_CHART",
+	"PROJECT_CHART",
+	"CHART_VERSION",
+	"MAILPIT_IMAGE",
+	"PLATFORM_POSTGRES_IMAGE",
+	"INOTIFY_WANTED",
+	"PRELOAD_IMAGES",
+}
+
+// Load parses the embedded versions.env. A key in required that the file does
+// not set is an error naming it.
+func Load() (Versions, error) {
+	values, err := parse(versionsFile)
+	if err != nil {
+		return Versions{}, fmt.Errorf("deploy: parse versions.env: %w", err)
+	}
+
+	var missing []string
+	for _, key := range required {
+		if strings.TrimSpace(values[key]) == "" {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		return Versions{}, fmt.Errorf("deploy: versions.env does not set %s", strings.Join(missing, ", "))
+	}
+
+	wanted, err := strconv.Atoi(strings.TrimSpace(values["INOTIFY_WANTED"]))
+	if err != nil {
+		return Versions{}, fmt.Errorf("deploy: versions.env: INOTIFY_WANTED is not a number: %w", err)
+	}
+
+	return Versions{
+		K3DVersion:            values["K3D_VERSION"],
+		K3SImage:              values["K3S_IMAGE"],
+		ChartRepo:             values["CHART_REPO"],
+		OperatorChart:         values["OPERATOR_CHART"],
+		ProjectChart:          values["PROJECT_CHART"],
+		ChartVersion:          values["CHART_VERSION"],
+		MailpitImage:          values["MAILPIT_IMAGE"],
+		PlatformPostgresImage: values["PLATFORM_POSTGRES_IMAGE"],
+		InotifyWanted:         wanted,
+		PreloadImages:         strings.Fields(values["PRELOAD_IMAGES"]),
+	}, nil
+}
+
+// parse reads the shell assignments in the file: KEY=value lines, a value that
+// opens a quote and does not close it on the same line continues until it does,
+// and the surrounding quotes are dropped.
+func parse(contents string) (map[string]string, error) {
+	values := make(map[string]string)
+	lines := strings.Split(contents, "\n")
+
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			return nil, fmt.Errorf("line %d is not KEY=value: %q", i+1, line)
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+
+		if strings.HasPrefix(value, `"`) && !strings.HasSuffix(value, `"`) || value == `"` {
+			for {
+				i++
+				if i >= len(lines) {
+					return nil, fmt.Errorf("%s opens a quote it never closes", key)
+				}
+				value += "\n" + lines[i]
+				if strings.HasSuffix(strings.TrimSpace(lines[i]), `"`) {
+					break
+				}
+			}
+		}
+		values[key] = strings.Trim(value, `"`)
+	}
+	return values, nil
+}

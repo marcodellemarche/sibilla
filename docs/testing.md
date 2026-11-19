@@ -74,6 +74,10 @@ Realtime on a fresh project sometimes drops the first change for a few seconds. 
 
 To read a failure, look at the line the runner printed for the test: it carries the assertion message, and where the assertion is about a response it carries the error or the rows that came back. A failure that says the project was not created or the port-forward did not start is the environment, not the suite, and the message shows the command and its output. A mail that never arrives lists the recipients Mailpit saw, and a magic link that is refused prints the auth error.
 
+## Engine tests
+
+`make engine-test` runs `env-up` and then the `internal/engine` integration test, which is behind the build tag `engine` because it needs a cluster. `make check` never runs it. It creates a project with a random ref, waits for `Status` to be `Ready`, checks the keys and a 200 from `GET http://<ref>.sibilla.localhost:18000/auth/v1/health` with the publishable key, checks that a second `Create` leaves the release revision alone, deletes the project and checks the namespace is gone. The project is deleted also when a check fails. From no environment it takes about 5 minutes, on a running one about 2.
+
 ## Planned
 
 | Layer | Command | Covers |

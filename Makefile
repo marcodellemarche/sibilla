@@ -24,7 +24,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-down e2e
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-down e2e engine-test
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -100,3 +100,9 @@ e2e:
 	@$(MAKE) --no-print-directory env-up
 	@$(E2E_DEPS)
 	@cd "$(E2E_DIR)" && node run.ts
+
+# The engine's integration test needs a cluster: it creates a real project, so
+# it is not part of make check and it brings the environment up itself.
+engine-test:
+	@$(MAKE) --no-print-directory env-up
+	@$(GO) test -tags engine -count=1 -v -timeout 25m ./internal/engine/

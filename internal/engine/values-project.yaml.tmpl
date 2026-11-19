@@ -1,0 +1,62 @@
+# Chart values for one project. The engine renders this template per project
+# and installs the pinned chart with the result. The key structure mirrors
+# deploy/dev/values-project.yaml, and a unit test compares the two so they
+# cannot drift apart.
+
+project:
+  publicUrl: "{{.PublicURL}}"
+
+ingress:
+  enable: true
+  className: "{{.IngressClass}}"
+  host: "{{.Host}}"
+
+edgeRuntime:
+  enable: false
+
+supavisor:
+  enable: false
+
+analytics:
+  enable: false
+
+vector:
+  enable: false
+
+# auth.config is a list: it replaces the chart's whole default list.
+# Mail goes to the configured SMTP server with no autoconfirm, so a sign-up or
+# a magic link really produces an email pointing at the project URL.
+auth:
+  config:
+    - name: GOTRUE_SITE_URL
+      value: "{{.PublicURL}}"
+    - name: GOTRUE_URI_ALLOW_LIST
+      value: "{{.PublicURL}}"
+    - name: GOTRUE_DISABLE_SIGNUP
+      value: "false"
+    - name: GOTRUE_EXTERNAL_EMAIL_ENABLED
+      value: "true"
+    - name: GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED
+      value: "false"
+    - name: GOTRUE_MAILER_AUTOCONFIRM
+      value: "false"
+    - name: GOTRUE_EXTERNAL_PHONE_ENABLED
+      value: "false"
+    - name: GOTRUE_SMTP_ADMIN_EMAIL
+      value: "{{.SMTPAdminEmail}}"
+    - name: GOTRUE_SMTP_HOST
+      value: "{{.SMTPHost}}"
+    - name: GOTRUE_SMTP_PORT
+      value: "{{.SMTPPort}}"
+    - name: GOTRUE_SMTP_SENDER_NAME
+      value: "{{.SMTPSender}}"
+    - name: GOTRUE_SMTP_MAX_FREQUENCY
+      value: "1s"
+    - name: GOTRUE_MAILER_URLPATHS_INVITE
+      value: "/auth/v1/verify"
+    - name: GOTRUE_MAILER_URLPATHS_CONFIRMATION
+      value: "/auth/v1/verify"
+    - name: GOTRUE_MAILER_URLPATHS_RECOVERY
+      value: "/auth/v1/verify"
+    - name: GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE
+      value: "/auth/v1/verify"
