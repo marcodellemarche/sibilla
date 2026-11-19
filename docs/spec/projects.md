@@ -66,7 +66,7 @@ The project has to be healthy: a key read from a stack that is still coming up i
 
 ### Login roles
 
-`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`. `db pull` and `migration repair` mint the same way. The roles a pull mints end up in the schema it writes, because they are cluster-level objects the diff sees; harmless, but a pulled migration on a fresh project recreates roles that can no longer log in.
+`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`. `db pull` and `migration repair` mint the same way. The roles still valid during a pull, including the one the pull logs in with, end up as `CREATE ROLE` statements in the migration it writes. That is a known defect, not intended behaviour: a user would carry our temporary roles into another project.
 
 The API connects to the project's Postgres from inside the cluster as `supabase_admin`, not `postgres`: in the upstream image `postgres` is a non-superuser role without the admin option on itself, so it cannot grant `postgres` to anyone, while `supabase_admin` is a superuser and both roles carry the same password the operator generated. It then runs
 
