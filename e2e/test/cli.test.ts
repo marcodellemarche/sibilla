@@ -110,6 +110,7 @@ test('the CLI pulls the linked project\'s schema', () => {
 		file.sql.includes(createNotes),
 		`the pulled migration does not create the notes table:\n${file.sql}`,
 	)
+	assert.ok(!file.sql.includes('cli_login'), `the pulled migration contains a login role:\n${file.sql}`)
 	assert.ok(file.version !== migration, 'the pulled version must differ from the pushed one, they are different entries')
 
 	// The pull records what it wrote in the project's migration history: its

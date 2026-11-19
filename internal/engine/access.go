@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,6 +29,12 @@ const LoginRoleTTL = 5 * time.Minute
 // loginRolePrefix marks the roles the platform mints. Nothing else in the
 // project's database is ever dropped.
 const loginRolePrefix = "cli_login_"
+
+// loginRoleName is the name of the one role the platform mints per project.
+// The CLI's db diff excludes it by exact name (the pg-delta policy it ships
+// names cli_login_postgres), so a name of our own invention, random or fixed,
+// would land in every pulled migration as a CREATE ROLE statement.
+const loginRoleName = loginRolePrefix + "postgres"
 
 // SecretsName is the Secret in a project's namespace that holds the secrets a
 // project's Edge Runtime reads as its environment: one key per name.
@@ -59,9 +66,11 @@ type Secret struct {
 	UpdatedAt time.Time
 }
 
-// CreateLoginRole mints a role in the project's database that can log in for
-// ttl and is a member of postgres, which is what the CLI switches to. Roles
-// minted earlier and past their expiry are dropped first.
+// CreateLoginRole mints the role in the project's database that can log in
+// for ttl and is a member of postgres, which is what the CLI switches to. A
+// role from an earlier mint is reused with its password and expiry rotated,
+// so a session that is already open keeps running. Roles minted earlier under
+// random names are dropped once their expiry has passed.
 func (e *Engine) CreateLoginRole(ctx context.Context, ref string, ttl time.Duration) (LoginRole, error) {
 	if err := ValidateRef(ref); err != nil {
 		return LoginRole{}, err
@@ -84,24 +93,47 @@ func (e *Engine) CreateLoginRole(ctx context.Context, ref string, ttl time.Durat
 		return LoginRole{}, fmt.Errorf("engine: drop the expired login roles of %s: %w", ref, err)
 	}
 
-	role, err := randomName(loginRolePrefix, 8)
+	secret, err := mintLoginRole(ctx, conn, ttl)
 	if err != nil {
-		return LoginRole{}, err
+		return LoginRole{}, fmt.Errorf("engine: mint the login role in %s: %w", ref, err)
 	}
+	return LoginRole{Role: loginRoleName, Password: secret, TTL: ttl}, nil
+}
+
+// mintLoginRole creates the project's login role with a fresh password, valid
+// for ttl, or rotates the password and the expiry of the one already there. It
+// returns the password: the role's name is fixed, so the caller already knows
+// it.
+func mintLoginRole(ctx context.Context, conn *pgx.Conn, ttl time.Duration) (string, error) {
 	secret, err := randomHex(32)
 	if err != nil {
-		return LoginRole{}, err
+		return "", err
 	}
 	expires := time.Now().Add(ttl).UTC()
 
-	// The role name and the password are generated here, so neither can carry
-	// anything that needs escaping; the literals are quoted anyway.
+	// Dropping the existing role and creating it again would leave the open
+	// session of a back-to-back invocation on a dead role oid, so rotate
+	// instead when the role is still there.
 	create := fmt.Sprintf("create role %s login password %s valid until %s in role postgres",
-		quoteIdentifier(role), quoteLiteral(secret), quoteLiteral(expires.Format(time.RFC3339)))
+		quoteIdentifier(loginRoleName), quoteLiteral(secret), quoteLiteral(expires.Format(time.RFC3339)))
 	if _, err := conn.Exec(ctx, create); err != nil {
-		return LoginRole{}, fmt.Errorf("engine: create the login role in %s: %w", ref, err)
+		if !isRoleAlreadyExists(err) {
+			return "", err
+		}
+		refresh := fmt.Sprintf("alter role %s login password %s valid until %s",
+			quoteIdentifier(loginRoleName), quoteLiteral(secret), quoteLiteral(expires.Format(time.RFC3339)))
+		if _, err := conn.Exec(ctx, refresh); err != nil {
+			return "", err
+		}
 	}
-	return LoginRole{Role: role, Password: secret, TTL: ttl}, nil
+	return secret, nil
+}
+
+// isRoleAlreadyExists is Postgres error 42710, duplicate_object, which a
+// create of a role that is already there answers with.
+func isRoleAlreadyExists(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42710"
 }
 
 // dropExpiredLoginRoles removes the roles this platform minted whose validity
@@ -328,16 +360,6 @@ func (e *Engine) TypeScriptTypes(ctx context.Context, ref string, includedSchema
 			ref, response.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return string(body), nil
-}
-
-// randomName draws a name of prefix followed by n random lowercase hex
-// characters.
-func randomName(prefix string, n int) (string, error) {
-	suffix, err := randomHex(n)
-	if err != nil {
-		return "", err
-	}
-	return prefix + suffix, nil
 }
 
 // randomHex draws n bytes from the system source and writes them as hex.

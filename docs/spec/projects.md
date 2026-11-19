@@ -66,17 +66,17 @@ The project has to be healthy: a key read from a stack that is still coming up i
 
 ### Login roles
 
-`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`. `db pull` and `migration repair` mint the same way. The roles still valid during a pull, including the one the pull logs in with, end up as `CREATE ROLE` statements in the migration it writes. That is a known defect, not intended behaviour: a user would carry our temporary roles into another project.
+`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`. `db pull` and `migration repair` mint the same way.
 
 The API connects to the project's Postgres from inside the cluster as `supabase_admin`, not `postgres`: in the upstream image `postgres` is a non-superuser role without the admin option on itself, so it cannot grant `postgres` to anyone, while `supabase_admin` is a superuser and both roles carry the same password the operator generated. It then runs
 
 ```sql
-create role "cli_login_<16 hex>" login password '<32 random bytes>' valid until '<now + ttl>' in role postgres
+create role "cli_login_postgres" login password '<32 random bytes>' valid until '<now + ttl>' in role postgres
 ```
 
-and answers 201. The role name is `cli_login_` and 16 hex characters; the password is 32 random bytes in hex. `ttl_seconds` is 300. `read_only: true` in the request body (the only field the CLI sends, always `false` today) gets 400: the role is a member of `postgres`, and `default_transaction_read_only` is a default the session can turn off, so it would not make the role read only.
+and answers 201. The password is 32 random bytes in hex. `ttl_seconds` is 300. The role name is the fixed `cli_login_postgres`, and only that name stays out of a pulled migration: the CLI's default diff engine (pg-delta) filters roles by an exact-name list it ships, and `cli_login_postgres` is the login role that list names; the glob `cli_login_.*` the CLI also carries is what the legacy differ reads, which the default engine does not use. Any other spelling lands in the migration as a `CREATE ROLE` statement. `read_only: true` in the request body (the only field the CLI sends, always `false` today) gets 400: the role is a member of `postgres`, and `default_transaction_read_only` is a default the session can turn off, so it would not make the role read only.
 
-Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. The roles are also removed, on the next mint for that project: every mint first drops the roles whose `rolvaliduntil` has passed, and a role that cannot be dropped because it owns something is set `nologin` instead. A project that is never pushed to again keeps its expired roles, which cannot log in.
+Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. A mint that finds the role still there rotates its password and expiry instead of dropping it, so a session that is already open keeps running; the fixed name means there is at most one role at a time, never a list of expired ones. Roles minted before the fixed name existed (random `cli_login_<hex>`) are removed on the next mint for that project: every mint first drops the roles whose `rolvaliduntil` has passed, and a role that cannot be dropped because it owns something is set `nologin` instead.
 
 The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the database does not answer. Each mint is audited as `login_role.created` with the role's name and the TTL, never the password.
 
