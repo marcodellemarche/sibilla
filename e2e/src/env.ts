@@ -1,7 +1,8 @@
-// What the suite needs to talk to one project: read from the keys file that
-// `make env-project-create` writes, plus the addresses run.ts passes down.
+// What the suite needs to talk to one project: the keys read back from the
+// platform API, plus the addresses run.ts passes down.
 
 import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -11,47 +12,46 @@ export const repoRoot = dirname(e2eRoot)
 export const cacheDir = join(repoRoot, '.cache', 'local-env')
 export const kubeconfigPath = join(cacheDir, 'kubeconfig')
 export const mailpitApi = 'http://mail.sibilla.localhost:18000/api/v1'
+export const cliProfile = join(repoRoot, 'deploy', 'dev', 'cli-profile.yaml')
+
+// The token the fixture talks to the platform API with, from env-bootstrap.
+export function platformToken(): string {
+	const file = join(cacheDir, 'platform-token')
+	try {
+		return readFileSync(file, 'utf8').trim()
+	} catch {
+		console.log('   > no platform token, running make env-bootstrap')
+		const result = spawnSync('make', ['--no-print-directory', 'env-bootstrap'], {
+			cwd: repoRoot,
+			encoding: 'utf8',
+			env: { ...process.env, EMAIL: 'sibilla-e2e@sibilla.localhost' },
+		})
+		if (result.status !== 0) {
+			throw new Error(`make env-bootstrap exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
+		}
+		return readFileSync(file, 'utf8').trim()
+	}
+}
 
 export type ProjectKeys = {
-	projectUrl: string
+	projectRef: string
+	projectName: string
 	publishableKey: string
 	secretKey: string
-	jwtSecret: string
 	dbPassword: string
-}
-
-export function keysFile(projectName: string): string {
-	return join(cacheDir, `project-${projectName}.env`)
-}
-
-export function readProjectKeys(projectName: string): ProjectKeys {
-	const text = readFileSync(keysFile(projectName), 'utf8')
-	const values = new Map<string, string>()
-	for (const line of text.split('\n')) {
-		const at = line.indexOf('=')
-		if (at > 0) values.set(line.slice(0, at), line.slice(at + 1))
-	}
-	const required = (key: string): string => {
-		const value = values.get(key)
-		if (!value) throw new Error(`the keys file of project ${projectName} has no ${key}`)
-		return value
-	}
-	return {
-		projectUrl: required('PROJECT_URL'),
-		publishableKey: required('PUBLISHABLE_KEY'),
-		secretKey: required('SECRET_KEY'),
-		jwtSecret: required('JWT_SECRET'),
-		dbPassword: required('DB_PASSWORD'),
-	}
+	projectUrl: string
 }
 
 export type SuiteContext = {
 	projectName: string
+	projectRef: string
 	projectUrl: string
 	publishableKey: string
 	secretKey: string
 	dbUrl: string
 	mailpitApi: string
+	platformToken: string
+	cliProfile: string
 }
 
 // run.ts exports this before the test files load.
@@ -63,10 +63,13 @@ export function suiteContext(): SuiteContext {
 	}
 	return {
 		projectName: read('SIBILLA_E2E_PROJECT'),
+		projectRef: read('SIBILLA_E2E_PROJECT_REF'),
 		projectUrl: read('SIBILLA_E2E_PROJECT_URL'),
 		publishableKey: read('SIBILLA_E2E_PUBLISHABLE_KEY'),
 		secretKey: read('SIBILLA_E2E_SECRET_KEY'),
 		dbUrl: read('SIBILLA_E2E_DB_URL'),
 		mailpitApi: read('SIBILLA_E2E_MAILPIT_API'),
+		platformToken: read('SIBILLA_E2E_PLATFORM_TOKEN'),
+		cliProfile: read('SIBILLA_E2E_CLI_PROFILE'),
 	}
 }

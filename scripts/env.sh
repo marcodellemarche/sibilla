@@ -239,66 +239,37 @@ cmd_up() {
 
 fullname() { printf '%s-supabase-project' "$1"; }
 
-# Prints "<pod> <phase> <ready>" per pod.
-pod_states() {
-	kubectl get pods -n "$1" -o go-template='{{range .items}}{{.metadata.name}} {{.status.phase}} {{range .status.conditions}}{{if eq .type "Ready"}}{{.status}}{{end}}{{end}}{{"\n"}}{{end}}' 2>/dev/null
-}
-
-# Pods of completed jobs are Succeeded and never Ready; every other pod must be Ready.
-pods_ready() {
-	local states
-	states=$(pod_states "$1") || return 1
-	[ -n "$states" ] || return 1
-	! printf '%s\n' "$states" | awk '$2 != "Succeeded" && $3 != "True"' | grep -q .
-}
-
-project_condition() { # namespace
-	kubectl get project -n "$1" "$(fullname "$1")" \
-		-o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null
-}
-
-project_ready_now() { [ "$(project_condition "$1")" = True ] && pods_ready "$1"; }
-
-wait_project_ready() { # namespace
-	local _ condition states
-	for _ in $(seq 120); do
-		condition=$(project_condition "$1")
-		states=$(pod_states "$1")
-		if [ "$condition" = True ] && [ -n "$states" ] &&
-			! printf '%s\n' "$states" | awk '$2 != "Succeeded" && $3 != "True"' | grep -q .; then
-			return 0
-		fi
-		sleep 5
-	done
-	return 1
+# The name a caller may give a project: a DNS label we will look up and report.
+# The platform accepts any non-empty name, so this is about our own commands.
+valid_project_name() {
+	[[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]
 }
 
 secret_value() { # namespace secret key
 	kubectl get secret -n "$1" "$2" -o go-template="{{index .data \"$3\" | base64decode}}" 2>/dev/null
 }
 
-publishable_key() { secret_value "$1" "$(fullname "$1")-jwt" publishable-key; }
-
 project_url() { printf 'http://%s.%s:%s' "$1" "$domain" "$host_http_port"; }
 
 project_keys_file() { printf '%s/project-%s.env' "$cache" "$1"; }
 
-write_project_keys() { # namespace
+# The Management API does not expose the database password, which the tests'
+# port-forward still needs: read it from the project's secret (dev only).
+db_password() { secret_value "$1" "$(fullname "$1")-postgres-auth" password; }
+
+# write_project_keys <ref> <publishable> <secret> <db password>
+write_project_keys() {
 	local file
 	file=$(project_keys_file "$1")
 	{
+		printf 'PROJECT_REF=%s\n' "$1"
 		printf 'PROJECT_URL=%s\n' "$(project_url "$1")"
-		printf 'PUBLISHABLE_KEY=%s\n' "$(publishable_key "$1")"
-		printf 'SECRET_KEY=%s\n' "$(secret_value "$1" "$(fullname "$1")-jwt" secret-key)"
-		printf 'JWT_SECRET=%s\n' "$(secret_value "$1" "$(fullname "$1")-jwt" jwt-secret)"
-		printf 'DB_PASSWORD=%s\n' "$(secret_value "$1" "$(fullname "$1")-postgres-auth" password)"
+		printf 'PUBLISHABLE_KEY=%s\n' "$2"
+		printf 'SECRET_KEY=%s\n' "$3"
+		printf 'DB_PASSWORD=%s\n' "$4"
 	} >"$file"
 	chmod 600 "$file"
 	printf '%s' "$file"
-}
-
-valid_project_name() {
-	[[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "$1" != "$operator_ns" ] && [ "$1" != "$system_ns" ]
 }
 
 # --- the platform ---------------------------------------------------------------
@@ -354,7 +325,55 @@ install_platform() {
 	note "platform ready: $(api_url)"
 }
 
-# --- project create and delete --------------------------------------------------
+# --- project create and delete, through the API -----------------------------------
+
+token_file="$cache/platform-token"
+token=""
+
+# project_token leaves a working token in $token, bootstrapping one with a
+# fixed development address when the cache has none.
+project_token() {
+	if [ -n "$token" ]; then
+		return 0
+	fi
+	if [ -s "$token_file" ]; then
+		token=$(tr -d '\n' <"$token_file")
+		curl -fsS -m 10 -H "Authorization: Bearer $token" "$(api_url)/v1/projects" -o /dev/null 2>/dev/null && return 0
+		token=""
+	fi
+	note "no usable token in $token_file, bootstrapping sibilla-env@sibilla.localhost"
+	if ! cmd_bootstrap EMAIL=sibilla-env@sibilla.localhost >/dev/null; then
+		printf 'the bootstrap failed; is the environment up?\n' >&2
+		return 1
+	fi
+	token=$(tr -d '\n' <"$token_file")
+}
+
+# project_org prints the slug of the token's first organization: the default
+# one every token of this environment has, since POST /v1/projects needs it.
+project_org() {
+	api_request 200 "$(api_url)/v1/organizations" |
+		python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])'
+}
+
+# api_request <want-status> <curl args...>: the body on stdout, one line per failure
+api_request() {
+	local wanted=$1 status
+	shift
+	local response
+	response=$(curl -sS -m 30 -w '\n%{http_code}' "$@" -H "Authorization: Bearer $token" 2>/dev/null)
+	status=$(tail -n1 <<<"$response")
+	sed '$d' <<<"$response"
+	if [ "$status" != "$wanted" ]; then
+		printf 'answered %s, want %s\n' "$status" "$wanted" >&2
+		return 1
+	fi
+}
+
+# json_value <key>: reads one field out of the JSON on stdin
+json_value() {
+	python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
 
 cmd_project_create() {
 	local name="${NAME:-}"
@@ -363,48 +382,76 @@ cmd_project_create() {
 	download_k3d
 	cluster_exists || die "no cluster $cluster; run: make env-up"
 	write_kubeconfig
-	if kubectl get namespace "$name" >/dev/null 2>&1; then
-		die "namespace $name already exists"
-	fi
-	local values="$cache/values-$name.yaml"
-	sed "s/__NAME__/$name/g" "$here/deploy/dev/values-project.yaml" >"$values"
-	note "installing project $name (chart $PROJECT_CHART $CHART_VERSION)"
-	kubectl create namespace "$name" >/dev/null
-	if ! timeout 600 helm install "$name" "$PROJECT_CHART" --repo "$CHART_REPO" \
-		--version "$CHART_VERSION" --namespace "$name" -f "$values" \
-		--wait --timeout 10m >/dev/null; then
-		helm uninstall "$name" --namespace "$name" >/dev/null 2>&1 || true
-		kubectl delete namespace "$name" --wait=true >/dev/null 2>&1 || true
-		die "project chart did not install"
-	fi
-	note "waiting for the project to become ready"
-	wait_project_ready "$name" || die "project $name did not become ready in 10 minutes"
+	project_token || die "no platform token; run: make env-up"
+	local ref status tmp
+	tmp=$(mktemp) || die "cannot create a temporary file"
+	local org
+	org=$(project_org) || die "cannot read the organization of the token"
+	note "creating project $name through the platform API"
+	api_request 201 -X POST -H 'Content-Type: application/json' \
+		-d "{\"name\":\"$name\",\"organization_slug\":\"$org\"}" "$(api_url)/v1/projects" >"$tmp" ||
+		{ cat "$tmp" >&2; die "cannot create project $name"; }
+
+	ref=$(json_value ref <"$tmp") || die "the create answer of $name has no ref: $(cat "$tmp")"
+	[ "${#ref}" = 20 ] || die "the ref $ref is not 20 letters"
+	note "waiting for project $name ($ref) to become ACTIVE_HEALTHY"
+	local deadline=$((SECONDS + 900))
+	while :; do
+		status=$(api_request 200 "$(api_url)/v1/projects/$ref" | json_value status) || die "cannot read the status of $ref"
+		case "$status" in
+		ACTIVE_HEALTHY) break ;;
+		INIT_FAILED) die "project $name ($ref) failed to install" ;;
+		esac
+		[ "$SECONDS" -lt "$deadline" ] || die "project $name ($ref) was $status after 15 minutes"
+		sleep 5
+	done
+	api_request 200 "$(api_url)/v1/projects/$ref/api-keys?reveal=true" >"${tmp}" || die "cannot read the keys of $ref"
+	local publishable secret
+	publishable=$(python3 -c 'import json,sys; print(next(k["api_key"] for k in json.loads(sys.stdin.read()) if k["type"]=="publishable"))' <"$tmp") || die "no publishable key for $ref"
+	secret=$(python3 -c 'import json,sys; print(next(k["api_key"] for k in json.loads(sys.stdin.read()) if k["type"]=="secret"))' <"$tmp") || die "no secret key for $ref"
+	# Dev only: the Management API does not carry the database password, which
+	# the port-forward of the tests still needs.
+	local password
+	password=$(db_password "$ref")
+	[ -n "$password" ] || die "the database secret of $ref has no password"
+	rm -f "$tmp"
 	local file
-	file=$(write_project_keys "$name")
+	file=$(write_project_keys "$ref" "$publishable" "$secret" "$password")
 	printf 'project %s ready\n' "$name"
-	printf '  url: %s\n' "$(project_url "$name")"
-	printf '  publishable key: %s\n' "$(publishable_key "$name")"
+	printf '  ref: %s\n' "$ref"
+	printf '  url: %s\n' "$(project_url "$ref")"
+	printf '  publishable key: %s\n' "$publishable"
 	printf '  keys file: %s\n' "$file"
 }
 
 cmd_project_delete() {
 	local name="${NAME:-}"
-	valid_project_name "$name" || die "NAME must be set to a lowercase DNS name: make env-project-delete NAME=<name>"
+	valid_project_name "$name" || die "NAME must be set to a lowercase DNS name: make env-project-delete NAME=<ref>"
 	require_tools
 	download_k3d
 	cluster_exists || die "no cluster $cluster; run: make env-up"
 	write_kubeconfig
-	if ! kubectl get namespace "$name" >/dev/null 2>&1; then
+	local ref tmp
+	tmp=$(mktemp) || die "cannot create a temporary file"
+	project_token || die "no platform token; run: make env-up"
+	# NAME is the ref here: only a 404 means the project is gone, any other
+	# answer (the API down, a bad token) is a failure.
+	if api_request 404 "$(api_url)/v1/projects/$name" >/dev/null 2>&1; then
 		printf 'project %s gone\n' "$name"
+		rm -f "$tmp" "$(project_keys_file "$name")"
 		return 0
 	fi
-	note "removing project $name"
-	helm uninstall "$name" --namespace "$name" >/dev/null 2>&1 || true
-	# The namespaces here belong to projects we created; the guard on the name
-	# above keeps other namespaces out.
-	kubectl delete namespace "$name" --wait=true --timeout=300s >/dev/null ||
-		die "namespace $name did not disappear in 5 minutes"
-	rm -f "$(project_keys_file "$name")" "$cache/values-$name.yaml"
+	api_request 200 "$(api_url)/v1/projects/$name" >"$tmp" || die "cannot read project $name"
+	ref=$(json_value ref <"$tmp") || die "$name exists but its answer has no ref"
+	note "deleting project $name ($ref) through the platform API"
+	api_request 200 -X DELETE "$(api_url)/v1/projects/$ref" >/dev/null || die "cannot delete project $ref"
+	rm -f "$tmp"
+	local deadline=$((SECONDS + 600))
+	while ! api_request 404 "$(api_url)/v1/projects/$ref" >/dev/null 2>&1; do
+		[ "$SECONDS" -lt "$deadline" ] || die "project $ref still answers after 10 minutes"
+		sleep 5
+	done
+	rm -f "$(project_keys_file "$ref")" "$(project_keys_file "$name")"
 	printf 'project %s gone\n' "$name"
 }
 
@@ -447,17 +494,20 @@ cmd_status() {
 		if api_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
 		printf 'platform API: %s, %s\n' "$line_value" "$(api_url)"
 
-		local ns condition
-		while IFS= read -r ns; do
-			[ -z "$ns" ] && continue
-			condition=$(project_condition "$ns")
-			case "$condition" in
-				True) if pods_ready "$ns"; then line_value=ready; else line_value="pods not ready"; failed=1; fi ;;
-				"") line_value="not ready"; failed=1 ;;
-				*) line_value="not ready ($condition)"; failed=1 ;;
-			esac
-			printf 'project %s: %s, %s\n' "$ns" "$line_value" "$(project_url "$ns")"
-		done < <(kubectl get project -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sort -u)
+		local tmp
+		tmp=$(mktemp)
+		if project_token && api_request 200 "$(api_url)/v1/projects" >"$tmp"; then
+			local name ref state
+			while IFS=' ' read -r ref state name; do
+				[ "$state" = ACTIVE_HEALTHY ] || failed=1
+				printf 'project %s (%s): %s, %s\n' "$name" "$ref" "$state" "$(project_url "$ref")"
+			done < <(python3 -c 'import json, sys
+for p in json.load(open(sys.argv[1])): print(p["ref"], p["status"], p["name"])' "$tmp")
+		else
+			printf 'projects: cannot list them\n'
+			failed=1
+		fi
+		rm -f "$tmp"
 	else
 		printf 'operator: unknown\n'
 		printf 'Mailpit: unknown\n'
@@ -542,8 +592,9 @@ usage: scripts/env.sh <command>
 commands:
   up                      create the cluster, operator, Mailpit and the platform; idempotent
   status                  one line per component, non-zero when unhealthy
-  project-create NAME=n   create a project, print URL, key and keys file
-  project-delete NAME=n   remove a project and its namespace
+  project-create NAME=n   create a project through the platform API, wait until
+                          healthy, print URL, key and the keys file
+  project-delete NAME=ref delete the project through the API and wait for 404
   api                     rebuild and redeploy only the API image
   bootstrap EMAIL=e       create the first user and org, write the token
   down                    delete everything and restore the host

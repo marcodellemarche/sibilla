@@ -1,0 +1,6 @@
+# The CLI profile of the local environment. The pinned `supabase` CLI reads it
+# through --profile (or SUPABASE_PROFILE) and talks only to api_url.
+name: sibilla-local
+api_url: http://api.sibilla.localhost:18000
+dashboard_url: http://console.sibilla.localhost:18000
+project_host: sibilla.localhost
