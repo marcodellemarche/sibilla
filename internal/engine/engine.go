@@ -1,0 +1,326 @@
+// Package engine turns a project ref into a running stack: it installs and
+// uninstalls the pinned project chart through the Helm Go SDK, and reads
+// readiness and keys back from the cluster.
+package engine
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	"helm.sh/helm/v4/pkg/action"
+	"helm.sh/helm/v4/pkg/chart/loader"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/kube"
+	"helm.sh/helm/v4/pkg/storage/driver"
+
+	"sibilla/deploy"
+)
+
+// refLength is the length of a project ref, the shape internal/store and the
+// CLI both use.
+const refLength = 20
+
+// projectResource is the operator's custom resource for a project.
+var projectResource = schema.GroupVersionResource{Group: "core.supabase.io", Version: "v1alpha1", Resource: "projects"}
+
+// ErrInvalidRef is a ref that is not 20 lowercase letters. Nothing touches the
+// cluster for one.
+var ErrInvalidRef = errors.New("engine: a project ref is exactly 20 lowercase letters")
+
+// Config is what the engine needs to know about its surroundings.
+type Config struct {
+	// Kubeconfig is the path to a kubeconfig file. Empty means in-cluster.
+	Kubeconfig string
+	// ProjectDomain is the domain a project's host lives under:
+	// <ref>.<ProjectDomain>.
+	ProjectDomain string
+	// PublicURLScheme and PublicURLPort build a project's public URL. A zero
+	// port is left out.
+	PublicURLScheme string
+	PublicURLPort   int
+	// IngressClass is the ingress class the project's Ingress is created for.
+	IngressClass string
+	// SMTPHost, SMTPPort and SMTPSender are how a project's auth sends mail.
+	SMTPHost   string
+	SMTPPort   int
+	SMTPSender string
+}
+
+// Engine creates, reads and deletes projects. It is safe for concurrent use.
+type Engine struct {
+	config     Config
+	versions   deploy.Versions
+	settings   *cli.EnvSettings
+	clientset  kubernetes.Interface
+	dynamic    dynamic.Interface
+	installTTL time.Duration
+}
+
+// New builds an engine from config and the pinned versions. It reads the
+// kubeconfig but does not contact the cluster.
+func New(config Config) (*Engine, error) {
+	if config.ProjectDomain == "" {
+		return nil, errors.New("engine: Config.ProjectDomain is empty")
+	}
+	if config.PublicURLScheme == "" {
+		return nil, errors.New("engine: Config.PublicURLScheme is empty")
+	}
+	if config.IngressClass == "" {
+		return nil, errors.New("engine: Config.IngressClass is empty")
+	}
+
+	versions, err := deploy.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	settings := cli.New()
+	if config.Kubeconfig != "" {
+		settings.KubeConfig = config.Kubeconfig
+	}
+	restConfig, err := settings.RESTClientGetter().ToRESTConfig()
+	if err != nil {
+		return nil, fmt.Errorf("engine: read the kubeconfig: %w", err)
+	}
+	clientset, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("engine: build the Kubernetes client: %w", err)
+	}
+	dynamicClient, err := dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("engine: build the Kubernetes dynamic client: %w", err)
+	}
+
+	return &Engine{
+		config:     config,
+		versions:   versions,
+		settings:   settings,
+		clientset:  clientset,
+		dynamic:    dynamicClient,
+		installTTL: 10 * time.Minute,
+	}, nil
+}
+
+// Host is the host name a project answers on.
+func (e *Engine) Host(ref string) string { return ref + "." + e.config.ProjectDomain }
+
+// PublicURL is the URL a project's clients use.
+func (e *Engine) PublicURL(ref string) string {
+	host := e.Host(ref)
+	if e.config.PublicURLPort == 0 {
+		return e.config.PublicURLScheme + "://" + host
+	}
+	return fmt.Sprintf("%s://%s:%d", e.config.PublicURLScheme, host, e.config.PublicURLPort)
+}
+
+// ValidateRef refuses anything but 20 lowercase letters.
+func ValidateRef(ref string) error {
+	if len(ref) != refLength {
+		return fmt.Errorf("%w: %q is %d characters", ErrInvalidRef, ref, len(ref))
+	}
+	for _, r := range ref {
+		if r < 'a' || r > 'z' {
+			return fmt.Errorf("%w: %q has %q", ErrInvalidRef, ref, r)
+		}
+	}
+	return nil
+}
+
+// NewRef draws a random ref. The store draws its own; this one is for tests and
+// for anything that needs a name before the store has one.
+func NewRef() (string, error) {
+	buf := make([]byte, refLength)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("engine: draw a ref: %w", err)
+	}
+	ref := make([]byte, refLength)
+	for i, b := range buf {
+		// 26 does not divide 256, so the modulo is slightly biased. A ref is a
+		// name, not a secret.
+		ref[i] = 'a' + b%26
+	}
+	return string(ref), nil
+}
+
+// Create installs the project's chart in a namespace named after the ref.
+// A project that already has a release is left as it is.
+func (e *Engine) Create(ctx context.Context, ref string) error {
+	if err := ValidateRef(ref); err != nil {
+		return err
+	}
+
+	exists, err := e.hasRelease(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+
+	if err := e.createNamespace(ctx, ref); err != nil {
+		return err
+	}
+
+	values, err := e.values(ref)
+	if err != nil {
+		return err
+	}
+
+	path, err := e.locateChart()
+	if err != nil {
+		return err
+	}
+	loaded, err := loader.Load(path)
+	if err != nil {
+		return fmt.Errorf("engine: load chart %s: %w", path, err)
+	}
+
+	actions, err := e.actionConfig(ref)
+	if err != nil {
+		return err
+	}
+	install := action.NewInstall(actions)
+	install.ReleaseName = ref
+	install.Namespace = ref
+	install.WaitStrategy = kube.StatusWatcherStrategy
+	install.Timeout = e.installTTL
+	install.RollbackOnFailure = true
+	install.Description = "sibilla engine create"
+	if _, err := install.RunWithContext(ctx, loaded, values); err != nil {
+		return fmt.Errorf("engine: install project %s: %w", ref, err)
+	}
+	return nil
+}
+
+// Delete uninstalls the project and removes its namespace, and returns once
+// the namespace is gone or ctx ends. A project that does not exist is not an
+// error.
+func (e *Engine) Delete(ctx context.Context, ref string) error {
+	if err := ValidateRef(ref); err != nil {
+		return err
+	}
+
+	actions, err := e.actionConfig(ref)
+	if err != nil {
+		return err
+	}
+	uninstall := action.NewUninstall(actions)
+	uninstall.IgnoreNotFound = true
+	uninstall.WaitStrategy = kube.StatusWatcherStrategy
+	uninstall.Timeout = e.installTTL
+	uninstall.Description = "sibilla engine delete"
+	if _, err := uninstall.Run(ref); err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+		return fmt.Errorf("engine: uninstall project %s: %w", ref, err)
+	}
+
+	if err := e.clientset.CoreV1().Namespaces().Delete(ctx, ref, metav1.DeleteOptions{}); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("engine: delete namespace %s: %w", ref, err)
+	}
+	return e.waitNamespaceGone(ctx, ref)
+}
+
+// hasRelease tells whether the project has a Helm release, which is what
+// "the project exists" means to the engine: the chart is installed or has been.
+func (e *Engine) hasRelease(ctx context.Context, ref string) (bool, error) {
+	actions, err := e.actionConfig(ref)
+	if err != nil {
+		return false, err
+	}
+	history, err := actions.Releases.History(ref)
+	if err != nil {
+		if errors.Is(err, driver.ErrReleaseNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("engine: read the release history of %s: %w", ref, err)
+	}
+	return len(history) > 0, nil
+}
+
+func (e *Engine) createNamespace(ctx context.Context, ref string) error {
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ref}}
+	if _, err := e.clientset.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			return nil
+		}
+		return fmt.Errorf("engine: create namespace %s: %w", ref, err)
+	}
+	return nil
+}
+
+func (e *Engine) waitNamespaceGone(ctx context.Context, ref string) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		_, err := e.clientset.CoreV1().Namespaces().Get(ctx, ref, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			return nil
+		case err != nil && ctx.Err() != nil:
+			return fmt.Errorf("engine: wait for namespace %s to go: %w", ref, ctx.Err())
+		case err != nil:
+			return fmt.Errorf("engine: wait for namespace %s to go: %w", ref, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("engine: namespace %s is still there: %w", ref, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// actionConfig is a Helm action configuration scoped to the project's
+// namespace, which is the ref. The namespace has to be on the settings: the
+// actions take it from there, not from Install.Namespace.
+func (e *Engine) actionConfig(ref string) (*action.Configuration, error) {
+	settings := cli.New()
+	settings.KubeConfig = e.settings.KubeConfig
+	settings.SetNamespace(ref)
+
+	actions := action.NewConfiguration()
+	if err := actions.Init(settings.RESTClientGetter(), ref, "secret"); err != nil {
+		return nil, fmt.Errorf("engine: set up the Helm client for %s: %w", ref, err)
+	}
+	return actions, nil
+}
+
+// locateChart downloads the pinned chart from the pinned repository, from the
+// Helm content cache when it is already there, and returns the file.
+func (e *Engine) locateChart() (string, error) {
+	options := action.ChartPathOptions{RepoURL: e.versions.ChartRepo, Version: e.versions.ChartVersion}
+	path, err := options.LocateChart(e.versions.ProjectChart, e.settings)
+	if err != nil {
+		return "", fmt.Errorf("engine: fetch chart %s %s from %s: %w", e.versions.ProjectChart, e.versions.ChartVersion, e.versions.ChartRepo, err)
+	}
+	return path, nil
+}
+
+// fullname is the release fullname: the chart joins the release name and its
+// own name with a hyphen, and the release name is the ref.
+func (e *Engine) fullname(ref string) string { return ref + "-" + e.versions.ProjectChart }
+
+// keySecretName is the secret the operator writes a project's keys to.
+func (e *Engine) keySecretName(ref string) string { return e.fullname(ref) + "-jwt" }
+
+// authSecretName is the secret the operator writes the database password to.
+func (e *Engine) authSecretName(ref string) string { return e.fullname(ref) + "-postgres-auth" }
+
+// projectName is the name of the operator's Project resource, which is the
+// fullname too.
+func (e *Engine) projectName(ref string) string { return e.fullname(ref) }
+
+// stringsFrom trims the whitespace a secret may carry.
+func stringsFrom(value []byte) string { return strings.TrimSpace(string(value)) }

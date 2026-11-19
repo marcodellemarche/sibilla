@@ -1,0 +1,66 @@
+package deploy
+
+import "testing"
+
+func TestLoadSetsEveryKeyTheEngineNeeds(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	checks := []struct {
+		key   string
+		value string
+	}{
+		{"CHART_REPO", versions.ChartRepo},
+		{"PROJECT_CHART", versions.ProjectChart},
+		{"CHART_VERSION", versions.ChartVersion},
+		{"OPERATOR_CHART", versions.OperatorChart},
+		{"K3S_IMAGE", versions.K3SImage},
+	}
+	for _, check := range checks {
+		if check.value == "" {
+			t.Errorf("%s is empty, the engine needs it", check.key)
+		}
+	}
+	if versions.InotifyWanted <= 0 {
+		t.Errorf("INOTIFY_WANTED is %d, want a positive number", versions.InotifyWanted)
+	}
+	if len(versions.PreloadImages) == 0 {
+		t.Error("PRELOAD_IMAGES is empty")
+	}
+}
+
+func TestLoadPinsNoMovingTag(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage}, versions.PreloadImages...)
+	for _, image := range images {
+		if image == "latest" || len(image) > 7 && image[len(image)-7:] == ":latest" {
+			t.Errorf("image %q uses the latest tag, every version is pinned", image)
+		}
+	}
+}
+
+func TestParseReadsAQuotedMultiLineValue(t *testing.T) {
+	values, err := parse("A=1\n# comment\nB=\"\n  one\n  two\n\"\nC=x\n")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	want := map[string]string{"A": "1", "B": "\n  one\n  two\n", "C": "x"}
+	for key, value := range want {
+		if values[key] != value {
+			t.Errorf("%s = %q, want %q", key, values[key], value)
+		}
+	}
+}
+
+func TestParseRefusesAnUnclosedQuote(t *testing.T) {
+	if _, err := parse("A=\"\nnever closed\n"); err == nil {
+		t.Fatal("parse accepted a quote that never closes")
+	}
+}
