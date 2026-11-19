@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cacheDir, repoRoot } from './env.ts'
+import { apiUrl, cacheDir, repoRoot } from './env.ts'
 
 export const consoleUrl = 'http://console.sibilla.localhost:18000'
 
@@ -100,6 +100,19 @@ export class Browser {
 		}
 		return { status: response.status, body: await response.text(), location: response.headers.get('location'), setCookie }
 	}
+}
+
+// liveConsoleTokens counts the user's console tokens that are not revoked yet,
+// read through the platform API with the suite's own token. Signing in adds one
+// and signing out must take it away, which is how a test sees the revoke.
+export async function liveConsoleTokens(platformToken: string): Promise<number> {
+	const response = await fetch(`${apiUrl}/platform/access-tokens`, {
+		headers: { Authorization: `Bearer ${platformToken}` },
+		signal: AbortSignal.timeout(30000),
+	})
+	if (response.status !== 200) throw new Error(`GET /platform/access-tokens answered ${response.status}`)
+	const tokens = (await response.json()) as { name: string; revoked_at: string | null }[]
+	return tokens.filter((token) => token.name === 'console' && token.revoked_at === null).length
 }
 
 // signIn signs the browser in through the form and fails with the page when it

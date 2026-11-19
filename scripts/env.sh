@@ -660,6 +660,19 @@ platform_password() {
 	printf '%s' "$generated"
 }
 
+# Rebuild the console image and roll the Deployment, for development on a
+# running environment; nothing else is touched.
+cmd_console() {
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	build_console_image
+	kubectl rollout restart deployment/sibilla-console -n "$system_ns" >/dev/null || die "cannot restart the console"
+	kubectl rollout status deployment/sibilla-console -n "$system_ns" --timeout=300s >/dev/null || die "the console did not come back"
+	printf 'console redeployed: %s\n' "$(console_url)"
+}
+
 # Run the bootstrap in the API pod, set the console password and write the
 # token and the password to the cache, for the tests and for trying the API by
 # hand.
@@ -731,6 +744,7 @@ commands:
                           healthy, print URL, key and the keys file
   project-delete NAME=ref delete the project through the API and wait for 404
   api                     rebuild and redeploy only the API image
+  console                 rebuild and redeploy only the console image
   bootstrap EMAIL=e       create the first user and org, set the console password
                           (PASSWORD=, generated and kept otherwise), write the
                           token and the password to the cache
@@ -744,6 +758,7 @@ status) shift; cmd_status "$@" ;;
 project-create) shift; cmd_project_create "$@" ;;
 project-delete) shift; cmd_project_delete "$@" ;;
 api) shift; cmd_api "$@" ;;
+console) shift; cmd_console "$@" ;;
 bootstrap) shift; cmd_bootstrap "$@" ;;
 down) shift; cmd_down "$@" ;;
 *) usage >&2; exit 2 ;;

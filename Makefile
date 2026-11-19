@@ -24,7 +24,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-bootstrap platform-smoke env-down e2e engine-test
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap platform-smoke env-down e2e engine-test
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -95,6 +95,9 @@ env-smoke:
 
 env-api:
 	@scripts/env.sh api
+
+env-console:
+	@scripts/env.sh console
 
 env-bootstrap:
 	@scripts/env.sh bootstrap EMAIL=$(EMAIL) ORG_SLUG=$(ORG_SLUG) ORG_NAME=$(ORG_NAME) PASSWORD=$(PASSWORD)

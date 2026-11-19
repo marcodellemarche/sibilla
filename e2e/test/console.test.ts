@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { cli } from '../src/cli.ts'
-import { Browser, consoleCredentials, signIn } from '../src/console.ts'
+import { Browser, consoleCredentials, liveConsoleTokens, signIn } from '../src/console.ts'
 import { suiteContext } from '../src/env.ts'
 
-const { cliProfile } = suiteContext()
+const { cliProfile, platformToken } = suiteContext()
 const credentials = consoleCredentials()
 
 // The project this file creates through the form, deleted through the form too.
@@ -150,11 +150,16 @@ test('the console signs in, shows the organization and creates a project that be
 		after = await browser.get(projectsPath)
 	}
 
-	// Signing out brings the sign-in page back.
+	// Signing out brings the sign-in page back and revokes the token behind the
+	// session: a forgotten revoke would leave a working token in the database.
 	const organizationsPage = await browser.get('/organizations')
+	const beforeSignOut = await liveConsoleTokens(platformToken)
 	const signedOut = await browser.post('/sign-out', { csrf: browser.csrf(organizationsPage.body) })
 	assert.equal(signedOut.status, 303, `signing out answered ${signedOut.status}`)
 	assert.equal(signedOut.location, '/sign-in', `signing out redirected to ${String(signedOut.location)}`)
+
+	const afterSignOut = await liveConsoleTokens(platformToken)
+	assert.equal(afterSignOut, beforeSignOut - 1, `signing out left ${afterSignOut} live console tokens, it started with ${beforeSignOut}`)
 
 	const afterwards = await browser.get('/organizations')
 	assert.equal(afterwards.status, 303, `after signing out GET /organizations answered ${afterwards.status}`)
