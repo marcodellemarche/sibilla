@@ -26,18 +26,18 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Harness, task 011: local environment | done: `make env-up`, `env-status`, `env-project-create`, `env-project-delete`, `env-smoke`, `env-down`; k3d with the operator 0.8.4 and Mailpit, projects on `<name>.sibilla.localhost:18000`, magic link mail through Mailpit |
 | Harness, task 012: end-to-end suite | done: `make e2e` creates a project, the CLI pushes migrations (`--remote`, not `--db-url`, in CLI 3.2.0), supabase-js covers magic link through Mailpit, REST with row-level security, storage, Realtime; a permissive policy makes the REST and Realtime tests fail with who saw what |
 | Platform state and engine driver | Postgres (decision 0010), Helm SDK (decision 0011) |
+| Milestone 1, task 014: platform store | done: `internal/store` in Postgres 17.10 with users, organizations, members, quotas, projects, tokens (hash only), audit in the same transaction; quota holds under concurrency; an explicit `SystemActor`; tests on a throwaway container through `internal/pgtest` |
 | Harness, task 013: CI | in progress (`model-b-pro`); remote `marcodellemarche/sibilla`, private (Marco, 2026-11-19) |
 
 ## Next
 
 1. Task 013: CI running `make check` and `make e2e` on GitHub Actions.
-2. Task 014, milestone 1 begins: the platform store in Postgres (users, organizations, projects, tokens, quotas, audit), decision 0010. In progress (`model-b`).
-3. The engine package: create, upgrade, delete and readiness of a project through the Helm SDK (decision 0011), against the local environment.
-4. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
-5. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
-6. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-7. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-8. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+2. The engine package: create, upgrade, delete and readiness of a project through the Helm SDK (decision 0011), against the local environment.
+3. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
+4. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
+5. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+6. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+7. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
@@ -63,3 +63,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 010 | `model-b` | 1 | yes | 22 min + 10 min | Clean first pass, the self-test is good. The review round (a checksum mismatch message, a stale comment) ended with no output and no change; planner applied the two fixes. |
 | 011 | `model-b-pro` | 1 | yes | 136 min + about 90 min (one hung run, one cut by a reboot) | Good first pass. Review found four real points (stale mail in the smoke, inotify after a reboot, network on every command, saved value lost on a failed restore). The second run spent an hour on a timing theory for a GoTrue `invalid format` error that was a missing `@` in its own address; planner stopped it, fixed that and an image list read only on its first line. |
 | 012 | `model-b` | 0 | yes | 66 min | Best run so far: seven tests green on the first full run, proved the RLS and Realtime tests can fail and fixed a Realtime check that could not, caught that the brief's `--db-url` flag does not exist. Planner fixed two minor points (dependencies not reinstalled on a lockfile change, unused exports) instead of a review round. |
+| 014 | `model-b` | 1 | yes | 70 min + 45 min (hung, no output) + 3 min | Solid store with real concurrency and audit tests; it proved each named test can fail. Review was about who may act: a zero actor passed every check, a project could skip `deleting`, anyone could revoke a token. All fixed in 3 minutes once the hung run was restarted. |
