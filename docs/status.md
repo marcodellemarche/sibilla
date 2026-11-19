@@ -31,14 +31,13 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 ## Next
 
 1. Task 013: CI running `make check` and `make e2e` on GitHub Actions.
-2. Milestone 1, in this order (decisions 0010 and 0011):
-   1. Task 014: the platform store in Postgres (users, organizations, projects, tokens, quotas, audit). In progress (`model-b`).
-   2. The engine package: create, upgrade, delete and readiness of a project through the Helm SDK, against the local environment.
-   3. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
-   4. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
-   5. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-   6. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-   7. One install command on a fresh server, and the end-to-end suite against it (the exit criterion).
+2. Task 014, milestone 1 begins: the platform store in Postgres (users, organizations, projects, tokens, quotas, audit), decision 0010. In progress (`model-b`).
+3. The engine package: create, upgrade, delete and readiness of a project through the Helm SDK (decision 0011), against the local environment.
+4. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
+5. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
+6. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+7. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+8. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
