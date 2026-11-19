@@ -1,0 +1,345 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ProjectStatus is where a project is in its life. The Management API maps
+// these to its own status values; the store keeps ours.
+type ProjectStatus string
+
+const (
+	ProjectCreating  ProjectStatus = "creating"
+	ProjectHealthy   ProjectStatus = "healthy"
+	ProjectFailed    ProjectStatus = "failed"
+	ProjectUpgrading ProjectStatus = "upgrading"
+	ProjectDeleting  ProjectStatus = "deleting"
+	ProjectDeleted   ProjectStatus = "deleted"
+)
+
+// allowedTransitions is the lifecycle of docs/architecture/overview.md. A
+// deleted project goes nowhere.
+var allowedTransitions = map[ProjectStatus][]ProjectStatus{
+	ProjectCreating:  {ProjectHealthy, ProjectFailed, ProjectDeleting},
+	ProjectHealthy:   {ProjectUpgrading, ProjectDeleting},
+	ProjectUpgrading: {ProjectHealthy, ProjectFailed, ProjectDeleting},
+	ProjectFailed:    {ProjectDeleting},
+	ProjectDeleting:  {},
+	ProjectDeleted:   {},
+}
+
+// Project is one instance of the stack, owned by an organization.
+type Project struct {
+	Ref            string
+	OrganizationID uuid.UUID
+	Name           string
+	Region         string
+	Status         ProjectStatus
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	DeletedAt      *time.Time
+}
+
+// CreateProjectParams is what CreateProject needs.
+type CreateProjectParams struct {
+	OrganizationID uuid.UUID
+	ActorID        uuid.UUID
+	Name           string
+	Region         string
+}
+
+// refAlphabet is what a project ref is made of: exactly 20 lowercase letters,
+// as the CLI checks before it sends anything.
+const (
+	refLength  = 20
+	refRetries = 5
+)
+
+// CreateProject creates a project in an organization, provided the user belongs
+// to it and the organization is under its max_projects.
+func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreateProjectParams) (Project, error) {
+	params.Name = strings.TrimSpace(params.Name)
+	params.Region = strings.TrimSpace(params.Region)
+	if params.Name == "" || len(params.Name) > 200 {
+		return Project{}, fmt.Errorf("%w: project name %q", ErrInvalidInput, params.Name)
+	}
+	if params.Region == "" || len(params.Region) > 100 {
+		return Project{}, fmt.Errorf("%w: project region %q", ErrInvalidInput, params.Region)
+	}
+	if params.ActorID == uuid.Nil {
+		return Project{}, fmt.Errorf("%w: a project needs a creator", ErrInvalidInput)
+	}
+
+	var project Project
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		member, err := isMember(ctx, tx, params.OrganizationID, params.ActorID)
+		if err != nil {
+			return err
+		}
+		if !member {
+			return fmt.Errorf("%w: organization %s", ErrNotMember, params.OrganizationID)
+		}
+
+		// The row lock serialises every create in this organization, so two of
+		// them cannot both read a count below the quota.
+		var maxProjects int
+		err = tx.QueryRow(ctx,
+			"select max_projects from organization_quotas where organization_id = $1 for update",
+			params.OrganizationID).Scan(&maxProjects)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: quota of organization %s", ErrNotFound, params.OrganizationID)
+		}
+		if err != nil {
+			return fmt.Errorf("read the organization quota: %w", err)
+		}
+
+		var live int
+		if err := tx.QueryRow(ctx,
+			"select count(*) from projects where organization_id = $1 and deleted_at is null",
+			params.OrganizationID).Scan(&live); err != nil {
+			return fmt.Errorf("count the organization projects: %w", err)
+		}
+		if live >= maxProjects {
+			return fmt.Errorf("%w: organization %s has %d of %d projects",
+				ErrQuotaExceeded, params.OrganizationID, live, maxProjects)
+		}
+
+		for attempt := 0; ; attempt++ {
+			ref, err := newProjectRef()
+			if err != nil {
+				return err
+			}
+			err = tx.QueryRow(ctx,
+				`insert into projects (ref, organization_id, name, region, status)
+				 values ($1, $2, $3, $4, $5)
+				 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at`,
+				ref, params.OrganizationID, params.Name, params.Region, ProjectCreating).
+				Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
+					&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt)
+			if err == nil {
+				break
+			}
+			if !errors.Is(describe(err), ErrAlreadyExists) || attempt == refRetries-1 {
+				return describe(err)
+			}
+			// The ref is taken: draw another one.
+		}
+
+		return writeAudit(ctx, tx, auditEvent{
+			actor:        actor,
+			organization: &params.OrganizationID,
+			projectRef:   &project.Ref,
+			action:       "project.created",
+			details:      map[string]any{"name": project.Name, "region": project.Region},
+		})
+	})
+	if err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+// newProjectRef draws a random ref of 20 lowercase letters.
+func newProjectRef() (string, error) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz"
+	// 20 letters fit in 20 bytes; rejection sampling keeps the distribution even
+	// without pulling more than needed.
+	buf := make([]byte, refLength*2)
+	ref := make([]byte, 0, refLength)
+	for len(ref) < refLength {
+		if _, err := rand.Read(buf); err != nil {
+			return "", fmt.Errorf("generate a project ref: %w", err)
+		}
+		for _, b := range buf {
+			// 26 letters out of 256: keep the bytes that map evenly.
+			if b >= 234 {
+				continue
+			}
+			ref = append(ref, alphabet[int(b)%len(alphabet)])
+			if len(ref) == refLength {
+				break
+			}
+		}
+	}
+	return string(ref), nil
+}
+
+// ProjectByRef finds a project by its ref, deleted ones included.
+func (s *Store) ProjectByRef(ctx context.Context, ref string) (Project, error) {
+	var project Project
+	err := s.pool.QueryRow(ctx,
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at
+		 from projects where ref = $1`, strings.TrimSpace(ref)).
+		Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
+			&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, fmt.Errorf("%w: project %q", ErrNotFound, ref)
+	}
+	if err != nil {
+		return Project{}, fmt.Errorf("find project by ref: %w", err)
+	}
+	return project, nil
+}
+
+// ProjectsForUser lists the projects of every organization the user belongs to,
+// deleted ones left out, newest first.
+func (s *Store) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]Project, error) {
+	rows, err := s.pool.Query(ctx,
+		`select p.ref, p.organization_id, p.name, p.region, p.status, p.created_at, p.updated_at, p.deleted_at
+		 from projects p
+		 join organization_members m on m.organization_id = p.organization_id
+		 where m.user_id = $1 and p.deleted_at is null
+		 order by p.created_at desc, p.ref`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list projects for user: %w", err)
+	}
+	defer rows.Close()
+
+	var projects []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.Ref, &p.OrganizationID, &p.Name, &p.Region, &p.Status,
+			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt); err != nil {
+			return nil, fmt.Errorf("list projects for user: %w", err)
+		}
+		projects = append(projects, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list projects for user: %w", err)
+	}
+	return projects, nil
+}
+
+// SetProjectStatus moves a project to status, refusing a step the lifecycle
+// does not have. The actor must belong to the project's organization.
+func (s *Store) SetProjectStatus(ctx context.Context, actor Actor, ref string, status ProjectStatus) (Project, error) {
+	ref = strings.TrimSpace(ref)
+
+	var project Project
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := lockProject(ctx, tx, ref, &project); err != nil {
+			return err
+		}
+		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
+			return err
+		}
+		// Nothing reaches deleted this way: a deleted project also has its
+		// deleted_at set, and only MarkProjectDeleted does both.
+		if !canTransition(project.Status, status) {
+			return fmt.Errorf("%w: %s from %s to %s", ErrInvalidTransition, ref, project.Status, status)
+		}
+
+		previous := project.Status
+		if err := tx.QueryRow(ctx,
+			`update projects set status = $2, updated_at = now() where ref = $1
+			 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at`,
+			ref, status).
+			Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
+				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt); err != nil {
+			return describe(err)
+		}
+
+		return writeAudit(ctx, tx, auditEvent{
+			actor:        actor,
+			organization: &project.OrganizationID,
+			projectRef:   &project.Ref,
+			action:       "project.status_changed",
+			details:      map[string]any{"from": string(previous), "to": string(status)},
+		})
+	})
+	if err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+// MarkProjectDeleted keeps the row and frees the organization's quota. The ref
+// stays taken: a new project never inherits an old one.
+func (s *Store) MarkProjectDeleted(ctx context.Context, actor Actor, ref string) (Project, error) {
+	ref = strings.TrimSpace(ref)
+
+	var project Project
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := lockProject(ctx, tx, ref, &project); err != nil {
+			return err
+		}
+		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
+			return err
+		}
+		if project.Status == ProjectDeleted {
+			return fmt.Errorf("%w: %s is deleted already", ErrInvalidTransition, ref)
+		}
+
+		previous := project.Status
+		if err := tx.QueryRow(ctx,
+			`update projects set status = $2, deleted_at = now(), updated_at = now() where ref = $1
+			 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at`,
+			ref, ProjectDeleted).
+			Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
+				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt); err != nil {
+			return describe(err)
+		}
+
+		return writeAudit(ctx, tx, auditEvent{
+			actor:        actor,
+			organization: &project.OrganizationID,
+			projectRef:   &project.Ref,
+			action:       "project.deleted",
+			details:      map[string]any{"from": string(previous)},
+		})
+	})
+	if err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
+// lockProject reads a project and holds its row for the rest of the transaction,
+// so two changes to it queue instead of interleaving.
+func lockProject(ctx context.Context, tx pgx.Tx, ref string, project *Project) error {
+	err := tx.QueryRow(ctx,
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at
+		 from projects where ref = $1 for update`, ref).
+		Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
+			&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: project %q", ErrNotFound, ref)
+	}
+	if err != nil {
+		return fmt.Errorf("read project %s: %w", ref, err)
+	}
+	return nil
+}
+
+// requireMember refuses an actor that does not belong to the organization. An
+// actor with no user is the engine or a script acting on its own.
+func requireMember(ctx context.Context, tx pgx.Tx, actor Actor, organizationID uuid.UUID) error {
+	if actor.UserID == uuid.Nil {
+		return nil
+	}
+	member, err := isMember(ctx, tx, organizationID, actor.UserID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return fmt.Errorf("%w: organization %s", ErrNotMember, organizationID)
+	}
+	return nil
+}
+
+func canTransition(from, to ProjectStatus) bool {
+	for _, allowed := range allowedTransitions[from] {
+		if allowed == to {
+			return true
+		}
+	}
+	return false
+}

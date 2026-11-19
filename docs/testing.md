@@ -48,6 +48,10 @@ To add a step, add a block to the `check` recipe in the `Makefile`: print a head
 
 Spikes verify themselves with one script each, `spikes/<name>/verify.sh`, which exits 0 only when every pass criterion holds and prints which criterion failed otherwise. They are not part of `make check`.
 
+## Store tests
+
+The platform store (`internal/store`) is tested against a real Postgres, so `make check` and `go test ./internal/...` need Docker. `internal/pgtest` starts one container per test binary from `PLATFORM_POSTGRES_IMAGE` in `deploy/versions.env`, on a random local port, gives each test a fresh database, and removes the container when the binary ends, also when a test fails. Container names start with `sibilla-pgtest-`. When Docker is not reachable the tests fail at once with a message that says so, instead of timing out.
+
 ## End to end
 
 `make e2e` runs `env-up` first, so it works on a machine where the environment is not up yet, then installs the suite's dependencies when they are missing and runs `e2e/run.ts`. From no environment it takes about 15 minutes, most of it `env-up` and the project becoming ready; on a running environment it takes about 3 minutes, of which about a minute and a half is the project being created and deleted.
