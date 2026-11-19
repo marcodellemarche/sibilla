@@ -350,3 +350,86 @@ spec:
                 name: sibilla-api
                 port:
                   number: 80
+---
+# The console: server-rendered pages over the API, at console.sibilla.localhost.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sibilla-console
+  namespace: sibilla-system
+  labels:
+    app: sibilla-console
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sibilla-console
+  template:
+    metadata:
+      labels:
+        app: sibilla-console
+    spec:
+      # The console reaches nothing but the API over HTTP: no Kubernetes API.
+      automountServiceAccountToken: false
+      containers:
+        - name: console
+          # The tag is pinned in deploy/versions.env and substituted by
+          # scripts/env.sh.
+          image: SIBILLA_CONSOLE_IMAGE_PLACEHOLDER
+          # The tag is mutable in the local registry, so every rollout pulls it.
+          imagePullPolicy: Always
+          env:
+            - name: SIBILLA_CONSOLE_LISTEN_ADDR
+              value: 0.0.0.0:8080
+            - name: SIBILLA_API_URL
+              value: http://sibilla-api.sibilla-system.svc
+            - name: SIBILLA_CONSOLE_URL
+              value: http://console.sibilla.localhost:18000
+            # The local environment is plain HTTP, so a Secure cookie would
+            # never come back.
+            - name: SIBILLA_CONSOLE_SECURE_COOKIES
+              value: "false"
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sibilla-console
+  namespace: sibilla-system
+  labels:
+    app: sibilla-console
+spec:
+  selector:
+    app: sibilla-console
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sibilla-console
+  namespace: sibilla-system
+  labels:
+    app: sibilla-console
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: console.sibilla.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sibilla-console
+                port:
+                  number: 80

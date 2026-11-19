@@ -134,6 +134,33 @@ func (s *Store) Authenticate(ctx context.Context, plaintext string) (User, Acces
 	return user, token, nil
 }
 
+// TokensForUser lists a user's tokens, newest first, revoked and expired ones
+// included: the console shows them so they can be cleaned up.
+func (s *Store) TokensForUser(ctx context.Context, userID uuid.UUID) ([]AccessToken, error) {
+	rows, err := s.pool.Query(ctx,
+		`select id, user_id, name, created_at, last_used_at, expires_at, revoked_at
+		 from access_tokens where user_id = $1
+		 order by created_at desc, id desc`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	defer rows.Close()
+
+	tokens := make([]AccessToken, 0)
+	for rows.Next() {
+		var t AccessToken
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt,
+			&t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt); err != nil {
+			return nil, fmt.Errorf("list tokens: %w", err)
+		}
+		tokens = append(tokens, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	return tokens, nil
+}
+
 // RevokeToken refuses a token from now on, for its own user or the system.
 // Revoking twice is not an error.
 func (s *Store) RevokeToken(ctx context.Context, actor Actor, tokenID uuid.UUID) error {

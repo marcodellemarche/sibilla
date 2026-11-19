@@ -65,3 +65,31 @@ func (b storeBackend) ProjectsByStatus(ctx context.Context, statuses ...store.Pr
 func (b storeBackend) RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error {
 	return b.s.RecordAudit(ctx, actor, organizationID, projectRef, action, details)
 }
+
+func (b storeBackend) PasswordHash(ctx context.Context, email string) (store.User, string, error) {
+	return b.s.PasswordHash(ctx, email)
+}
+
+func (b storeBackend) SetPassword(ctx context.Context, actor store.Actor, userID uuid.UUID, hash string) error {
+	return b.s.SetPassword(ctx, actor, userID, hash)
+}
+
+func (b storeBackend) RecordSignIn(ctx context.Context, actor store.Actor) error {
+	return b.s.RecordSignIn(ctx, actor)
+}
+
+func (b storeBackend) RecordFailedSignIn(ctx context.Context, email, reason string) error {
+	return b.s.RecordFailedSignIn(ctx, email, reason)
+}
+
+func (b storeBackend) TokensForUser(ctx context.Context, userID uuid.UUID) ([]store.AccessToken, error) {
+	return b.s.TokensForUser(ctx, userID)
+}
+
+func (b storeBackend) IssueToken(ctx context.Context, actor store.Actor, params store.IssueTokenParams) (store.AccessToken, string, error) {
+	return b.s.IssueToken(ctx, actor, params)
+}
+
+func (b storeBackend) RevokeToken(ctx context.Context, actor store.Actor, tokenID uuid.UUID) error {
+	return b.s.RevokeToken(ctx, actor, tokenID)
+}

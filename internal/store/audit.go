@@ -45,10 +45,20 @@ func (s *Store) RecordAudit(ctx context.Context, actor Actor, organizationID uui
 // AuditEventsForOrganization lists the audit log of an organization, newest
 // first.
 func (s *Store) AuditEventsForOrganization(ctx context.Context, organizationID uuid.UUID) ([]AuditEvent, error) {
+	return s.auditEvents(ctx, "where organization_id = $1", organizationID)
+}
+
+// AllAuditEvents lists the whole audit log, newest first. Sign-in events carry
+// no organization, so this is how they are read.
+func (s *Store) AllAuditEvents(ctx context.Context) ([]AuditEvent, error) {
+	return s.auditEvents(ctx, "")
+}
+
+func (s *Store) auditEvents(ctx context.Context, where string, args ...any) ([]AuditEvent, error) {
 	rows, err := s.pool.Query(ctx,
 		`select id, at, actor_user_id, actor_token_id, organization_id, project_ref, action, details
-		 from audit_events where organization_id = $1
-		 order by at desc, id desc`, organizationID)
+		 from audit_events `+where+`
+		 order by at desc, id desc`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}

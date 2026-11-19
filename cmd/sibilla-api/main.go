@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -10,13 +11,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/term"
 
 	"sibilla/deploy"
 	"sibilla/internal/engine"
+	"sibilla/internal/password"
 	"sibilla/internal/store"
 )
 
@@ -95,11 +99,18 @@ func adminBootstrap(args []string) {
 	orgName := flags.String("org-name", "", "the organization's name")
 	maxProjects := flags.Int("max-projects", 10, "how many projects the organization may have")
 	tokenName := flags.String("token-name", "bootstrap", "the access token's name")
+	passwordFlag := flags.String("password", "", "the user's password; omit it to be asked on stdin")
+	passwordStdin := flags.Bool("password-stdin", false, "read the password from stdin instead of the terminal")
 	if err := flags.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	if *email == "" || *orgSlug == "" || *orgName == "" {
 		fmt.Fprintln(os.Stderr, "admin bootstrap needs --email, --org-slug and --org-name")
+		os.Exit(2)
+	}
+	password, err := bootstrapPassword(*passwordFlag, *passwordStdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "admin bootstrap: %v\n", err)
 		os.Exit(2)
 	}
 
@@ -123,11 +134,40 @@ func adminBootstrap(args []string) {
 		OrgName:     *orgName,
 		MaxProjects: *maxProjects,
 		TokenName:   *tokenName,
+		Password:    password,
 	})
 	if err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	}
 	fmt.Println(token)
+}
+
+// bootstrapPassword reads the password from the flag, from stdin when asked, or
+// from the terminal with no echo. It is never logged and never echoed back.
+func bootstrapPassword(flagValue string, fromStdin bool) (string, error) {
+	var password string
+	switch {
+	case flagValue != "":
+		password = flagValue
+	case fromStdin:
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return "", fmt.Errorf("cannot read the password from stdin: %w", err)
+		}
+		password = line
+	default:
+		read, err := term.ReadPassword(int(os.Stdin.Fd()))
+		if err != nil {
+			return "", fmt.Errorf("cannot read the password from the terminal: %w", err)
+		}
+		fmt.Fprintln(os.Stderr)
+		password = string(read)
+	}
+	password = strings.TrimRight(password, "\r\n")
+	if password == "" {
+		return "", fmt.Errorf("the password is empty")
+	}
+	return password, nil
 }
 
 // bootstrapParams is what the bootstrap needs.
@@ -137,6 +177,9 @@ type bootstrapParams struct {
 	OrgName     string
 	MaxProjects int
 	TokenName   string
+	// Password is stored as a hash when it is not empty; an empty one leaves
+	// an existing password alone.
+	Password string
 }
 
 // runBootstrap ensures the first user and its organization exist and issues a
@@ -149,6 +192,15 @@ func runBootstrap(ctx context.Context, s *store.Store, p bootstrapParams) (strin
 	}
 	if err := ensureOrganization(ctx, s, p, user.ID); err != nil {
 		return "", err
+	}
+	if p.Password != "" {
+		hash, err := password.Hash(p.Password)
+		if err != nil {
+			return "", err
+		}
+		if err := s.SetPassword(ctx, store.SystemActor, user.ID, hash); err != nil {
+			return "", err
+		}
 	}
 
 	// The token is issued as the user: the audit log shows the bootstrap as

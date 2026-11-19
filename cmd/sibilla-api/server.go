@@ -34,6 +34,13 @@ type backend interface {
 	MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
 	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
 	RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error
+	PasswordHash(ctx context.Context, email string) (store.User, string, error)
+	SetPassword(ctx context.Context, actor store.Actor, userID uuid.UUID, hash string) error
+	RecordSignIn(ctx context.Context, actor store.Actor) error
+	RecordFailedSignIn(ctx context.Context, email, reason string) error
+	TokensForUser(ctx context.Context, userID uuid.UUID) ([]store.AccessToken, error)
+	IssueToken(ctx context.Context, actor store.Actor, params store.IssueTokenParams) (store.AccessToken, string, error)
+	RevokeToken(ctx context.Context, actor store.Actor, tokenID uuid.UUID) error
 }
 
 // api is the HTTP server over the platform store.
@@ -65,6 +72,11 @@ func newAPIHandler(b backend, eng engineBackend, versions deploy.Versions, proje
 	mux.Handle("POST /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsSet))
 	mux.Handle("DELETE /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsDelete))
 	mux.Handle("GET /v1/projects/{ref}/types/typescript", a.withToken(a.handleTypes))
+	mux.HandleFunc("POST /platform/sign-in", a.handleSignIn)
+	mux.Handle("POST /platform/sign-out", a.withTokenAndToken(a.handleSignOut))
+	mux.Handle("GET /platform/access-tokens", a.withToken(a.handleAccessTokensList))
+	mux.Handle("POST /platform/access-tokens", a.withToken(a.handleAccessTokenCreate))
+	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
 	return a.logRequests(mux)
 }
 
@@ -82,20 +94,28 @@ func (a *api) handleHealth(w http.ResponseWriter, r *http.Request) {
 // withToken authenticates the bearer token and refuses the request otherwise.
 // The handler receives the user the request is authenticated as.
 func (a *api) withToken(next func(http.ResponseWriter, *http.Request, store.User)) http.Handler {
+	return a.withTokenAndToken(func(w http.ResponseWriter, r *http.Request, user store.User, _ store.AccessToken) {
+		next(w, r, user)
+	})
+}
+
+// withTokenAndToken is withToken for the handlers that also act on the token
+// itself, such as signing it out.
+func (a *api) withTokenAndToken(next func(http.ResponseWriter, *http.Request, store.User, store.AccessToken)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, err := bearerToken(r)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
-		user, _, err := a.backend.Authenticate(r.Context(), token)
+		user, accessToken, err := a.backend.Authenticate(r.Context(), token)
 		if err != nil {
 			// Every refusal is the same 401 to the client, whatever the
 			// reason: malformed, unknown, revoked, expired.
 			writeError(w, http.StatusUnauthorized, "the access token is not valid")
 			return
 		}
-		next(w, r, user)
+		next(w, r, user, accessToken)
 	})
 }
 

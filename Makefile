@@ -97,7 +97,7 @@ env-api:
 	@scripts/env.sh api
 
 env-bootstrap:
-	@scripts/env.sh bootstrap EMAIL=$(EMAIL) ORG_SLUG=$(ORG_SLUG) ORG_NAME=$(ORG_NAME)
+	@scripts/env.sh bootstrap EMAIL=$(EMAIL) ORG_SLUG=$(ORG_SLUG) ORG_NAME=$(ORG_NAME) PASSWORD=$(PASSWORD)
 
 platform-smoke:
 	@scripts/platform-smoke.sh
