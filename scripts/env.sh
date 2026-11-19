@@ -26,7 +26,19 @@ source "$here/deploy/versions.env"
 read -ra preload_images -d "" <<<"$PRELOAD_IMAGES" || true
 preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE")
 
-k3d="$cache/bin/k3d"
+# One architecture for everything this script downloads, decided once. The
+# cache path carries it so a binary of the other architecture is never reused.
+case "$(uname -m)" in
+x86_64) host_arch=amd64 ;;
+aarch64 | arm64) host_arch=arm64 ;;
+*)
+	printf 'FAIL: unsupported architecture %s: k3d is downloaded for amd64 and arm64 only\n' "$(uname -m)" >&2
+	exit 1
+	;;
+esac
+k3d_sha256_var="K3D_SHA256_${host_arch^^}"
+
+k3d="$cache/bin/k3d-$K3D_VERSION-$host_arch"
 export KUBECONFIG="$cache/kubeconfig"
 node_name="k3d-$cluster-server-0"
 
@@ -42,16 +54,17 @@ require_tools() {
 # --- k3d ------------------------------------------------------------------------
 
 download_k3d() {
+	local want="${!k3d_sha256_var:-}"
+	[ -n "$want" ] || die "$k3d_sha256_var is not set in deploy/versions.env"
 	mkdir -p "$(dirname "$k3d")"
 	[ -x "$k3d" ] && return 0
-	local url="https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION"
-	curl -fsSL "$url/k3d-linux-amd64" -o "$k3d.download" || die "cannot download k3d"
-	local want got
-	want=$(curl -fsSL "$url/checksums.txt" | awk '$2 ~ /(^|\/)k3d-linux-amd64$/ {print $1}')
+	local url="https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-$host_arch"
+	curl -fsSL "$url" -o "$k3d.download" || die "cannot download $url"
+	local got
 	got=$(sha256sum "$k3d.download" | awk '{print $1}')
-	if [ -z "$want" ] || [ "$got" != "$want" ]; then
+	if [ "$got" != "$want" ]; then
 		rm -f "$k3d.download"
-		die "k3d checksum mismatch (got $got, want $want)"
+		die "k3d checksum mismatch for $url (got $got, want $want)"
 	fi
 	chmod +x "$k3d.download"
 	mv "$k3d.download" "$k3d"

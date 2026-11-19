@@ -1,14 +1,33 @@
-# Pinned tool versions and the shellcheck checksum, written here and nowhere else.
-# A new shellcheck version needs the SHA-256 of its linux.x86_64 archive.
+# Pinned tool versions and the shellcheck checksums, written here and nowhere else.
+# A new shellcheck version needs the SHA-256 of both its linux.x86_64 and its
+# linux.aarch64 archive.
 SHELLCHECK_VERSION := 0.11.0
-SHELLCHECK_SHA256 := 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+SHELLCHECK_SHA256_X86_64 := 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+SHELLCHECK_SHA256_AARCH64 := 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
 STATICCHECK_VERSION := v0.8.2
 
 GO ?= go
 NPM ?= npm
 CACHE ?= $(CURDIR)/.cache
 TOOLS := $(CACHE)/bin
-SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)/shellcheck
+
+# The host's architecture in the names the upstream releases use, so the cache
+# path below never holds a binary of another architecture.
+HOST_MACHINE := $(shell uname -m)
+ifeq ($(HOST_MACHINE),x86_64)
+SHELLCHECK_SUFFIX := linux.x86_64
+SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_X86_64)
+else ifeq ($(HOST_MACHINE),aarch64)
+SHELLCHECK_SUFFIX := linux.aarch64
+SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_AARCH64)
+else ifeq ($(HOST_MACHINE),arm64)
+SHELLCHECK_SUFFIX := linux.aarch64
+SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_AARCH64)
+else
+$(error unsupported architecture $(HOST_MACHINE): shellcheck is downloaded for x86_64 and aarch64 only)
+endif
+
+SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)-$(SHELLCHECK_SUFFIX)/shellcheck
 E2E_DIR := $(CURDIR)/e2e
 
 # Installs the suite's dependencies from the lockfile when they are missing or
@@ -54,7 +73,7 @@ check:
 	record staticcheck $$staticcheck_rc; \
 	printf '\n==> shellcheck\n'; \
 	if [ ! -x "$(SHELLCHECK)" ]; then \
-		scripts/fetch-shellcheck.sh $(SHELLCHECK_VERSION) $(SHELLCHECK_SHA256) "$(CACHE)"; \
+		scripts/fetch-shellcheck.sh $(SHELLCHECK_VERSION) $(SHELLCHECK_SUFFIX) $(SHELLCHECK_SHA256) "$(CACHE)"; \
 	fi; \
 	shellcheck_rc=1; \
 	if [ -x "$(SHELLCHECK)" ]; then \
