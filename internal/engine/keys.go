@@ -12,8 +12,12 @@ import (
 type Keys struct {
 	PublishableKey string
 	SecretKey      string
-	JWTSecret      string
-	DBPassword     string
+	// AnonKey and ServiceKey are the legacy HS256 JWTs, which the CLI's link
+	// reads and older clients send as the apikey header.
+	AnonKey    string
+	ServiceKey string
+	JWTSecret  string
+	DBPassword string
 }
 
 // Keys reads a project's keys from the secrets the operator generates. It is
@@ -35,12 +39,16 @@ func (e *Engine) Keys(ctx context.Context, ref string) (Keys, error) {
 	keys := Keys{
 		PublishableKey: secretString(keySecret.Data["publishable-key"]),
 		SecretKey:      secretString(keySecret.Data["secret-key"]),
+		AnonKey:        secretString(keySecret.Data["anon-key"]),
+		ServiceKey:     secretString(keySecret.Data["service-key"]),
 		JWTSecret:      secretString(keySecret.Data["jwt-secret"]),
 		DBPassword:     secretString(authSecret.Data["password"]),
 	}
 	for name, value := range map[string]string{
 		"publishable-key": keys.PublishableKey,
 		"secret-key":      keys.SecretKey,
+		"anon-key":        keys.AnonKey,
+		"service-key":     keys.ServiceKey,
 		"jwt-secret":      keys.JWTSecret,
 		"password":        keys.DBPassword,
 	} {

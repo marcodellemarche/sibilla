@@ -1,0 +1,63 @@
+package main
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+	"sibilla/internal/store"
+)
+
+// storeBackend adapts the store to the backend interface, which is the part of
+// it the routes and the reconciler use.
+type storeBackend struct{ s *store.Store }
+
+func (b storeBackend) Ping(ctx context.Context) error { return b.s.Ping(ctx) }
+
+func (b storeBackend) Authenticate(ctx context.Context, token string) (store.User, store.AccessToken, error) {
+	return b.s.Authenticate(ctx, token)
+}
+
+func (b storeBackend) OrganizationsForUser(ctx context.Context, userID uuid.UUID) ([]store.OrganizationMembership, error) {
+	return b.s.OrganizationsForUser(ctx, userID)
+}
+
+func (b storeBackend) OrganizationByID(ctx context.Context, id uuid.UUID) (store.Organization, error) {
+	return b.s.OrganizationByID(ctx, id)
+}
+
+func (b storeBackend) OrganizationBySlugOrID(ctx context.Context, value string) (store.Organization, error) {
+	return b.s.OrganizationBySlugOrID(ctx, value)
+}
+
+func (b storeBackend) UserIsMember(ctx context.Context, organizationID, userID uuid.UUID) (bool, error) {
+	return b.s.UserIsMember(ctx, organizationID, userID)
+}
+
+func (b storeBackend) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]store.Project, error) {
+	return b.s.ProjectsForUser(ctx, userID)
+}
+
+func (b storeBackend) ProjectByRef(ctx context.Context, ref string) (store.Project, error) {
+	return b.s.ProjectByRef(ctx, ref)
+}
+
+func (b storeBackend) CreateProject(ctx context.Context, actor store.Actor, params store.CreateProjectParams) (store.Project, error) {
+	return b.s.CreateProject(ctx, actor, params)
+}
+
+func (b storeBackend) SetProjectStatus(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus) (store.Project, error) {
+	return b.s.SetProjectStatus(ctx, actor, ref, status)
+}
+
+func (b storeBackend) SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error) {
+	return b.s.SetProjectStatusWithReason(ctx, actor, ref, status, reason)
+}
+
+func (b storeBackend) MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error) {
+	return b.s.MarkProjectDeleted(ctx, actor, ref)
+}
+
+func (b storeBackend) ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error) {
+	return b.s.ProjectsByStatus(ctx, statuses...)
+}

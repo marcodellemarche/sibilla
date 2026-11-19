@@ -88,6 +88,8 @@ func TestEngineAgainstTheLocalEnvironment(t *testing.T) {
 	for name, value := range map[string]string{
 		"publishable key":   keys.PublishableKey,
 		"secret key":        keys.SecretKey,
+		"anon key":          keys.AnonKey,
+		"service key":       keys.ServiceKey,
 		"JWT secret":        keys.JWTSecret,
 		"database password": keys.DBPassword,
 	} {

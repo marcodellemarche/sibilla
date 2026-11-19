@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"sibilla/deploy"
 	"sibilla/internal/store"
 )
 
@@ -22,20 +23,42 @@ type backend interface {
 	Ping(ctx context.Context) error
 	Authenticate(ctx context.Context, token string) (store.User, store.AccessToken, error)
 	OrganizationsForUser(ctx context.Context, userID uuid.UUID) ([]store.OrganizationMembership, error)
+	OrganizationByID(ctx context.Context, id uuid.UUID) (store.Organization, error)
+	OrganizationBySlugOrID(ctx context.Context, value string) (store.Organization, error)
+	UserIsMember(ctx context.Context, organizationID, userID uuid.UUID) (bool, error)
+	ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]store.Project, error)
+	ProjectByRef(ctx context.Context, ref string) (store.Project, error)
+	CreateProject(ctx context.Context, actor store.Actor, params store.CreateProjectParams) (store.Project, error)
+	SetProjectStatus(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus) (store.Project, error)
+	SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error)
+	MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
+	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
 }
 
 // api is the HTTP server over the platform store.
 type api struct {
 	backend backend
+	engine  engineBackend
 	logger  *log.Logger
+	// projectDomain and versions build the fields of a project response we
+	// cannot read from the store: its host and its pinned database version.
+	projectDomain string
+	versions      deploy.Versions
 }
 
 // newAPIHandler builds the routes.
-func newAPIHandler(b backend, logger *log.Logger) http.Handler {
-	a := &api{backend: b, logger: logger}
+func newAPIHandler(b backend, eng engineBackend, versions deploy.Versions, projectDomain string, logger *log.Logger) http.Handler {
+	a := &api{backend: b, engine: eng, versions: versions, projectDomain: projectDomain, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)
 	mux.Handle("GET /v1/organizations", a.withToken(a.handleOrganizations))
+	mux.Handle("GET /v1/projects", a.withToken(a.handleProjectsList))
+	mux.Handle("POST /v1/projects", a.withToken(a.handleProjectCreate))
+	mux.Handle("GET /v1/projects/{ref}", a.withToken(a.handleProjectGet))
+	mux.Handle("DELETE /v1/projects/{ref}", a.withToken(a.handleProjectDelete))
+	mux.Handle("GET /v1/projects/{ref}/api-keys", a.withToken(a.handleProjectAPIKeys))
+	mux.Handle("GET /v1/projects/{ref}/config/storage", a.withToken(a.handleStorageConfig))
+	mux.Handle("GET /v1/projects/{ref}/config/database/pooler", a.withToken(a.handlePoolerConfig))
 	return a.logRequests(mux)
 }
 

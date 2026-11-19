@@ -28,7 +28,8 @@ flowchart LR
 | Component | Ours or upstream | Job |
 |---|---|---|
 | Front proxy | upstream software, our config | TLS, routing `<ref>.<host>` to the right project, `api.<host>` to the platform API |
-| Platform API | ours | The subset of the Management API the CLI needs, plus what the console needs |
+| Platform API | ours | The subset of the Management API the CLI needs, plus what the console needs. It also runs the reconciler, which drives each project through its lifecycle |
+| Reconciler | ours, in the platform API process | Reads the projects in `creating` and `deleting` from the platform database and calls the engine for each. See `../spec/projects.md` |
 | Console | ours | Organizations, project list, create and delete, link to each project's Studio |
 | Engine | upstream community operator on k3s, our config | Turns "project X should exist" into running containers, one namespace per project. See `../decisions/0008-engine-k3s-with-community-operator.md` |
 | Project stack | upstream | The official self-hosted services, one set per project |
@@ -68,14 +69,26 @@ The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a dir
 
 ## Project lifecycle
 
+The names in the diagram are the store's; a client sees the Management API's, mapped below. The reconciler is what moves a project from `creating` to `healthy` and from `deleting` to `deleted`; the routes only write the first and the `deleting` step.
+
 ```mermaid
 stateDiagram-v2
   [*] --> Creating: POST /v1/projects
-  Creating --> Healthy: all services ready
-  Creating --> Failed: timeout or error
+  Creating --> Healthy: the reconciler reads the engine's Ready
+  Creating --> Failed: engine failed, or 15 minutes in creating
   Healthy --> Upgrading: new pinned release
   Upgrading --> Healthy
   Healthy --> Deleting: DELETE /v1/projects/{ref}
   Failed --> Deleting
-  Deleting --> [*]
+  Deleting --> Deleted: the reconciler removed the namespace
+  Deleted --> [*]
 ```
+
+| Store | Management API |
+|---|---|
+| `creating` | `COMING_UP` |
+| `healthy` | `ACTIVE_HEALTHY` |
+| `failed` | `INIT_FAILED` |
+| `upgrading` | `UPGRADING` |
+| `deleting` | `GOING_DOWN` |
+| `deleted` | not found |

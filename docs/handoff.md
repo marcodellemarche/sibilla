@@ -4,6 +4,9 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 
 ## What happened
 
+- Task 017: `GET`, `POST`, `DELETE /v1/projects`, `GET /v1/projects/{ref}/api-keys`, the storage and pooler config `link` reads, and a reconciler in the API that drives `creating` and `deleting` through the engine. Spec in `docs/spec/projects.md`; `make platform-smoke` now proves the whole project lifecycle.
+- The engine's `Create` now creates the namespace and its RoleBinding *before* reading the release history: reading it needs the secret access the RoleBinding grants, and without the binding the API account could not install anything. `deploy/dev/platform.yaml` also grants `update` and `patch` on secrets and ingresses in a project namespace, which the Helm SDK's server-side apply needs.
+- A Helm `pending-install` release (what a process killed mid-install leaves) is removed by the reconciler and installed again on the next pass. Without that, an API restart mid-install left a project in `creating` forever.
 - The spikes (tasks 001 to 009) are closed; facts in `research/spike-1-cli.md`, `research/spike-2-engine.md`, `research/spike-3-studio.md`.
 - Decision 0009: the platform API and our other servers are Go, one module at the root; the end-to-end suite is TypeScript.
 - Task 010: `make check` runs gofmt, go vet, staticcheck, shellcheck, go test and the e2e typecheck; `make check-selftest` applies seven deliberate breaks and checks each fails with the file named. This meets the roadmap's harness exit criterion.
@@ -13,7 +16,7 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 
 ## Do next
 
-2. Plan milestone 1 (`roadmap.md`). The platform API replaces the env scripts' direct Helm calls for creating projects; the e2e fixture then creates projects through the API, and `supabase link` joins the suite.
+1. The CLI against the platform: profile, `projects list`, `link`; the env scripts and the e2e fixture create projects through the API.
 
 ## Things to know
 

@@ -15,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"sibilla/deploy"
+	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
 
@@ -42,9 +44,30 @@ func main() {
 	}
 	defer s.Close()
 
+	versions, err := deploy.Load()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	eng, err := engine.New(engine.Config{
+		ProjectDomain:           config.ProjectDomain,
+		PublicURLScheme:         config.PublicURLScheme,
+		PublicURLPort:           config.PublicURLPort,
+		IngressClass:            config.IngressClass,
+		SMTPHost:                config.SMTPHost,
+		SMTPPort:                config.SMTPPort,
+		SMTPSender:              config.SMTPSender,
+		ServiceAccountName:      config.ServiceAccountName,
+		ServiceAccountNamespace: config.ServiceAccountNamespace,
+	})
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
+
 	server := &http.Server{
 		Addr:              config.ListenAddr,
-		Handler:           newAPIHandler(s, log.Default()),
+		Handler:           newAPIHandler(storeBackend{s}, eng, versions, config.ProjectDomain, log.Default()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

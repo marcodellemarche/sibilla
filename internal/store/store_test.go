@@ -1023,3 +1023,88 @@ func TestSystemActorIsAuditedAsSystem(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectsByStatus(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 5)
+	newProject := func(name string) store.Project {
+		t.Helper()
+		project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
+			OrganizationID: f.org.ID, Name: name, Region: "eu-west",
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		return project
+	}
+
+	creating := newProject("creating")
+	healthy := newProject("healthy")
+	deleting := newProject("deleting")
+	gone := newProject("gone")
+	if _, err := s.SetProjectStatus(ctx, f.actor, healthy.Ref, store.ProjectHealthy); err != nil {
+		t.Fatalf("move to healthy: %v", err)
+	}
+	if _, err := s.SetProjectStatus(ctx, f.actor, deleting.Ref, store.ProjectDeleting); err != nil {
+		t.Fatalf("move to deleting: %v", err)
+	}
+	deleteProject(t, s, f.actor, gone.Ref)
+
+	projects, err := s.ProjectsByStatus(ctx, store.ProjectCreating, store.ProjectDeleting)
+	if err != nil {
+		t.Fatalf("list by status: %v", err)
+	}
+	refs := make(map[string]bool, len(projects))
+	for _, project := range projects {
+		refs[project.Ref] = true
+	}
+	if len(projects) != 2 || !refs[creating.Ref] || !refs[deleting.Ref] {
+		t.Fatalf("projects = %+v, want %s and %s", projects, creating.Ref, deleting.Ref)
+	}
+
+	// No status means no rows, not an error.
+	none, err := s.ProjectsByStatus(ctx)
+	if err != nil || len(none) != 0 {
+		t.Fatalf("ProjectsByStatus() = %+v, %v", none, err)
+	}
+}
+
+func TestSetProjectStatusWithReasonRecordsIt(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 3)
+	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
+	})
+	if err != nil {
+		t.Fatalf("create the project: %v", err)
+	}
+	if _, err := s.SetProjectStatusWithReason(ctx, store.SystemActor, project.Ref,
+		store.ProjectFailed, "not ready after 15m0s: job migrate failed"); err != nil {
+		t.Fatalf("move to failed: %v", err)
+	}
+
+	events, err := s.AuditEventsForOrganization(ctx, f.org.ID)
+	if err != nil {
+		t.Fatalf("read the audit log: %v", err)
+	}
+	var found bool
+	for _, event := range events {
+		if event.Action != "project.status_changed" {
+			continue
+		}
+		found = true
+		if event.Details["reason"] != "not ready after 15m0s: job migrate failed" {
+			t.Errorf("reason = %v", event.Details["reason"])
+		}
+		if event.Details["actor"] != "system" || event.ActorUserID != nil {
+			t.Errorf("the change is not attributed to the system: %+v", event)
+		}
+	}
+	if !found {
+		t.Fatalf("no status change in %+v", events)
+	}
+}

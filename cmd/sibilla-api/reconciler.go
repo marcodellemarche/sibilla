@@ -1,0 +1,227 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"sync"
+	"time"
+
+	"sibilla/internal/engine"
+	"sibilla/internal/store"
+)
+
+// reconciler creates the projects in `creating` and deletes the ones in
+// `deleting`. It keeps no state: a restart resumes from the store.
+type reconciler struct {
+	backend backend
+	engine  engineBackend
+	logger  *log.Logger
+	// interval is how often the loop looks for work, and createDeadline how long
+	// a project may stay in `creating`: the operator deletes a finished Job after
+	// 30 seconds, so a failed install leaves nothing to read.
+	interval       time.Duration
+	createDeadline time.Duration
+	// deleteTimeout bounds one Delete, so a namespace that will not go does not
+	// stall the loop forever.
+	deleteTimeout time.Duration
+	now           func() time.Time
+
+	// inFlight holds the refs a goroutine is working on, so a project is never
+	// created or deleted twice at once.
+	mu       sync.Mutex
+	inFlight map[string]bool
+	wg       sync.WaitGroup
+}
+
+func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler {
+	return &reconciler{
+		backend:        b,
+		engine:         eng,
+		logger:         logger,
+		interval:       5 * time.Second,
+		createDeadline: 15 * time.Minute,
+		deleteTimeout:  10 * time.Minute,
+		now:            time.Now,
+		inFlight:       map[string]bool{},
+	}
+}
+
+// run looks for work until ctx ends, then waits for the work already running.
+func (r *reconciler) run(ctx context.Context) {
+	ticker := time.NewTicker(r.interval)
+	defer ticker.Stop()
+	for {
+		r.dispatch(ctx)
+		select {
+		case <-ctx.Done():
+			r.wg.Wait()
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// reconcile runs one pass and waits for it. The tests use it instead of run.
+func (r *reconciler) reconcile(ctx context.Context) {
+	r.dispatch(ctx)
+	r.wg.Wait()
+}
+
+// dispatch starts the work for every project that needs it and returns at once:
+// an install can take minutes, and the next project must not wait for it.
+func (r *reconciler) dispatch(ctx context.Context) {
+	projects, err := r.backend.ProjectsByStatus(ctx, store.ProjectCreating, store.ProjectDeleting)
+	if err != nil {
+		r.logger.Printf("reconciler: list the projects: %v", err)
+		return
+	}
+	for _, project := range projects {
+		if ctx.Err() != nil {
+			return
+		}
+		r.start(ctx, project)
+	}
+}
+
+// start hands one project to its own goroutine, unless one is already on it.
+func (r *reconciler) start(ctx context.Context, project store.Project) {
+	if !r.claim(project.Ref) {
+		return
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer r.release(project.Ref)
+		switch project.Status {
+		case store.ProjectCreating:
+			r.create(ctx, project)
+		case store.ProjectDeleting:
+			r.delete(ctx, project)
+		}
+	}()
+}
+
+func (r *reconciler) claim(ref string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.inFlight[ref] {
+		return false
+	}
+	r.inFlight[ref] = true
+	return true
+}
+
+func (r *reconciler) release(ref string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.inFlight, ref)
+}
+
+// create installs a project and moves it to healthy once the engine reports it
+// ready. An install failure or the deadline moves it to failed, with the reason
+// in the audit event.
+func (r *reconciler) create(ctx context.Context, project store.Project) {
+	err := r.engine.Create(ctx, project.Ref)
+	switch {
+	case err == nil:
+	case errors.Is(err, engine.ErrInstallFailed):
+		r.markFailed(ctx, project, "the install failed: "+err.Error())
+		return
+	case errors.Is(err, engine.ErrInstallInProgress):
+		// A release that never finished installing is what a process killed
+		// mid-install leaves behind, and nothing will finish it. The operator
+		// may have brought the stack up anyway, so Ready wins; otherwise the
+		// namespace goes and the next pass installs from scratch.
+		if r.ready(ctx, project) {
+			return
+		}
+		r.restartInstall(ctx, project)
+		return
+	default:
+		r.logger.Printf("reconciler: create %s: %v", project.Ref, err)
+		r.failIfOverdue(ctx, project, "the install did not finish")
+		return
+	}
+
+	r.markFromStatus(ctx, project)
+}
+
+// ready marks a project healthy when the engine reports it ready, and says
+// whether it did.
+func (r *reconciler) ready(ctx context.Context, project store.Project) bool {
+	status, err := r.engine.Status(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: status %s: %v", project.Ref, err)
+		return false
+	}
+	if status.State != engine.StateReady {
+		return false
+	}
+	r.setStatus(ctx, project, store.ProjectHealthy, status.Reason)
+	return true
+}
+
+// restartInstall removes a project whose install died and lets the next pass
+// create it again.
+func (r *reconciler) restartInstall(ctx context.Context, project store.Project) {
+	r.logger.Printf("reconciler: the install of %s never finished, removing it to install it again", project.Ref)
+	deleteCtx, cancel := context.WithTimeout(ctx, r.deleteTimeout)
+	defer cancel()
+	if err := r.engine.Delete(deleteCtx, project.Ref); err != nil {
+		r.logger.Printf("reconciler: remove the half-installed %s: %v", project.Ref, err)
+	}
+}
+
+// markFromStatus moves a project on what the engine reports about it.
+func (r *reconciler) markFromStatus(ctx context.Context, project store.Project) {
+	status, err := r.engine.Status(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: status %s: %v", project.Ref, err)
+		r.failIfOverdue(ctx, project, "the project status could not be read")
+		return
+	}
+	switch status.State {
+	case engine.StateReady:
+		r.setStatus(ctx, project, store.ProjectHealthy, status.Reason)
+	case engine.StateFailed:
+		r.markFailed(ctx, project, status.Reason)
+	default:
+		r.failIfOverdue(ctx, project, status.Reason)
+	}
+}
+
+// delete removes a project from the cluster and marks it deleted. A failed
+// delete leaves the project in deleting, and the next pass retries it.
+func (r *reconciler) delete(ctx context.Context, project store.Project) {
+	deleteCtx, cancel := context.WithTimeout(ctx, r.deleteTimeout)
+	defer cancel()
+	if err := r.engine.Delete(deleteCtx, project.Ref); err != nil {
+		r.logger.Printf("reconciler: delete %s: %v", project.Ref, err)
+		return
+	}
+	if _, err := r.backend.MarkProjectDeleted(ctx, store.SystemActor, project.Ref); err != nil {
+		r.logger.Printf("reconciler: mark %s deleted: %v", project.Ref, err)
+	}
+}
+
+// failIfOverdue moves a project to failed when it has been creating for longer
+// than the deadline, and does nothing otherwise.
+func (r *reconciler) failIfOverdue(ctx context.Context, project store.Project, reason string) {
+	if r.now().Sub(project.CreatedAt) < r.createDeadline {
+		return
+	}
+	r.markFailed(ctx, project, "not ready after "+r.createDeadline.String()+": "+reason)
+}
+
+func (r *reconciler) markFailed(ctx context.Context, project store.Project, reason string) {
+	r.setStatus(ctx, project, store.ProjectFailed, reason)
+}
+
+// setStatus moves a project and logs a change that lost a race with another
+// writer instead of failing the pass: the row is the truth, not this loop.
+func (r *reconciler) setStatus(ctx context.Context, project store.Project, status store.ProjectStatus, reason string) {
+	if _, err := r.backend.SetProjectStatusWithReason(ctx, store.SystemActor, project.Ref, status, reason); err != nil {
+		r.logger.Printf("reconciler: move %s to %s: %v", project.Ref, status, err)
+	}
+}

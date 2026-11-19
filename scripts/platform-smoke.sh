@@ -19,7 +19,24 @@ token_file="$cache/platform-token"
 
 failures=0
 step_out=$(mktemp)
-trap 'rm -f "$step_out"' EXIT
+outsider_token_file=$(mktemp)
+project_ref=
+project_deleted=0
+cleanup() {
+	# A project left behind by a failed run is deleted through the API, so a
+	# later run does not find a namespace in the way.
+	if [ -n "$project_ref" ] && [ "$project_deleted" -eq 0 ]; then
+		printf '   > cleaning up project %s\n' "$project_ref"
+		curl -s -o /dev/null -m 10 -X DELETE -H "Authorization: Bearer $token" \
+			"$api_url/v1/projects/$project_ref" 2>/dev/null
+		for _ in $(seq 60); do
+			kubectl get namespace "$project_ref" >/dev/null 2>&1 || break
+			sleep 5
+		done
+	fi
+	rm -f "$step_out" "$outsider_token_file"
+}
+trap cleanup EXIT
 note() { printf '   > %s\n' "$*"; }
 
 # step <name> <command...>: silent on success, output shown on failure so the
@@ -42,6 +59,162 @@ bootstrap() {
 	[ -s "$token_file" ] || { note "no token in $token_file"; return 1; }
 	token=$(tr -d '\n' <"$token_file")
 	[ "${token:0:4}" = "sbp_" ] || { note "the token has the wrong shape"; return 1; }
+}
+
+# A second user in a second organization: it must not see the smoke's project.
+bootstrap_outsider() {
+	make -C "$here" env-bootstrap EMAIL="outsider-$email" ORG_SLUG="smoke-outsider" \
+		ORG_NAME="Smoke Outsider" >/dev/null 2>&1 ||
+		{ note "make env-bootstrap failed for the outsider"; return 1; }
+	cp "$token_file" "$outsider_token_file" || { note "cannot keep the outsider token"; return 1; }
+}
+
+# project_json <path> [token]: GET a project route and print the body, failing
+# on any status but 200.
+project_json() {
+	local path=$1 who=${2:-$token} body code
+	body=$(curl -s -m 30 -w '\n%{http_code}' -H "Authorization: Bearer $who" "$api_url$path")
+	code=$(tail -n1 <<<"$body")
+	body=$(sed '$d' <<<"$body")
+	[ "$code" = 200 ] || { note "GET $path: expected 200, got $code: $body"; return 1; }
+	printf '%s' "$body"
+}
+
+# create_project posts a project and keeps its ref for the steps after it.
+create_project() {
+	local body code
+	body=$(curl -s -m 30 -w '\n%{http_code}' -X POST -H "Authorization: Bearer $token" \
+		-H 'Content-Type: application/json' \
+		-d "{\"name\":\"smoke project\",\"organization_slug\":\"$org_slug\"}" \
+		"$api_url/v1/projects")
+	code=$(tail -n1 <<<"$body")
+	body=$(sed '$d' <<<"$body")
+	[ "$code" = 201 ] || { note "POST /v1/projects: expected 201, got $code: $body"; return 1; }
+	project_ref=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ref"])' <<<"$body" 2>/dev/null) ||
+		{ note "the create answer is not JSON: $body"; return 1; }
+	[ "${#project_ref}" = 20 ] || { note "the ref $project_ref is not 20 characters"; return 1; }
+	python3 - "$body" <<'EOF' || return 1
+import json, sys
+project = json.loads(sys.argv[1])
+for field in ("id", "ref", "organization_id", "organization_slug", "name", "region", "created_at", "status"):
+    assert project.get(field), f"the create answer has no {field}: {project}"
+assert project["id"] == project["ref"], project
+assert project["status"] == "COMING_UP", project
+EOF
+	note "created project $project_ref"
+}
+
+# wait_for_status polls GET /v1/projects/{ref} until it reports the status.
+wait_for_status() { # <status> <seconds>
+	local want=$1 seconds=$2 deadline=$((SECONDS + $2)) body status
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		body=$(project_json "/v1/projects/$project_ref") || return 1
+		status=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$body" 2>/dev/null)
+		[ "$status" = "$want" ] && return 0
+		[ "$status" = "INIT_FAILED" ] && { note "the project failed: $body"; return 1; }
+		sleep 5
+	done
+	note "the project was not $want after $seconds seconds (last status: ${status:-unknown})"
+	return 1
+}
+
+# read_publishable_key reads api-keys?reveal=true and keeps the publishable key.
+read_publishable_key() {
+	local body
+	body=$(project_json "/v1/projects/$project_ref/api-keys?reveal=true") || return 1
+	publishable_key=$(python3 - "$body" <<'EOF'
+import json, sys
+keys = json.loads(sys.argv[1])
+by_type = {(k["type"], k["name"]): k for k in keys}
+for wanted in (("legacy", "anon"), ("legacy", "service_role"), ("publishable", "default"), ("secret", "default")):
+    assert wanted in by_type, f"no {wanted} key in {keys}"
+    assert by_type[wanted].get("api_key"), f"{wanted} has no value with reveal=true"
+print(by_type[("publishable", "default")]["api_key"])
+EOF
+	) || { note "the api-keys answer is not what link expects: $body"; return 1; }
+	[ -n "$publishable_key" ] || { note "no publishable key"; return 1; }
+}
+
+# The publishable key is the apikey a project's clients send.
+project_answers() {
+	local code
+	code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' \
+		-H "apikey: $publishable_key" "http://$project_ref.sibilla.localhost:18000/auth/v1/health")
+	[ "$code" = 200 ] || { note "auth/v1/health answered $code, want 200"; return 1; }
+}
+
+# The outsider is a member of another organization: the project is not found,
+# never forbidden, so the ref does not leak.
+outsider_gets_404() {
+	local outsider path code body
+	outsider=$(tr -d '\n' <"$outsider_token_file")
+	for path in "/v1/projects/$project_ref" "/v1/projects/$project_ref/api-keys?reveal=true"; do
+		body=$(curl -s -m 20 -w '\n%{http_code}' -H "Authorization: Bearer $outsider" "$api_url$path")
+		code=$(tail -n1 <<<"$body")
+		body=$(sed '$d' <<<"$body")
+		[ "$code" = 404 ] || { note "GET $path as the outsider: expected 404, got $code: $body"; return 1; }
+	done
+}
+
+delete_project() {
+	local body code
+	body=$(curl -s -m 30 -w '\n%{http_code}' -X DELETE -H "Authorization: Bearer $token" \
+		"$api_url/v1/projects/$project_ref")
+	code=$(tail -n1 <<<"$body")
+	body=$(sed '$d' <<<"$body")
+	[ "$code" = 200 ] || { note "DELETE: expected 200, got $code: $body"; return 1; }
+	python3 - "$body" "$project_ref" <<'EOF' || return 1
+import json, sys
+answer = json.loads(sys.argv[1])
+assert answer.get("ref") == sys.argv[2], answer
+assert answer.get("name"), answer
+assert "id" in answer, answer
+EOF
+}
+
+# The audit log has the whole lifecycle of the project, and the reconciler's
+# changes carry the system actor.
+audit_log_records_the_lifecycle() {
+	local rows
+	rows=$(kubectl exec -n sibilla-system sibilla-db-0 -- \
+		psql -U sibilla -d sibilla -tAc \
+		"select action || ' ' || details::text from audit_events where project_ref = '$project_ref' order by at" \
+		2>&1) || { note "cannot read the audit log: $rows"; return 1; }
+	grep -q "project.created" <<<"$rows" || { note "no project.created in: $rows"; return 1; }
+	grep -q "project.deleted" <<<"$rows" || { note "no project.deleted in: $rows"; return 1; }
+	grep -q 'project.status_changed.*"to": "healthy".*"actor": "system"' <<<"$rows" ||
+		{ note "no system status change to healthy in: $rows"; return 1; }
+}
+
+# wait_project_gone waits for the project to answer 404 and its namespace to go.
+wait_project_gone() {
+	local deadline=$((SECONDS + 600)) code
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' -H "Authorization: Bearer $token" \
+			"$api_url/v1/projects/$project_ref")
+		[ "$code" = 404 ] && break
+		sleep 5
+	done
+	[ "$code" = 404 ] || { note "the project still answers $code after 10 minutes"; return 1; }
+	if kubectl get namespace "$project_ref" >/dev/null 2>&1; then
+		note "namespace $project_ref is still there"
+		return 1
+	fi
+	project_deleted=1
+}
+
+# Restarting the API mid-install must not lose the project: the new pod resumes
+# from the store. The namespace appears as soon as the engine starts, so waiting
+# for it puts the restart inside the install, not before it.
+restart_api_during_create() {
+	local deadline=$((SECONDS + 180))
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		kubectl get namespace "$project_ref" >/dev/null 2>&1 && break
+		sleep 2
+	done
+	kubectl get namespace "$project_ref" >/dev/null 2>&1 || { note "the engine never created the namespace"; return 1; }
+	note "namespace $project_ref exists, restarting the API"
+	restart_and_wait app=sibilla-api || return 1
 }
 
 list_organizations() { # [expected_count]
@@ -130,6 +303,9 @@ EOF
 		return 1
 	fi
 	can_i yes get secrets -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	# The Helm SDK applies the chart server-side, so it patches what it created.
+	can_i yes patch secrets -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	can_i yes patch ingresses -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
 	can_i yes get pods -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
 	can_i yes get projects.core.supabase.io -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
 	can_i yes create singledatabases.core.supabase.io -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
@@ -199,6 +375,9 @@ restart_then_list() {
 }
 
 token=
+project_ref=
+publishable_key=
+step "bootstrap an outsider user in another organization" bootstrap_outsider
 step "bootstrap a user and an organization" bootstrap
 step "healthz answers ok" test "$(curl -s -m 10 "$api_url/healthz")" = ok
 step "GET /v1/organizations with the token returns the bootstrapped organization" list_organizations 1
@@ -207,6 +386,15 @@ step "the ServiceAccount has exactly the engine's permissions" check_permissions
 step "the account cannot give itself the project role in sibilla-system" check_no_self_binding
 step "the account cannot delete namespaces that are not projects" check_no_foreign_namespace_delete
 step "the account binds sibilla-project in one new namespace and reads secrets only there" check_rolebinding_flow
+step "POST /v1/projects creates a project that is COMING_UP" create_project
+step "the API pod restarting during the install does not lose the project" restart_api_during_create
+step "the project becomes ACTIVE_HEALTHY on its own" wait_for_status ACTIVE_HEALTHY 900
+step "GET /v1/projects/{ref}/api-keys?reveal=true returns the four keys" read_publishable_key
+step "the project answers /auth/v1/health with the publishable key" project_answers
+step "a user of another organization gets 404 on the project and its keys" outsider_gets_404
+step "DELETE /v1/projects/{ref} answers with the project" delete_project
+step "the project is gone: 404 and no namespace" wait_project_gone
+step "the audit log records the lifecycle, the reconciler's changes as the system" audit_log_records_the_lifecycle
 step "the same token works after the API pod restarts" restart_then_list app=sibilla-api
 step "the same token works after the database pod restarts" restart_then_list app=sibilla-db
 step "the token never appears in the API's logs" token_never_logged

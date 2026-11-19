@@ -129,13 +129,13 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, watch, update, patch, delete]
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get, list, watch]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, watch, update, patch, delete]
   - apiGroups: [core.supabase.io]
     resources:
       - projects

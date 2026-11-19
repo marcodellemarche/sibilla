@@ -22,6 +22,7 @@ type Versions struct {
 	ChartVersion           string
 	MailpitImage           string
 	PlatformPostgresImage  string
+	ProjectPostgresVersion string
 	SibillaAPIBuildImage   string
 	SibillaAPIRuntimeImage string
 	InotifyWanted          int
@@ -39,6 +40,7 @@ var required = []string{
 	"CHART_VERSION",
 	"MAILPIT_IMAGE",
 	"PLATFORM_POSTGRES_IMAGE",
+	"PROJECT_POSTGRES_VERSION",
 	"SIBILLA_API_BUILD_IMAGE",
 	"SIBILLA_API_RUNTIME_IMAGE",
 	"INOTIFY_WANTED",
@@ -77,6 +79,7 @@ func Load() (Versions, error) {
 		ChartVersion:           values["CHART_VERSION"],
 		MailpitImage:           values["MAILPIT_IMAGE"],
 		PlatformPostgresImage:  values["PLATFORM_POSTGRES_IMAGE"],
+		ProjectPostgresVersion: values["PROJECT_POSTGRES_VERSION"],
 		SibillaAPIBuildImage:   values["SIBILLA_API_BUILD_IMAGE"],
 		SibillaAPIRuntimeImage: values["SIBILLA_API_RUNTIME_IMAGE"],
 		InotifyWanted:          wanted,

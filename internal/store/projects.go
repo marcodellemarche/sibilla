@@ -183,6 +183,40 @@ func (s *Store) ProjectByRef(ctx context.Context, ref string) (Project, error) {
 	return project, nil
 }
 
+// ProjectsByStatus lists every project in one of the given statuses, oldest
+// first: what the reconciler works through.
+func (s *Store) ProjectsByStatus(ctx context.Context, statuses ...ProjectStatus) ([]Project, error) {
+	if len(statuses) == 0 {
+		return nil, nil
+	}
+	wanted := make([]string, len(statuses))
+	for i, status := range statuses {
+		wanted[i] = string(status)
+	}
+	rows, err := s.pool.Query(ctx,
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at
+		 from projects where status = any($1::text[])
+		 order by created_at, ref`, wanted)
+	if err != nil {
+		return nil, fmt.Errorf("list projects by status: %w", err)
+	}
+	defer rows.Close()
+
+	var projects []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.Ref, &p.OrganizationID, &p.Name, &p.Region, &p.Status,
+			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt); err != nil {
+			return nil, fmt.Errorf("list projects by status: %w", err)
+		}
+		projects = append(projects, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list projects by status: %w", err)
+	}
+	return projects, nil
+}
+
 // ProjectsForUser lists the projects of every organization the user belongs to,
 // deleted ones left out, newest first.
 func (s *Store) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]Project, error) {
@@ -215,6 +249,12 @@ func (s *Store) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]Projec
 // SetProjectStatus moves a project to status, refusing a step the lifecycle
 // does not have. The actor must belong to the project's organization.
 func (s *Store) SetProjectStatus(ctx context.Context, actor Actor, ref string, status ProjectStatus) (Project, error) {
+	return s.SetProjectStatusWithReason(ctx, actor, ref, status, "")
+}
+
+// SetProjectStatusWithReason is SetProjectStatus with a reason recorded in the
+// audit event: the reconciler says why it moved a project, not only where to.
+func (s *Store) SetProjectStatusWithReason(ctx context.Context, actor Actor, ref string, status ProjectStatus, reason string) (Project, error) {
 	if err := actor.validate(); err != nil {
 		return Project{}, err
 	}
@@ -244,12 +284,16 @@ func (s *Store) SetProjectStatus(ctx context.Context, actor Actor, ref string, s
 			return describe(err)
 		}
 
+		details := map[string]any{"from": string(previous), "to": string(status)}
+		if reason != "" {
+			details["reason"] = reason
+		}
 		return writeAudit(ctx, tx, auditEvent{
 			actor:        actor,
 			organization: &project.OrganizationID,
 			projectRef:   &project.Ref,
 			action:       "project.status_changed",
-			details:      map[string]any{"from": string(previous), "to": string(status)},
+			details:      details,
 		})
 	})
 	if err != nil {

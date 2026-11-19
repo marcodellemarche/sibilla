@@ -18,6 +18,10 @@ type Config struct {
 	SMTPHost        string
 	SMTPPort        int
 	SMTPSender      string
+	// The account the engine acts as inside the cluster; each project
+	// namespace gets a RoleBinding for it.
+	ServiceAccountName      string
+	ServiceAccountNamespace string
 }
 
 // FromEnv reads the environment, with the same names the deployment sets. An
@@ -33,6 +37,8 @@ func FromEnv() (Config, error) {
 	config.IngressClass = strings.TrimSpace(os.Getenv("SIBILLA_INGRESS_CLASS"))
 	config.SMTPHost = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_HOST"))
 	config.SMTPSender = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_SENDER"))
+	config.ServiceAccountName = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAME"))
+	config.ServiceAccountNamespace = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAMESPACE"))
 
 	for name, value := range map[string]string{
 		"SIBILLA_DATABASE_URL":      config.DatabaseURL,

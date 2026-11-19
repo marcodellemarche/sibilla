@@ -178,6 +178,13 @@ func (e *Engine) Create(ctx context.Context, ref string) error {
 		return err
 	}
 
+	// The namespace and its RoleBinding come first: reading the release history
+	// needs the secret access the RoleBinding grants, and a project whose
+	// namespace exists without it (an install that died early) needs it too.
+	if err := e.ensureNamespace(ctx, ref); err != nil {
+		return err
+	}
+
 	last, err := e.lastReleaseStatus(ctx, ref)
 	if err != nil {
 		return err
@@ -188,10 +195,6 @@ func (e *Engine) Create(ctx context.Context, ref string) error {
 	}
 	if next == createDone {
 		return nil
-	}
-
-	if err := e.createNamespace(ctx, ref); err != nil {
-		return err
 	}
 
 	values, err := e.values(ref)
@@ -324,20 +327,19 @@ func lastStatus(history []release.Releaser) string {
 	return newest
 }
 
-// createNamespace creates a project's namespace and, when the engine runs
-// under its own ServiceAccount, the RoleBinding that turns the
-// sibilla-project role on in that namespace.
 // ProjectNamespaceLabel marks a namespace as one the engine created for a
 // project. The admission policy on the cluster lets the engine's account
 // manage RoleBindings and delete only namespaces carrying it.
 const ProjectNamespaceLabel = "sibilla.dev/project"
 
-func (e *Engine) createNamespace(ctx context.Context, ref string) error {
+// ensureNamespace makes sure a project's namespace exists, labeled as
+// engine-created, and that the engine's account holds the sibilla-project role
+// in it. Both steps tolerate what is already there.
+func (e *Engine) ensureNamespace(ctx context.Context, ref string) error {
 	if _, err := e.clientset.CoreV1().Namespaces().Create(ctx, ProjectNamespace(ref), metav1.CreateOptions{}); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("engine: create namespace %s: %w", ref, err)
 		}
-		return nil
 	}
 	if e.config.ServiceAccountName == "" || e.config.ServiceAccountNamespace == "" {
 		return nil

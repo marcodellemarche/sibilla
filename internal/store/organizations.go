@@ -133,6 +133,48 @@ func (s *Store) OrganizationBySlug(ctx context.Context, slug string) (Organizati
 	return org, nil
 }
 
+// OrganizationByID finds an organization by its id.
+func (s *Store) OrganizationByID(ctx context.Context, id uuid.UUID) (Organization, error) {
+	var org Organization
+	err := s.pool.QueryRow(ctx,
+		`select o.id, o.slug, o.name, o.created_at, q.max_projects
+		 from organizations o join organization_quotas q on q.organization_id = o.id
+		 where o.id = $1`, id).
+		Scan(&org.ID, &org.Slug, &org.Name, &org.CreatedAt, &org.MaxProjects)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Organization{}, fmt.Errorf("%w: organization %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return Organization{}, fmt.Errorf("find organization by id: %w", err)
+	}
+	return org, nil
+}
+
+// OrganizationBySlugOrID resolves the organization a client names, by slug or
+// by the uuid the API accepts as an id.
+func (s *Store) OrganizationBySlugOrID(ctx context.Context, value string) (Organization, error) {
+	value = strings.TrimSpace(value)
+	if id, err := uuid.Parse(value); err == nil {
+		org, err := s.OrganizationByID(ctx, id)
+		if err == nil || !errors.Is(err, ErrNotFound) {
+			return org, err
+		}
+	}
+	return s.OrganizationBySlug(ctx, value)
+}
+
+// UserIsMember reports whether a user belongs to an organization.
+func (s *Store) UserIsMember(ctx context.Context, organizationID, userID uuid.UUID) (bool, error) {
+	var member bool
+	err := s.pool.QueryRow(ctx,
+		"select exists (select 1 from organization_members where organization_id = $1 and user_id = $2)",
+		organizationID, userID).Scan(&member)
+	if err != nil {
+		return false, fmt.Errorf("check organization membership: %w", err)
+	}
+	return member, nil
+}
+
 // AddOrganizationMember adds a user to an organization with a role.
 func (s *Store) AddOrganizationMember(ctx context.Context, actor Actor, organizationID, userID uuid.UUID, role Role) error {
 	if err := actor.validate(); err != nil {

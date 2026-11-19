@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-18.
+Last updated: 2026-11-19.
 
 ## Where we are
 
@@ -29,16 +29,16 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 014: platform store | done: `internal/store` in Postgres 17.10 with users, organizations, members, quotas, projects, tokens (hash only), audit in the same transaction; quota holds under concurrency; an explicit `SystemActor`; tests on a throwaway container through `internal/pgtest` |
 | Milestone 1, task 015: engine | done: `internal/engine` creates, reads and deletes a project through the Helm SDK 4.3.1; readiness from the `Project` condition, the pods and the Jobs; `Create` refuses a failed or half-done release; pins embedded from `deploy/versions.env` by the `deploy` package; `make engine-test` against the local environment |
 | Milestone 1, task 016: platform in the local environment | done: `make env-up` runs the platform Postgres and the `sibilla-api` image (distroless, pinned by digest) in `sibilla-system`, `api.sibilla.localhost`; `admin bootstrap`; `GET /v1/organizations` with tokens; the API's account reads secrets only in project namespaces, enforced by RBAC plus an admission policy (decision 0012) |
+| Milestone 1, task 017: project routes and the reconciler | done: `GET`, `POST`, `DELETE /v1/projects`, `GET /v1/projects/{ref}/api-keys` (legacy and new keys, `reveal=true`), the storage and pooler config `link` reads; a reconciler in the API drives `creating` and `deleting` through the engine with a 15 minute deadline; spec in `docs/spec/projects.md` |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 017: project routes (`POST`, `GET`, `DELETE /v1/projects`, api-keys) and the reconciler that drives the engine. In progress (`model-b`).
-2. The CLI against the platform: profile, `projects list`, `link`; the env scripts and the e2e fixture create projects through the API.
-3. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
-4. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-5. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-6. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. The CLI against the platform: profile, `projects list`, `link`; the env scripts and the e2e fixture create projects through the API.
+2. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
+3. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+4. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+5. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 

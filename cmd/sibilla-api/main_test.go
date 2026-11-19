@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"sibilla/internal/pgtest"
 	"sibilla/internal/store"
 )
@@ -23,19 +21,6 @@ import (
 func TestMain(m *testing.M) {
 	// The store-backed tests need a Postgres container.
 	os.Exit(pgtest.Main(m))
-}
-
-// storeBackend adapts the store to the backend interface.
-type storeBackend struct{ s *store.Store }
-
-func (b storeBackend) Ping(ctx context.Context) error { return b.s.Ping(ctx) }
-
-func (b storeBackend) Authenticate(ctx context.Context, token string) (store.User, store.AccessToken, error) {
-	return b.s.Authenticate(ctx, token)
-}
-
-func (b storeBackend) OrganizationsForUser(ctx context.Context, userID uuid.UUID) ([]store.OrganizationMembership, error) {
-	return b.s.OrganizationsForUser(ctx, userID)
 }
 
 // newTestAPI opens the store on a throwaway database and returns its handler
@@ -47,7 +32,7 @@ func newTestAPI(t *testing.T) (http.Handler, *store.Store) {
 		t.Fatalf("open the store: %v", err)
 	}
 	t.Cleanup(s.Close)
-	return newAPIHandler(storeBackend{s}, log.New(&syncBuffer{}, "", 0)), s
+	return newAPIHandler(storeBackend{s}, newFakeEngine(), testVersions, testProjectDomain, log.New(&syncBuffer{}, "", 0)), s
 }
 
 // syncBuffer is a concurrency-safe bytes.Buffer for a log.Logger.
@@ -108,7 +93,7 @@ func TestHealthz(t *testing.T) {
 		t.Skipf("cannot build a broken store on this machine: %v", err)
 	}
 	t.Cleanup(unreachable.Close)
-	broken := newAPIHandler(storeBackend{unreachable}, log.New(io.Discard, "", 0))
+	broken := newAPIHandler(storeBackend{unreachable}, newFakeEngine(), testVersions, testProjectDomain, log.New(io.Discard, "", 0))
 	rec = httptest.NewRecorder()
 	broken.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusServiceUnavailable {
@@ -242,7 +227,7 @@ func TestOrganizations(t *testing.T) {
 
 	t.Run("the token never appears in a log line", func(t *testing.T) {
 		logs := &syncBuffer{}
-		logged := newAPIHandler(storeBackend{s}, log.New(logs, "", 0))
+		logged := newAPIHandler(storeBackend{s}, newFakeEngine(), testVersions, testProjectDomain, log.New(logs, "", 0))
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/organizations", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -300,7 +285,7 @@ func TestBootstrapIdempotent(t *testing.T) {
 	}
 
 	// The user and the organization exist exactly once.
-	handler := newAPIHandler(storeBackend{s}, log.New(io.Discard, "", 0))
+	handler := newAPIHandler(storeBackend{s}, newFakeEngine(), testVersions, testProjectDomain, log.New(io.Discard, "", 0))
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/organizations", nil)
 	req.Header.Set("Authorization", "Bearer "+second)
@@ -336,7 +321,7 @@ func TestBootstrapExistingOrganization(t *testing.T) {
 		}
 	}
 
-	handler := newAPIHandler(storeBackend{s}, log.New(io.Discard, "", 0))
+	handler := newAPIHandler(storeBackend{s}, newFakeEngine(), testVersions, testProjectDomain, log.New(io.Discard, "", 0))
 	p := params
 	p.Email = "second@example.com"
 	token, err := runBootstrap(ctx, s, p)

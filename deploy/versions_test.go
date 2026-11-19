@@ -72,3 +72,21 @@ func TestParseRefusesAnUnclosedQuote(t *testing.T) {
 		t.Fatal("parse accepted a quote that never closes")
 	}
 }
+
+func TestProjectPostgresVersionMatchesThePreloadedImage(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	// The Management API reports this as a project's database version, so it has
+	// to be the Postgres the operator really runs: the image the environment
+	// preloads.
+	want := "supabase/postgres:" + versions.ProjectPostgresVersion
+	for _, image := range versions.PreloadImages {
+		if image == want {
+			return
+		}
+	}
+	t.Errorf("no %s among the preloaded images %v", want, versions.PreloadImages)
+}
