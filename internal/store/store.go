@@ -24,6 +24,8 @@ var (
 	ErrQuotaExceeded = errors.New("store: project quota exceeded")
 	// ErrNotMember is a user acting on an organization it does not belong to.
 	ErrNotMember = errors.New("store: user is not a member of the organization")
+	// ErrNotAllowed is a user acting on something that is not its own.
+	ErrNotAllowed = errors.New("store: the actor may not do this")
 	// ErrInvalidTransition is a project status change outside the lifecycle.
 	ErrInvalidTransition = errors.New("store: invalid project status transition")
 	// ErrInvalidInput is input the schema or the operation refuses.
@@ -58,12 +60,32 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Actor is who performs an operation, for the audit event. The zero uuid means
-// the operation has no such actor: a user created by code has no token, and a
-// first organization has no one above its owner.
+// Actor is who performs an operation. Either a user, possibly through an access
+// token, or the system acting on its own: the engine and the scripts that run
+// with no person behind them. A zero Actor is not valid.
 type Actor struct {
 	UserID  uuid.UUID
 	TokenID uuid.UUID
+	System  bool
+}
+
+// SystemActor is the platform acting on its own, with no person behind it. It
+// is not subject to the membership checks.
+var SystemActor = Actor{System: true}
+
+// validate refuses a zero actor, so a caller that forgets to say who acts is
+// told instead of quietly acting as the system.
+func (a Actor) validate() error {
+	if a.System {
+		if a.UserID != uuid.Nil || a.TokenID != uuid.Nil {
+			return fmt.Errorf("%w: the system actor has no user and no token", ErrInvalidInput)
+		}
+		return nil
+	}
+	if a.UserID == uuid.Nil {
+		return fmt.Errorf("%w: an operation needs an actor, a user or SystemActor", ErrInvalidInput)
+	}
+	return nil
 }
 
 func (a Actor) userID() *uuid.UUID {
@@ -117,9 +139,13 @@ type auditEvent struct {
 }
 
 func writeAudit(ctx context.Context, db execer, event auditEvent) error {
-	details := event.details
-	if details == nil {
-		details = map[string]any{}
+	details := make(map[string]any, len(event.details)+1)
+	for key, value := range event.details {
+		details[key] = value
+	}
+	// The audit log has to say when nobody was behind the change.
+	if event.actor.System {
+		details["actor"] = "system"
 	}
 	_, err := db.Exec(ctx,
 		`insert into audit_events (actor_user_id, actor_token_id, organization_id, project_ref, action, details)

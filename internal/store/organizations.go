@@ -45,6 +45,9 @@ type CreateOrganizationParams struct {
 // CreateOrganization creates an organization with its owner and its quota. The
 // owner becomes a member with the owner role.
 func (s *Store) CreateOrganization(ctx context.Context, actor Actor, params CreateOrganizationParams) (Organization, error) {
+	if err := actor.validate(); err != nil {
+		return Organization{}, err
+	}
 	params.Slug = strings.TrimSpace(params.Slug)
 	params.Name = strings.TrimSpace(params.Name)
 	if params.MaxProjects < 0 {
@@ -132,6 +135,9 @@ func (s *Store) OrganizationBySlug(ctx context.Context, slug string) (Organizati
 
 // AddOrganizationMember adds a user to an organization with a role.
 func (s *Store) AddOrganizationMember(ctx context.Context, actor Actor, organizationID, userID uuid.UUID, role Role) error {
+	if err := actor.validate(); err != nil {
+		return err
+	}
 	if role != RoleOwner && role != RoleMember {
 		return fmt.Errorf("%w: role %q", ErrInvalidInput, role)
 	}

@@ -44,6 +44,22 @@ func openWithURL(t *testing.T) (*store.Store, string) {
 	return s, url
 }
 
+// deleteProject takes a project through deleting to deleted, the way the engine
+// does: deleting is where the namespace goes.
+func deleteProject(t *testing.T, s *store.Store, actor store.Actor, ref string) store.Project {
+	t.Helper()
+
+	ctx := context.Background()
+	if _, err := s.SetProjectStatus(ctx, actor, ref, store.ProjectDeleting); err != nil {
+		t.Fatalf("move %s to deleting: %v", ref, err)
+	}
+	deleted, err := s.MarkProjectDeleted(ctx, actor, ref)
+	if err != nil {
+		t.Fatalf("delete %s: %v", ref, err)
+	}
+	return deleted
+}
+
 // fixture is a user with an organization and its quota.
 type fixture struct {
 	user  store.User
@@ -55,7 +71,7 @@ func newFixture(t *testing.T, s *store.Store, maxProjects int) fixture {
 	t.Helper()
 
 	ctx := context.Background()
-	user, err := s.CreateUser(ctx, store.Actor{}, "owner@example.com")
+	user, err := s.CreateUser(ctx, store.SystemActor, "owner@example.com")
 	if err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
@@ -75,7 +91,7 @@ func TestCreateUser(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	user, err := s.CreateUser(ctx, store.Actor{}, "marco@example.com")
+	user, err := s.CreateUser(ctx, store.SystemActor, "marco@example.com")
 	if err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
@@ -94,10 +110,10 @@ func TestCreateUserRefusesADuplicateEmailWhateverItsCase(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	if _, err := s.CreateUser(ctx, store.Actor{}, "Marco@Example.com"); err != nil {
+	if _, err := s.CreateUser(ctx, store.SystemActor, "Marco@Example.com"); err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
-	_, err := s.CreateUser(ctx, store.Actor{}, "marco@example.com")
+	_, err := s.CreateUser(ctx, store.SystemActor, "marco@example.com")
 	if !errors.Is(err, store.ErrAlreadyExists) {
 		t.Fatalf("second create: err = %v, want ErrAlreadyExists", err)
 	}
@@ -107,7 +123,7 @@ func TestCreateUserRefusesSomethingThatIsNotAnEmail(t *testing.T) {
 	s := open(t)
 
 	for _, email := range []string{"", "no-at-sign", "two@@example.com", "Name <marco@example.com>"} {
-		if _, err := s.CreateUser(context.Background(), store.Actor{}, email); !errors.Is(err, store.ErrInvalidInput) {
+		if _, err := s.CreateUser(context.Background(), store.SystemActor, email); !errors.Is(err, store.ErrInvalidInput) {
 			t.Errorf("create %q: err = %v, want ErrInvalidInput", email, err)
 		}
 	}
@@ -117,7 +133,7 @@ func TestUserByEmail(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	created, err := s.CreateUser(ctx, store.Actor{}, "marco@example.com")
+	created, err := s.CreateUser(ctx, store.SystemActor, "marco@example.com")
 	if err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
@@ -139,7 +155,7 @@ func TestCreateOrganization(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	user, err := s.CreateUser(ctx, store.Actor{}, "owner@example.com")
+	user, err := s.CreateUser(ctx, store.SystemActor, "owner@example.com")
 	if err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
@@ -180,7 +196,7 @@ func TestCreateOrganizationRefusesABadSlug(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	user, err := s.CreateUser(ctx, store.Actor{}, "owner@example.com")
+	user, err := s.CreateUser(ctx, store.SystemActor, "owner@example.com")
 	if err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
@@ -198,7 +214,7 @@ func TestCreateOrganizationRefusesATakenSlug(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 
-	user, err := s.CreateUser(ctx, store.Actor{}, "owner@example.com")
+	user, err := s.CreateUser(ctx, store.SystemActor, "owner@example.com")
 	if err != nil {
 		t.Fatalf("create the user: %v", err)
 	}
@@ -216,7 +232,7 @@ func TestAddOrganizationMember(t *testing.T) {
 	ctx := context.Background()
 
 	f := newFixture(t, s, 3)
-	invitee, err := s.CreateUser(ctx, store.Actor{}, "member@example.com")
+	invitee, err := s.CreateUser(ctx, store.SystemActor, "member@example.com")
 	if err != nil {
 		t.Fatalf("create the invitee: %v", err)
 	}
@@ -257,7 +273,7 @@ func TestCreateProject(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
@@ -296,13 +312,13 @@ func TestCreateProjectRefusesAUserWhoIsNotAMember(t *testing.T) {
 	ctx := context.Background()
 
 	f := newFixture(t, s, 3)
-	outsider, err := s.CreateUser(ctx, store.Actor{}, "outsider@example.com")
+	outsider, err := s.CreateUser(ctx, store.SystemActor, "outsider@example.com")
 	if err != nil {
 		t.Fatalf("create the outsider: %v", err)
 	}
 
 	_, err = s.CreateProject(ctx, store.Actor{UserID: outsider.ID}, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: outsider.ID, Name: "nope", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "nope", Region: "eu-west",
 	})
 	if !errors.Is(err, store.ErrNotMember) {
 		t.Fatalf("err = %v, want ErrNotMember", err)
@@ -314,7 +330,7 @@ func TestCreateProjectRefusesWhenTheQuotaIsFull(t *testing.T) {
 	ctx := context.Background()
 
 	f := newFixture(t, s, 1)
-	params := store.CreateProjectParams{OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "one", Region: "eu-west"}
+	params := store.CreateProjectParams{OrganizationID: f.org.ID, Name: "one", Region: "eu-west"}
 	if _, err := s.CreateProject(ctx, f.actor, params); err != nil {
 		t.Fatalf("create the first project: %v", err)
 	}
@@ -331,9 +347,8 @@ func TestCreateProjectRefusesABadNameOrRegion(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	cases := []store.CreateProjectParams{
-		{OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "  ", Region: "eu-west"},
-		{OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "ok", Region: ""},
-		{OrganizationID: f.org.ID, Name: "ok", Region: "eu-west"},
+		{OrganizationID: f.org.ID, Name: "  ", Region: "eu-west"},
+		{OrganizationID: f.org.ID, Name: "ok", Region: ""},
 	}
 	for _, params := range cases {
 		if _, err := s.CreateProject(ctx, f.actor, params); !errors.Is(err, store.ErrInvalidInput) {
@@ -348,20 +363,18 @@ func TestProjectsForUserLeavesOutDeletedProjects(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	kept, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "kept", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "kept", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the first project: %v", err)
 	}
 	gone, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "gone", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "gone", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the second project: %v", err)
 	}
-	if _, err := s.MarkProjectDeleted(ctx, f.actor, gone.Ref); err != nil {
-		t.Fatalf("delete the second project: %v", err)
-	}
+	deleteProject(t, s, f.actor, gone.Ref)
 
 	projects, err := s.ProjectsForUser(ctx, f.user.ID)
 	if err != nil {
@@ -378,7 +391,7 @@ func TestSetProjectStatusFollowsTheLifecycle(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
@@ -402,7 +415,7 @@ func TestSetProjectStatusRefusesATransitionOutsideTheLifecycle(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
@@ -432,12 +445,12 @@ func TestSetProjectStatusRefusesANonMember(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
 	}
-	outsider, err := s.CreateUser(ctx, store.Actor{}, "outsider@example.com")
+	outsider, err := s.CreateUser(ctx, store.SystemActor, "outsider@example.com")
 	if err != nil {
 		t.Fatalf("create the outsider: %v", err)
 	}
@@ -451,9 +464,38 @@ func TestSetProjectStatusRefusesANonMember(t *testing.T) {
 func TestSetProjectStatusRefusesAnUnknownProject(t *testing.T) {
 	s := open(t)
 
-	_, err := s.SetProjectStatus(context.Background(), store.Actor{}, "aaaaaaaaaaaaaaaaaaaa", store.ProjectHealthy)
+	_, err := s.SetProjectStatus(context.Background(), store.SystemActor, "aaaaaaaaaaaaaaaaaaaa", store.ProjectHealthy)
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMarkProjectDeletedRefusesAProjectThatIsNotDeleting(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 3)
+	for _, status := range []store.ProjectStatus{store.ProjectCreating, store.ProjectHealthy, store.ProjectFailed} {
+		project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
+			OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
+		})
+		if err != nil {
+			t.Fatalf("create the project: %v", err)
+		}
+		switch status {
+		case store.ProjectHealthy:
+			if _, err := s.SetProjectStatus(ctx, f.actor, project.Ref, store.ProjectHealthy); err != nil {
+				t.Fatalf("move to healthy: %v", err)
+			}
+		case store.ProjectFailed:
+			if _, err := s.SetProjectStatus(ctx, f.actor, project.Ref, store.ProjectFailed); err != nil {
+				t.Fatalf("move to failed: %v", err)
+			}
+		}
+
+		if _, err := s.MarkProjectDeleted(ctx, f.actor, project.Ref); !errors.Is(err, store.ErrInvalidTransition) {
+			t.Errorf("%s -> deleted: err = %v, want ErrInvalidTransition", status, err)
+		}
 	}
 }
 
@@ -463,16 +505,13 @@ func TestMarkProjectDeletedKeepsTheRowAndTheRef(t *testing.T) {
 
 	f := newFixture(t, s, 1)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
 	}
 
-	deleted, err := s.MarkProjectDeleted(ctx, f.actor, project.Ref)
-	if err != nil {
-		t.Fatalf("delete the project: %v", err)
-	}
+	deleted := deleteProject(t, s, f.actor, project.Ref)
 	if deleted.Status != store.ProjectDeleted {
 		t.Errorf("status = %q, want deleted", deleted.Status)
 	}
@@ -490,7 +529,7 @@ func TestMarkProjectDeletedKeepsTheRowAndTheRef(t *testing.T) {
 
 	// The quota counts live projects only, so a new one fits.
 	if _, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "second", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "second", Region: "eu-west",
 	}); err != nil {
 		t.Fatalf("create a project after the delete: %v", err)
 	}
@@ -518,7 +557,7 @@ func TestConcurrentCreatesRespectTheQuota(t *testing.T) {
 		go func(i int) {
 			<-start
 			project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-				OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "concurrent", Region: "eu-west",
+				OrganizationID: f.org.ID, Name: "concurrent", Region: "eu-west",
 			})
 			results <- result{ref: project.Ref, err: err}
 		}(i)
@@ -655,8 +694,55 @@ func TestAuthenticateRefusesAnExpiredToken(t *testing.T) {
 func TestRevokeTokenRefusesAnUnknownToken(t *testing.T) {
 	s := open(t)
 
-	if err := s.RevokeToken(context.Background(), store.Actor{}, uuid.New()); !errors.Is(err, store.ErrNotFound) {
+	if err := s.RevokeToken(context.Background(), store.SystemActor, uuid.New()); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRevokeTokenRefusesSomeoneElsesToken(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 1)
+	other, err := s.CreateUser(ctx, store.SystemActor, "other@example.com")
+	if err != nil {
+		t.Fatalf("create the other user: %v", err)
+	}
+	token, plaintext, err := s.IssueToken(ctx, f.actor, store.IssueTokenParams{UserID: f.user.ID, Name: "cli"})
+	if err != nil {
+		t.Fatalf("issue the token: %v", err)
+	}
+
+	if err := s.RevokeToken(ctx, store.Actor{UserID: other.ID}, token.ID); !errors.Is(err, store.ErrNotAllowed) {
+		t.Fatalf("err = %v, want ErrNotAllowed", err)
+	}
+	// Still usable: the refused revoke changed nothing.
+	if _, _, err := s.Authenticate(ctx, plaintext); err != nil {
+		t.Fatalf("the token stopped working: %v", err)
+	}
+
+	// The system may revoke it, and so may its own user.
+	if err := s.RevokeToken(ctx, store.SystemActor, token.ID); err != nil {
+		t.Fatalf("the system revokes the token: %v", err)
+	}
+	if _, _, err := s.Authenticate(ctx, plaintext); !errors.Is(err, store.ErrTokenRevoked) {
+		t.Errorf("err = %v, want ErrTokenRevoked", err)
+	}
+}
+
+func TestIssueTokenRefusesAnotherUsersToken(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 1)
+	other, err := s.CreateUser(ctx, store.SystemActor, "other@example.com")
+	if err != nil {
+		t.Fatalf("create the other user: %v", err)
+	}
+
+	_, _, err = s.IssueToken(ctx, f.actor, store.IssueTokenParams{UserID: other.ID, Name: "cli"})
+	if !errors.Is(err, store.ErrNotAllowed) {
+		t.Fatalf("err = %v, want ErrNotAllowed", err)
 	}
 }
 
@@ -666,7 +752,7 @@ func TestAuditLogRecordsEachChangeOnce(t *testing.T) {
 
 	f := newFixture(t, s, 3)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
@@ -716,7 +802,7 @@ func TestAuditLogRecordsNothingForAFailedChange(t *testing.T) {
 
 	f := newFixture(t, s, 1)
 	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "first", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
 	})
 	if err != nil {
 		t.Fatalf("create the project: %v", err)
@@ -731,7 +817,7 @@ func TestAuditLogRecordsNothingForAFailedChange(t *testing.T) {
 		t.Fatalf("creating -> upgrading: err = %v, want ErrInvalidTransition", err)
 	}
 	if _, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, ActorID: f.user.ID, Name: "over quota", Region: "eu-west",
+		OrganizationID: f.org.ID, Name: "over quota", Region: "eu-west",
 	}); !errors.Is(err, store.ErrQuotaExceeded) {
 		t.Fatalf("over quota: err = %v, want ErrQuotaExceeded", err)
 	}
@@ -830,4 +916,110 @@ func findText(t *testing.T, url, needle string) (string, bool) {
 
 func quoteIdentifier(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// TestEveryOperationRefusesAZeroActor keeps a caller from acting as the system
+// without saying so.
+func TestEveryOperationRefusesAZeroActor(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 3)
+	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
+		OrganizationID: f.org.ID, Name: "first", Region: "eu-west",
+	})
+	if err != nil {
+		t.Fatalf("create the project: %v", err)
+	}
+	token, _, err := s.IssueToken(ctx, f.actor, store.IssueTokenParams{UserID: f.user.ID, Name: "cli"})
+	if err != nil {
+		t.Fatalf("issue the token: %v", err)
+	}
+
+	calls := map[string]func() error{
+		"CreateUser": func() error {
+			_, err := s.CreateUser(ctx, store.Actor{}, "zero@example.com")
+			return err
+		},
+		"CreateOrganization": func() error {
+			_, err := s.CreateOrganization(ctx, store.Actor{}, store.CreateOrganizationParams{
+				Slug: "zero", Name: "Zero", OwnerID: f.user.ID, MaxProjects: 1,
+			})
+			return err
+		},
+		"AddOrganizationMember": func() error {
+			return s.AddOrganizationMember(ctx, store.Actor{}, f.org.ID, f.user.ID, store.RoleMember)
+		},
+		"IssueToken": func() error {
+			_, _, err := s.IssueToken(ctx, store.Actor{}, store.IssueTokenParams{UserID: f.user.ID, Name: "cli"})
+			return err
+		},
+		"RevokeToken": func() error {
+			return s.RevokeToken(ctx, store.Actor{}, token.ID)
+		},
+		"CreateProject": func() error {
+			_, err := s.CreateProject(ctx, store.Actor{}, store.CreateProjectParams{
+				OrganizationID: f.org.ID, Name: "second", Region: "eu-west",
+			})
+			return err
+		},
+		"SetProjectStatus": func() error {
+			_, err := s.SetProjectStatus(ctx, store.Actor{}, project.Ref, store.ProjectHealthy)
+			return err
+		},
+		"MarkProjectDeleted": func() error {
+			_, err := s.MarkProjectDeleted(ctx, store.Actor{}, project.Ref)
+			return err
+		},
+	}
+	for name, call := range calls {
+		if err := call(); !errors.Is(err, store.ErrInvalidInput) {
+			t.Errorf("%s with a zero actor: err = %v, want ErrInvalidInput", name, err)
+		}
+	}
+
+	// Nothing the refusals touched changed.
+	found, err := s.ProjectByRef(ctx, project.Ref)
+	if err != nil {
+		t.Fatalf("find the project: %v", err)
+	}
+	if found.Status != store.ProjectCreating {
+		t.Errorf("status = %q, want creating", found.Status)
+	}
+}
+
+// TestSystemActorIsAuditedAsSystem is the other half: when nobody is behind a
+// change, the audit log says so.
+func TestSystemActorIsAuditedAsSystem(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	f := newFixture(t, s, 3)
+	if _, err := s.CreateProject(ctx, store.SystemActor, store.CreateProjectParams{
+		OrganizationID: f.org.ID, Name: "from the engine", Region: "eu-west",
+	}); err != nil {
+		t.Fatalf("create the project: %v", err)
+	}
+
+	events, err := s.AuditEventsForOrganization(ctx, f.org.ID)
+	if err != nil {
+		t.Fatalf("list the audit events: %v", err)
+	}
+	if len(events) == 0 {
+		t.Fatal("no audit events")
+	}
+	event := events[0]
+	if event.ActorUserID != nil {
+		t.Errorf("actor user = %s, want none for the system", *event.ActorUserID)
+	}
+	if event.Details["actor"] != "system" {
+		t.Errorf("details = %v, want actor system", event.Details)
+	}
+
+	// A user's event does not claim to be the system's.
+	for _, e := range events[1:] {
+		if e.Details["actor"] == "system" {
+			t.Errorf("event %s of a user says actor system", e.Action)
+		}
+	}
 }

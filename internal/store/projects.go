@@ -51,13 +51,12 @@ type Project struct {
 // CreateProjectParams is what CreateProject needs.
 type CreateProjectParams struct {
 	OrganizationID uuid.UUID
-	ActorID        uuid.UUID
 	Name           string
 	Region         string
 }
 
-// refAlphabet is what a project ref is made of: exactly 20 lowercase letters,
-// as the CLI checks before it sends anything.
+// A project ref is exactly 20 lowercase letters, the shape the CLI checks before
+// it sends anything.
 const (
 	refLength  = 20
 	refRetries = 5
@@ -66,6 +65,9 @@ const (
 // CreateProject creates a project in an organization, provided the user belongs
 // to it and the organization is under its max_projects.
 func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreateProjectParams) (Project, error) {
+	if err := actor.validate(); err != nil {
+		return Project{}, err
+	}
 	params.Name = strings.TrimSpace(params.Name)
 	params.Region = strings.TrimSpace(params.Region)
 	if params.Name == "" || len(params.Name) > 200 {
@@ -74,24 +76,16 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 	if params.Region == "" || len(params.Region) > 100 {
 		return Project{}, fmt.Errorf("%w: project region %q", ErrInvalidInput, params.Region)
 	}
-	if params.ActorID == uuid.Nil {
-		return Project{}, fmt.Errorf("%w: a project needs a creator", ErrInvalidInput)
-	}
-
 	var project Project
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		member, err := isMember(ctx, tx, params.OrganizationID, params.ActorID)
-		if err != nil {
+		if err := requireMember(ctx, tx, actor, params.OrganizationID); err != nil {
 			return err
-		}
-		if !member {
-			return fmt.Errorf("%w: organization %s", ErrNotMember, params.OrganizationID)
 		}
 
 		// The row lock serialises every create in this organization, so two of
 		// them cannot both read a count below the quota.
 		var maxProjects int
-		err = tx.QueryRow(ctx,
+		err := tx.QueryRow(ctx,
 			"select max_projects from organization_quotas where organization_id = $1 for update",
 			params.OrganizationID).Scan(&maxProjects)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -221,6 +215,9 @@ func (s *Store) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]Projec
 // SetProjectStatus moves a project to status, refusing a step the lifecycle
 // does not have. The actor must belong to the project's organization.
 func (s *Store) SetProjectStatus(ctx context.Context, actor Actor, ref string, status ProjectStatus) (Project, error) {
+	if err := actor.validate(); err != nil {
+		return Project{}, err
+	}
 	ref = strings.TrimSpace(ref)
 
 	var project Project
@@ -264,6 +261,9 @@ func (s *Store) SetProjectStatus(ctx context.Context, actor Actor, ref string, s
 // MarkProjectDeleted keeps the row and frees the organization's quota. The ref
 // stays taken: a new project never inherits an old one.
 func (s *Store) MarkProjectDeleted(ctx context.Context, actor Actor, ref string) (Project, error) {
+	if err := actor.validate(); err != nil {
+		return Project{}, err
+	}
 	ref = strings.TrimSpace(ref)
 
 	var project Project
@@ -274,8 +274,11 @@ func (s *Store) MarkProjectDeleted(ctx context.Context, actor Actor, ref string)
 		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
 			return err
 		}
-		if project.Status == ProjectDeleted {
-			return fmt.Errorf("%w: %s is deleted already", ErrInvalidTransition, ref)
+		// deleting is where the engine removes the namespace; jumping there from
+		// any other status would leave a project gone from the platform and
+		// running in the cluster.
+		if project.Status != ProjectDeleting {
+			return fmt.Errorf("%w: %s from %s to deleted", ErrInvalidTransition, ref, project.Status)
 		}
 
 		previous := project.Status
@@ -319,10 +322,10 @@ func lockProject(ctx context.Context, tx pgx.Tx, ref string, project *Project) e
 	return nil
 }
 
-// requireMember refuses an actor that does not belong to the organization. An
-// actor with no user is the engine or a script acting on its own.
+// requireMember refuses a user that does not belong to the organization. The
+// system actor is not a user and passes.
 func requireMember(ctx context.Context, tx pgx.Tx, actor Actor, organizationID uuid.UUID) error {
-	if actor.UserID == uuid.Nil {
+	if actor.System {
 		return nil
 	}
 	member, err := isMember(ctx, tx, organizationID, actor.UserID)

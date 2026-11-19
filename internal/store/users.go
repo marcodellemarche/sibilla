@@ -22,6 +22,9 @@ type User struct {
 // CreateUser records a user. The email is unique regardless of case and is
 // stored as given.
 func (s *Store) CreateUser(ctx context.Context, actor Actor, email string) (User, error) {
+	if err := actor.validate(); err != nil {
+		return User{}, err
+	}
 	email = strings.TrimSpace(email)
 	if !validEmail(email) {
 		return User{}, fmt.Errorf("%w: email %q", ErrInvalidInput, email)

@@ -42,12 +42,18 @@ type IssueTokenParams struct {
 // IssueToken creates a token and returns its plaintext. Only the SHA-256 of the
 // token is stored.
 func (s *Store) IssueToken(ctx context.Context, actor Actor, params IssueTokenParams) (AccessToken, string, error) {
+	if err := actor.validate(); err != nil {
+		return AccessToken{}, "", err
+	}
 	params.Name = strings.TrimSpace(params.Name)
 	if params.Name == "" || len(params.Name) > 200 {
 		return AccessToken{}, "", fmt.Errorf("%w: token name %q", ErrInvalidInput, params.Name)
 	}
 	if params.UserID == uuid.Nil {
 		return AccessToken{}, "", fmt.Errorf("%w: a token needs a user", ErrInvalidInput)
+	}
+	if !actor.System && actor.UserID != params.UserID {
+		return AccessToken{}, "", fmt.Errorf("%w: a user issues tokens for itself", ErrNotAllowed)
 	}
 
 	plaintext, err := newToken()
@@ -128,20 +134,34 @@ func (s *Store) Authenticate(ctx context.Context, plaintext string) (User, Acces
 	return user, token, nil
 }
 
-// RevokeToken refuses a token from now on. Revoking twice is not an error.
+// RevokeToken refuses a token from now on, for its own user or the system.
+// Revoking twice is not an error.
 func (s *Store) RevokeToken(ctx context.Context, actor Actor, tokenID uuid.UUID) error {
+	if err := actor.validate(); err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		var token AccessToken
 		if err := tx.QueryRow(ctx,
-			`update access_tokens set revoked_at = coalesce(revoked_at, now()) where id = $1
+			`update access_tokens set revoked_at = coalesce(revoked_at, now())
+			 where id = $1 and ($2 or user_id = $3)
 			 returning id, user_id, name, created_at, last_used_at, expires_at, revoked_at`,
-			tokenID).
+			tokenID, actor.System, actor.UserID).
 			Scan(&token.ID, &token.UserID, &token.Name, &token.CreatedAt,
 				&token.LastUsedAt, &token.ExpiresAt, &token.RevokedAt); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("revoke token: %w", err)
+			}
+			// No row: either there is no such token or it is someone else's.
+			var owner uuid.UUID
+			err := tx.QueryRow(ctx, "select user_id from access_tokens where id = $1", tokenID).Scan(&owner)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("%w: token %s", ErrNotFound, tokenID)
 			}
-			return fmt.Errorf("revoke token: %w", err)
+			if err != nil {
+				return fmt.Errorf("revoke token: %w", err)
+			}
+			return fmt.Errorf("%w: token %s belongs to user %s", ErrNotAllowed, tokenID, owner)
 		}
 		return writeAudit(ctx, tx, auditEvent{
 			actor:   actor,
