@@ -27,16 +27,18 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Harness, task 012: end-to-end suite | done: `make e2e` creates a project, the CLI pushes migrations (`--remote`, not `--db-url`, in CLI 3.2.0), supabase-js covers magic link through Mailpit, REST with row-level security, storage, Realtime; a permissive policy makes the REST and Realtime tests fail with who saw what |
 | Platform state and engine driver | Postgres (decision 0010), Helm SDK (decision 0011) |
 | Milestone 1, task 014: platform store | done: `internal/store` in Postgres 17.10 with users, organizations, members, quotas, projects, tokens (hash only), audit in the same transaction; quota holds under concurrency; an explicit `SystemActor`; tests on a throwaway container through `internal/pgtest` |
+| Milestone 1, task 015: engine | done: `internal/engine` creates, reads and deletes a project through the Helm SDK 4.3.1; readiness from the `Project` condition, the pods and the Jobs; `Create` refuses a failed or half-done release; pins embedded from `deploy/versions.env` by the `deploy` package; `make engine-test` against the local environment |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 015: the engine package, create, delete, readiness and keys of a project through the Helm SDK (decision 0011), against the local environment. In progress (`model-b`). Upgrades and per-project pins come right after.
-2. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
-3. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
-4. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-5. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-6. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 016: the platform API and its Postgres run in the local environment, with a bootstrap command and `GET /v1/organizations`. In progress (`model-b`).
+2. Upgrades and per-project image pins in the engine.
+3. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
+4. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
+5. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+6. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+7. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
@@ -64,3 +66,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 012 | `model-b` | 0 | yes | 66 min | Best run so far: seven tests green on the first full run, proved the RLS and Realtime tests can fail and fixed a Realtime check that could not, caught that the brief's `--db-url` flag does not exist. Planner fixed two minor points (dependencies not reinstalled on a lockfile change, unused exports) instead of a review round. |
 | 014 | `model-b` | 1 | yes | 70 min + 45 min (hung, no output) + 3 min | Solid store with real concurrency and audit tests; it proved each named test can fail. Review was about who may act: a zero actor passed every check, a project could skip `deleting`, anyone could revoke a token. All fixed in 3 minutes once the hung run was restarted. |
 | 013 | `model-b-pro` | 0 | no | 90 min (timed out after committing) | Found two real problems on the runner (disk full during the image import, the CLI dropping JSON on stdout inside CI) and proved both breaks. Planner replaced hand-written cache hashes, which would have failed CI on every change to the Makefile or the pins, with `hashFiles`, and squashed out a binary committed by mistake. |
+| 015 | `model-b` | 1 | yes | 50 min + 21 min (my watchdog stopped it by mistake) + 35 min | Found that the Helm SDK takes the namespace from its settings, not from `Install.Namespace`. Review: a failed pod of a retried Job would mark a project failed forever, and `Create` took a failed install for a created project. The 418 proof caught a bug it had just introduced. Note for the API: the operator deletes finished Jobs after 30 s, so a failed Job is visible only briefly; the API needs its own deadline for creating. |
