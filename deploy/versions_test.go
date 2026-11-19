@@ -40,11 +40,16 @@ func TestLoadPinsNoMovingTag(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage, versions.SibillaAPIBuildImage}, versions.PreloadImages...)
+	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage, versions.SibillaAPIBuildImage, versions.CliShadowPostgresImage}, versions.PreloadImages...)
 	for _, image := range images {
 		if image == "latest" || len(image) > 7 && image[len(image)-7:] == ":latest" {
 			t.Errorf("image %q uses the latest tag, every version is pinned", image)
 		}
+	}
+	// The CLI's shadow Postgres runs on the e2e host with only the CLI to
+	// watch it, but the same rule holds: the digest is the pin.
+	if !strings.Contains(versions.CliShadowPostgresImage, "@sha256:") {
+		t.Errorf("CLI_SHADOW_POSTGRES_IMAGE %q is not pinned by digest", versions.CliShadowPostgresImage)
 	}
 	// The runtime base of the API image is pinned by digest: with only a tag the
 	// image we ship can change underneath the pin.

@@ -25,6 +25,7 @@ type Versions struct {
 	ProjectPostgresVersion string
 	SibillaAPIBuildImage   string
 	SibillaAPIRuntimeImage string
+	CliShadowPostgresImage string
 	InotifyWanted          int
 	PreloadImages          []string
 }
@@ -43,6 +44,7 @@ var required = []string{
 	"PROJECT_POSTGRES_VERSION",
 	"SIBILLA_API_BUILD_IMAGE",
 	"SIBILLA_API_RUNTIME_IMAGE",
+	"CLI_SHADOW_POSTGRES_IMAGE",
 	"INOTIFY_WANTED",
 	"PRELOAD_IMAGES",
 }
@@ -82,6 +84,7 @@ func Load() (Versions, error) {
 		ProjectPostgresVersion: values["PROJECT_POSTGRES_VERSION"],
 		SibillaAPIBuildImage:   values["SIBILLA_API_BUILD_IMAGE"],
 		SibillaAPIRuntimeImage: values["SIBILLA_API_RUNTIME_IMAGE"],
+		CliShadowPostgresImage: values["CLI_SHADOW_POSTGRES_IMAGE"],
 		InotifyWanted:          wanted,
 		PreloadImages:          strings.Fields(values["PRELOAD_IMAGES"]),
 	}, nil

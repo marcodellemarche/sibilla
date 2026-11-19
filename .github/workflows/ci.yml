@@ -60,6 +60,13 @@ jobs:
             .cache/local-env/bin
             e2e/node_modules
           key: ci-e2e-${{ hashFiles('e2e/package-lock.json', 'Makefile', 'deploy/versions.env') }}
+      - name: Cache the CLI's shadow Postgres
+        # db pull runs this image on the host; pull_images in scripts/env.sh
+        # restores it into the runner's Docker from this tar when it is missing.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v7.1.0
+        with:
+          path: .cache/shadow-postgres.tar
+          key: ci-shadow-postgres-${{ hashFiles('deploy/versions.env') }}
       - name: Free host port 5432
         # ubuntu-24.04 ships a Postgres on 5432 and the router answers there.
         run: |

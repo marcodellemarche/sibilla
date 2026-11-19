@@ -66,7 +66,7 @@ The project has to be healthy: a key read from a stack that is still coming up i
 
 ### Login roles
 
-`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`.
+`db push` calls this route only when it has no database password: with `SUPABASE_DB_PASSWORD` or `--password` it connects as `postgres` and never asks. Without one it asks here, then logs in on `db.<ref>.<domain>:5432` as the role it was given and switches to `postgres` (`set session role postgres`), so the role has to exist, log in, and be a member of `postgres`. `db pull` and `migration repair` mint the same way. The roles still valid during a pull, including the one the pull logs in with, end up as `CREATE ROLE` statements in the migration it writes. That is a known defect, not intended behaviour: a user would carry our temporary roles into another project.
 
 The API connects to the project's Postgres from inside the cluster as `supabase_admin`, not `postgres`: in the upstream image `postgres` is a non-superuser role without the admin option on itself, so it cannot grant `postgres` to anyone, while `supabase_admin` is a superuser and both roles carry the same password the operator generated. It then runs
 
@@ -79,6 +79,13 @@ and answers 201. The role name is `cli_login_` and 16 hex characters; the passwo
 Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. The roles are also removed, on the next mint for that project: every mint first drops the roles whose `rolvaliduntil` has passed, and a role that cannot be dropped because it owns something is set `nologin` instead. A project that is never pushed to again keeps its expired roles, which cannot log in.
 
 The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the database does not answer. Each mint is audited as `login_role.created` with the role's name and the TTL, never the password.
+
+### What db pull needs and does not
+
+`db pull --remote` served against a linked project with only the routes above: the pull minted a login role, then talked to the database through the router like `db push` does. It starts no new Management API route. Two routes it can ask for are deliberately not served:
+
+- The network-bans routes (`GET` and `DELETE /v1/projects/{ref}/network-bans`). The CLI asks only after three failed connection attempts as the temporary login role, best effort, and never needed them here. Serving them would mean 404 is what a CLI gets today from our API for any route we do not have.
+- `project_admin_read` routes (`GET /v1/projects/{ref}` in the CLI's permission catalog). Our `GET /v1/projects/{ref}` already answers what the pull needs.
 
 ### Secrets
 
