@@ -32,13 +32,12 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Task 016: the platform API and its Postgres run in the local environment, with a bootstrap command and `GET /v1/organizations`. In progress (`model-b`).
-2. Upgrades and per-project image pins in the engine.
-3. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
-4. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
-5. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-6. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-7. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 016: the platform API and its Postgres run in the local environment, with a bootstrap command and `GET /v1/organizations`. In progress (`model-b-pro`).
+2. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
+3. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
+4. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+5. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+6. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
