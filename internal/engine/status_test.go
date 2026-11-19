@@ -9,8 +9,12 @@ import (
 func TestEvaluate(t *testing.T) {
 	readyPod := podState{name: "rest", phase: corev1.PodRunning, ready: true}
 	startingPod := podState{name: "auth", phase: corev1.PodRunning}
-	doneJob := podState{name: "sync-jwt", phase: corev1.PodSucceeded}
+	doneJobPod := podState{name: "sync-jwt-abc", phase: corev1.PodSucceeded, ownedByJob: true}
+	// A Job pod that failed before a successful retry stays Failed, which says
+	// nothing about the project.
+	retriedJobPod := podState{name: "sync-jwt-def", phase: corev1.PodFailed, ownedByJob: true}
 	brokenPod := podState{name: "postgres-0", phase: corev1.PodFailed}
+	brokenJob := jobState{name: "sync-jwt", failed: true}
 
 	tests := []struct {
 		name string
@@ -49,12 +53,32 @@ func TestEvaluate(t *testing.T) {
 		},
 		{
 			name: "ready condition and every pod ready, the job pod counted out",
-			obs:  observation{hasRelease: true, condition: true, conditionOk: true, conditionWhy: "ReconcileSucceeded", pods: []podState{readyPod, doneJob}},
+			obs:  observation{hasRelease: true, condition: true, conditionOk: true, conditionWhy: "ReconcileSucceeded", pods: []podState{readyPod, doneJobPod}},
 			want: StateReady,
 		},
 		{
-			name: "a failed pod is a failure even before the condition says so",
+			name: "a job pod that failed before a retry does not fail the project",
+			obs:  observation{hasRelease: true, condition: true, conditionOk: true, conditionWhy: "ReconcileSucceeded", pods: []podState{readyPod, retriedJobPod}, jobs: []jobState{{name: "sync-jwt"}}},
+			want: StateReady,
+		},
+		{
+			name: "a job pod that failed before a retry does not fail a project still coming up",
+			obs:  observation{hasRelease: true, pods: []podState{readyPod, retriedJobPod}},
+			want: StateCreating,
+		},
+		{
+			name: "a failed pod of the project's own is a failure even before the condition says so",
 			obs:  observation{hasRelease: true, pods: []podState{readyPod, brokenPod}},
+			want: StateFailed,
+		},
+		{
+			name: "a job that gave up fails the project",
+			obs:  observation{hasRelease: true, pods: []podState{readyPod, retriedJobPod}, jobs: []jobState{brokenJob}},
+			want: StateFailed,
+		},
+		{
+			name: "a job that gave up fails the project even under a Ready condition",
+			obs:  observation{hasRelease: true, condition: true, conditionOk: true, conditionWhy: "ReconcileSucceeded", pods: []podState{readyPod}, jobs: []jobState{brokenJob}},
 			want: StateFailed,
 		},
 	}

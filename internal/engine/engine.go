@@ -22,6 +22,7 @@ import (
 	"helm.sh/helm/v4/pkg/chart/loader"
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
+	"helm.sh/helm/v4/pkg/release"
 	"helm.sh/helm/v4/pkg/storage/driver"
 
 	"sibilla/deploy"
@@ -34,9 +35,18 @@ const refLength = 20
 // projectResource is the operator's custom resource for a project.
 var projectResource = schema.GroupVersionResource{Group: "core.supabase.io", Version: "v1alpha1", Resource: "projects"}
 
-// ErrInvalidRef is a ref that is not 20 lowercase letters. Nothing touches the
-// cluster for one.
-var ErrInvalidRef = errors.New("engine: a project ref is exactly 20 lowercase letters")
+// Errors a caller tells apart with errors.Is.
+var (
+	// ErrInvalidRef is a ref that is not 20 lowercase letters. Nothing touches
+	// the cluster for one.
+	ErrInvalidRef = errors.New("engine: a project ref is exactly 20 lowercase letters")
+	// ErrInstallInProgress is a project whose last release revision never
+	// finished installing: another Create is running, or one died mid-install.
+	ErrInstallInProgress = errors.New("engine: an install is in progress")
+	// ErrInstallFailed is a project whose last release revision failed. The
+	// caller deletes and recreates it.
+	ErrInstallFailed = errors.New("engine: the install failed")
+)
 
 // Config is what the engine needs to know about its surroundings.
 type Config struct {
@@ -154,17 +164,23 @@ func NewRef() (string, error) {
 }
 
 // Create installs the project's chart in a namespace named after the ref.
-// A project that already has a release is left as it is.
+// A project whose release is deployed is left as it is. A release that never
+// finished installing is ErrInstallInProgress, one that failed is
+// ErrInstallFailed: an install that died must not pass for a created project.
 func (e *Engine) Create(ctx context.Context, ref string) error {
 	if err := ValidateRef(ref); err != nil {
 		return err
 	}
 
-	exists, err := e.hasRelease(ctx, ref)
+	last, err := e.lastReleaseStatus(ctx, ref)
 	if err != nil {
 		return err
 	}
-	if exists {
+	next, err := createDecision(last)
+	if err != nil {
+		return fmt.Errorf("project %s: %w", ref, err)
+	}
+	if next == createDone {
 		return nil
 	}
 
@@ -233,21 +249,73 @@ func (e *Engine) Delete(ctx context.Context, ref string) error {
 	return e.waitNamespaceGone(ctx, ref)
 }
 
-// hasRelease tells whether the project has a Helm release, which is what
-// "the project exists" means to the engine: the chart is installed or has been.
-func (e *Engine) hasRelease(ctx context.Context, ref string) (bool, error) {
+// statusDeployed is the status of a release that finished installing. The
+// other statuses come from Helm; only these two matter to Create.
+const (
+	statusDeployed       = "deployed"
+	statusPendingInstall = "pending-install"
+)
+
+// lastReleaseStatus is the status of the project's last release revision, or
+// an empty string when the project has no release at all.
+func (e *Engine) lastReleaseStatus(ctx context.Context, ref string) (string, error) {
 	actions, err := e.actionConfig(ref)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	history, err := actions.Releases.History(ref)
 	if err != nil {
 		if errors.Is(err, driver.ErrReleaseNotFound) {
-			return false, nil
+			return "", nil
 		}
-		return false, fmt.Errorf("engine: read the release history of %s: %w", ref, err)
+		return "", fmt.Errorf("engine: read the release history of %s: %w", ref, err)
 	}
-	return len(history) > 0, nil
+	return lastStatus(history), nil
+}
+
+// createAction is what Create does about a project that has, or has not, a
+// release.
+type createAction int
+
+const (
+	// createInstall is a project to install: no release, or none that counts.
+	createInstall createAction = iota
+	// createDone is a project already installed.
+	createDone
+)
+
+// createDecision reads a release status and says whether Create installs or
+// stops. It is separate from the cluster so the rule is testable on a status
+// alone.
+func createDecision(status string) (createAction, error) {
+	switch status {
+	case "":
+		return createInstall, nil
+	case statusDeployed:
+		return createDone, nil
+	case statusPendingInstall:
+		return createInstall, ErrInstallInProgress
+	default:
+		return createInstall, fmt.Errorf("%w: the release is %s", ErrInstallFailed, status)
+	}
+}
+
+// lastStatus is the status of the newest revision, and an empty string when
+// there is none.
+func lastStatus(history []release.Releaser) string {
+	newest := ""
+	highest := 0
+	for _, entry := range history {
+		accessor, err := release.NewAccessor(entry)
+		if err != nil {
+			continue
+		}
+		if accessor.Version() >= highest {
+			highest = accessor.Version()
+			newest = accessor.Status()
+		}
+	}
+	return newest
 }
 
 func (e *Engine) createNamespace(ctx context.Context, ref string) error {
@@ -322,5 +390,5 @@ func (e *Engine) authSecretName(ref string) string { return e.fullname(ref) + "-
 // fullname too.
 func (e *Engine) projectName(ref string) string { return e.fullname(ref) }
 
-// stringsFrom trims the whitespace a secret may carry.
-func stringsFrom(value []byte) string { return strings.TrimSpace(string(value)) }
+// secretString trims the whitespace a secret may carry.
+func secretString(value []byte) string { return strings.TrimSpace(string(value)) }

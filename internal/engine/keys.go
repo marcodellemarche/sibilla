@@ -33,10 +33,10 @@ func (e *Engine) Keys(ctx context.Context, ref string) (Keys, error) {
 	}
 
 	keys := Keys{
-		PublishableKey: stringsFrom(keySecret.Data["publishable-key"]),
-		SecretKey:      stringsFrom(keySecret.Data["secret-key"]),
-		JWTSecret:      stringsFrom(keySecret.Data["jwt-secret"]),
-		DBPassword:     stringsFrom(authSecret.Data["password"]),
+		PublishableKey: secretString(keySecret.Data["publishable-key"]),
+		SecretKey:      secretString(keySecret.Data["secret-key"]),
+		JWTSecret:      secretString(keySecret.Data["jwt-secret"]),
+		DBPassword:     secretString(authSecret.Data["password"]),
 	}
 	for name, value := range map[string]string{
 		"publishable-key": keys.PublishableKey,
