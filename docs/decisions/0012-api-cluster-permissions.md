@@ -20,3 +20,9 @@ RBAC alone cannot scope "every namespace" grants: with cluster-wide RoleBinding 
 - Deleting a stale project namespace by hand still works: an admin is not matched by the policy.
 - The account cannot read any secret outside project namespaces; project secrets (generated keys, database passwords) are readable by the API, which is the intended behavior: the Management API serves `link` and `cli/login-role` from them.
 - The policy is part of `deploy/dev/platform.yaml`, so every environment gets it; a cluster without it fails `make platform-smoke` on the two negative steps.
+
+## Update, task 020: the API's reach into a project's database
+
+`cli/login-role` needs a Postgres superuser inside every project's database, and that is a new kind of reach: until now the API read a project's secrets and called its Services, it never authenticated to its database as an administrator. The permission comes from the same Secret the API already reads (`<fullname>-postgres-auth`), whose password is shared by `postgres` and `supabase_admin`; no new cluster permission is needed, and the admission policy is unchanged.
+
+The reach is still only inside project namespaces, which is where the account already could read secrets. What changes is what it can do once there: mint a role that is a member of `postgres` for five minutes, so anyone holding a platform token for the project's organization can write to that project's database for those five minutes. That is the model the hosted platform has and what `db push` needs; it is a deliberate consequence of this decision, not an oversight. It is why the route is behind the organization membership check and every mint is audited.

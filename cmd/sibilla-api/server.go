@@ -33,6 +33,7 @@ type backend interface {
 	SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error)
 	MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
 	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
+	RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error
 }
 
 // api is the HTTP server over the platform store.
@@ -59,6 +60,11 @@ func newAPIHandler(b backend, eng engineBackend, versions deploy.Versions, proje
 	mux.Handle("GET /v1/projects/{ref}/api-keys", a.withToken(a.handleProjectAPIKeys))
 	mux.Handle("GET /v1/projects/{ref}/config/storage", a.withToken(a.handleStorageConfig))
 	mux.Handle("GET /v1/projects/{ref}/config/database/pooler", a.withToken(a.handlePoolerConfig))
+	mux.Handle("POST /v1/projects/{ref}/cli/login-role", a.withToken(a.handleLoginRole))
+	mux.Handle("GET /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsList))
+	mux.Handle("POST /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsSet))
+	mux.Handle("DELETE /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsDelete))
+	mux.Handle("GET /v1/projects/{ref}/types/typescript", a.withToken(a.handleTypes))
 	return a.logRequests(mux)
 }
 

@@ -1,19 +1,9 @@
 // The project, created and deleted through the platform API with a token from
 // env-bootstrap, and the address of its database on the platform's 5432.
 
-import { spawnSync } from 'node:child_process'
-import {
-	kubeconfigPath,
-	platformToken,
-	type ProjectKeys,
-} from './env.ts'
+import { platformToken, type ProjectKeys } from './env.ts'
 
 const createTimeoutMs = 20 * 60 * 1000
-
-function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): { status: number | null; output: string } {
-	const result = spawnSync(command, args, { encoding: 'utf8', env })
-	return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
-}
 
 const apiUrl = 'http://api.sibilla.localhost:18000'
 
@@ -76,28 +66,13 @@ export async function createProject(name: string): Promise<ProjectKeys> {
 		throw new Error(`the api-keys answer has no publishable or secret key: ${JSON.stringify(keys.body)}`)
 	}
 
-	// Dev only: the CLI still needs the database password, which the Management
-	// API does not expose until cli/login-role exists.
-	const password = dbPassword(ref)
-	if (password === '') throw new Error(`the secret of ${ref} has no database password`)
-
 	return {
 		projectRef: ref,
 		projectName: name,
 		publishableKey: publishable,
 		secretKey: secret,
-		dbPassword: password,
 		projectUrl: `http://${ref}.sibilla.localhost:18000`,
 	}
-}
-
-function dbPassword(ref: string): string {
-	const { status, output } = run('kubectl', [
-		'get', 'secret', '-n', ref, `${ref}-supabase-project-postgres-auth`,
-		'-o', 'go-template={{index .data "password" | base64decode}}',
-	], { ...process.env, KUBECONFIG: kubeconfigPath })
-	if (status !== 0) throw new Error(`cannot read the database secret of ${ref}:\n${output}`)
-	return output.trimEnd()
 }
 
 export async function deleteProject(ref: string): Promise<void> {
@@ -114,4 +89,28 @@ export async function deleteProject(ref: string): Promise<void> {
 		if (Date.now() > deadline) throw new Error(`project ${ref} still answers ${shown.status} after 15 minutes`)
 		await new Promise((resolve) => setTimeout(resolve, 5000))
 	}
+}
+
+// The login role the CLI mints when it has no password. The suite mints its
+// own for the psql steps, so nothing in the run needs the database password.
+export type LoginRole = { role: string; password: string; ttlSeconds: number }
+
+export async function loginRole(ref: string): Promise<LoginRole> {
+	const token = platformToken()
+	const response = await fetch(`${apiUrl}/v1/projects/${ref}/cli/login-role`, {
+		method: 'POST',
+		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+		body: JSON.stringify({ read_only: false }),
+		signal: AbortSignal.timeout(30000),
+	})
+	const body = (await response.json().catch(() => null)) as
+		| { role?: string; password?: string; ttl_seconds?: number; message?: string }
+		| null
+	if (response.status !== 201 || body === null) {
+		throw new Error(`minting a login role for ${ref} answered ${response.status}: ${JSON.stringify(body)}`)
+	}
+	if (!body.role || !body.password || !body.ttl_seconds) {
+		throw new Error(`the login role answer is missing a field: ${JSON.stringify(body)}`)
+	}
+	return { role: body.role, password: body.password, ttlSeconds: body.ttl_seconds }
 }

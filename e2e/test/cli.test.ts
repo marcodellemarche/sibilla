@@ -1,6 +1,7 @@
 // The CLI applies the schema and lists it against the linked project through the
 // platform's 5432 router. A bare --remote is the linked project; no URL is
-// passed anywhere.
+// passed anywhere, and no database password: the CLI mints a login role
+// through POST /v1/projects/{ref}/cli/login-role.
 
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readdirSync } from 'node:fs'
@@ -15,16 +16,10 @@ type ListOutput = { migrations?: { local?: string; remote?: string }[] }
 
 const migration = '20260101000000'
 
-// The CLI reads the database password from the environment, the way a user's
-// shell would.
-function dbEnv(password: string): NodeJS.ProcessEnv {
-	return { ...process.env, SUPABASE_DB_PASSWORD: password }
-}
-
 // A linked project in a throwaway copy of e2e/supabase: link writes
 // supabase/.temp, which must never land in the repository.
-function linkedProject(): { workdir: string; password: string; profile: string; token: string } {
-	const { projectRef, platformToken, cliProfile, dbPassword } = suiteContext()
+function linkedProject(): { workdir: string; profile: string; token: string } {
+	const { projectRef, platformToken, cliProfile } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-push-'))
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 
@@ -36,12 +31,19 @@ function linkedProject(): { workdir: string; password: string; profile: string; 
 	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
 	assert.equal(readdirSync(join(workdir, 'supabase')).includes('.temp'), true, 'link wrote no supabase/.temp')
 
-	return { workdir, password: dbPassword, profile: cliProfile, token: platformToken }
+	return { workdir, profile: cliProfile, token: platformToken }
+}
+
+// dbEnv is the CLI's environment with no database password in it, whatever a
+// developer's shell carries: the CLI has to mint a login role, which is the
+// whole point of that route.
+function dbEnv(): NodeJS.ProcessEnv {
+	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('SUPABASE_DB_')))
 }
 
 test('the CLI applies the migrations and a second push finds nothing to apply', () => {
-	const { workdir, password, profile, token } = linkedProject()
-	const options = { workdir, profile, token, env: dbEnv(password) }
+	const { workdir, profile, token } = linkedProject()
+	const options = { workdir, profile, token, env: dbEnv() }
 
 	const first = cli(['db', 'push', '--remote', '--yes'], options)
 	assert.equal(first.status, 0, `db push exited ${first.status}:\n${first.output}`)
@@ -57,9 +59,9 @@ test('the CLI applies the migrations and a second push finds nothing to apply', 
 })
 
 test('the CLI lists the migration as applied on the database', () => {
-	const { workdir, password, profile, token } = linkedProject()
+	const { workdir, profile, token } = linkedProject()
 
-	const result = cli(['migration', 'list', '--remote'], { workdir, profile, token, env: dbEnv(password) })
+	const result = cli(['migration', 'list', '--remote'], { workdir, profile, token, env: dbEnv() })
 	assert.equal(result.status, 0, `migration list exited ${result.status}:\n${result.output}`)
 	const listed = lastJsonLine(result.output) as ListOutput
 	const row = (listed.migrations ?? []).find((entry) => entry.local === migration)

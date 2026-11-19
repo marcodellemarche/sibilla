@@ -20,6 +20,11 @@ type engineBackend interface {
 	Status(ctx context.Context, ref string) (engine.Status, error)
 	Keys(ctx context.Context, ref string) (engine.Keys, error)
 	Delete(ctx context.Context, ref string) error
+	CreateLoginRole(ctx context.Context, ref string, ttl time.Duration) (engine.LoginRole, error)
+	Secrets(ctx context.Context, ref string) ([]engine.Secret, error)
+	SetSecrets(ctx context.Context, ref string, values map[string]string) error
+	DeleteSecrets(ctx context.Context, ref string, names []string) error
+	TypeScriptTypes(ctx context.Context, ref string, includedSchemas []string) (string, error)
 }
 
 // managementStatus maps a store status to the value the Management API

@@ -156,6 +156,23 @@ outsider_gets_404() {
 	done
 }
 
+# A login role is a database credential: another organization's token must not
+# get one, and the answer must not leak that the ref exists.
+outsider_cannot_mint_a_login_role() {
+	local outsider body code
+	outsider=$(tr -d '\n' <"$outsider_token_file")
+	body=$(curl -s -m 30 -w '\n%{http_code}' -X POST -H "Authorization: Bearer $outsider" \
+		-H 'Content-Type: application/json' -d '{"read_only":false}' \
+		"$api_url/v1/projects/$project_ref/cli/login-role")
+	code=$(tail -n1 <<<"$body")
+	body=$(sed '$d' <<<"$body")
+	[ "$code" = 404 ] || { note "POST cli/login-role as the outsider: expected 404, got $code: $body"; return 1; }
+	if grep -q '"password"' <<<"$body"; then
+		note "the refused mint still carries a password: $body"
+		return 1
+	fi
+}
+
 delete_project() {
 	local body code
 	body=$(curl -s -m 30 -w '\n%{http_code}' -X DELETE -H "Authorization: Bearer $token" \
@@ -392,6 +409,7 @@ step "the project becomes ACTIVE_HEALTHY on its own" wait_for_status ACTIVE_HEAL
 step "GET /v1/projects/{ref}/api-keys?reveal=true returns the four keys" read_publishable_key
 step "the project answers /auth/v1/health with the publishable key" project_answers
 step "a user of another organization gets 404 on the project and its keys" outsider_gets_404
+step "a user of another organization cannot mint a login role" outsider_cannot_mint_a_login_role
 step "DELETE /v1/projects/{ref} answers with the project" delete_project
 step "the project is gone: 404 and no namespace" wait_project_gone
 step "the audit log records the lifecycle, the reconciler's changes as the system" audit_log_records_the_lifecycle
