@@ -13,7 +13,6 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 
 ## Do next
 
-1. Task 013: CI on GitHub Actions, the same `make check` and `make e2e`, nothing CI-only.
 2. Plan milestone 1 (`roadmap.md`). The platform API replaces the env scripts' direct Helm calls for creating projects; the e2e fixture then creates projects through the API, and `supabase link` joins the suite.
 
 ## Things to know
@@ -24,6 +23,7 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 - CLI 3.2.0 takes `--remote <postgres url>` for `db push` and `migration list`; there is no `--db-url`.
 - GoTrue sends at most one mail per second per project (`GOTRUE_SMTP_MAX_FREQUENCY=1s`); the suite retries a 429 or 503 on the magic link request, nothing else.
 - Runs that build a cluster need more than 45 minutes: use `timeout 90m`. Tell the implementer to commit as soon as the script runs end to end once, and not to explore by hand in a kept cluster. When a run times out, save its work with a WIP commit before resuming.
+- `.cache/logs/run-pi.sh <worktree> <timeout> <log> <pi args>` runs pi and stops it after 10 minutes without a model answer (not while a tool call runs).
 - pi can hang on its first model request with no output. Check that the session file under `~/.pi/agent/sessions/` keeps growing; if it has not changed for a while, stop the run and resume the same session id.
 - k3d networks keep the DNS server the host had when they were created. If the host changes network, the node cannot pull anything (`lookup registry-1.docker.io: Try again`); `make env-down` and `make env-up` fix it.
 - The Model B model service failed mid-run twice (HTTP 502, then 401). Before resuming, check that `https://models.example.com/v1/models` answers (401 without a key is fine); the `172.16.0.10` address in the error is behind the gateway and not reachable from here.
