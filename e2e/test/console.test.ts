@@ -19,12 +19,8 @@ const projectName = `console-${Date.now()}`
 
 const organizationSlug = 'personal'
 
-function form(): Browser {
-	return new Browser()
-}
-
 test('a wrong password is refused with the sign-in page and no session', async () => {
-	const browser = form()
+	const browser = new Browser()
 	const page = await browser.get('/sign-in')
 	assert.equal(page.status, 200, `GET /sign-in answered ${page.status}`)
 	const answer = await browser.post('/sign-in', {
@@ -38,7 +34,7 @@ test('a wrong password is refused with the sign-in page and no session', async (
 })
 
 test('a form posted without the forgery token is refused', async () => {
-	const browser = form()
+	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 	const answer = await browser.post('/access-tokens', { name: 'no forgery token' })
 	assert.equal(answer.status, 403, `a form without the token answered ${answer.status}:\n${answer.body}`)
@@ -46,7 +42,7 @@ test('a form posted without the forgery token is refused', async () => {
 })
 
 test('the console signs in, shows the organization and creates a project that becomes healthy', async () => {
-	const browser = form()
+	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 
 	const organizations = await browser.get('/organizations')

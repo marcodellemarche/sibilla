@@ -335,8 +335,7 @@ func (s *server) handleAccessTokens(w http.ResponseWriter, r *http.Request, sess
 	}
 	// The newly created token is shown once, on the page this same session
 	// renders next, and forgotten as soon as it has been rendered.
-	plaintext, name := session.newToken, session.newName
-	session.newToken, session.newName = "", ""
+	plaintext, name := session.takeToken()
 	s.render(w, r, session, http.StatusOK, "access-tokens.html", page{
 		Data: struct {
 			Tokens   []accessToken
@@ -365,7 +364,7 @@ func (s *server) handleAccessTokenCreate(w http.ResponseWriter, r *http.Request,
 		s.apiFailure(w, r, session, err, "the access token")
 		return
 	}
-	session.newToken, session.newName = plaintext, name
+	session.keepToken(plaintext, name)
 	http.Redirect(w, r, "/access-tokens", http.StatusSeeOther)
 }
 

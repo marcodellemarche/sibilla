@@ -16,9 +16,28 @@ type session struct {
 	email     string
 	csrf      string
 	expiresAt time.Time
-	// newToken is a just-created access token, shown once and then forgotten.
+
+	// mu guards the one-time token hand-off: two requests of one browser can
+	// reach the same session at once.
+	mu       sync.Mutex
 	newToken string
 	newName  string
+}
+
+// keepToken remembers a just-created token for the next page load.
+func (s *session) keepToken(plaintext, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.newToken, s.newName = plaintext, name
+}
+
+// takeToken returns the remembered token and forgets it.
+func (s *session) takeToken() (string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	plaintext, name := s.newToken, s.newName
+	s.newToken, s.newName = "", ""
+	return plaintext, name
 }
 
 // sessionStore keeps the sessions in memory: a restart signs everyone out,
