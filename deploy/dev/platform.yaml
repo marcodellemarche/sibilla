@@ -13,6 +13,10 @@ data:
   SIBILLA_SMTP_HOST: mailpit.sibilla-system.svc
   SIBILLA_SMTP_PORT: "25"
   SIBILLA_SMTP_SENDER: Sibilla dev
+  # Who the engine acts as inside the cluster: the account the RoleBinding in
+  # each project namespace is written for.
+  SIBILLA_SERVICE_ACCOUNT_NAME: sibilla-api
+  SIBILLA_SERVICE_ACCOUNT_NAMESPACE: sibilla-system
 ---
 # The database password never goes through this manifest: scripts/env.sh
 # creates the sibilla-db Secret (with a generated password) if it is missing.
@@ -93,7 +97,9 @@ metadata:
   name: sibilla-api
   namespace: sibilla-system
 ---
-# Exactly what the engine does cluster-wide, and nothing more.
+# Cluster-wide: only what the engine may do by itself, no reading other
+# namespaces. The namespaced permissions are sibilla-project below, bound per
+# project namespace by the engine (ProjectRoleBinding in internal/engine).
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -102,6 +108,22 @@ rules:
   - apiGroups: [""]
     resources: [namespaces]
     verbs: [create, get, list, watch, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [create, get, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [sibilla-project]
+    verbs: [bind]
+---
+# One project namespace: the Helm release records (secrets), readiness (pods
+# and jobs), the project's Ingress and the operator's custom resources the
+# project chart creates. Never bound here; the engine binds it per namespace.
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: sibilla-project
+rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]

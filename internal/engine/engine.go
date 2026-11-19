@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -65,6 +66,11 @@ type Config struct {
 	SMTPHost   string
 	SMTPPort   int
 	SMTPSender string
+	// ServiceAccountName and ServiceAccountNamespace are who the engine acts
+	// as inside the cluster; each project namespace gets a RoleBinding for
+	// this account. Empty skips the RoleBinding, which suits an admin kubeconfig.
+	ServiceAccountName      string
+	ServiceAccountNamespace string
 }
 
 // Engine creates, reads and deletes projects. It is safe for concurrent use.
@@ -318,15 +324,50 @@ func lastStatus(history []release.Releaser) string {
 	return newest
 }
 
+// createNamespace creates a project's namespace and, when the engine runs
+// under its own ServiceAccount, the RoleBinding that turns the
+// sibilla-project role on in that namespace.
 func (e *Engine) createNamespace(ctx context.Context, ref string) error {
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ref}}
 	if _, err := e.clientset.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			return nil
+		if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("engine: create namespace %s: %w", ref, err)
 		}
-		return fmt.Errorf("engine: create namespace %s: %w", ref, err)
+		return nil
+	}
+	if e.config.ServiceAccountName == "" || e.config.ServiceAccountNamespace == "" {
+		return nil
+	}
+	binding := ProjectRoleBinding(e.config, ref)
+	if _, err := e.clientset.RbacV1().RoleBindings(ref).Create(ctx, binding, metav1.CreateOptions{}); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("engine: create the RoleBinding in %s: %w", ref, err)
+		}
 	}
 	return nil
+}
+
+// ProjectRoleBinding is the role binding that grants the engine's account the
+// sibilla-project role in one project's namespace.
+func ProjectRoleBinding(config Config, ref string) *rbacv1.RoleBinding {
+	return &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ref + "-engine",
+			Namespace: ref,
+		},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "ClusterRole",
+			Name:     "sibilla-project",
+		},
+		Subjects: []rbacv1.Subject{
+			{
+				Kind:      rbacv1.ServiceAccountKind,
+				Name:      config.ServiceAccountName,
+				Namespace: config.ServiceAccountNamespace,
+			},
+		},
+	}
 }
 
 func (e *Engine) waitNamespaceGone(ctx context.Context, ref string) error {

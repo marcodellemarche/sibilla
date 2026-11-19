@@ -126,6 +126,10 @@ cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 registry_healthy() { docker inspect -f '{{.State.Running}}' "k3d-$registry_name" 2>/dev/null | grep -q true; }
 
 create_registry() {
+	if command -v ss >/dev/null; then
+		ss -ltn "sport = :$registry_port" 2>/dev/null | grep -q LISTEN &&
+			die "port $registry_port is taken; the API image registry needs it. What listens: $(ss -ltnp "sport = :$registry_port" 2>/dev/null | tail -1)"
+	fi
 	note "creating registry $registry_name on port $registry_port"
 	"$k3d" registry create "$registry_name" -p "$registry_port" >/dev/null || die "cannot create the registry"
 }
@@ -210,6 +214,9 @@ cmd_up() {
 		write_kubeconfig
 		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy; then
 			raise_inotify_limit
+			# The registry can be missing while everything else is up: a deleted
+			# registry would only surface at the next env-api push.
+			registry_healthy || create_registry
 			printf 'already up: cluster %s healthy, operator, Mailpit and the platform ready\n' "$cluster"
 			return 0
 		fi

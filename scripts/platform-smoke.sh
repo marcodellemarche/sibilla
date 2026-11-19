@@ -78,7 +78,8 @@ EOF
 }
 
 # kubectl auth can-i runs with the API's own ServiceAccount, so the answer is
-# what the engine would get in the pod.
+# what the engine would get in the pod. Every verb here is a real Kubernetes
+# verb: "read" is not one and would answer "no" whatever the rules say.
 can_i() { # <yes|no> <resource>...
 	local want=$1
 	shift
@@ -90,18 +91,37 @@ can_i() { # <yes|no> <resource>...
 check_permissions() {
 	can_i yes create namespaces &&
 		can_i yes delete namespaces &&
-		can_i yes get secrets &&
-		can_i yes create secrets &&
-		can_i yes get pods &&
-		can_i yes list jobs &&
-		can_i yes get projects.core.supabase.io &&
-		can_i yes create projects.core.supabase.io &&
-		can_i yes delete projects.core.supabase.io &&
-		can_i yes get singledatabases.core.supabase.io &&
+		can_i yes create rolebindings &&
+		can_i yes bind clusterrole/sibilla-project &&
+		can_i no get secrets -n sibilla-system &&
+		can_i no list secrets -n sibilla-system &&
+		can_i no get secrets -n kube-system &&
+		can_i no get secrets -n supabase-operator &&
+		can_i no get pods -n sibilla-system &&
+		can_i no get projects.core.supabase.io -n sibilla-system &&
 		can_i no create clusterroles &&
 		can_i no delete nodes &&
-		can_i no create deployments &&
-		can_i no read secrets -n supabase-operator
+		can_i no create deployments
+}
+
+# Bound in one namespace the account becomes able to read that namespace's
+# secrets, and only there: the same flow the engine runs per project, done by
+# the account itself to prove the bind permission really is enough.
+check_rolebinding_flow() {
+	local ns="smoke-rbac-$$" sa=system:serviceaccount:sibilla-system:sibilla-api
+	kubectl create namespace "$ns" --as="$sa" >/dev/null 2>&1 || { note "cannot create namespace $ns"; return 1; }
+	if ! kubectl create rolebinding "$ns-engine" -n "$ns" --clusterrole=sibilla-project \
+		--serviceaccount=sibilla-system:sibilla-api --as="$sa" >/dev/null 2>&1; then
+		note "the account cannot create the RoleBinding in $ns"
+		kubectl delete namespace "$ns" >/dev/null 2>&1
+		return 1
+	fi
+	can_i yes get secrets -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	can_i yes get pods -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	can_i yes get projects.core.supabase.io -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	can_i yes create singledatabases.core.supabase.io -n "$ns" || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	can_i no get secrets -n sibilla-system || { kubectl delete namespace "$ns" >/dev/null 2>&1; return 1; }
+	kubectl delete namespace "$ns" >/dev/null 2>&1
 }
 
 # restart_and_wait deletes the pod(s) behind the selector and waits until the
@@ -139,6 +159,7 @@ step "healthz answers ok" test "$(curl -s -m 10 "$api_url/healthz")" = ok
 step "GET /v1/organizations with the token returns the bootstrapped organization" list_organizations 1
 step "GET /v1/organizations without a token gets 401 with a JSON error" refused_without_token
 step "the ServiceAccount has exactly the engine's permissions" check_permissions
+step "the account binds sibilla-project in one new namespace and reads secrets only there" check_rolebinding_flow
 step "the same token works after the API pod restarts" restart_then_list app=sibilla-api
 step "the same token works after the database pod restarts" restart_then_list app=sibilla-db
 step "the token never appears in the API's logs" token_never_logged

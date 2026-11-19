@@ -6,7 +6,7 @@ How to verify anything. This file grows with the harness; today it describes `ma
 
 `scripts/env.sh`, driven through Make targets, brings up everything a project needs on a development machine: a k3d cluster `sibilla-dev`, the pinned community operator, the Mailpit mail catcher, one namespace per project and one host name per project. `deploy/versions.env` holds every pinned version; scripts read it and nothing else.
 
-Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host port 18000 free. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
+Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host ports 18000 (the ingress) and 12345 (the API image registry) free. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
 
 | Target | What it does |
 |---|---|
@@ -36,7 +36,7 @@ The API is reachable at `http://api.sibilla.localhost:18000`: `GET /healthz` ans
 
 `make env-bootstrap EMAIL=<e>` runs `sibilla-api admin bootstrap` in the API pod: it creates the user and the organization if they do not exist (as `store.SystemActor`), issues a new token as that user and prints only the token on stdout, which the script captures. Running it twice issues a second token and leaves the first working.
 
-The engine's permissions are the ClusterRole `sibilla-engine`, bound to the API's ServiceAccount: namespaces (create, read, delete), secrets, pods, jobs and ingresses as the Helm SDK and the readiness rules use them, and the operator's custom resources in `core.supabase.io` the project chart creates. `make platform-smoke` proves each with `kubectl auth can-i`, including things the account may not do (create clusterroles, delete nodes, create deployments, read all secrets).
+The engine's permissions are two ClusterRoles. `sibilla-engine` is bound to the API's ServiceAccount and is the cluster-wide part: namespaces, creating RoleBindings, and `bind` limited by `resourceNames` to the other role. That other role, `sibilla-project`, holds everything the Helm SDK and the readiness rules need inside one project namespace (secrets, pods, jobs, ingresses, the operator's custom resources) and is never bound by the manifest: the engine creates a RoleBinding in each project namespace when it creates the namespace, so the account reads a namespace's secrets only there. `make platform-smoke` proves the split with `kubectl auth can-i`: no secret access in `sibilla-system`, `kube-system` or `supabase-operator`, then the account itself creates a namespace and its RoleBinding and reads secrets only in that namespace.
 
 ## Today
 
