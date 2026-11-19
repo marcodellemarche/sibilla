@@ -52,7 +52,7 @@ test('the CLI refuses a token the platform does not know', () => {
 	assert.notEqual(result.status, 0, `projects list with an unknown token exited 0:\n${result.output}`)
 	assert.match(
 		result.output,
-		/unauthor|not valid|ProjectsList(UnexpectedStatus|API|Network)Error/i,
-		`the failure does not name the token or the API error:\n${result.output}`,
+		/ProjectsListUnexpectedStatusError[\s\S]*the access token is not valid/,
+		`the failure is not the platform refusing the token:\n${result.output}`,
 	)
 })

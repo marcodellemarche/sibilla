@@ -13,7 +13,7 @@ Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resol
 | `make env-up` | Creates the cluster and its components. Idempotent: when everything is healthy it says so and exits 0 without recreating. |
 | `make env-status` | One line per component, non-zero when anything is unhealthy. |
 | `make env-project-create NAME=<name>` | Creates the project through `POST /v1/projects` with a platform token (bootstrapping one with the fixed development address `sibilla-env@sibilla.localhost` when the cached token is missing or refused), waits until `ACTIVE_HEALTHY`, prints its ref, URL, publishable key and a keys file under `.cache/local-env/`. |
-| `make env-project-delete NAME=<name-or-ref>` | Looks the project up by name or ref through the API, deletes it and waits for `GET /v1/projects/{ref}` to answer 404. |
+| `make env-project-delete NAME=<ref>` | Deletes the project through the API and waits for `GET /v1/projects/{ref}` to answer 404. |
 | `make env-smoke` | Creates a project named `smoke` through the API, does a full magic-link login through Mailpit against it, deletes it through the API. One `PASS`/`FAIL` line per step. |
 | `make env-api` | Rebuilds only the `sibilla-api` image and redeploys it, for development on a running environment. |
 | `make env-bootstrap EMAIL=<e>` | Runs the admin bootstrap in the API pod and writes the token to `.cache/local-env/platform-token` (mode 600). `ORG_SLUG` and `ORG_NAME` default to `personal`/`Personal`, `EMAIL` to `admin@sibilla.localhost`. |

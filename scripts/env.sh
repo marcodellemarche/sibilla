@@ -272,8 +272,6 @@ write_project_keys() {
 	printf '%s' "$file"
 }
 
-
-
 # --- the platform ---------------------------------------------------------------
 
 # The image reference the cluster sees: the registry's name from inside the
@@ -325,10 +323,6 @@ install_platform() {
 		die "the API deployment did not become available"
 	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
 	note "platform ready: $(api_url)"
-}
-
-token_never_logged() {
-	return 0
 }
 
 # --- project create and delete, through the API -----------------------------------
@@ -432,25 +426,22 @@ cmd_project_create() {
 
 cmd_project_delete() {
 	local name="${NAME:-}"
-	valid_project_name "$name" || die "NAME must be set to a lowercase DNS name: make env-project-delete NAME=<name>"
+	valid_project_name "$name" || die "NAME must be set to a lowercase DNS name: make env-project-delete NAME=<ref>"
 	require_tools
 	download_k3d
 	cluster_exists || die "no cluster $cluster; run: make env-up"
 	write_kubeconfig
 	local ref tmp
 	tmp=$(mktemp) || die "cannot create a temporary file"
-	if ! project_token; then
-		# No token at all: the project cannot be reached through the API, but
-		# a name-shaped left-over from the Helm days has no project either.
-		printf 'project %s gone\n' "$name"
-		rm -f "$tmp"
-		return 0
-	fi
-	if ! api_request 200 "$(api_url)/v1/projects/$name" >"$tmp" 2>/dev/null; then
+	project_token || die "no platform token; run: make env-up"
+	# NAME is the ref here: only a 404 means the project is gone, any other
+	# answer (the API down, a bad token) is a failure.
+	if api_request 404 "$(api_url)/v1/projects/$name" >/dev/null 2>&1; then
 		printf 'project %s gone\n' "$name"
 		rm -f "$tmp" "$(project_keys_file "$name")"
 		return 0
 	fi
+	api_request 200 "$(api_url)/v1/projects/$name" >"$tmp" || die "cannot read project $name"
 	ref=$(json_value ref <"$tmp") || die "$name exists but its answer has no ref"
 	note "deleting project $name ($ref) through the platform API"
 	api_request 200 -X DELETE "$(api_url)/v1/projects/$ref" >/dev/null || die "cannot delete project $ref"
@@ -506,13 +497,12 @@ cmd_status() {
 		local tmp
 		tmp=$(mktemp)
 		if project_token && api_request 200 "$(api_url)/v1/projects" >"$tmp"; then
-			python3 - "$tmp" <<'EOF'
-import json, sys
-for project in json.load(open(sys.argv[1])):
-    ref = project["ref"]
-    print("project %s: %s, http://%s.sibilla.localhost:18000"
-          % (project["name"], project["status"], ref))
-EOF
+			local name ref state
+			while IFS=' ' read -r ref state name; do
+				[ "$state" = ACTIVE_HEALTHY ] || failed=1
+				printf 'project %s (%s): %s, %s\n' "$name" "$ref" "$state" "$(project_url "$ref")"
+			done < <(python3 -c 'import json, sys
+for p in json.load(open(sys.argv[1])): print(p["ref"], p["status"], p["name"])' "$tmp")
 		else
 			printf 'projects: cannot list them\n'
 			failed=1
@@ -604,7 +594,7 @@ commands:
   status                  one line per component, non-zero when unhealthy
   project-create NAME=n   create a project through the platform API, wait until
                           healthy, print URL, key and the keys file
-  project-delete NAME=n   delete the project through the API and wait for 404
+  project-delete NAME=ref delete the project through the API and wait for 404
   api                     rebuild and redeploy only the API image
   bootstrap EMAIL=e       create the first user and org, write the token
   down                    delete everything and restore the host
