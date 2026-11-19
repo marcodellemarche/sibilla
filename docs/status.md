@@ -32,7 +32,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 ## Next
 
 1. Task 013: CI running `make check` and `make e2e` on GitHub Actions.
-2. The engine package: create, upgrade, delete and readiness of a project through the Helm SDK (decision 0011), against the local environment.
+2. Task 015: the engine package, create, delete, readiness and keys of a project through the Helm SDK (decision 0011), against the local environment. In progress (`model-b`). Upgrades and per-project pins come right after.
 3. The Management API for projects and organizations on top of the store and the engine: `projects list`, `link` with the CLI's profile; the env scripts and the e2e fixture create projects through it.
 4. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
 5. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
