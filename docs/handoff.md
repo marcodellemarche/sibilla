@@ -4,6 +4,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## What happened
 
+- Task 019: the platform's 5432 is one front door. `cmd/sibilla-router` reads the TLS server name `db.<ref>.<domain>`, computes the upstream from it (no route table, no Kubernetes client) and passes the TLS stream through; plaintext and unknown names are refused with a Postgres `ErrorResponse`. The engine writes a self-signed certificate per project into `<release>-postgres-tls` and the values turn `ssl` on through the `singleDatabase.pod` overlay (`fsGroup: 101`, `defaultMode: 0640`: Postgres loads a root-owned key only at 0640 or less). The e2e suite links in a temporary copy of `e2e/supabase` and runs `db push --remote --yes` with the password in `SUPABASE_DB_PASSWORD`; there is no port-forward any more. Decision 0013.
 - Task 018: the pinned CLI with `deploy/dev/cli-profile.yaml` and a platform token lists and links projects; `make env-project-create`, `env-smoke` and the e2e fixture create and delete projects only through the API. Projects are addressed by their generated ref (`http://<ref>.sibilla.localhost:18000`, `make env-project-delete NAME=<ref>`). The database password for the port-forwarded `db push` still comes from the project secret, until the router and `cli/login-role` exist.
 - Task 017: `GET`, `POST`, `DELETE /v1/projects`, `GET /v1/projects/{ref}/api-keys`, the storage and pooler config `link` reads, and a reconciler in the API that drives `creating` and `deleting` through the engine. Spec in `docs/spec/projects.md`; `make platform-smoke` now proves the whole project lifecycle.
 - The engine's `Create` now creates the namespace and its RoleBinding *before* reading the release history: reading it needs the secret access the RoleBinding grants, and without the binding the API account could not install anything. `deploy/dev/platform.yaml` also grants `update` and `patch` on secrets and ingresses in a project namespace, which the Helm SDK's server-side apply needs.
@@ -17,14 +18,14 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. Task 019, the 5432 router (in progress, brief `docs/tasks/019-database-router.md`), then the order in `status.md` under Next.
+1. The order in `status.md` under Next: `cli/login-role`, `secrets set`, `gen types`, `db pull`, then the console.
 
 ## Things to know
 
 - Talk to Marco in Italian. The repository is in English.
 - Marco wants the loop driven without stopping, except for big problems or decisions that are his (license, remote, go or stop).
 - Implementation goes to `model-b` or `model-b-pro` through pi (decision 0007). A Claude subagent only if Marco asks; he allowed one once, for task 006.
-- CLI 3.2.0 takes `--remote <postgres url>` for `db push` and `migration list`; there is no `--db-url`.
+- CLI 3.2.0 takes `--remote <postgres url>` for `db push` and `migration list`; there is no `--db-url`. A bare `--remote` means the linked project, which is what the suite uses; without any `--remote` the CLI targets a local stack on 127.0.0.1:54322.
 - GoTrue sends at most one mail per second per project (`GOTRUE_SMTP_MAX_FREQUENCY=1s`); the suite retries a 429 or 503 on the magic link request, nothing else.
 - Runs that build a cluster need more than 45 minutes: use `timeout 90m`. Tell the implementer to commit as soon as the script runs end to end once, and not to explore by hand in a kept cluster. When a run times out, save its work with a WIP commit before resuming.
 - `.cache/logs/run-pi.sh <worktree> <timeout> <log> <pi args>` runs pi and stops it after 10 minutes without a model answer (not while a tool call runs).

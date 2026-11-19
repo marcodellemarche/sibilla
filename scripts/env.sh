@@ -11,10 +11,12 @@ cluster="sibilla-dev"
 operator_ns="supabase-operator"
 system_ns="sibilla-system"
 host_http_port=18000
+host_pg_port=5432
 domain="sibilla.localhost"
 registry_name="sibilla-dev-registry"
 registry_port=12345
 api_image="localhost:$registry_port/sibilla-api:dev"
+router_image="localhost:$registry_port/sibilla-router:dev"
 inotify_limit=/proc/sys/fs/inotify/max_user_instances
 
 # shellcheck disable=SC1091
@@ -125,6 +127,15 @@ cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 
 registry_healthy() { docker inspect -f '{{.State.Running}}' "k3d-$registry_name" 2>/dev/null | grep -q true; }
 
+port_free() { # port
+	command -v ss >/dev/null || return 0
+	! ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN
+}
+
+port_listener() { # port
+	ss -ltnp "sport = :$1" 2>/dev/null | tail -1
+}
+
 create_registry() {
 	if command -v ss >/dev/null; then
 		ss -ltn "sport = :$registry_port" 2>/dev/null | grep -q LISTEN &&
@@ -139,12 +150,18 @@ create_registry() {
 write_kubeconfig() { "$k3d" kubeconfig get "$cluster" >"$cache/kubeconfig.$$" && mv "$cache/kubeconfig.$$" "$KUBECONFIG"; chmod 600 "$KUBECONFIG"; }
 
 create_cluster() {
+	# The router answers on the host's 5432, so nothing else may hold it. On the
+	# GitHub runner a system Postgres does, and it would silently take the
+	# traffic instead of the cluster.
+	port_free "$host_pg_port" ||
+		die "host port $host_pg_port is taken and the 5432 router needs it. What listens: $(port_listener "$host_pg_port")"
 	note "creating cluster $cluster ($K3S_IMAGE)"
 	# The registry is created first so the cluster can pull the API image
 	# from it; its host port is fixed, so both addresses are stable.
 	registry_healthy || create_registry
 	timeout 600 "$k3d" cluster create "$cluster" --image "$K3S_IMAGE" \
 		-p "$host_http_port:80@loadbalancer" \
+		-p "$host_pg_port:5432@loadbalancer" \
 		--registry-use "k3d-$registry_name:$registry_port" \
 		--kubeconfig-update-default=false --kubeconfig-switch-context=false >/dev/null ||
 		die "cannot create the cluster"
@@ -160,16 +177,25 @@ create_cluster() {
 	note "node $node_name ready"
 }
 
-build_api_image() {
-	note "building the sibilla-api image"
+build_image() { # dockerfile tag name
 	local started=$SECONDS
-	docker build -q -f deploy/api/Dockerfile \
+	docker build -q -f "$1" \
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
-		-t "$api_image" . >/dev/null ||
-		die "cannot build the sibilla-api image"
-	docker push -q "$api_image" >/dev/null || die "cannot push $api_image"
-	note "sibilla-api image built and pushed in $((SECONDS - started))s"
+		-t "$2" . >/dev/null ||
+		die "cannot build the $3 image"
+	docker push -q "$2" >/dev/null || die "cannot push $2"
+	note "$3 image built and pushed in $((SECONDS - started))s"
+}
+
+build_api_image() {
+	note "building the sibilla-api image"
+	build_image deploy/api/Dockerfile "$api_image" sibilla-api
+}
+
+build_router_image() {
+	note "building the sibilla-router image"
+	build_image deploy/router/Dockerfile "$router_image" sibilla-router
 }
 
 install_operator() {
@@ -212,7 +238,7 @@ cmd_up() {
 	download_k3d
 	if cluster_exists; then
 		write_kubeconfig
-		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy; then
+		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy; then
 			raise_inotify_limit
 			# The registry can be missing while everything else is up: a deleted
 			# registry would only surface at the next env-api push.
@@ -230,9 +256,10 @@ cmd_up() {
 	install_mailpit
 	registry_healthy || create_registry
 	build_api_image
+	build_router_image
 	install_platform
-	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTP ingress on port %s\n' \
-		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_http_port"
+	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTP ingress on port %s, Postgres router on port %s\n' \
+		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_http_port" "$host_pg_port"
 }
 
 # --- project state ---------------------------------------------------------------
@@ -277,9 +304,14 @@ write_project_keys() {
 # The image reference the cluster sees: the registry's name from inside the
 # cluster network, with the same repository path the push used.
 cluster_api_image() { printf 'k3d-%s:%s/sibilla-api:dev' "$registry_name" "$registry_port"; }
+cluster_router_image() { printf 'k3d-%s:%s/sibilla-router:dev' "$registry_name" "$registry_port"; }
 
 api_healthy() {
 	[ "$(kubectl get deployment -n "$system_ns" sibilla-api -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
+}
+
+router_healthy() {
+	[ "$(kubectl get deployment -n "$system_ns" sibilla-router -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
 }
 
 db_healthy() {
@@ -314,6 +346,7 @@ install_platform() {
 	manifest="$cache/platform.yaml"
 	sed -e "s|PLATFORM_POSTGRES_IMAGE_PLACEHOLDER|$PLATFORM_POSTGRES_IMAGE|" \
 		-e "s|SIBILLA_API_IMAGE_PLACEHOLDER|$(cluster_api_image)|" \
+		-e "s|SIBILLA_ROUTER_IMAGE_PLACEHOLDER|$(cluster_router_image)|" \
 		"$here/deploy/dev/platform.yaml" >"$manifest"
 	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the platform manifest"
 	note "waiting for the platform database and the API"
@@ -321,6 +354,8 @@ install_platform() {
 		die "the platform database did not become ready"
 	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-api --timeout=300s >/dev/null ||
 		die "the API deployment did not become available"
+	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-router --timeout=300s >/dev/null ||
+		die "the router deployment did not become available"
 	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
 	note "platform ready: $(api_url)"
 }
@@ -494,6 +529,9 @@ cmd_status() {
 		if api_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
 		printf 'platform API: %s, %s\n' "$line_value" "$(api_url)"
 
+		if router_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'Postgres router: %s, db.<ref>.%s:%s\n' "$line_value" "$domain" "$host_pg_port"
+
 		local tmp
 		tmp=$(mktemp)
 		if project_token && api_request 200 "$(api_url)/v1/projects" >"$tmp"; then
@@ -513,6 +551,7 @@ for p in json.load(open(sys.argv[1])): print(p["ref"], p["status"], p["name"])' 
 		printf 'Mailpit: unknown\n'
 		printf 'platform database: unknown\n'
 		printf 'platform API: unknown\n'
+		printf 'Postgres router: unknown\n'
 		failed=1
 	fi
 	[ "$failed" -eq 0 ]

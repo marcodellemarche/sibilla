@@ -60,6 +60,15 @@ jobs:
             .cache/local-env/bin
             e2e/node_modules
           key: ci-e2e-${{ hashFiles('e2e/package-lock.json', 'Makefile', 'deploy/versions.env') }}
+      - name: Free host port 5432
+        # ubuntu-24.04 ships a Postgres on 5432 and the router answers there.
+        run: |
+          if ss -ltn 'sport = :5432' | grep -q LISTEN; then
+            sudo systemctl disable --now postgresql || true
+            sudo pg_ctlcluster 16 main stop 2>/dev/null || true
+          fi
+          ss -ltn 'sport = :5432' | grep -q LISTEN && { echo "port 5432 is still taken"; ss -ltnp 'sport = :5432'; exit 1; }
+          exit 0
       - name: Free runner disk
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL

@@ -7,12 +7,16 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/jackc/pgx/v5"
 
 	"helm.sh/helm/v4/pkg/release"
 )
@@ -22,6 +26,8 @@ import (
 const (
 	localKubeconfig = "../../.cache/local-env/kubeconfig"
 	localReadyBy    = 10 * time.Minute
+	// localRouterPort is where scripts/env.sh maps the platform's 5432 router.
+	localRouterPort = 5432
 )
 
 func localEngine(t *testing.T) *Engine {
@@ -99,6 +105,7 @@ func TestEngineAgainstTheLocalEnvironment(t *testing.T) {
 	}
 
 	checkHealth(t, engine.PublicURL(ref), keys.PublishableKey)
+	checkDatabaseTLS(t, ctx, engine, ref, keys)
 
 	// A second Create must not touch the project: the release keeps its single
 	// revision.
@@ -193,6 +200,56 @@ func checkHealth(t *testing.T, url, publishableKey string) {
 		}
 		time.Sleep(5 * time.Second)
 	}
+}
+
+// checkDatabaseTLS connects to the project's Postgres the way the CLI does,
+// through the platform's 5432 router on the host, and expects ssl on. The
+// certificate is not verified here because the CLI does not verify it either.
+func checkDatabaseTLS(t *testing.T, ctx context.Context, engine *Engine, ref string, keys Keys) {
+	t.Helper()
+
+	if _, err := engine.clientset.CoreV1().Secrets(ref).Get(ctx, engine.TLSSecretName(ref), metav1.GetOptions{}); err != nil {
+		t.Fatalf("the project's certificate is not there: %v", err)
+	}
+
+	connString := fmt.Sprintf("postgres://postgres:%s@%s:%d/postgres?sslmode=require",
+		url.QueryEscape(keys.DBPassword), engine.DatabaseHost(ref), localRouterPort)
+
+	deadline := time.Now().Add(2 * time.Minute)
+	var lastErr error
+	for {
+		ssl, err := sslSetting(ctx, connString)
+		if err == nil {
+			if ssl != "on" {
+				t.Fatalf("the project's Postgres reports ssl = %q through the router, want on", ssl)
+			}
+			return
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			t.Fatalf("connecting to %s through the router: %v", engine.DatabaseHost(ref), lastErr)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("connecting to %s through the router: %v", engine.DatabaseHost(ref), ctx.Err())
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+// sslSetting reads the ssl setting of one connection.
+func sslSetting(ctx context.Context, connString string) (string, error) {
+	conn, err := pgx.Connect(ctx, connString)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close(ctx)
+
+	var ssl string
+	if err := conn.QueryRow(ctx, "select current_setting('ssl')").Scan(&ssl); err != nil {
+		return "", err
+	}
+	return ssl, nil
 }
 
 // lastRevision is the number of the project's last Helm release revision.

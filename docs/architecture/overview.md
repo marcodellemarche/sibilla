@@ -65,7 +65,7 @@ sequenceDiagram
   PG-->>App: rows allowed by row-level security
 ```
 
-The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a direct Postgres connection to `db.<ref>.<host>:5432` for migrations. Port 5432 is shared by all projects: a router reads the TLS server name and passes the TLS stream through to that project's Postgres, so every project's Postgres runs with TLS on. See `../research/spike-1-cli.md`.
+The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a direct Postgres connection to `db.<ref>.<host>:5432` for migrations. Port 5432 is shared by all projects: the router (`cmd/sibilla-router`) reads the TLS server name and passes the TLS stream through to that project's Postgres, which runs with TLS on and a certificate the engine generated for it. The route is computed from the name alone, so the router keeps no state and needs no Kubernetes access; a plaintext connection has nothing to route by and is refused with a Postgres error. See `../decisions/0013-database-router.md` and `../research/spike-1-cli.md`.
 
 ## Project lifecycle
 

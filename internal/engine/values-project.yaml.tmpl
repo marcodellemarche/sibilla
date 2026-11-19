@@ -11,6 +11,38 @@ ingress:
   className: "{{.IngressClass}}"
   host: "{{.Host}}"
 
+# Postgres serves TLS so the 5432 router can route by the server name. The
+# overlay is a strategic merge: containers merge by name, but args has no merge
+# key and replaces the operator's list, so its settings are repeated here.
+singleDatabase:
+  pod:
+    spec:
+      securityContext:
+        # Postgres loads a root-owned key (a Secret volume's) only at 0640 or less.
+        fsGroup: 101
+      containers:
+        - name: postgres
+          args:
+            - -c
+            - config_file=/etc/postgresql/postgresql.conf
+            - -c
+            - log_min_messages=fatal
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgresql-tls/tls.crt
+            - -c
+            - ssl_key_file=/etc/postgresql-tls/tls.key
+          volumeMounts:
+            - name: postgres-tls
+              mountPath: /etc/postgresql-tls
+              readOnly: true
+      volumes:
+        - name: postgres-tls
+          secret:
+            secretName: "{{.TLSSecretName}}"
+            defaultMode: 0640
+
 edgeRuntime:
   enable: false
 

@@ -16,6 +16,7 @@ export type CliOptions = {
 	workdir?: string
 	token?: string
 	profile?: string
+	env?: NodeJS.ProcessEnv
 }
 
 export function cli(args: string[], options: CliOptions = {}): CliResult {
@@ -23,7 +24,7 @@ export function cli(args: string[], options: CliOptions = {}): CliResult {
 	if (options.profile !== undefined) allArgs.push('--profile', options.profile)
 	if (options.workdir !== undefined) allArgs.push('--workdir', options.workdir)
 	const env: NodeJS.ProcessEnv = {
-		...process.env,
+		...(options.env ?? process.env),
 		SUPABASE_TELEMETRY_DISABLED: '1',
 		DO_NOT_TRACK: '1',
 		SUPABASE_NO_UPDATE_NOTIFIER: '1',

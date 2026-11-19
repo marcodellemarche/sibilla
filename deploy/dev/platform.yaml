@@ -260,6 +260,61 @@ spec:
               port: http
             periodSeconds: 2
 ---
+# The one front door on 5432: the router reads the TLS server name and passes
+# the connection to that project's Postgres. It needs no Kubernetes API and no
+# platform database, so its ServiceAccount token is not mounted.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sibilla-router
+  namespace: sibilla-system
+  labels:
+    app: sibilla-router
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sibilla-router
+  template:
+    metadata:
+      labels:
+        app: sibilla-router
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: router
+          # The tag is pinned in deploy/versions.env and substituted by
+          # scripts/env.sh.
+          image: SIBILLA_ROUTER_IMAGE_PLACEHOLDER
+          # The tag is mutable in the local registry, so every rollout pulls it.
+          imagePullPolicy: Always
+          env:
+            - name: SIBILLA_ROUTER_LISTEN_ADDR
+              value: 0.0.0.0:5432
+            - name: SIBILLA_ROUTER_DOMAIN
+              value: sibilla.localhost
+          ports:
+            - containerPort: 5432
+              name: postgres
+---
+# A LoadBalancer, because a client outside the cluster is the one the CLI is:
+# k3d maps a host port to it, the way it maps 18000 to the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sibilla-router
+  namespace: sibilla-system
+  labels:
+    app: sibilla-router
+spec:
+  type: LoadBalancer
+  selector:
+    app: sibilla-router
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
 apiVersion: v1
 kind: Service
 metadata:

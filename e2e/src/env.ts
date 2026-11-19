@@ -14,6 +14,15 @@ export const kubeconfigPath = join(cacheDir, 'kubeconfig')
 export const mailpitApi = 'http://mail.sibilla.localhost:18000/api/v1'
 export const cliProfile = join(repoRoot, 'deploy', 'dev', 'cli-profile.yaml')
 
+// The platform's 5432 router, which scripts/env.sh maps to the host.
+export const databasePort = Number(process.env.SIBILLA_E2E_ROUTER_PORT ?? 5432)
+
+// The server name the router routes by, which is also the one on the project's
+// certificate.
+export function databaseHost(ref: string): string {
+	return `db.${ref}.sibilla.localhost`
+}
+
 // The token the fixture talks to the platform API with, from env-bootstrap.
 export function platformToken(): string {
 	const file = join(cacheDir, 'platform-token')
@@ -48,7 +57,9 @@ export type SuiteContext = {
 	projectUrl: string
 	publishableKey: string
 	secretKey: string
-	dbUrl: string
+	dbHost: string
+	dbPort: number
+	dbPassword: string
 	mailpitApi: string
 	platformToken: string
 	cliProfile: string
@@ -67,7 +78,9 @@ export function suiteContext(): SuiteContext {
 		projectUrl: read('SIBILLA_E2E_PROJECT_URL'),
 		publishableKey: read('SIBILLA_E2E_PUBLISHABLE_KEY'),
 		secretKey: read('SIBILLA_E2E_SECRET_KEY'),
-		dbUrl: read('SIBILLA_E2E_DB_URL'),
+		dbHost: read('SIBILLA_E2E_DB_HOST'),
+		dbPort: Number(read('SIBILLA_E2E_DB_PORT')),
+		dbPassword: read('SIBILLA_E2E_DB_PASSWORD'),
 		mailpitApi: read('SIBILLA_E2E_MAILPIT_API'),
 		platformToken: read('SIBILLA_E2E_PLATFORM_TOKEN'),
 		cliProfile: read('SIBILLA_E2E_CLI_PROFILE'),

@@ -184,6 +184,11 @@ func (e *Engine) Create(ctx context.Context, ref string) error {
 	if err := e.ensureNamespace(ctx, ref); err != nil {
 		return err
 	}
+	// The chart mounts the certificate, so it has to be there before the
+	// install, and it must be the same one on every later reconcile.
+	if err := e.ensureTLSCertificate(ctx, ref); err != nil {
+		return err
+	}
 
 	last, err := e.lastReleaseStatus(ctx, ref)
 	if err != nil {
