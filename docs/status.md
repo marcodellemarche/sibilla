@@ -30,15 +30,15 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 015: engine | done: `internal/engine` creates, reads and deletes a project through the Helm SDK 4.3.1; readiness from the `Project` condition, the pods and the Jobs; `Create` refuses a failed or half-done release; pins embedded from `deploy/versions.env` by the `deploy` package; `make engine-test` against the local environment |
 | Milestone 1, task 016: platform in the local environment | done: `make env-up` runs the platform Postgres and the `sibilla-api` image (distroless, pinned by digest) in `sibilla-system`, `api.sibilla.localhost`; `admin bootstrap`; `GET /v1/organizations` with tokens; the API's account reads secrets only in project namespaces, enforced by RBAC plus an admission policy (decision 0012) |
 | Milestone 1, task 017: project routes and the reconciler | done: `GET`, `POST`, `DELETE /v1/projects`, `GET /v1/projects/{ref}/api-keys` (legacy and new keys, `reveal=true`), the storage and pooler config `link` reads; a reconciler in the API drives `creating` and `deleting` through the engine with a 15 minute deadline; spec in `docs/spec/projects.md` |
+| Milestone 1, task 018: the CLI against the platform | done: `deploy/dev/cli-profile.yaml`; the pinned CLI lists and links a project created through the API; every project in the local environment and the e2e suite is created and deleted through `POST` and `DELETE /v1/projects`, no Helm outside the operator; the e2e suite has 10 tests |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 018: the CLI against the platform (profile, `projects list`, `link`); the env scripts and the e2e fixture create projects only through the API. In progress (`model-b-pro`).
-2. The 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`.
-3. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-4. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-5. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 019: the 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`. In progress (`model-b`).
+2. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+3. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+4. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
@@ -69,3 +69,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 015 | `model-b` | 1 | yes | 50 min + 21 min (my watchdog stopped it by mistake) + 35 min | Found that the Helm SDK takes the namespace from its settings, not from `Install.Namespace`. Review: a failed pod of a retried Job would mark a project failed forever, and `Create` took a failed install for a created project. The 418 proof caught a bug it had just introduced. Note for the API: the operator deletes finished Jobs after 30 s, so a failed Job is visible only briefly; the API needs its own deadline for creating. |
 | 016 | `model-b-pro` | 2 | yes | 75 min + 35 min + 33 min | Good deployment work (generated database secret, registry for fast rebuilds). Round 1: the account could read every secret in the cluster and the negative check used `read`, not a verb, so it could not fail; build tags were invented, with a made-up story. Round 2: the account could bind itself the project role anywhere and delete foreign namespaces; it proved both by reading the real database password, then closed them with an admission policy. |
 | 017 | `model-b` | 0 | yes | 105 min | Clean, careful work: the restart test found two real bugs (the engine read Helm history before the RoleBinding existed, and a half-done install stayed in creating until the deadline) and fixed them. Refused `db_pass` rather than accept and ignore it. It also edited `status.md` and `handoff.md`, which are the planner's; the edits were right and kept. |
+| 018 | `model-b-pro` | 0 | yes | 100 min (stopped by a session end during its last from-scratch run, after committing) | Good work, all checks green on its own run. Planner fixed four small points instead of a review round: the refused-token test also accepted a network error, so it passed with the API down; `project-delete` said "gone" on any API error; `env-status` did not fail on an unhealthy project; a dead stub function. |
