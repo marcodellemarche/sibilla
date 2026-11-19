@@ -37,7 +37,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. `db pull`.
+1. Task 021: `db pull`. In progress (`model-b-pro`).
 2. The console: sign-in, organizations, create, list and delete projects, the Studio link.
 3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 

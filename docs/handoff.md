@@ -19,7 +19,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. The order in `status.md` under Next, starting with `db pull`.
+1. Task 021, `db pull` (in progress, brief `docs/tasks/021-db-pull.md`), then the order in `status.md` under Next.
 
 ## Things to know
 
