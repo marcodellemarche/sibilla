@@ -7,6 +7,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 project="smoke"
 url="http://$project.sibilla.localhost:18000"
+# The project's ref, read from env-project-create's output: the platform
+# generates it, and every later step addresses the project through it.
+ref=
 mail_api="http://mail.sibilla.localhost:18000/api/v1"
 # Unique per run: a leftover mail from an earlier smoke must never be
 # read as this run's magic link.
@@ -19,7 +22,13 @@ step_out=$(mktemp)
 trap 'rm -f "$step_out"' EXIT
 note() { printf '   > %s\n' "$*"; }
 
-cleanup() { make -C "$here" env-project-delete NAME="$project" >/dev/null 2>&1 || true; }
+cleanup() {
+	if [ -n "$ref" ]; then
+		make -C "$here" env-project-delete NAME="$ref" >/dev/null 2>&1 || true
+	else
+		make -C "$here" env-project-delete NAME="$project" >/dev/null 2>&1 || true
+	fi
+}
 
 # step <name> <command...>: silent on success, output shown on failure so the
 # FAIL line sits next to the relevant output.
@@ -38,11 +47,14 @@ step() {
 create_project() {
 	local out
 	out=$(make -C "$here" env-project-create NAME="$project" 2>&1) || { printf '%s\n' "$out"; return 1; }
+	ref=$(awk -F': ' '/^  ref:/{print $2}' <<<"$out")
 	key=$(awk -F': ' '/^  publishable key:/{print $2}' <<<"$out")
-	if [ -z "$key" ]; then
+	if [ -z "$ref" ] || [ -z "$key" ]; then
 		printf '%s\n' "$out"
 		return 1
 	fi
+	url="http://$ref.sibilla.localhost:18000"
+	note "ref: $ref"
 	note "publishable key: $key"
 }
 
