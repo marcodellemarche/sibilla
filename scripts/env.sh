@@ -75,11 +75,14 @@ pull_images() {
 
 import_images() {
 	note "importing the images into the node"
-	local started=$SECONDS
-	if ! timeout 1800 "$k3d" image import -c "$cluster" "${preload_images[@]}" >/dev/null 2>&1; then
-		die "cannot import the images into the cluster"
+	local started=$SECONDS out rc
+	if out=$(timeout 1800 "$k3d" image import -c "$cluster" "${preload_images[@]}" 2>&1); then
+		note "images imported in $((SECONDS - started))s"
+	else
+		rc=$?
+		printf '%s\n' "$out" >&2
+		die "cannot import the images into the cluster (k3d exited $rc)"
 	fi
-	note "images imported in $((SECONDS - started))s"
 }
 
 # --- the inotify limit ----------------------------------------------------------

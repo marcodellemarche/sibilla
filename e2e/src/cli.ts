@@ -9,10 +9,10 @@ export type CliResult = { status: number | null; output: string }
 
 const cliEntry = join(e2eRoot, 'node_modules', 'supabase', 'dist', 'supabase.js')
 
-// --workdir pins the supabase/ folder to this package instead of letting the
-// CLI search upward and find something else.
+// --workdir pins the supabase/ folder to this package; --agent yes keeps the
+// machine-readable output on stdout, which the CLI drops inside CI otherwise.
 export function cli(args: string[]): CliResult {
-	const result = spawnSync(process.execPath, [cliEntry, ...args, '--workdir', e2eRoot], {
+	const result = spawnSync(process.execPath, [cliEntry, ...args, '--agent', 'yes', '--workdir', e2eRoot], {
 		cwd: e2eRoot,
 		encoding: 'utf8',
 		env: {

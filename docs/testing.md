@@ -6,7 +6,7 @@ How to verify anything. This file grows with the harness; today it describes `ma
 
 `scripts/env.sh`, driven through Make targets, brings up everything a project needs on a development machine: a k3d cluster `sibilla-dev`, the pinned community operator, the Mailpit mail catcher, one namespace per project and one host name per project. `deploy/versions.env` holds every pinned version; scripts read it and nothing else.
 
-Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address (systemd-resolved does this by default); host port 18000 free. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
+Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host port 18000 free. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
 
 | Target | What it does |
 |---|---|
@@ -80,6 +80,23 @@ To read a failure, look at the line the runner printed for the test: it carries 
 |---|---|---|
 | Everything fast | `make check` | format, lint, typecheck, unit tests, fast integration tests |
 | CI | same two commands | nothing CI-only |
+
+## CI
+
+GitHub Actions runs the same two commands, from `.github/workflows/ci.yml`.
+
+| Job | What it runs | When |
+|---|---|---|
+| `check` | `make check` | every push, every pull request |
+| `e2e` | `make e2e`, then `make env-down` even after a failure | push to `main`, pull requests, manual (`gh workflow run ci.yml --ref <branch>`) |
+
+Tool versions are written once at the top of the workflow (Go comes from `go.mod`), every third-party action is pinned to a commit SHA, and the caches are keyed with `hashFiles` on the files that pin what they hold (`e2e/package-lock.json`, `Makefile`, `deploy/versions.env`). Changing one of them only costs a cache miss.
+
+Before `make e2e` the workflow frees runner disk: the images the runner ships with are not needed and `k3d image import` needs room for the tar. On `ubuntu-24.04` everything `make env-up` needs is there; `*.localhost` resolves without any extra step.
+
+When `e2e` fails, `scripts/ci-diagnostics.sh` runs before `make env-down` and is uploaded as the artifact `e2e-failure`: the output of `make env-status`, `kubectl get pods -A`, and when the project still exists its pods' logs (tail 500 lines each). No keys file is ever included.
+
+To read a failure, open the run and read the tests' own messages first; the artifact is for what the messages do not show. To rerun a job: `gh run rerun <run id> --failed`, or `gh workflow run ci.yml --ref <branch>` for a fresh run; the Actions page has a button for both.
 
 ## Rules for failure output
 
