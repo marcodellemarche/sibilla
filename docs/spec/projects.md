@@ -76,7 +76,7 @@ create role "cli_login_postgres" login password '<32 random bytes>' valid until 
 
 and answers 201. The password is 32 random bytes in hex. `ttl_seconds` is 300. The role name is the fixed `cli_login_postgres`, and only that name stays out of a pulled migration: the CLI's default diff engine (pg-delta) filters roles by an exact-name list it ships, and `cli_login_postgres` is the login role that list names; the glob `cli_login_.*` the CLI also carries is what the legacy differ reads, which the default engine does not use. Any other spelling lands in the migration as a `CREATE ROLE` statement. `read_only: true` in the request body (the only field the CLI sends, always `false` today) gets 400: the role is a member of `postgres`, and `default_transaction_read_only` is a default the session can turn off, so it would not make the role read only.
 
-Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. A mint that finds the role still there rotates its password and expiry instead of dropping it, so a session that is already open keeps running; the fixed name means there is at most one role at a time, never a list of expired ones. Roles minted before the fixed name existed (random `cli_login_<hex>`) are removed on the next mint for that project: every mint first drops the roles whose `rolvaliduntil` has passed, and a role that cannot be dropped because it owns something is set `nologin` instead.
+Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. A mint that finds the role still there rotates its password and expiry instead of dropping it, so a session that is already open keeps running; the fixed name means there is at most one role at a time, never a list of expired ones. Every mint also drops any `cli_login_` role whose `rolvaliduntil` has passed, and sets `nologin` on one that cannot be dropped because it owns something.
 
 The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the database does not answer. Each mint is audited as `login_role.created` with the role's name and the TTL, never the password.
 
@@ -120,4 +120,5 @@ Every status change is audited as `store.SystemActor`, with the reason.
 ### Limits
 
 - One API replica. Two replicas would each run a reconciler and could start the same install twice. The engine is idempotent per project and the second install waits for the release, but the fix is a leader election, not more replicas.
+- One login role per project: two CLI commands that mint at almost the same time race, and the second mint changes the password the first is still opening connections with, so the first fails with an authentication error and works when run again.
 - The reconciler's own deadline is the only clock: a project that would come up after 15 minutes is marked failed even though the install is still running.
