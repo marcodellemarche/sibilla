@@ -1,6 +1,6 @@
 # Handoff
 
-Written 2026-11-18, end of the third session. The harness is done except CI.
+Written 2026-11-19, during the fourth session. The harness is done; milestone 1 is under way.
 
 ## What happened
 
@@ -16,7 +16,7 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 
 ## Do next
 
-1. The CLI against the platform: profile, `projects list`, `link`; the env scripts and the e2e fixture create projects through the API.
+1. Task 018 (in progress), then the order in `status.md` under Next.
 
 ## Things to know
 
