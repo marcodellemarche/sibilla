@@ -38,7 +38,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Task 022: keep our `cli_login_*` roles out of pulled migrations. The pinned CLI has `cli_login_.*` in a list of excluded roles, yet a pull wrote ten `cli_login` lines, among them `CREATE ROLE ... LOGIN` for every role still valid, including the one the pull itself used.
+1. Task 022: keep our `cli_login_*` roles out of pulled migrations. In progress (`model-b-pro`). The pinned CLI has `cli_login_.*` in a list of excluded roles, yet a pull wrote ten `cli_login` lines, among them `CREATE ROLE ... LOGIN` for every role still valid, including the one the pull itself used.
 2. The console: sign-in, organizations, create, list and delete projects, the Studio link.
 3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
