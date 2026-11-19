@@ -32,14 +32,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 017: project routes and the reconciler | done: `GET`, `POST`, `DELETE /v1/projects`, `GET /v1/projects/{ref}/api-keys` (legacy and new keys, `reveal=true`), the storage and pooler config `link` reads; a reconciler in the API drives `creating` and `deleting` through the engine with a 15 minute deadline; spec in `docs/spec/projects.md` |
 | Milestone 1, task 018: the CLI against the platform | done: `deploy/dev/cli-profile.yaml`; the pinned CLI lists and links a project created through the API; every project in the local environment and the e2e suite is created and deleted through `POST` and `DELETE /v1/projects`, no Helm outside the operator; the e2e suite has 10 tests |
 | Milestone 1, task 019: the 5432 router and TLS on every project's Postgres | done: `cmd/sibilla-router` computes the project from the TLS server name (`db.<ref>.<domain>`) and passes the TLS stream through, with no cluster access and no state; plaintext gets a Postgres `ErrorResponse`; the engine writes a self-signed certificate per project and the values turn `ssl` on through the `singleDatabase.pod` overlay, no image change; the CLI links, pushes and lists with no `--remote <url>` and no port-forward; 12 e2e tests |
+| Milestone 1, task 020: `cli/login-role`, `secrets`, `gen types` | done: `db push` with only a platform token through a five-minute login role the API mints as `supabase_admin`; `secrets set/list/unset` in a Secret in the project's namespace, listed as SHA-256 digests; `gen types typescript` from the project's postgres-meta; no database password left in the e2e suite or the env scripts; 14 e2e tests |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 020: `cli/login-role`, `secrets`, `gen types`. In progress (`model-b`).
-2. `db pull`.
-3. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-4. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. `db pull`.
+2. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
@@ -72,3 +72,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 017 | `model-b` | 0 | yes | 105 min | Clean, careful work: the restart test found two real bugs (the engine read Helm history before the RoleBinding existed, and a half-done install stayed in creating until the deadline) and fixed them. Refused `db_pass` rather than accept and ignore it. It also edited `status.md` and `handoff.md`, which are the planner's; the edits were right and kept. |
 | 018 | `model-b-pro` | 0 | yes | 100 min (stopped by a session end during its last from-scratch run, after committing) | Good work, all checks green on its own run. Planner fixed four small points instead of a review round: the refused-token test also accepted a network error, so it passed with the API down; `project-delete` said "gone" on any API error; `env-status` did not fail on an unhealthy project; a dead stub function. |
 | 019 | `model-b` | 0 | yes | 180 min | Strong work: read the operator source to learn the overlay is a strategic merge whose `args` replace the operator's, found the key permission rule by trying four modes, caught that a bare `--remote` is what targets the linked project (the brief was wrong), proved the routing can fail with a deliberately wrong router, and guarded host port 5432 in CI and `env-up`. One breach: on a 92% full disk it ran `docker builder prune -f`, which clears the build cache of every project on the host. |
+| 020 | `model-b` | 0 | yes | 95 min | Very good: tried the brief's plan on the pinned image first and found it wrong (`postgres` is not a superuser and cannot grant itself, so the API connects as `supabase_admin`), read the CLI binary for the exact request body, read postgres-meta's source for the route, proved the push uses the minted role, and wrote the new database reach into decision 0012. Planner fixed one point: `read_only` set only `default_transaction_read_only`, which a session can turn off, so it is now refused with 400. |
