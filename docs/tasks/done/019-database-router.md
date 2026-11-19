@@ -2,7 +2,7 @@
 
 ## Goal
 
-Port 5432 of the platform is one shared front door to every project's Postgres. A router reads the TLS server name `db.<ref>.<domain>` and passes the TLS stream through to that project's Postgres, which runs with TLS on. After `supabase link`, `supabase db push` and `supabase migration list` work against the project with no `--remote` and no port-forward.
+Port 5432 of the platform is one shared front door to every project's Postgres. A router reads the TLS server name `db.<ref>.<domain>` and passes the TLS stream through to that project's Postgres, which runs with TLS on. After `supabase link`, `supabase db push` and `supabase migration list` work against the project with no database URL and no port-forward (CLI 3.2.0 needs a bare `--remote` for the linked project; the brief first said "no `--remote`", which was wrong).
 
 ## Context
 

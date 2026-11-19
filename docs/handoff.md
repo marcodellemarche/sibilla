@@ -35,6 +35,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 - Recurring review findings: checks that cannot fail, files outside the brief's scope (root `.gitignore`, downloads in the repo root), claims in FINDINGS from reading code rather than running it. Rerun every verification yourself and read what each PASS line actually compared.
 - The engine scripts raise the host's `fs.inotify.max_user_instances` to 512 while they run and restore it; Marco accepted that. Envoy does not start at the default 128.
 - The engine images are cached in the host's Docker; a full engine run takes about 15 minutes.
+- The host disk is above 90% full; kubelet stops starting pods near that. Never prune Docker globally (`docker builder prune`, `system prune`): ask Marco to free space instead.
 - This machine has containers and volumes from Marco's other projects (`supabase_edge_runtime_notes`, a kind cluster, a minio). Never remove what our scripts did not create.
 - The remote is `git@github.com:marcodellemarche/sibilla.git`, private (Marco, 2026-11-19). Push `main` only after a task is closed and verified.
 - `link` probes `https://<ref>.<project_host>` on 443; on this machine 443 is bound only on the Tailscale address, so the probes fail and `link` still exits 0.
