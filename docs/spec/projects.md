@@ -74,7 +74,7 @@ The API connects to the project's Postgres from inside the cluster as `supabase_
 create role "cli_login_<16 hex>" login password '<32 random bytes>' valid until '<now + ttl>' in role postgres
 ```
 
-and answers 201. The role name is `cli_login_` and 16 hex characters; the password is 32 random bytes in hex. `ttl_seconds` is 300. `read_only` in the request body (the only field the CLI sends, always `false` today) adds `default_transaction_read_only`, so such a role can log in but not write.
+and answers 201. The role name is `cli_login_` and 16 hex characters; the password is 32 random bytes in hex. `ttl_seconds` is 300. `read_only: true` in the request body (the only field the CLI sends, always `false` today) gets 400: the role is a member of `postgres`, and `default_transaction_read_only` is a default the session can turn off, so it would not make the role read only.
 
 Expiry is enforced by Postgres itself through `valid until`: once it passes, a login with that role fails. The roles are also removed, on the next mint for that project: every mint first drops the roles whose `rolvaliduntil` has passed, and a role that cannot be dropped because it owns something is set `nologin` instead. A project that is never pushed to again keeps its expired roles, which cannot log in.
 

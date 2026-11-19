@@ -48,17 +48,17 @@ func TestLoginRole(t *testing.T) {
 		}
 	})
 
-	t.Run("the read_only flag reaches the engine", func(t *testing.T) {
+	t.Run("a read-only role is refused and nothing is minted", func(t *testing.T) {
 		fake.mu.Lock()
-		fake.loginRoleReadOnly = nil
+		before := fake.loginRoleCalls
 		fake.mu.Unlock()
-		if rec := do(t, handler, http.MethodPost, path, token, `{"read_only":true}`); rec.Code != http.StatusCreated {
-			t.Fatalf("status = %d, want 201: %s", rec.Code, rec.Body.String())
+		if rec := do(t, handler, http.MethodPost, path, token, `{"read_only":true}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
 		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
-		if len(fake.loginRoleReadOnly) != 1 || !fake.loginRoleReadOnly[0] {
-			t.Fatalf("read_only reached the engine as %v, want [true]", fake.loginRoleReadOnly)
+		if fake.loginRoleCalls != before {
+			t.Fatalf("the engine minted a role for a read-only request")
 		}
 	})
 

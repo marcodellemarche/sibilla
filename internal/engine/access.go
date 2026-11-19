@@ -62,7 +62,7 @@ type Secret struct {
 // CreateLoginRole mints a role in the project's database that can log in for
 // ttl and is a member of postgres, which is what the CLI switches to. Roles
 // minted earlier and past their expiry are dropped first.
-func (e *Engine) CreateLoginRole(ctx context.Context, ref string, ttl time.Duration, readOnly bool) (LoginRole, error) {
+func (e *Engine) CreateLoginRole(ctx context.Context, ref string, ttl time.Duration) (LoginRole, error) {
 	if err := ValidateRef(ref); err != nil {
 		return LoginRole{}, err
 	}
@@ -100,12 +100,6 @@ func (e *Engine) CreateLoginRole(ctx context.Context, ref string, ttl time.Durat
 		quoteIdentifier(role), quoteLiteral(secret), quoteLiteral(expires.Format(time.RFC3339)))
 	if _, err := conn.Exec(ctx, create); err != nil {
 		return LoginRole{}, fmt.Errorf("engine: create the login role in %s: %w", ref, err)
-	}
-	if readOnly {
-		alter := fmt.Sprintf("alter role %s set default_transaction_read_only = on", quoteIdentifier(role))
-		if _, err := conn.Exec(ctx, alter); err != nil {
-			return LoginRole{}, fmt.Errorf("engine: make the login role of %s read only: %w", ref, err)
-		}
 	}
 	return LoginRole{Role: role, Password: secret, TTL: ttl}, nil
 }

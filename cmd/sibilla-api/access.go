@@ -28,8 +28,9 @@ var secretNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 const reservedSecretPrefix = "SUPABASE_"
 
 // loginRoleRequest is V1CreateLoginRoleBody. read_only is the only field the
-// CLI sends (always false today); a read-only role gets
-// default_transaction_read_only, so it can log in but not write.
+// CLI sends, always false today. A read-only role is refused: the role is a
+// member of postgres, and default_transaction_read_only is only a default the
+// session can turn off, so it would not be read only.
 type loginRoleRequest struct {
 	ReadOnly bool `json:"read_only"`
 }
@@ -77,7 +78,12 @@ func (a *api) handleLoginRole(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 
-	role, err := a.engine.CreateLoginRole(r.Context(), project.Ref, loginRoleTTL, body.ReadOnly)
+	if body.ReadOnly {
+		writeError(w, http.StatusBadRequest, "read-only login roles are not supported")
+		return
+	}
+
+	role, err := a.engine.CreateLoginRole(r.Context(), project.Ref, loginRoleTTL)
 	if err != nil {
 		a.logger.Printf("mint a login role for %s: %v", project.Ref, err)
 		writeError(w, http.StatusServiceUnavailable, "cannot reach the project's database right now")

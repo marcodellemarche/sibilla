@@ -44,17 +44,17 @@ type fakeEngine struct {
 
 	// The database side: the login role and the secrets a test asked for, and
 	// the errors it wants back.
-	loginRole         engine.LoginRole
-	loginRoleError    error
-	loginRoleTTL      time.Duration
-	loginRoleReadOnly []bool
-	secrets           map[string]engine.Secret
-	secretsError      error
-	secretsSet        []map[string]string
-	secretsDeleted    [][]string
-	types             string
-	typesError        error
-	typesSchemas      [][]string
+	loginRole      engine.LoginRole
+	loginRoleError error
+	loginRoleTTL   time.Duration
+	loginRoleCalls int
+	secrets        map[string]engine.Secret
+	secretsError   error
+	secretsSet     []map[string]string
+	secretsDeleted [][]string
+	types          string
+	typesError     error
+	typesSchemas   [][]string
 
 	created []string
 	deleted []string
@@ -186,11 +186,11 @@ func (f *fakeEngine) deletedRefs() []string {
 // only log.
 var errEngineUnavailable = errors.New("the cluster is not reachable")
 
-func (f *fakeEngine) CreateLoginRole(ctx context.Context, ref string, ttl time.Duration, readOnly bool) (engine.LoginRole, error) {
+func (f *fakeEngine) CreateLoginRole(ctx context.Context, ref string, ttl time.Duration) (engine.LoginRole, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.loginRoleTTL = ttl
-	f.loginRoleReadOnly = append(f.loginRoleReadOnly, readOnly)
+	f.loginRoleCalls++
 	if f.loginRoleError != nil {
 		return engine.LoginRole{}, f.loginRoleError
 	}
