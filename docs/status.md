@@ -31,14 +31,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 016: platform in the local environment | done: `make env-up` runs the platform Postgres and the `sibilla-api` image (distroless, pinned by digest) in `sibilla-system`, `api.sibilla.localhost`; `admin bootstrap`; `GET /v1/organizations` with tokens; the API's account reads secrets only in project namespaces, enforced by RBAC plus an admission policy (decision 0012) |
 | Milestone 1, task 017: project routes and the reconciler | done: `GET`, `POST`, `DELETE /v1/projects`, `GET /v1/projects/{ref}/api-keys` (legacy and new keys, `reveal=true`), the storage and pooler config `link` reads; a reconciler in the API drives `creating` and `deleting` through the engine with a 15 minute deadline; spec in `docs/spec/projects.md` |
 | Milestone 1, task 018: the CLI against the platform | done: `deploy/dev/cli-profile.yaml`; the pinned CLI lists and links a project created through the API; every project in the local environment and the e2e suite is created and deleted through `POST` and `DELETE /v1/projects`, no Helm outside the operator; the e2e suite has 10 tests |
+| Milestone 1, task 019: the 5432 router and TLS on every project's Postgres | done: `cmd/sibilla-router` computes the project from the TLS server name (`db.<ref>.<domain>`) and passes the TLS stream through, with no cluster access and no state; plaintext gets a Postgres `ErrorResponse`; the engine writes a self-signed certificate per project and the values turn `ssl` on through the `singleDatabase.pod` overlay, no image change; the CLI links, pushes and lists with no `--remote <url>` and no port-forward; 12 e2e tests |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 019: the 5432 router as a product component and TLS on each project's Postgres, so `db push` works after `link` without `--remote`. In progress (`model-b`).
-2. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
-3. The console: sign-in, organizations, create, list and delete projects, the Studio link.
-4. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. `secrets set`, `gen types`, `db pull`, and `cli/login-role`.
+2. The console: sign-in, organizations, create, list and delete projects, the Studio link.
+3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 

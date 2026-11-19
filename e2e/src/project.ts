@@ -1,16 +1,13 @@
 // The project, created and deleted through the platform API with a token from
-// env-bootstrap, plus the port-forward the CLI needs to reach the project's
-// Postgres, which the cluster does not expose.
+// env-bootstrap, and the address of its database on the platform's 5432.
 
-import { spawn, spawnSync } from 'node:child_process'
-import { createServer } from 'node:net'
+import { spawnSync } from 'node:child_process'
 import {
 	kubeconfigPath,
 	platformToken,
 	type ProjectKeys,
 } from './env.ts'
 
-const portForwardReadyMs = 30000
 const createTimeoutMs = 20 * 60 * 1000
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): { status: number | null; output: string } {
@@ -79,8 +76,8 @@ export async function createProject(name: string): Promise<ProjectKeys> {
 		throw new Error(`the api-keys answer has no publishable or secret key: ${JSON.stringify(keys.body)}`)
 	}
 
-	// Dev only: the port-forwarded `db push` still needs the database
-	// password, which the Management API does not expose.
+	// Dev only: the CLI still needs the database password, which the Management
+	// API does not expose until cli/login-role exists.
 	const password = dbPassword(ref)
 	if (password === '') throw new Error(`the secret of ${ref} has no database password`)
 
@@ -117,64 +114,4 @@ export async function deleteProject(ref: string): Promise<void> {
 		if (Date.now() > deadline) throw new Error(`project ${ref} still answers ${shown.status} after 15 minutes`)
 		await new Promise((resolve) => setTimeout(resolve, 5000))
 	}
-}
-
-async function freePort(): Promise<number> {
-	return await new Promise((resolve, reject) => {
-		const server = createServer()
-		server.once('error', reject)
-		server.listen(0, '127.0.0.1', () => {
-			const address = server.address()
-			if (address === null || typeof address === 'string') {
-				server.close()
-				reject(new Error('cannot pick a free local port'))
-				return
-			}
-			server.close(() => resolve(address.port))
-		})
-	})
-}
-
-export type PortForward = { localPort: number; stop: () => void }
-
-// Bound to the pod the Service pointed at when it started, and the suite never
-// restarts Postgres, so one forward lasts the run.
-export async function startPortForward(ref: string): Promise<PortForward> {
-	const localPort = await freePort()
-	const service = `svc/${ref}-supabase-project-postgres`
-	const child = spawn('kubectl', ['port-forward', '-n', ref, service, `${localPort}:5432`], {
-		env: { ...process.env, KUBECONFIG: kubeconfigPath },
-		stdio: ['ignore', 'pipe', 'pipe'],
-	})
-
-	const stop = (): void => {
-		if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
-	}
-
-	await new Promise<void>((resolve, reject) => {
-		let seen = ''
-		const timer = setTimeout(() => {
-			stop()
-			reject(new Error(`kubectl port-forward to ${service} did not start in ${portForwardReadyMs / 1000}s:\n${seen}`))
-		}, portForwardReadyMs)
-		const onData = (chunk: Buffer): void => {
-			seen += chunk.toString()
-			if (seen.includes(`Forwarding from 127.0.0.1:${localPort}`)) {
-				clearTimeout(timer)
-				resolve()
-			}
-		}
-		child.stdout?.on('data', onData)
-		child.stderr?.on('data', onData)
-		child.once('exit', (code) => {
-			clearTimeout(timer)
-			reject(new Error(`kubectl port-forward to ${service} exited ${code}:\n${seen}`))
-		})
-	})
-
-	return { localPort, stop }
-}
-
-export function databaseUrl(keys: ProjectKeys, localPort: number): string {
-	return `postgresql://postgres:${encodeURIComponent(keys.dbPassword)}@127.0.0.1:${localPort}/postgres`
 }

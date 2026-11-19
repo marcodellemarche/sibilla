@@ -1,15 +1,15 @@
 // The end-to-end run: one project for the whole suite, created and deleted
-// through the platform API, a port-forward to its Postgres for the CLI, then
-// the tests, then the project goes away again.
+// through the platform API, then the tests, then the project goes away again.
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createProject, databaseUrl, deleteProject, startPortForward, type PortForward } from './src/project.ts'
-import { cliProfile, e2eRoot, mailpitApi, platformToken as readPlatformToken } from './src/env.ts'
+import { createProject, deleteProject } from './src/project.ts'
+import { cliProfile, databaseHost, databasePort, e2eRoot, mailpitApi, platformToken as readPlatformToken } from './src/env.ts'
 
 const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
 const testFiles = [
 	'test/cli.test.ts',
+	'test/router.test.ts',
 	'test/api.test.ts',
 	'test/auth.test.ts',
 	'test/rest.test.ts',
@@ -58,17 +58,12 @@ let running: ChildProcess | null = null
 
 async function main(): Promise<number> {
 	const name = projectName()
-	let forward: PortForward | null = null
 	let ref: string | null = null
 	let stopping = false
 
 	// Returns false when the project could not be deleted, so the run fails even
 	// if every test passed.
 	const cleanup = async (): Promise<boolean> => {
-		if (forward !== null) {
-			forward.stop()
-			forward = null
-		}
 		if (ref === null) return true
 		if (keep) {
 			console.log(`\nSIBILLA_E2E_KEEP=1: project ${name} kept, delete it with: make env-project-delete NAME=${ref}`)
@@ -104,8 +99,7 @@ async function main(): Promise<number> {
 		ref = keys.projectRef
 		note(`url: ${keys.projectUrl}`)
 
-		forward = await startPortForward(ref)
-		note(`port-forward to Postgres on 127.0.0.1:${forward.localPort}`)
+		note(`database on ${databaseHost(ref)}:${databasePort}`)
 
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
@@ -114,7 +108,9 @@ async function main(): Promise<number> {
 			SIBILLA_E2E_PROJECT_URL: keys.projectUrl,
 			SIBILLA_E2E_PUBLISHABLE_KEY: keys.publishableKey,
 			SIBILLA_E2E_SECRET_KEY: keys.secretKey,
-			SIBILLA_E2E_DB_URL: databaseUrl(keys, forward.localPort),
+			SIBILLA_E2E_DB_HOST: databaseHost(ref),
+			SIBILLA_E2E_DB_PORT: String(databasePort),
+			SIBILLA_E2E_DB_PASSWORD: keys.dbPassword,
 			SIBILLA_E2E_MAILPIT_API: mailpitApi,
 			SIBILLA_E2E_PLATFORM_TOKEN: readPlatformToken(),
 			SIBILLA_E2E_CLI_PROFILE: cliProfile,

@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +31,7 @@ func devConfig() Config {
 func testEngine(t *testing.T, config Config) *Engine {
 	t.Helper()
 	// The engine contacts no cluster for values, so the clients can be nil.
-	return &Engine{config: config}
+	return &Engine{config: config, versions: deploy.Versions{ProjectChart: "supabase-project"}}
 }
 
 func TestValuesAreWhatTheChartExpects(t *testing.T) {
@@ -208,4 +210,79 @@ func authConfig(t *testing.T, values map[string]any) map[string]string {
 		config[name] = value
 	}
 	return config
+}
+
+// The singleDatabase overlay is what turns TLS on: without it the router has
+// nothing to route by, so the keys it relies on are checked by name.
+func TestValuesTurnOnPostgresTls(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	values, err := testEngine(t, devConfig()).values(ref)
+	if err != nil {
+		t.Fatalf("values: %v", err)
+	}
+
+	if got := lookup(t, values, "singleDatabase.pod.spec.securityContext.fsGroup"); got != float64(101) && got != 101 {
+		t.Errorf("fsGroup = %v, want 101 (the postgres group of the pinned image)", got)
+	}
+
+	containers, ok := lookup(t, values, "singleDatabase.pod.spec.containers").([]any)
+	if !ok || len(containers) != 1 {
+		t.Fatalf("containers = %#v, want one entry for postgres", containers)
+	}
+	postgres, ok := containers[0].(map[string]any)
+	if !ok || postgres["name"] != "postgres" {
+		t.Fatalf("the container is %#v, want name postgres", containers[0])
+	}
+
+	// args has no merge key in the Pod spec, so this list replaces the
+	// operator's: everything it sets has to be repeated here.
+	args, ok := postgres["args"].([]any)
+	if !ok {
+		t.Fatalf("args = %#v, want a list", postgres["args"])
+	}
+	joined := make([]string, 0, len(args))
+	for _, arg := range args {
+		joined = append(joined, fmt.Sprint(arg))
+	}
+	for _, want := range []string{
+		"config_file=/etc/postgresql/postgresql.conf",
+		"log_min_messages=fatal",
+		"ssl=on",
+		"ssl_cert_file=/etc/postgresql-tls/tls.crt",
+		"ssl_key_file=/etc/postgresql-tls/tls.key",
+	} {
+		if !slices.Contains(joined, want) {
+			t.Errorf("args %v has no %q", joined, want)
+		}
+	}
+
+	mounts, ok := postgres["volumeMounts"].([]any)
+	if !ok || len(mounts) != 1 {
+		t.Fatalf("volumeMounts = %#v, want the one certificate mount", postgres["volumeMounts"])
+	}
+	mount := mounts[0].(map[string]any)
+	if mount["name"] != "postgres-tls" || mount["mountPath"] != "/etc/postgresql-tls" {
+		t.Errorf("the mount is %#v, want postgres-tls at /etc/postgresql-tls", mount)
+	}
+
+	volumes, ok := lookup(t, values, "singleDatabase.pod.spec.volumes").([]any)
+	if !ok || len(volumes) != 1 {
+		t.Fatalf("volumes = %#v, want the one certificate volume", volumes)
+	}
+	volume := volumes[0].(map[string]any)
+	if volume["name"] != "postgres-tls" {
+		t.Errorf("the volume is %#v, want postgres-tls", volume)
+	}
+	secret, ok := volume["secret"].(map[string]any)
+	if !ok {
+		t.Fatalf("the volume source is %#v, want a secret", volume["secret"])
+	}
+	if want := ref + "-supabase-project-postgres-tls"; secret["secretName"] != want {
+		t.Errorf("secretName = %v, want %q", secret["secretName"], want)
+	}
+	// Postgres loads a root-owned key only at 0640 or less; a Secret volume is
+	// owned by root.
+	if secret["defaultMode"] != float64(0o640) && secret["defaultMode"] != 0o640 {
+		t.Errorf("defaultMode = %v, want 0640", secret["defaultMode"])
+	}
 }

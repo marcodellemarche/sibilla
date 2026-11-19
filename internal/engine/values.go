@@ -15,6 +15,7 @@ var valuesTemplate string
 // valuesData is what the values template substitutes.
 type valuesData struct {
 	PublicURL      string
+	TLSSecretName  string
 	Host           string
 	IngressClass   string
 	SMTPAdminEmail string
@@ -37,6 +38,7 @@ func (e *Engine) values(ref string) (map[string]any, error) {
 
 	data := valuesData{
 		PublicURL:      e.PublicURL(ref),
+		TLSSecretName:  e.TLSSecretName(ref),
 		Host:           e.Host(ref),
 		IngressClass:   e.config.IngressClass,
 		SMTPAdminEmail: "admin@" + e.config.ProjectDomain,
