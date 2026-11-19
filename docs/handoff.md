@@ -13,7 +13,7 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 
 ## Do next
 
-1. Ask Marco for the remote (host and visibility), then write the CI brief: the same `make check` and `make e2e`, nothing CI-only.
+1. Task 013: CI on GitHub Actions, the same `make check` and `make e2e`, nothing CI-only.
 2. Plan milestone 1 (`roadmap.md`). The platform API replaces the env scripts' direct Helm calls for creating projects; the e2e fixture then creates projects through the API, and `supabase link` joins the suite.
 
 ## Things to know
@@ -31,5 +31,5 @@ Written 2026-11-18, end of the third session. The harness is done except CI.
 - The engine scripts raise the host's `fs.inotify.max_user_instances` to 512 while they run and restore it; Marco accepted that. Envoy does not start at the default 128.
 - The engine images are cached in the host's Docker; a full engine run takes about 15 minutes.
 - This machine has containers and volumes from Marco's other projects (`supabase_edge_runtime_notes`, a kind cluster, a minio). Never remove what our scripts did not create.
-- No remote exists. Do not push anywhere without asking.
+- The remote is `git@github.com:marcodellemarche/sibilla.git`, private (Marco, 2026-11-19). Push `main` only after a task is closed and verified.
 - `link` probes `https://<ref>.<project_host>` on 443; on this machine 443 is bound only on the Tailscale address, so the probes fail and `link` still exits 0.

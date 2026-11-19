@@ -4,7 +4,7 @@ Last updated: 2026-11-18.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done except CI: `make check` (with a self-test that proves deliberate breaks fail), a local environment, and `make e2e` with the CLI, supabase-js and Mailpit. CI waits for a remote.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done except CI: `make check` (with a self-test that proves deliberate breaks fail), a local environment, and `make e2e` with the CLI, supabase-js and Mailpit. CI is task 013.
 
 | Item | State |
 |---|---|
@@ -25,11 +25,11 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Harness, task 010: `make check` and a Go skeleton | done: gofmt, go vet, staticcheck, shellcheck, go test; `make check-selftest` proves six deliberate breaks fail with the file named |
 | Harness, task 011: local environment | done: `make env-up`, `env-status`, `env-project-create`, `env-project-delete`, `env-smoke`, `env-down`; k3d with the operator 0.8.4 and Mailpit, projects on `<name>.sibilla.localhost:18000`, magic link mail through Mailpit |
 | Harness, task 012: end-to-end suite | done: `make e2e` creates a project, the CLI pushes migrations (`--remote`, not `--db-url`, in CLI 3.2.0), supabase-js covers magic link through Mailpit, REST with row-level security, storage, Realtime; a permissive policy makes the REST and Realtime tests fail with who saw what |
-| Harness, CI | waits for Marco's choice of remote |
+| Harness, task 013: CI | in progress (`model-b-pro`); remote `marcodellemarche/sibilla`, private (Marco, 2026-11-19) |
 
 ## Next
 
-1. CI running `make check` and `make e2e`, once Marco picks a remote.
+1. Task 013: CI running `make check` and `make e2e` on GitHub Actions.
 2. Plan milestone 1 (`roadmap.md`): the platform API with projects create, list and delete on the engine, the 5432 router, `supabase link`, `db push`, `db pull`, `gen types`, `secrets set` against it, and the data model for organizations, quotas and audit.
 
 ## Open questions
@@ -38,7 +38,6 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 |---|---|---|
 | License | Marco | Apache-2.0, same as most of upstream |
 | Edge Runtime version: follow the CLI's bundler tag or the self-hosted stack's | planner, before milestone 2 | undecided; they differ today (`v1.79.1` and `v1.77.9`) |
-| Remote repository and visibility | Marco | none yet, local only |
 
 ## Implementer comparison
 
