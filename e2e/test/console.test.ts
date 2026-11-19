@@ -140,9 +140,15 @@ test('the console signs in, shows the organization and creates a project that be
 	})
 	assert.equal(deleted.status, 303, `deleting answered ${deleted.status}:\n${deleted.body}`)
 
-	// Gone from the list, and the project page says so.
-	const after = await browser.get(projectsPath)
-	assert.ok(!after.body.includes(ref), `the project is still in the list:\n${after.body}`)
+	// The project goes down in the background, so the list is reloaded until it
+	// is gone.
+	const deleteDeadline = Date.now() + 15 * 60 * 1000
+	let after = await browser.get(projectsPath)
+	while (after.body.includes(ref)) {
+		assert.ok(Date.now() < deleteDeadline, `the project is still in the list after 15 minutes:\n${after.body}`)
+		await new Promise((resolve) => setTimeout(resolve, 5000))
+		after = await browser.get(projectsPath)
+	}
 
 	// Signing out brings the sign-in page back.
 	const organizationsPage = await browser.get('/organizations')
