@@ -24,7 +24,7 @@ inotify_limit=/proc/sys/fs/inotify/max_user_instances
 source "$here/deploy/versions.env"
 # shellcheck disable=SC2153
 read -ra preload_images -d "" <<<"$PRELOAD_IMAGES" || true
-preload_images+=("$MAILPIT_IMAGE")
+preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE")
 
 k3d="$cache/bin/k3d"
 export KUBECONFIG="$cache/kubeconfig"
@@ -69,12 +69,53 @@ pull_image() {
 
 # Pulling into the host's Docker once and importing into the node keeps
 # readiness about the operator, not about download speed.
+
+# The CLI's db pull runs its shadow Postgres on the host's Docker, not in the
+# cluster. This cache file moves it between CI runs: scripts/env.sh saves it
+# after downloading and loads it before the suite runs.
+shadow_cache="$cache/shadow-postgres.tar"
+
+# pull_image_uncached pulls an image even when a copy is already local, so a
+# digest that moved on the registry replaces what we had. The shadow Postgres
+# is pinned by digest, so this is the CLI's own guarantee passed through.
+pull_image_uncached() {
+	local attempt
+	for attempt in 1 2 3; do
+		timeout 1800 docker pull -q "$1" >/dev/null && return 0
+		sleep $((attempt * 10))
+	done
+	return 1
+}
+
+ensure_shadow_postgres() {
+	if docker image inspect "$CLI_SHADOW_POSTGRES_IMAGE" >/dev/null 2>&1; then
+		return 0
+	fi
+	if [ -f "$shadow_cache" ]; then
+		note "loading the CLI shadow Postgres from $shadow_cache"
+		if docker load -i "$shadow_cache" >/dev/null 2>&1 && \
+			docker image inspect "$CLI_SHADOW_POSTGRES_IMAGE" >/dev/null 2>&1; then
+			return 0
+		fi
+		note "the cached shadow image is unusable, pulling it again"
+	fi
+	pull_image_uncached "$CLI_SHADOW_POSTGRES_IMAGE" || die "cannot pull $CLI_SHADOW_POSTGRES_IMAGE"
+	if docker save -o "$shadow_cache.download" "$CLI_SHADOW_POSTGRES_IMAGE" 2>/dev/null; then
+		mv "$shadow_cache.download" "$shadow_cache"
+	else
+		rm -f "$shadow_cache.download"
+		note "cannot cache the shadow Postgres image; the next run pulls it"
+	fi
+}
+
 pull_images() {
 	local started=$SECONDS image
 	for image in "${preload_images[@]}"; do
 		note "pulling $image"
 		pull_image "$image" || die "cannot pull $image"
 	done
+	note "pulling $CLI_SHADOW_POSTGRES_IMAGE"
+	ensure_shadow_postgres || die "cannot have $CLI_SHADOW_POSTGRES_IMAGE on the host"
 	note "images on the host after $((SECONDS - started))s"
 }
 
@@ -252,6 +293,7 @@ cmd_up() {
 	raise_inotify_limit
 	pull_images
 	import_images
+	ensure_shadow_postgres
 	install_operator
 	install_mailpit
 	registry_healthy || create_registry
@@ -608,7 +650,7 @@ cmd_down() {
 		note "deleting registry $registry_name"
 		docker rm -f "k3d-$registry_name" >/dev/null || die "cannot delete the registry"
 	fi
-	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" "$cache/platform-token"
+	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" "$cache/platform-token" "$shadow_cache"
 	printf 'down: cluster %s removed, cache entries of the environment removed\n' "$cluster"
 }
 
