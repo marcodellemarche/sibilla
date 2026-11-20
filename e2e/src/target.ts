@@ -169,14 +169,13 @@ abstract class BaseTarget implements Target {
 	}
 
 	platformToken(): string {
-		const cached = readOrEmpty(this.tokenFile)
-		if (cached !== '' && this.accepts(cached)) return cached
 		return this.suiteUser().token
 	}
 
 	consoleCredentials(): ConsoleCredentials {
-		const cached = { email: readOrEmpty(this.emailFile), password: readOrEmpty(this.passwordFile) }
-		if (cached.email !== '' && cached.password !== '') return cached
+		// The same user as the token, bootstrapped with it when the cache has
+		// nothing usable: the password belongs to the address the platform set it
+		// for, so a stale one is as useless as a stale token.
 		const user = this.suiteUser()
 		return { email: user.email, password: user.password }
 	}
@@ -196,19 +195,20 @@ abstract class BaseTarget implements Target {
 		}
 	}
 
-	// suiteUser is memoised: the first call bootstraps the suite's user when the
-	// cache has no token for it, every later one reuses what the cache holds.
+	// suiteUser is memoised. The first call reuses the cached token when the
+	// platform still accepts it and bootstraps the suite's user otherwise, which
+	// is what a cluster thrown away since the last run needs.
 	private suite: BootstrapResult & { email: string } | null = null
 
 	private suiteUser(): BootstrapResult & { email: string } {
 		if (this.suite !== null) return this.suite
 		const cached = readOrEmpty(this.tokenFile)
 		const keptPassword = readOrEmpty(this.passwordFile)
-		if (cached !== '' && keptPassword !== '') {
+		if (cached !== '' && keptPassword !== '' && this.accepts(cached)) {
 			this.suite = { token: cached, password: keptPassword, email: readOrEmpty(this.emailFile) || this.suiteEmail }
 			return this.suite
 		}
-		console.log(`   > no platform token for ${this.name}, bootstrapping ${this.suiteEmail}`)
+		console.log(`   > no usable platform token for ${this.name}, bootstrapping ${this.suiteEmail}`)
 		const result = this.runBootstrap({ email: this.suiteEmail, orgSlug: suiteOrgSlug, orgName: suiteOrgName })
 		mkdirSync(this.cacheDir, { recursive: true })
 		writePrivate(this.tokenFile, result.token)
