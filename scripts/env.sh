@@ -17,6 +17,7 @@ registry_name="sibilla-dev-registry"
 registry_port=12345
 api_image="localhost:$registry_port/sibilla-api:dev"
 router_image="localhost:$registry_port/sibilla-router:dev"
+console_image="localhost:$registry_port/sibilla-console:dev"
 inotify_limit=/proc/sys/fs/inotify/max_user_instances
 
 # shellcheck disable=SC1091
@@ -252,6 +253,11 @@ build_router_image() {
 	build_image deploy/router/Dockerfile "$router_image" sibilla-router
 }
 
+build_console_image() {
+	note "building the sibilla-console image"
+	build_image deploy/console/Dockerfile "$console_image" sibilla-console
+}
+
 install_operator() {
 	note "installing $OPERATOR_CHART $CHART_VERSION"
 	timeout 600 helm install "$OPERATOR_CHART" "$OPERATOR_CHART" --repo "$CHART_REPO" \
@@ -292,7 +298,7 @@ cmd_up() {
 	download_k3d
 	if cluster_exists; then
 		write_kubeconfig
-		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy; then
+		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy && console_healthy; then
 			raise_inotify_limit
 			# The registry can be missing while everything else is up: a deleted
 			# registry would only surface at the next env-api push.
@@ -312,6 +318,7 @@ cmd_up() {
 	registry_healthy || create_registry
 	build_api_image
 	build_router_image
+	build_console_image
 	install_platform
 	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTP ingress on port %s, Postgres router on port %s\n' \
 		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_http_port" "$host_pg_port"
@@ -355,6 +362,7 @@ write_project_keys() {
 # cluster network, with the same repository path the push used.
 cluster_api_image() { printf 'k3d-%s:%s/sibilla-api:dev' "$registry_name" "$registry_port"; }
 cluster_router_image() { printf 'k3d-%s:%s/sibilla-router:dev' "$registry_name" "$registry_port"; }
+cluster_console_image() { printf 'k3d-%s:%s/sibilla-console:dev' "$registry_name" "$registry_port"; }
 
 api_healthy() {
 	[ "$(kubectl get deployment -n "$system_ns" sibilla-api -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
@@ -364,11 +372,16 @@ router_healthy() {
 	[ "$(kubectl get deployment -n "$system_ns" sibilla-router -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
 }
 
+console_healthy() {
+	[ "$(kubectl get deployment -n "$system_ns" sibilla-console -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
+}
+
 db_healthy() {
 	[ "$(kubectl get pod -n "$system_ns" -l app=sibilla-db -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]
 }
 
 api_url() { printf 'http://api.%s:%s' "$domain" "$host_http_port"; }
+console_url() { printf 'http://console.%s:%s' "$domain" "$host_http_port"; }
 
 wait_api_ready() {
 	local _ code
@@ -397,6 +410,7 @@ install_platform() {
 	sed -e "s|PLATFORM_POSTGRES_IMAGE_PLACEHOLDER|$PLATFORM_POSTGRES_IMAGE|" \
 		-e "s|SIBILLA_API_IMAGE_PLACEHOLDER|$(cluster_api_image)|" \
 		-e "s|SIBILLA_ROUTER_IMAGE_PLACEHOLDER|$(cluster_router_image)|" \
+		-e "s|SIBILLA_CONSOLE_IMAGE_PLACEHOLDER|$(cluster_console_image)|" \
 		"$here/deploy/dev/platform.yaml" >"$manifest"
 	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the platform manifest"
 	note "waiting for the platform database and the API"
@@ -406,6 +420,8 @@ install_platform() {
 		die "the API deployment did not become available"
 	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-router --timeout=300s >/dev/null ||
 		die "the router deployment did not become available"
+	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-console --timeout=300s >/dev/null ||
+		die "the console deployment did not become available"
 	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
 	note "platform ready: $(api_url)"
 }
@@ -577,6 +593,9 @@ cmd_status() {
 		if router_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
 		printf 'Postgres router: %s, db.<ref>.%s:%s\n' "$line_value" "$domain" "$host_pg_port"
 
+		if console_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'console: %s, %s\n' "$line_value" "$(console_url)"
+
 		local tmp
 		tmp=$(mktemp)
 		if project_token && api_request 200 "$(api_url)/v1/projects" >"$tmp"; then
@@ -597,6 +616,7 @@ for p in json.load(open(sys.argv[1])): print(p["ref"], p["status"], p["name"])' 
 		printf 'platform database: unknown\n'
 		printf 'platform API: unknown\n'
 		printf 'Postgres router: unknown\n'
+		printf 'console: unknown\n'
 		failed=1
 	fi
 	[ "$failed" -eq 0 ]
@@ -618,8 +638,44 @@ cmd_api() {
 	printf 'api redeployed: %s\n' "$(api_url)"
 }
 
-# Run the bootstrap in the API pod and write the token to the cache, for the
-# tests and for trying the API by hand.
+# A password the bootstrap sets for the console. PASSWORD overrides it, so a
+# person can pick one; otherwise it is generated once and kept in the cache, so
+# running the bootstrap again does not change it under a signed-in browser.
+platform_password_file="$cache/platform-password"
+platform_email_file="$cache/platform-email"
+
+platform_password() {
+	if [ -n "${PASSWORD:-}" ]; then
+		printf '%s' "$PASSWORD"
+		return 0
+	fi
+	if [ -s "$platform_password_file" ]; then
+		tr -d '\n' <"$platform_password_file"
+		return 0
+	fi
+	local generated
+	generated=$(head -c 24 /dev/urandom | base64 | tr -d '=+/' | head -c 24)
+	printf '%s\n' "$generated" >"$platform_password_file"
+	chmod 600 "$platform_password_file"
+	printf '%s' "$generated"
+}
+
+# Rebuild the console image and roll the Deployment, for development on a
+# running environment; nothing else is touched.
+cmd_console() {
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	build_console_image
+	kubectl rollout restart deployment/sibilla-console -n "$system_ns" >/dev/null || die "cannot restart the console"
+	kubectl rollout status deployment/sibilla-console -n "$system_ns" --timeout=300s >/dev/null || die "the console did not come back"
+	printf 'console redeployed: %s\n' "$(console_url)"
+}
+
+# Run the bootstrap in the API pod, set the console password and write the
+# token and the password to the cache, for the tests and for trying the API by
+# hand.
 cmd_bootstrap() {
 	require_tools
 	download_k3d
@@ -629,21 +685,28 @@ cmd_bootstrap() {
 	local email="${EMAIL:-admin@sibilla.localhost}"
 	local org_slug="${ORG_SLUG:-personal}"
 	local org_name="${ORG_NAME:-Personal}"
-	local token
-	local pod
+	local token password pod
+	password=$(platform_password)
+	[ -n "$password" ] || die "cannot generate a password"
 	pod=$(kubectl get pod -n "$system_ns" -l app=sibilla-api -o jsonpath='{.items[0].metadata.name}')
 	[ -n "$pod" ] || die "no API pod found"
 	note "running admin bootstrap as $email in org $org_slug"
-	if ! token=$(kubectl exec -n "$system_ns" "$pod" -- \
+	# The password goes in on stdin: a command line is visible in ps and in the
+	# pod's own process list.
+	if ! token=$(printf '%s\n' "$password" | kubectl exec -i -n "$system_ns" "$pod" -- \
 		/sibilla-api admin bootstrap --email "$email" --org-slug "$org_slug" \
-		--org-name "$org_name" --max-projects 10 --token-name "env-$(date +%Y%m%d%H%M%S)" 2>/dev/null); then
+		--org-name "$org_name" --max-projects 10 --token-name "env-$(date +%Y%m%d%H%M%S)" \
+		--password-stdin 2>/dev/null); then
 		die "the bootstrap command failed in the pod"
 	fi
 	[ -n "$token" ] || die "the bootstrap printed no token"
 	local file="$cache/platform-token"
 	printf '%s\n' "$token" >"$file"
 	chmod 600 "$file"
-	printf 'bootstrap ok, token in %s\n' "$file"
+	# The password belongs to this address; the console tests read both.
+	printf '%s\n' "$email" >"$platform_email_file"
+	chmod 600 "$platform_email_file"
+	printf 'bootstrap ok, token in %s, password in %s\n' "$file" "$platform_password_file"
 }
 
 # --- env-down --------------------------------------------------------------------
@@ -663,7 +726,8 @@ cmd_down() {
 		note "deleting registry $registry_name"
 		docker rm -f "k3d-$registry_name" >/dev/null || die "cannot delete the registry"
 	fi
-	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" "$cache/platform-token" "$shadow_cache"
+	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" \
+		"$cache/platform-token" "$cache/platform-password" "$cache/platform-email" "$shadow_cache"
 	printf 'down: cluster %s removed, cache entries of the environment removed\n' "$cluster"
 }
 
@@ -680,7 +744,10 @@ commands:
                           healthy, print URL, key and the keys file
   project-delete NAME=ref delete the project through the API and wait for 404
   api                     rebuild and redeploy only the API image
-  bootstrap EMAIL=e       create the first user and org, write the token
+  console                 rebuild and redeploy only the console image
+  bootstrap EMAIL=e       create the first user and org, set the console password
+                          (PASSWORD=, generated and kept otherwise), write the
+                          token and the password to the cache
   down                    delete everything and restore the host
 EOF
 }
@@ -691,6 +758,7 @@ status) shift; cmd_status "$@" ;;
 project-create) shift; cmd_project_create "$@" ;;
 project-delete) shift; cmd_project_delete "$@" ;;
 api) shift; cmd_api "$@" ;;
+console) shift; cmd_console "$@" ;;
 bootstrap) shift; cmd_bootstrap "$@" ;;
 down) shift; cmd_down "$@" ;;
 *) usage >&2; exit 2 ;;
