@@ -24,7 +24,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. The install command on a fresh server and the e2e suite against it, the milestone 1 exit criterion. Waiting for Marco to choose the target (a local VM, a cloud VM, or the homelab). It must keep the host's DNS search domains out of the pods (k3s on a real server inherits them).
+1. Task 026 (install command, brief `docs/tasks/026-install-on-a-fresh-server.md`), then 027 (e2e against the VM). Marco chose a local VM over his test machine (ARM, not clean, runs his services) on 2026-11-20; ARM is for later.
 
 ## Things to know
 

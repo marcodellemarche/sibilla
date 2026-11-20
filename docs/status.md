@@ -42,7 +42,8 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 026: one install command on a fresh Ubuntu 24.04 server, tried on a local QEMU VM with a smoke test. In progress (`model-b`).
+2. Task 027: the full e2e suite against the VM (the milestone 1 exit criterion).
 
 ## Open questions
 
