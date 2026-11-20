@@ -150,22 +150,22 @@ func (s *studioStore) get(id string) (studioSession, bool) {
 	return *found, true
 }
 
-// record stores the answer of a check and reports whether the session is still
-// open: one that was ended in the meantime is gone.
-func (s *studioStore) record(id string, valid bool) bool {
+// record stores the answer of a check. It answers the session as it stands now,
+// and false when it was ended in the meantime.
+func (s *studioStore) record(id string, valid bool) (studioSession, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found, ok := s.sessions[id]
 	if !ok {
-		return false
+		return studioSession{}, false
 	}
 	if !valid {
 		delete(s.sessions, id)
-		return false
+		return studioSession{}, false
 	}
-	found.valid = true
+	found.valid = valid
 	found.checkedAt = s.now()
-	return true
+	return *found, true
 }
 
 // due reports whether a session's console token is worth checking again.
@@ -352,12 +352,13 @@ func (a *api) studioSessionFor(w http.ResponseWriter, r *http.Request, ref strin
 			writeError(w, http.StatusServiceUnavailable, "cannot check the Studio session right now")
 			return studioSession{}, false
 		}
-		if !a.studio.record(cookie.Value, valid) {
+		checked, ok := a.studio.record(cookie.Value, valid)
+		if !ok {
 			a.clearStudioCookie(w)
 			writeError(w, http.StatusForbidden, "this Studio session is over")
 			return studioSession{}, false
 		}
-		session.valid, session.checkedAt = valid, time.Now()
+		session = checked
 	}
 	if !session.valid {
 		writeError(w, http.StatusForbidden, "this Studio session is over")
