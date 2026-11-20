@@ -67,7 +67,7 @@ test('the console opens the project’s Studio with no second login', async () =
 	assert.equal(landed.url, `${studioOrigin(projectRef)}/project/default`, `the hand-off landed on ${landed.url}`)
 	assert.match(landed.body, /<html/i, 'the Studio page is not HTML')
 	assert.ok(landed.body.length > 1000, `the Studio page is only ${landed.body.length} bytes`)
-	assert.equal(studio.cookie('sibilla_studio') === undefined, false, 'the Studio host set no session cookie')
+	assert.notEqual(studio.cookie('sibilla_studio'), undefined, 'the Studio host set no session cookie')
 })
 
 test('Studio runs a query through its own API and the answer is 42', async () => {
