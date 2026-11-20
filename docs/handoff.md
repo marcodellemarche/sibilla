@@ -4,6 +4,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## What happened
 
+- Task 024: the project chart is embedded in the engine (`deploy/charts/`, checksum in `deploy/versions.env`); the API never downloads it. `make env-up` drops the host's DNS search domains from the node: with them, every Go lookup of an in-cluster name from a pod waited on the host's resolvers (8 s per lookup with a home router's `Home` and Tailscale's domain), which showed up as 504s on magic links and router timeouts.
 - Task 022: the platform mints one fixed login role per project, `cli_login_postgres`, the exact name the CLI's pg-delta policy excludes, and rotates its password and expiry on each mint; pulled migrations now contain no `cli_login` line.
 - Task 021: `db pull --remote` works with only the routes we had; the CLI runs a shadow Postgres container on the host from a digest-pinned image (`CLI_SHADOW_POSTGRES_IMAGE`), now preloaded and cached in CI. The pulled migration contains `CREATE ROLE` lines for our `cli_login_*` roles: that is task 022.
 - Task 020: `cli/login-role` (the API mints a five-minute role in the project's database as `supabase_admin`, because `postgres` is not a superuser in the pinned image), `secrets` in a Secret `sibilla-secrets` in the project's namespace, `gen types` from the project's postgres-meta. The e2e suite needs no database password any more. `read_only` login roles are refused with 400.
@@ -21,7 +22,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. Task 024 (chart embedded in the engine, brief `docs/tasks/024-chart-in-the-image.md`), then rebase `task/023-console` on it, verify and close 023, then task 025 (Studio) and the install command. On the network of 2026-11-20 the Go resolver in pods gets no IPv4 address for `supabase-community.github.io`; that is why installs failed.
+1. Rebase `task/023-console` on `main`, verify and close 023, then task 025 (Studio) and the install command. The install command must handle the host's DNS search domains too (k3s on a real server inherits them).
 
 ## Things to know
 
@@ -33,6 +34,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 - Runs that build a cluster need more than 45 minutes: use `timeout 90m`. Tell the implementer to commit as soon as the script runs end to end once, and not to explore by hand in a kept cluster. When a run times out, save its work with a WIP commit before resuming.
 - `.cache/logs/run-pi.sh <worktree> <timeout> <log> <pi args>` runs pi and stops it after 10 minutes without a model answer (not while a tool call runs).
 - pi can hang on its first model request with no output. Check that the session file under `~/.pi/agent/sessions/` keeps growing; if it has not changed for a while, stop the run and resume the same session id.
+- If e2e fails at random with 504s on magic links or router timeouts, time a DNS lookup from a pod first (a static Go binary with `net.LookupIP` copied into the Mailpit pod does it); slow in-cluster lookups mean host search domains reached the pods.
 - k3d networks keep the DNS server the host had when they were created. If the host changes network, the node cannot pull anything (`lookup registry-1.docker.io: Try again`); `make env-down` and `make env-up` fix it.
 - The Model B model service failed mid-run twice (HTTP 502, then 401). Before resuming, check that `https://models.example.com/v1/models` answers (401 without a key is fine); the `172.16.0.10` address in the error is behind the gateway and not reachable from here.
 - Recurring review findings: checks that cannot fail, files outside the brief's scope (root `.gitignore`, downloads in the repo root), claims in FINDINGS from reading code rather than running it. Rerun every verification yourself and read what each PASS line actually compared.

@@ -35,14 +35,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 020: `cli/login-role`, `secrets`, `gen types` | done: `db push` with only a platform token through a five-minute login role the API mints as `supabase_admin`; `secrets set/list/unset` in a Secret in the project's namespace, listed as SHA-256 digests; `gen types typescript` from the project's postgres-meta; no database password left in the e2e suite or the env scripts; 14 e2e tests |
 | Milestone 1, task 021: `db pull` | done: `db pull --remote` on a linked project with only a platform token and no new route; the CLI's shadow Postgres image is pinned by digest and preloaded, and so is the platform database image now; 15 e2e tests |
 | Milestone 1, task 022: login roles out of pulls | done: the platform mints one fixed role, `cli_login_postgres`, which the CLI's diff engine excludes from pulled migrations by exact name; a mint reuses the role and rotates its password; the e2e pull test checks the migration for `cli_login` and none is there |
+| Milestone 1, task 024: the project chart in the engine | done: the pinned `supabase-project` chart ships in `deploy/charts/` with its SHA-256 in `deploy/versions.env`, embedded with `go:embed`; creating a project needs no outbound connection; the local cluster drops the host's DNS search domains, which made every in-cluster lookup from Go wait seconds |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 023: the console, sign-in, organizations, projects and access tokens (decision 0014). Implemented on `task/023-console`, waiting for task 024 to be verified.
-2. Task 024: install projects from the pinned chart embedded in the engine, with no download at install time. In progress (`model-b`). On the network of 2026-11-20 the Go resolver in the cluster gets only IPv6 for the chart repository and every install fails; task 023 waits for this to be verified.
-3. Task 025: each project's Studio behind the console session, on its own host (spike 3).
-4. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
+1. Task 023: the console, sign-in, organizations, projects and access tokens (decision 0014). Implemented on `task/023-console`, to be rebased on task 024 and verified.
+2. Task 025: each project's Studio behind the console session, on its own host (spike 3).
+3. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
 
@@ -78,3 +78,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 020 | `model-b` | 0 | yes | 95 min | Very good: tried the brief's plan on the pinned image first and found it wrong (`postgres` is not a superuser and cannot grant itself, so the API connects as `supabase_admin`), read the CLI binary for the exact request body, read postgres-meta's source for the route, proved the push uses the minted role, and wrote the new database reach into decision 0012. Planner fixed one point: `read_only` set only `default_transaction_read_only`, which a session can turn off, so it is now refused with 400. |
 | 021 | `model-b-pro` | 0 | yes | 130 min + 40 min (planner stopped it after a network change) | Good investigation: read the CLI for the request body, the diff engine and the shadow image digest, found the migration drift guard before running, and found that the platform database image was never preloaded. It took the 504s of a cluster with stale DNS for load and reran on the same cluster; planner recreated the environment. It reported the `cli_login` roles in the pulled migration as harmless, which they are not for a user. |
 | 022 | `model-b-pro` | 0 | yes | 75 min | Precise: found the two exclusion lists in the CLI binary (a glob for the legacy differ, exact names for pg-delta), proved in a probe container that dropping and recreating the role breaks an open session while `alter role` does not, and proved the stricter test fails on the old code. Planner added the one-role race to the spec's limits. |
+| 024 | `model-b` | 0 | yes | 150 min (timed out after committing) | The embedding was right and clean on the first try. It then spent two hours on intermittent e2e failures it suspected were cold-start flakiness; the cause was the host's DNS search domains (a home router's and Tailscale's) reaching every pod, so Go lookups of in-cluster names took 8 s. Planner found it with a probe binary in a pod and fixed `scripts/env.sh`. |
