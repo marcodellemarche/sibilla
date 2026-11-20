@@ -183,7 +183,7 @@ cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 # v1 host: k3s 1.37's kubelet refuses one by default (failCgroupV1), and the
 # option exists only in the kubelet config file, not as a flag.
 kubelet_config_args() { # name of the array to append to
-	local -n args=$1
+	local -n target_array=$1
 	[ "$(stat -fc %T /sys/fs/cgroup/)" = cgroup2fs ] && return 0
 	local file="$cache/kubelet-cgroup-v1.yaml"
 	cat >"$file" <<-'EOF'
@@ -191,8 +191,8 @@ kubelet_config_args() { # name of the array to append to
 		kind: KubeletConfiguration
 		failCgroupV1: false
 	EOF
-	node_target="/etc/rancher/k3s/kubelet-cgroup-v1.yaml"
-	args+=(-v "$file:$node_target" --k3s-arg "--kubelet-arg=config=$node_target@server:0")
+	local node_path=/etc/rancher/k3s/kubelet-cgroup-v1.yaml
+	target_array+=(-v "$file:$node_path" --k3s-arg "--kubelet-arg=config=$node_path@server:0")
 	note "the host is cgroup v1: telling the kubelet to start anyway"
 }
 
