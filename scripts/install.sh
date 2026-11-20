@@ -166,9 +166,18 @@ port_listener() { # port
 	ss -Hltnp "sport = :$1" 2>/dev/null | tail -1
 }
 
+# our_k3s_running says whether the k3s holding the ports is the one this
+# install made: a retry after a failed install finds its own k3s on 80.
+our_k3s_running() {
+	[ -f "$owned_marker" ] && systemctl is-active --quiet k3s.service
+}
+
 # refuse_taken_ports refuses before k3s starts, because the ingress binds 80
 # and the 5432 router is a LoadBalancer the node answers on directly.
 refuse_taken_ports() {
+	if our_k3s_running; then
+		return 0
+	fi
 	local port
 	for port in 80 5432; do
 		port_free "$port" ||
