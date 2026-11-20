@@ -10,8 +10,11 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$here/deploy/versions.env"
 
 vm_dir="$here/.cache/vm"
+# The base image is 600 MB and the same for every VM, so it lives outside
+# vm_dir: vm-down removes the VM and must not cost the next run a download.
+base_dir="$here/.cache/vm-base"
 disk="$vm_dir/disk.qcow2"
-base_image="$vm_dir/ubuntu-base.img"
+base_image="$base_dir/ubuntu-base.img"
 seed="$vm_dir/seed.iso"
 pidfile="$vm_dir/qemu.pid"
 serial_log="$vm_dir/serial.log"
@@ -88,7 +91,12 @@ fetch_base_image() {
 		return 0
 	fi
 	note "downloading the pinned Ubuntu 24.04 image"
-	curl -fsSL --retry 3 -o "$base_image.download" "$UBUNTU_IMAGE_URL" || die "cannot download $UBUNTU_IMAGE_URL"
+	mkdir -p "$base_dir"
+	# The speed limit turns a stalled connection into a failure instead of a
+	# download that sits there for hours.
+	curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 10240 --speed-time 60 \
+		-o "$base_image.download" "$UBUNTU_IMAGE_URL" ||
+		{ rm -f "$base_image.download"; die "cannot download $UBUNTU_IMAGE_URL"; }
 	local got
 	got=$(sha256sum "$base_image.download" | cut -d' ' -f1)
 	[ "$got" = "$UBUNTU_IMAGE_SHA256" ] || {
@@ -263,6 +271,7 @@ cmd_down() {
 	fi
 	[ "$failed" -eq 0 ] || die "the VM is not fully gone"
 	printf 'down: the VM and %s are gone\n' "$vm_dir"
+	[ -f "$base_image" ] && printf 'down: the pinned Ubuntu image stays in %s for the next run (rm -rf %s to remove it)\n' "$base_dir" "$base_dir"
 }
 
 case "${1:-}" in
