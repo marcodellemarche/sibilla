@@ -56,6 +56,11 @@ type fakeEngine struct {
 	typesError     error
 	typesSchemas   [][]string
 
+	// The Envoy side: where Studio is proxied to and the credential added.
+	envoyAuth      engine.EnvoyAuth
+	envoyAuthError error
+	envoyURL       string
+
 	created []string
 	deleted []string
 }
@@ -73,7 +78,8 @@ func newFakeEngine() *fakeEngine {
 			Password: "login-role-password",
 			TTL:      loginRoleTTL,
 		},
-		types: "export type Database = { public: { Tables: {} } }\n",
+		types:     "export type Database = { public: { Tables: {} } }\n",
+		envoyAuth: engine.EnvoyAuth{Username: "supabase", Password: "envoy-password-test"},
 		keys: engine.Keys{
 			PublishableKey: "sb_publishable_test",
 			SecretKey:      "sb_secret_test",
@@ -261,6 +267,32 @@ func (f *fakeEngine) setLoginRoleError(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.loginRoleError = err
+}
+
+// EnvoyAuth answers the credential the proxy adds. The password is a value a
+// test can look for in what reaches the browser.
+func (f *fakeEngine) EnvoyAuth(ctx context.Context, ref string) (engine.EnvoyAuth, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.envoyAuthError != nil {
+		return engine.EnvoyAuth{}, f.envoyAuthError
+	}
+	return f.envoyAuth, nil
+}
+
+// EnvoyURL is where the fake Studio upstream answers; a test points it at its
+// own httptest server.
+func (f *fakeEngine) EnvoyURL(ref string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.envoyURL
+}
+
+// setEnvoyURL points the proxy at a test server.
+func (f *fakeEngine) setEnvoyURL(url string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.envoyURL = url
 }
 
 // setTypesError makes the types call fail.

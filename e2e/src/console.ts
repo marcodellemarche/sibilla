@@ -34,7 +34,7 @@ export function consoleCredentials(): { email: string; password: string } {
 	}
 }
 
-export type Answer = { status: number; body: string; location: string | null; setCookie: string[] }
+export type Answer = { status: number; body: string; location: string | null; setCookie: string[]; headers: Headers }
 
 // Browser is a client with a cookie jar. It follows no redirect, so a test can
 // see the one the console answers, and it reads a page's forms the way a person
@@ -98,7 +98,13 @@ export class Browser {
 			}
 			this.cookies.set(name, value)
 		}
-		return { status: response.status, body: await response.text(), location: response.headers.get('location'), setCookie }
+		return {
+			status: response.status,
+			body: await response.text(),
+			location: response.headers.get('location'),
+			setCookie,
+			headers: response.headers,
+		}
 	}
 }
 

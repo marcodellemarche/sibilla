@@ -9,6 +9,7 @@ const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
 const testFiles = [
 	'test/console.test.ts',
+	'test/studio.test.ts',
 	'test/cli.test.ts',
 	'test/secrets.test.ts',
 	'test/router.test.ts',

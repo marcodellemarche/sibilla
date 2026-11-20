@@ -290,6 +290,64 @@ func TestOrganizationsAndProjectsPages(t *testing.T) {
 	})
 }
 
+func TestStudioHandOff(t *testing.T) {
+	fake := newFakeAPI(t, "console@example.com", "a good password")
+	handler, _, _ := consoleFor(t, fake)
+	b := newBrowser(t, handler)
+	b.signIn("console@example.com", "a good password")
+
+	page := b.get("/organizations/personal/projects")
+	rec := b.post("/organizations/personal/projects", url.Values{
+		"csrf": {csrfFrom(t, page.Body.String())},
+		"name": {"studio project"},
+	})
+	ref := strings.TrimPrefix(rec.Header().Get("Location"), "/projects/")
+	if ref == "" || ref == "/projects/" {
+		t.Fatalf("the create redirected to %q", rec.Header().Get("Location"))
+	}
+
+	t.Run("the project page links to Studio", func(t *testing.T) {
+		shown := b.get("/projects/" + ref)
+		if !strings.Contains(shown.Body.String(), `href="/projects/`+ref+`/studio"`) {
+			t.Fatalf("the project page has no Studio link:\n%s", shown.Body.String())
+		}
+	})
+
+	t.Run("the Studio route redirects to the project's own Studio host", func(t *testing.T) {
+		answer := b.get("/projects/" + ref + "/studio")
+		if answer.Code != http.StatusSeeOther {
+			t.Fatalf("the Studio route answered %d: %s", answer.Code, answer.Body.String())
+		}
+		want := "http://" + ref + ".studio.sibilla.localhost:18000/_sibilla/enter?ticket=ticket-for-" + ref
+		if got := answer.Header().Get("Location"); got != want {
+			t.Fatalf("the Studio route redirected to %q, want %q", got, want)
+		}
+	})
+
+	t.Run("the Studio route needs a session", func(t *testing.T) {
+		stranger := newBrowser(t, handler)
+		answer := stranger.get("/projects/" + ref + "/studio")
+		if answer.Code != http.StatusSeeOther || answer.Header().Get("Location") != "/sign-in" {
+			t.Fatalf("a request with no session answered %d %q", answer.Code, answer.Header().Get("Location"))
+		}
+	})
+
+	t.Run("a refused ticket is shown, not swallowed", func(t *testing.T) {
+		fake.mu.Lock()
+		fake.failNext["POST /platform/projects/"+ref+"/studio-ticket"] = fakeFailure{
+			status: http.StatusConflict, message: "project " + ref + " is COMING_UP, its Studio is not ready",
+		}
+		fake.mu.Unlock()
+		answer := b.get("/projects/" + ref + "/studio")
+		if answer.Code != http.StatusBadGateway {
+			t.Fatalf("the Studio route answered %d, want 502", answer.Code)
+		}
+		if !strings.Contains(answer.Body.String(), "its Studio is not ready") {
+			t.Fatalf("the page does not show the API's message:\n%s", answer.Body.String())
+		}
+	})
+}
+
 func TestAccessTokensPages(t *testing.T) {
 	fake := newFakeAPI(t, "console@example.com", "a good password")
 	handler, _, _ := consoleFor(t, fake)

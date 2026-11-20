@@ -142,6 +142,24 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.projects[ref] = created
 		f.mu.Unlock()
 		writeFakeJSON(w, http.StatusCreated, created)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/platform/projects/") &&
+		strings.HasSuffix(r.URL.Path, "/studio-ticket"):
+		if _, ok := f.userOf(r); !ok {
+			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+			return
+		}
+		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/studio-ticket")
+		f.mu.Lock()
+		_, ok := f.projects[ref]
+		f.mu.Unlock()
+		if !ok {
+			writeFakeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		writeFakeJSON(w, http.StatusOK, map[string]string{
+			"ticket": "ticket-for-" + ref,
+			"url":    "http://" + ref + ".studio.sibilla.localhost:18000/_sibilla/enter?ticket=ticket-for-" + ref,
+		})
 	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/api-keys"):
 		if _, ok := f.userOf(r); !ok {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")

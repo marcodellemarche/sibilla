@@ -70,8 +70,12 @@ func main() {
 	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
 
 	server := &http.Server{
-		Addr:              config.ListenAddr,
-		Handler:           newAPIHandler(storeBackend{s}, eng, versions, config.ProjectDomain, log.Default()),
+		Addr: config.ListenAddr,
+		Handler: newAPIHandlerWithURL(storeBackend{s}, eng, versions, publicURL{
+			Scheme: config.PublicURLScheme,
+			Domain: config.ProjectDomain,
+			Port:   config.PublicURLPort,
+		}, log.Default()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

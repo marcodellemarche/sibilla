@@ -180,6 +180,22 @@ func (c *client) publishableKey(ctx context.Context, token, ref string) (string,
 	return "", fmt.Errorf("the project has no publishable key")
 }
 
+// studioTicket asks the platform API for a one-time Studio ticket for a
+// project, and answers the address the browser has to take it to.
+func (c *client) studioTicket(ctx context.Context, token, ref string) (string, error) {
+	var answer struct {
+		Ticket string `json:"ticket"`
+		URL    string `json:"url"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/platform/projects/"+ref+"/studio-ticket", token, nil, &answer); err != nil {
+		return "", err
+	}
+	if answer.URL == "" {
+		return "", fmt.Errorf("the platform API answered no Studio address")
+	}
+	return answer.URL, nil
+}
+
 func (c *client) accessTokens(ctx context.Context, token string) ([]accessToken, error) {
 	var answer []accessToken
 	err := c.do(ctx, http.MethodGet, "/platform/access-tokens", token, nil, &answer)

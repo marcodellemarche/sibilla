@@ -20,5 +20,5 @@ The console is a Go binary, `cmd/sibilla-console`, that renders HTML on the serv
 ## Consequences
 
 - The console is as fast as the API; a project's status updates on page reload, not live.
-- Studio (decision 0003, spike 3) sits on its own host per project with its own host-only cookie, handed over from the console with a one-time token. That is the next task, not this one.
+- Studio (decision 0003, spike 3) sits on its own host per project with its own host-only cookie, handed over from the console with a one-time token. Task 025 put the proxy in the API process rather than in the console: the API already reads project secrets and calls project Services (decision 0012), so it can add the Envoy basic auth credential without a new permission, and the console keeps its rule of holding no state and touching nothing but the API.
 - One console replica, like the API, until sessions move out of memory.

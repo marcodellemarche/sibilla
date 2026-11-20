@@ -43,6 +43,14 @@ type backend interface {
 	RevokeToken(ctx context.Context, actor store.Actor, tokenID uuid.UUID) error
 }
 
+// publicURL is how a project's host is addressed from outside: the scheme, the
+// domain under it and the port, when it is not the default one.
+type publicURL struct {
+	Scheme string
+	Domain string
+	Port   int
+}
+
 // api is the HTTP server over the platform store.
 type api struct {
 	backend backend
@@ -52,11 +60,36 @@ type api struct {
 	// cannot read from the store: its host and its pinned database version.
 	projectDomain string
 	versions      deploy.Versions
+	// publicURL builds the Studio host names and addresses.
+	publicURL publicURL
+	// studio keeps the Studio tickets and sessions in memory.
+	studio *studioStore
 }
 
 // newAPIHandler builds the routes.
 func newAPIHandler(b backend, eng engineBackend, versions deploy.Versions, projectDomain string, logger *log.Logger) http.Handler {
-	a := &api{backend: b, engine: eng, versions: versions, projectDomain: projectDomain, logger: logger}
+	return newAPIHandlerWithURL(b, eng, versions, publicURL{Scheme: "http", Domain: projectDomain}, logger)
+}
+
+// newAPIHandlerWithURL is newAPIHandler with the public addressing a Studio
+// host needs.
+func newAPIHandlerWithURL(b backend, eng engineBackend, versions deploy.Versions, u publicURL, logger *log.Logger) http.Handler {
+	_, handler := newAPIWithURL(b, eng, versions, u, logger)
+	return handler
+}
+
+// newAPIWithURL builds the routes and hands back the api behind them, for the
+// tests that need to move its clock.
+func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u publicURL, logger *log.Logger) (*api, http.Handler) {
+	a := &api{
+		backend:       b,
+		engine:        eng,
+		versions:      versions,
+		projectDomain: u.Domain,
+		publicURL:     u,
+		studio:        newStudioStore(),
+		logger:        logger,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)
 	mux.Handle("GET /v1/organizations", a.withToken(a.handleOrganizations))
@@ -77,7 +110,20 @@ func newAPIHandler(b backend, eng engineBackend, versions deploy.Versions, proje
 	mux.Handle("GET /platform/access-tokens", a.withToken(a.handleAccessTokensList))
 	mux.Handle("POST /platform/access-tokens", a.withToken(a.handleAccessTokenCreate))
 	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
-	return a.logRequests(mux)
+	mux.Handle("POST /platform/projects/{ref}/studio-ticket", a.withToken(a.handleStudioTicket))
+	return a, a.logRequests(a.byHost(mux))
+}
+
+// byHost sends a request whose Host is a Studio host to the Studio handler and
+// everything else to the platform routes.
+func (a *api) byHost(mux http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := a.studioRef(r.Host); ok {
+			a.serveStudio(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (a *api) handleHealth(w http.ResponseWriter, r *http.Request) {
