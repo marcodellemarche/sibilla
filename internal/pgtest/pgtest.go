@@ -109,7 +109,7 @@ func (p *Postgres) Stop() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, "docker", "rm", "--force", p.name).Run()
+	_ = exec.CommandContext(ctx, "docker", "rm", "--force", "--volumes", p.name).Run()
 }
 
 // URL is the connection string of the container's maintenance database.

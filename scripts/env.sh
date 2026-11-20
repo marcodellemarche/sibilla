@@ -27,7 +27,19 @@ source "$here/deploy/versions.env"
 read -ra preload_images -d "" <<<"$PRELOAD_IMAGES" || true
 preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE")
 
-k3d="$cache/bin/k3d"
+# One architecture for everything this script downloads, decided once. The
+# cache path carries it so a binary of the other architecture is never reused.
+case "$(uname -m)" in
+x86_64) host_arch=amd64 ;;
+aarch64) host_arch=arm64 ;;
+*)
+	printf 'FAIL: unsupported architecture %s: k3d is downloaded for amd64 and arm64 only\n' "$(uname -m)" >&2
+	exit 1
+	;;
+esac
+k3d_sha256_var="K3D_SHA256_${host_arch^^}"
+
+k3d="$cache/bin/k3d-$K3D_VERSION-$host_arch"
 export KUBECONFIG="$cache/kubeconfig"
 node_name="k3d-$cluster-server-0"
 
@@ -43,16 +55,17 @@ require_tools() {
 # --- k3d ------------------------------------------------------------------------
 
 download_k3d() {
+	local want="${!k3d_sha256_var:-}"
+	[ -n "$want" ] || die "$k3d_sha256_var is not set in deploy/versions.env"
 	mkdir -p "$(dirname "$k3d")"
 	[ -x "$k3d" ] && return 0
-	local url="https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION"
-	curl -fsSL "$url/k3d-linux-amd64" -o "$k3d.download" || die "cannot download k3d"
-	local want got
-	want=$(curl -fsSL "$url/checksums.txt" | awk '$2 ~ /(^|\/)k3d-linux-amd64$/ {print $1}')
+	local url="https://github.com/k3d-io/k3d/releases/download/$K3D_VERSION/k3d-linux-$host_arch"
+	curl -fsSL "$url" -o "$k3d.download" || die "cannot download $url"
+	local got
 	got=$(sha256sum "$k3d.download" | awk '{print $1}')
-	if [ -z "$want" ] || [ "$got" != "$want" ]; then
+	if [ "$got" != "$want" ]; then
 		rm -f "$k3d.download"
-		die "k3d checksum mismatch (got $got, want $want)"
+		die "k3d checksum mismatch for $url (got $got, want $want)"
 	fi
 	chmod +x "$k3d.download"
 	mv "$k3d.download" "$k3d"
@@ -167,6 +180,21 @@ restore_inotify_limit() {
 
 cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 
+host_on_cgroup_v1() { [ "$(stat -fc %T /sys/fs/cgroup/)" != cgroup2fs ]; }
+
+# k3s 1.37's kubelet refuses a cgroup v1 host unless its config file sets
+# failCgroupV1: false; there is no flag for it.
+kubelet_cgroup_v1_config="$cache/kubelet-cgroup-v1.yaml"
+kubelet_cgroup_v1_node_path=/etc/rancher/k3s/kubelet-cgroup-v1.yaml
+
+write_kubelet_cgroup_v1_config() {
+	cat >"$kubelet_cgroup_v1_config" <<-'EOF'
+		apiVersion: kubelet.config.k8s.io/v1beta1
+		kind: KubeletConfiguration
+		failCgroupV1: false
+	EOF
+}
+
 registry_healthy() { docker inspect -f '{{.State.Running}}' "k3d-$registry_name" 2>/dev/null | grep -q true; }
 
 port_free() { # port
@@ -201,11 +229,18 @@ create_cluster() {
 	# The registry is created first so the cluster can pull the API image
 	# from it; its host port is fixed, so both addresses are stable.
 	registry_healthy || create_registry
-	timeout 600 "$k3d" cluster create "$cluster" --image "$K3S_IMAGE" \
-		-p "$host_http_port:80@loadbalancer" \
-		-p "$host_pg_port:5432@loadbalancer" \
-		--registry-use "k3d-$registry_name:$registry_port" \
-		--kubeconfig-update-default=false --kubeconfig-switch-context=false >/dev/null ||
+	local args=(--image "$K3S_IMAGE"
+		-p "$host_http_port:80@loadbalancer"
+		-p "$host_pg_port:5432@loadbalancer"
+		--registry-use "k3d-$registry_name:$registry_port"
+		--kubeconfig-update-default=false --kubeconfig-switch-context=false)
+	if host_on_cgroup_v1; then
+		note "the host is cgroup v1: telling the kubelet to start anyway"
+		write_kubelet_cgroup_v1_config
+		args+=(-v "$kubelet_cgroup_v1_config:$kubelet_cgroup_v1_node_path@server:0"
+			--k3s-arg "--kubelet-arg=config=$kubelet_cgroup_v1_node_path@server:0")
+	fi
+	timeout 600 "$k3d" cluster create "$cluster" "${args[@]}" >/dev/null ||
 		die "cannot create the cluster"
 	write_kubeconfig
 	# The node object appears a few seconds after k3d returns and kubectl

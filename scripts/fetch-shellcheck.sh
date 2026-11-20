@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # Fetches the pinned shellcheck release into the cache and verifies its checksum.
-# The version and the checksum come from the Makefile; they are not repeated here.
+# The version, the checksums and the archive suffix come from the Makefile; they
+# are not repeated here.
 set -euo pipefail
 
 version=$1
-expected_sha256=$2
-cache=$3
+suffix=$2
+expected_sha256=$3
+cache=$4
 
-install_dir="$cache/shellcheck-$version"
+install_dir="$cache/shellcheck-$version-$suffix"
 if [ -x "$install_dir/shellcheck" ]; then
 	exit 0
 fi
 
-archive="$cache/shellcheck-$version.tar.xz"
+archive="$cache/shellcheck-$version.$suffix.tar.xz"
 if [ ! -f "$archive" ]; then
-	url="https://github.com/koalaman/shellcheck/releases/download/v$version/shellcheck-v$version.linux.x86_64.tar.xz"
+	url="https://github.com/koalaman/shellcheck/releases/download/v$version/shellcheck-v$version.$suffix.tar.xz"
 	mkdir -p "$cache"
-	curl -fsSL -o "$archive.part" "$url"
+	curl -fsSL -o "$archive.part" "$url" || {
+		rm -f "$archive.part"
+		echo "cannot download $url" >&2
+		exit 1
+	}
 	mv "$archive.part" "$archive"
 fi
 
