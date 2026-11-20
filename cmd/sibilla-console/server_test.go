@@ -24,6 +24,9 @@ func TestSignInPages(t *testing.T) {
 		if csrfFrom(t, rec.Body.String()) == "" {
 			t.Fatalf("the form carries no forgery token")
 		}
+		if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
+			t.Fatalf("the page can be framed by another site: %v", rec.Header())
+		}
 	})
 
 	t.Run("a right password lands on the organization list", func(t *testing.T) {

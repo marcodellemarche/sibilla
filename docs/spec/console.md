@@ -48,6 +48,12 @@ An unknown email and a wrong password cost the same time (a dummy argon2id verif
 
 Sign-ins, failed sign-ins (with the email and a reason, never the password) and token issues and revocations go in the audit log as `sign_in.succeeded`, `sign_in.failed`, `token.issued` and `token.revoked`. No password, token or session id reaches a log line of the API or the console: both log the method, the path, the status and the duration of a request and nothing else.
 
+## Limits
+
+- Sign-in has no rate limit and no lockout: a password can be guessed at the speed argon2id allows.
+- Sessions live in the console's memory; an expired one is dropped when it is next used, not before.
+- Every page answers with `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other site can frame it.
+
 ## Deployment
 
 `deploy/console/Dockerfile` builds `cmd/sibilla-console` on the same pinned images as the API, and `deploy/dev/platform.yaml` runs it as a Deployment with an Ingress for `console.sibilla.localhost`. `scripts/env.sh` builds, pushes and deploys it with the rest, `make env-console` rebuilds only it, and `make env-status` has a line for it.

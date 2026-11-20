@@ -406,6 +406,9 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, session *session
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Another site must not frame the delete confirmation and trick a click.
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	// No page is worth caching: every one of them is about one session.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
