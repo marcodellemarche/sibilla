@@ -184,7 +184,7 @@ cmd_status() {
 		printf 'vm: running, pid %s, SSH %s, HTTP 127.0.0.1:%s, Postgres 127.0.0.1:%s\n' \
 			"$(cat "$pidfile")" "$(vm_ip)" "$http_port" "$pg_port"
 		if vm_ssh true 2>/dev/null; then
-			vm_ssh 'if [ -f /var/lib/sibilla/install.env ]; then tr "\n" " " < /var/lib/sibilla/install.env; echo; else echo "not installed"; fi
+			vm_ssh 'if sudo test -f /var/lib/sibilla/install.env; then echo "install:"; sudo cat /var/lib/sibilla/install.env; else echo "install: not installed"; fi
 				sudo k3s kubectl get nodes 2>/dev/null | tail -n +2 || true'
 		fi
 		return 0
