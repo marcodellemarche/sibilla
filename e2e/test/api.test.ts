@@ -1,5 +1,5 @@
 // The CLI against the platform: list, link and a refused token, through the
-// profile in deploy/dev/cli-profile.yaml and the token from env-bootstrap.
+// profile run.ts writes for the target and the suite's platform token.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'

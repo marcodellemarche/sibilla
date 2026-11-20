@@ -1,14 +1,13 @@
 // The project, created and deleted through the platform API with a token from
 // env-bootstrap, and the address of its database on the platform's 5432.
 
-import { platformToken, type ProjectKeys } from './env.ts'
+import type { ProjectKeys } from './env.ts'
+import { target } from './target.ts'
 
 const createTimeoutMs = 20 * 60 * 1000
 
-const apiUrl = 'http://api.sibilla.localhost:18000'
-
 async function requestJson(path: string, init: RequestInit, what: string): Promise<{ status: number; body: unknown }> {
-	const response = await fetch(`${apiUrl}${path}`, { ...init, signal: AbortSignal.timeout(30000) })
+	const response = await fetch(`${target().apiUrl}${path}`, { ...init, signal: AbortSignal.timeout(30000) })
 	const body = await response.json().catch(() => null)
 	if (!response.ok && body === null) {
 		throw new Error(`${what} answered ${response.status} with no JSON body`)
@@ -17,7 +16,7 @@ async function requestJson(path: string, init: RequestInit, what: string): Promi
 }
 
 export async function createProject(name: string): Promise<ProjectKeys> {
-	const token = platformToken()
+	const token = target().platformToken()
 	const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
 
 	// The token's first organization is where every project of this suite
@@ -71,12 +70,12 @@ export async function createProject(name: string): Promise<ProjectKeys> {
 		projectName: name,
 		publishableKey: publishable,
 		secretKey: secret,
-		projectUrl: `http://${ref}.sibilla.localhost:18000`,
+		projectUrl: target().projectUrl(ref),
 	}
 }
 
 export async function deleteProject(ref: string): Promise<void> {
-	const token = platformToken()
+	const token = target().platformToken()
 	const headers = { Authorization: `Bearer ${token}` }
 	const deleted = await requestJson(`/v1/projects/${ref}`, { method: 'DELETE', headers }, `DELETE /v1/projects/${ref}`)
 	if (deleted.status !== 200) {
@@ -96,8 +95,8 @@ export async function deleteProject(ref: string): Promise<void> {
 export type LoginRole = { role: string; password: string; ttlSeconds: number }
 
 export async function loginRole(ref: string): Promise<LoginRole> {
-	const token = platformToken()
-	const response = await fetch(`${apiUrl}/v1/projects/${ref}/cli/login-role`, {
+	const token = target().platformToken()
+	const response = await fetch(`${target().apiUrl}/v1/projects/${ref}/cli/login-role`, {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 		body: JSON.stringify({ read_only: false }),

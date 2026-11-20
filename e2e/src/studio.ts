@@ -3,14 +3,17 @@
 // after that is the Studio itself.
 
 import { spawnSync } from 'node:child_process'
-import { kubeconfigPath } from './env.ts'
-
-export const studioDomain = 'sibilla.localhost'
-export const studioPort = 18000
+import { target } from './target.ts'
 
 // studioOrigin is the address of one project's Studio.
 export function studioOrigin(ref: string): string {
-	return `http://${ref}.studio.${studioDomain}:${studioPort}`
+	return target().studioOrigin(ref)
+}
+
+// studioPublicOrigin is the same Studio as the platform prints it in its own
+// URLs, which the suite then reaches through the target's own port.
+export function studioPublicOrigin(ref: string): string {
+	return target().studioPublicOrigin(ref)
 }
 
 export type StudioAnswer = {
@@ -83,7 +86,7 @@ export function envoyPassword(ref: string): string {
 	const result = spawnSync(
 		'kubectl',
 		['get', 'secret', '-n', ref, `${ref}-supabase-project-envoy-auth`, '-o', 'jsonpath={.data.password}'],
-		{ encoding: 'utf8', env: { ...process.env, KUBECONFIG: kubeconfigPath } },
+		{ encoding: 'utf8', env: { ...process.env, KUBECONFIG: target().kubeconfigPath() } },
 	)
 	if (result.status !== 0) {
 		throw new Error(`cannot read the Envoy credential of ${ref}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)

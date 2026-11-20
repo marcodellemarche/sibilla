@@ -3,13 +3,11 @@
 // page and its own API answer from there. One cookie jar per host, no browser.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
 import { Browser, consoleCredentials, signIn } from '../src/console.ts'
-import { apiUrl, cacheDir, platformToken, repoRoot, suiteContext } from '../src/env.ts'
-import { Studio, envoyPassword, studioLink, studioOrigin } from '../src/studio.ts'
+import { suiteContext } from '../src/env.ts'
+import { Studio, envoyPassword, studioLink, studioOrigin, studioPublicOrigin } from '../src/studio.ts'
+import { target } from '../src/target.ts'
 
 const { projectRef } = suiteContext()
 const credentials = consoleCredentials()
@@ -20,9 +18,14 @@ async function followHandOff(console: Browser, studio: Studio): Promise<{ status
 	const link = await console.get(studioLink(projectRef))
 	assert.equal(link.status, 303, `the console's Studio route answered ${link.status}:\n${link.body}`)
 	const handOff = link.location ?? ''
-	assert.ok(handOff.startsWith(`${studioOrigin(projectRef)}/_sibilla/enter?ticket=`), `the console redirected to ${handOff}`)
+	// The console builds the Studio address from the platform's own public URL,
+	// which the suite reaches through the target's port.
+	assert.ok(
+		handOff.startsWith(`${studioPublicOrigin(projectRef)}/_sibilla/enter?ticket=`),
+		`the console redirected to ${handOff}`,
+	)
 
-	let url = handOff
+	let url = target().hostUrl(handOff)
 	for (let hop = 0; hop < 5; hop++) {
 		const path = url.slice(studioOrigin(projectRef).length) || '/'
 		const answer = await studio.get(path)
@@ -31,7 +34,7 @@ async function followHandOff(console: Browser, studio: Studio): Promise<{ status
 			answer.status >= 300 && answer.status < 400,
 			`the Studio host answered ${answer.status} for ${path}:\n${answer.body}`,
 		)
-		url = new URL(answer.location ?? '/', studioOrigin(projectRef)).toString()
+		url = target().hostUrl(new URL(answer.location ?? '/', studioOrigin(projectRef)).toString())
 	}
 	throw new Error(`the hand-off did not land on a page, last URL ${url}`)
 }
@@ -147,7 +150,7 @@ test('a forged Studio cookie gets 403', async () => {
 
 test('a user of another organization cannot get a Studio ticket', async () => {
 	const outsider = bootstrapOutsider()
-	const response = await fetch(`${apiUrl}/platform/projects/${projectRef}/studio-ticket`, {
+	const response = await fetch(`${target().apiUrl}/platform/projects/${projectRef}/studio-ticket`, {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${outsider}` },
 		signal: AbortSignal.timeout(30000),
@@ -182,41 +185,23 @@ test('signing out of the console ends the Studio session within 30 seconds', asy
 	assert.equal(last, 403, `the Studio page still answered ${last} 40 seconds after signing out`)
 })
 
-// bootstrapOutsider makes a token for a user of another organization. It puts
-// the suite's own token file back afterwards: env-bootstrap rewrites it.
+// bootstrapOutsider makes a token for a user of another organization, leaving
+// the suite's own user and its cached files as they were.
 function bootstrapOutsider(): string {
-	const tokenFile = join(cacheDir, 'platform-token')
-	const emailFile = join(cacheDir, 'platform-email')
-	const savedToken = readFileSync(tokenFile, 'utf8')
-	const savedEmail = readFileSync(emailFile, 'utf8')
-	try {
-		const result = spawnSync('make', ['--no-print-directory', 'env-bootstrap'], {
-			cwd: repoRoot,
-			encoding: 'utf8',
-			env: {
-				...process.env,
-				EMAIL: `studio-outsider-${Date.now()}@sibilla.localhost`,
-				ORG_SLUG: 'studio-outsider',
-				ORG_NAME: 'Studio Outsider',
-			},
-		})
-		if (result.status !== 0) {
-			throw new Error(`make env-bootstrap exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
-		}
-		const outsider = readFileSync(tokenFile, 'utf8').trim()
-		if (outsider === '' || outsider === savedToken) throw new Error('env-bootstrap wrote no new token')
-		return outsider
-	} finally {
-		writeFileSync(tokenFile, savedToken)
-		writeFileSync(emailFile, savedEmail)
-	}
+	const outsider = target().bootstrapUser({
+		email: `studio-outsider-${Date.now()}@${target().domain}`,
+		orgSlug: 'studio-outsider',
+		orgName: 'Studio Outsider',
+	})
+	if (outsider === '') throw new Error('the outsider bootstrap printed no token')
+	return outsider
 }
 
 // The suite's own token still works after the outsider bootstrap: the second
 // bootstrap issues a token, it does not revoke the first.
 test('the suite’s own token still works after the outsider bootstrap', async () => {
-	const response = await fetch(`${apiUrl}/v1/organizations`, {
-		headers: { Authorization: `Bearer ${platformToken()}` },
+	const response = await fetch(`${target().apiUrl}/v1/organizations`, {
+		headers: { Authorization: `Bearer ${target().platformToken()}` },
 		signal: AbortSignal.timeout(30000),
 	})
 	assert.equal(response.status, 200, `GET /v1/organizations answered ${response.status}`)

@@ -5,13 +5,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
-import { kubeconfigPath, suiteContext } from '../src/env.ts'
+import { suiteContext } from '../src/env.ts'
 import { loginRole } from '../src/project.ts'
+import { target } from '../src/target.ts'
 
 const tlsRequired = 'this port needs TLS and the server name of a known project'
 
 function kubectl(args: string[]): { status: number | null; output: string } {
-	const result = spawnSync('kubectl', args, { encoding: 'utf8', env: { ...process.env, KUBECONFIG: kubeconfigPath } })
+	const result = spawnSync('kubectl', args, { encoding: 'utf8', env: { ...process.env, KUBECONFIG: target().kubeconfigPath() } })
 	return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
 }
 

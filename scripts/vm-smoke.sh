@@ -14,7 +14,7 @@ ssh_key="$vm_dir/id_ed25519"
 known_hosts="$vm_dir/known_hosts"
 ssh_port=2222
 http_port=18080
-domain=sibilla.127.0.0.1.sslip.io
+domain=vm.sibilla.localhost
 vm_user=ubuntu
 
 api_url="http://api.$domain:$http_port"

@@ -9,6 +9,7 @@ import test from 'node:test'
 import { cli } from '../src/cli.ts'
 import { Browser, consoleCredentials, liveConsoleTokens, signIn } from '../src/console.ts'
 import { suiteContext } from '../src/env.ts'
+import { target } from '../src/target.ts'
 
 const { cliProfile, platformToken } = suiteContext()
 const credentials = consoleCredentials()
@@ -83,7 +84,7 @@ test('the console signs in, shows the organization and creates a project that be
 	const ref = projectPath.split('/').at(-1) ?? ''
 	assert.equal(ref.length, 20, `the ref ${ref} is not 20 letters`)
 
-	const health = await fetch(`http://${ref}.sibilla.localhost:18000/auth/v1/health`, {
+	const health = await fetch(`${target().projectUrl(ref)}/auth/v1/health`, {
 		headers: { apikey: publishableKey, Authorization: `Bearer ${publishableKey}` },
 		signal: AbortSignal.timeout(30000),
 	})
