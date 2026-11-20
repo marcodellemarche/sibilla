@@ -41,7 +41,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Task 025: each project's Studio behind the console session, on its own host (spike 3).
+1. Task 025: each project's Studio behind the console session, on its own host (spike 3). In progress (`model-b`).
 2. One install command on a fresh server, and the end-to-end suite against it (the milestone 1 exit criterion).
 
 ## Open questions
