@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Renders the manifests in deploy/ for one installation: the local environment
+# and a server install deploy the same files, with the placeholders filled in.
+
+# escape_replacement makes a value safe on the right side of a sed s||| call.
+escape_replacement() {
+	printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
+}
+
+# render_manifest <template> <output> <KEY=value>...: writes the template with
+# every __KEY__ replaced, and fails when a placeholder is left over.
+render_manifest() {
+	local template=$1 output=$2
+	shift 2
+	local -a sedargs=()
+	local pair key
+	for pair in "$@"; do
+		key=${pair%%=*}
+		sedargs+=(-e "s|__${key}__|$(escape_replacement "${pair#*=}")|g")
+	done
+	sed "${sedargs[@]}" "$template" >"$output"
+	if grep -qE '__[A-Z0-9_]+__' "$output"; then
+		printf '%s still holds a placeholder: %s\n' "$output" \
+			"$(grep -oE '__[A-Z0-9_]+__' "$output" | sort -u | tr '\n' ' ')" >&2
+		return 1
+	fi
+}
+
+# render_platform <repo> <output directory> <KEY=value>...: writes platform.yaml
+# and, when MAILPIT_IMAGE is set, mailpit.yaml next to it.
+render_platform() {
+	local repo=$1 outdir=$2
+	shift 2
+	mkdir -p "$outdir"
+	render_manifest "$repo/deploy/platform.yaml" "$outdir/platform.yaml" "$@" || return 1
+
+	local pair domain= mailpit=
+	for pair in "$@"; do
+		case "${pair%%=*}" in
+		DOMAIN) domain=$pair ;;
+		MAILPIT_IMAGE) mailpit=$pair ;;
+		esac
+	done
+	if [ -n "${mailpit#MAILPIT_IMAGE=}" ]; then
+		render_manifest "$repo/deploy/mailpit.yaml" "$outdir/mailpit.yaml" \
+			"$domain" "$mailpit" || return 1
+	fi
+}

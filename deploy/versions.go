@@ -16,7 +16,12 @@ var versionsFile string
 type Versions struct {
 	K3DVersion             string
 	K3SImage               string
+	K3SVersion             string
+	K3SSHA256AMD64         string
+	HelmVersion            string
+	HelmSHA256AMD64        string
 	OperatorChart          string
+	OperatorChartSHA256    string
 	ProjectChart           string
 	ChartVersion           string
 	ProjectChartSHA256     string
@@ -28,6 +33,10 @@ type Versions struct {
 	CliShadowPostgresImage string
 	InotifyWanted          int
 	PreloadImages          []string
+	UbuntuImageURL         string
+	UbuntuImageSHA256      string
+	QemuNixpkgs            string
+	QemuVersion            string
 }
 
 // required lists the keys Load refuses to go without, so a missing pin is an
@@ -35,7 +44,12 @@ type Versions struct {
 var required = []string{
 	"K3D_VERSION",
 	"K3S_IMAGE",
+	"K3S_VERSION",
+	"K3S_SHA256_AMD64",
+	"HELM_VERSION",
+	"HELM_SHA256_AMD64",
 	"OPERATOR_CHART",
+	"OPERATOR_CHART_SHA256",
 	"PROJECT_CHART",
 	"CHART_VERSION",
 	"PROJECT_CHART_SHA256",
@@ -47,6 +61,10 @@ var required = []string{
 	"CLI_SHADOW_POSTGRES_IMAGE",
 	"INOTIFY_WANTED",
 	"PRELOAD_IMAGES",
+	"UBUNTU_IMAGE_URL",
+	"UBUNTU_IMAGE_SHA256",
+	"QEMU_NIXPKGS",
+	"QEMU_VERSION",
 }
 
 // Load parses the embedded versions.env. A key in required that the file does
@@ -75,7 +93,12 @@ func Load() (Versions, error) {
 	return Versions{
 		K3DVersion:             values["K3D_VERSION"],
 		K3SImage:               values["K3S_IMAGE"],
+		K3SVersion:             values["K3S_VERSION"],
+		K3SSHA256AMD64:         strings.ToLower(values["K3S_SHA256_AMD64"]),
+		HelmVersion:            values["HELM_VERSION"],
+		HelmSHA256AMD64:        strings.ToLower(values["HELM_SHA256_AMD64"]),
 		OperatorChart:          values["OPERATOR_CHART"],
+		OperatorChartSHA256:    strings.ToLower(values["OPERATOR_CHART_SHA256"]),
 		ProjectChart:           values["PROJECT_CHART"],
 		ChartVersion:           values["CHART_VERSION"],
 		ProjectChartSHA256:     strings.ToLower(values["PROJECT_CHART_SHA256"]),
@@ -87,6 +110,10 @@ func Load() (Versions, error) {
 		CliShadowPostgresImage: values["CLI_SHADOW_POSTGRES_IMAGE"],
 		InotifyWanted:          wanted,
 		PreloadImages:          strings.Fields(values["PRELOAD_IMAGES"]),
+		UbuntuImageURL:         values["UBUNTU_IMAGE_URL"],
+		UbuntuImageSHA256:      strings.ToLower(values["UBUNTU_IMAGE_SHA256"]),
+		QemuNixpkgs:            values["QEMU_NIXPKGS"],
+		QemuVersion:            values["QEMU_VERSION"],
 	}, nil
 }
 

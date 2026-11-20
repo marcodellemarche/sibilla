@@ -24,7 +24,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap platform-smoke env-down e2e engine-test
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap platform-smoke env-down e2e engine-test dist vm-up vm-install vm-smoke vm-status vm-down
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -118,3 +118,24 @@ e2e:
 engine-test:
 	@$(MAKE) --no-print-directory env-up
 	@$(GO) test -tags engine -count=1 -v -timeout 25m ./internal/engine/
+
+# The bundle a fresh server installs from, and the throwaway VM that plays the
+# fresh server. The VM's ports are 2222 (SSH), 18080 (HTTP) and 5432 (the
+# router): the last one is the local environment's too, so never run both.
+dist:
+	@scripts/dist.sh
+
+vm-up:
+	@scripts/vm.sh up
+
+vm-install:
+	@scripts/vm.sh install
+
+vm-smoke:
+	@scripts/vm-smoke.sh
+
+vm-status:
+	@scripts/vm.sh status
+
+vm-down:
+	@scripts/vm.sh down
