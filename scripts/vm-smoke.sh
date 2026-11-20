@@ -69,7 +69,7 @@ read_token() {
 
 create_project() {
 	local name=smoke org created
-	org=$(api GET /v1/organizations | json_value id) || return 1
+	org=$(api GET /v1/organizations | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])') || return 1
 	created=$(api POST /v1/projects -H 'Content-Type: application/json' \
 		-d "{\"name\":\"$name\",\"organization_slug\":\"$org\"}") || return 1
 	ref=$(json_value ref <<<"$created") || return 1

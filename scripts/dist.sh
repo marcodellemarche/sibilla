@@ -58,9 +58,12 @@ docker save -o "$cache/images.tar" "$api_image" "$router_image" "$console_image"
 fetch "https://github.com/k3s-io/k3s/releases/download/$(printf '%s' "$K3S_VERSION" | sed 's/+/%2B/')/k3s" \
 	"$K3S_SHA256_AMD64" "$downloads/k3s-$K3S_VERSION"
 fetch "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" \
-	"$HELM_SHA256_AMD64" "$downloads/helm-$HELM_VERSION.tar.gz"
+	"$HELM_TARBALL_SHA256" "$downloads/helm-$HELM_VERSION.tar.gz"
 tar -xzf "$downloads/helm-$HELM_VERSION.tar.gz" -C "$cache" linux-amd64/helm
 mv -f "$cache/linux-amd64/helm" "$cache/helm-$HELM_VERSION"
+# The pin the install checks is the binary's own, not the tarball's.
+[ "$(sha256sum "$cache/helm-$HELM_VERSION" | cut -d' ' -f1)" = "$HELM_SHA256_AMD64" ] ||
+	die "the helm binary is not the pinned one (sha256 $HELM_SHA256_AMD64)"
 rmdir "$cache/linux-amd64" 2>/dev/null || true
 
 mkdir -p "$work/charts" "$work/deploy"

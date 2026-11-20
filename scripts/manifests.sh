@@ -19,9 +19,10 @@ render_manifest() {
 		sedargs+=(-e "s|__${key}__|$(escape_replacement "${pair#*=}")|g")
 	done
 	sed "${sedargs[@]}" "$template" >"$output"
-	if grep -qE '__[A-Z0-9_]+__' "$output"; then
+	# Comments are left out: a manifest may name a placeholder in prose.
+	if grep -vE '^[[:space:]]*#' "$output" | grep -qE '__[A-Z0-9_]+__'; then
 		printf '%s still holds a placeholder: %s\n' "$output" \
-			"$(grep -oE '__[A-Z0-9_]+__' "$output" | sort -u | tr '\n' ' ')" >&2
+			"$(grep -vE '^[[:space:]]*#' "$output" | grep -oE '__[A-Z0-9_]+__' | sort -u | tr '\n' ' ')" >&2
 		return 1
 	fi
 }
@@ -34,7 +35,7 @@ render_platform() {
 	mkdir -p "$outdir"
 	render_manifest "$repo/deploy/platform.yaml" "$outdir/platform.yaml" "$@" || return 1
 
-	local pair domain= mailpit=
+	local pair domain="" mailpit=""
 	for pair in "$@"; do
 		case "${pair%%=*}" in
 		DOMAIN) domain=$pair ;;

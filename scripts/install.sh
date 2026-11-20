@@ -200,7 +200,7 @@ write_resolv_conf() {
 		echo "# in-cluster lookup from Go also waits on the host's resolvers."
 		for server in $servers; do echo "nameserver $server"; done
 	} >"$resolv_conf"
-	note "kubelet resolv.conf: $(tr '\n' ' ' <"$resolv_conf" | sed 's/  */ /g')"
+	note "kubelet resolv.conf: $(awk '$1 == "nameserver" { printf "%s ", $2 }' "$resolv_conf")"
 }
 
 # --- the host -------------------------------------------------------------------
@@ -267,6 +267,9 @@ EOF
 	done
 	k3s kubectl wait --for=condition=Ready node --all --timeout=300s >/dev/null ||
 		die "the node did not become ready: journalctl -u k3s"
+	# The Helm CLI and everything after it talk to the same cluster as k3s
+	# kubectl does; without this helm looks for a kubeconfig on localhost:8080.
+	export KUBECONFIG="$kubeconfig"
 	note "node ready"
 }
 
@@ -287,7 +290,7 @@ import_images() {
 install_operator() {
 	step "installing the $OPERATOR_CHART chart $CHART_VERSION"
 	install -m 0755 "$bundle/helm" /usr/local/bin/helm
-	HELM_KUBECONFIG="$kubeconfig" timeout 600 helm upgrade --install "$OPERATOR_CHART" \
+	timeout 600 helm upgrade --install "$OPERATOR_CHART" \
 		"$bundle/charts/$OPERATOR_CHART.tgz" \
 		--namespace "$operator_namespace" --create-namespace \
 		--wait --timeout 10m >/dev/null ||

@@ -24,6 +24,7 @@ func TestLoadSetsEveryKeyTheEngineNeeds(t *testing.T) {
 		{"K3S_VERSION", versions.K3SVersion},
 		{"K3S_SHA256_AMD64", versions.K3SSHA256AMD64},
 		{"HELM_VERSION", versions.HelmVersion},
+		{"HELM_TARBALL_SHA256", versions.HelmTarballSHA256},
 		{"HELM_SHA256_AMD64", versions.HelmSHA256AMD64},
 		{"UBUNTU_IMAGE_URL", versions.UbuntuImageURL},
 		{"UBUNTU_IMAGE_SHA256", versions.UbuntuImageSHA256},

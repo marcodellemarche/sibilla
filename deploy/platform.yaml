@@ -1,5 +1,5 @@
 # The platform: its Postgres, the API, the console, the 5432 router and their
-# ingress. scripts/manifests.sh fills in the __PLACEHOLDERS__, so the local
+# ingress. scripts/manifests.sh fills in the placeholders, so the local
 # environment and a server install deploy this same file.
 
 apiVersion: v1

@@ -19,6 +19,7 @@ type Versions struct {
 	K3SVersion             string
 	K3SSHA256AMD64         string
 	HelmVersion            string
+	HelmTarballSHA256      string
 	HelmSHA256AMD64        string
 	OperatorChart          string
 	OperatorChartSHA256    string
@@ -47,6 +48,7 @@ var required = []string{
 	"K3S_VERSION",
 	"K3S_SHA256_AMD64",
 	"HELM_VERSION",
+	"HELM_TARBALL_SHA256",
 	"HELM_SHA256_AMD64",
 	"OPERATOR_CHART",
 	"OPERATOR_CHART_SHA256",
@@ -96,6 +98,7 @@ func Load() (Versions, error) {
 		K3SVersion:             values["K3S_VERSION"],
 		K3SSHA256AMD64:         strings.ToLower(values["K3S_SHA256_AMD64"]),
 		HelmVersion:            values["HELM_VERSION"],
+		HelmTarballSHA256:      strings.ToLower(values["HELM_TARBALL_SHA256"]),
 		HelmSHA256AMD64:        strings.ToLower(values["HELM_SHA256_AMD64"]),
 		OperatorChart:          values["OPERATOR_CHART"],
 		OperatorChartSHA256:    strings.ToLower(values["OPERATOR_CHART_SHA256"]),
