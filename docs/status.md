@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-19.
+Last updated: 2026-11-20.
 
 ## Where we are
 
@@ -39,6 +39,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 023: the console | done: `cmd/sibilla-console` at `console.sibilla.localhost`, server-rendered, a client of the API only (decision 0014); email and password sign-in (argon2id), sessions server side, a forgery token on every form, organizations, create, list and delete projects, the project page with its key and how to link it, access tokens for the CLI; `/platform/` routes on the API; 18 e2e tests |
 | Milestone 1, task 025: Studio behind the console | done: "Open Studio" opens the project's stock Studio on `<ref>.studio.<domain>` with no second login; the API issues a one-time ticket, sets a host-only cookie on the Studio host and proxies to the project's Envoy with the basic auth header added server side; signing out or leaving the organization ends it within 30 seconds; 26 e2e tests |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
+| Harness, task 028: arm64 | done: `make check`, `env-up`, `env-smoke` and `e2e` pass on an arm64 Linux host too; k3d, shellcheck, kubectl and helm are downloaded for the host architecture against a pinned SHA-256 each; on a cgroup v1 host the kubelet gets `failCgroupV1: false` (k3s 1.37 refuses v1 otherwise), to drop once no host we use is on v1; `internal/pgtest` removes its anonymous volumes |
 
 ## Next
 
@@ -82,3 +83,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 024 | `model-b` | 0 | yes | 150 min (timed out after committing) | The embedding was right and clean on the first try. It then spent two hours on intermittent e2e failures it suspected were cold-start flakiness; the cause was the host's DNS search domains (a home router's and Tailscale's) reaching every pod, so Go lookups of in-cluster names took 8 s. Planner found it with a probe binary in a pod and fixed `scripts/env.sh`. |
 | 023 | `model-b` | 0 | yes | 6 h (its last from-scratch run hit the network of 2026-11-20, planner stopped it) | Big task done well: the dummy argon2id verify for unknown emails, a proof that sign-out revokes, a second user to test another user's token after its first try used the same user. Planner added the framing headers and wrote the sign-in limits into the spec. |
 | 025 | `model-b` | 0 | yes | 120 min | Clean and complete on the first run: read Studio's own bundles for the SQL request, made the Host split explicit in the API, proved both the session check and the header leak check can fail. Planner changed the proxy to remove only our cookie instead of every cookie. |
+| 028 | `model-b` | 1 | no | 89 min (blocked, disk full) + 82 min | Run by `longrun` on the arm64 server. The first cycle stopped on a full disk and asked; the boot volume went to 100 GB. Found the real cause of the crash (the cgroup v1 host, not only the amd64 k3d) and the anonymous volumes `internal/pgtest` left behind, about 7 GB per check run. Review: the cgroup v1 code used a nameref for two arguments, `arm64` from `uname -m` (macOS) mapped to Linux binaries, the brief had no number; planner fixed all three. |
