@@ -315,7 +315,8 @@ ensure_database_password() {
 	fi
 	local password
 	password=$(head -c 32 /dev/urandom | base64 | tr -d '=+/' | head -c 40)
-	k3s kubectl create secret generic -n "$namespace" sibilla-db --from-literal=password="$password" >/dev/null ||
+	# On stdin, not the command line: a command line is visible in ps.
+	printf '%s' "$password" | k3s kubectl create secret generic -n "$namespace" sibilla-db --from-file=password=/dev/stdin >/dev/null ||
 		die "cannot create the platform database password"
 	unset password
 }
@@ -377,8 +378,7 @@ bootstrap_admin() {
 	step "creating the first user $admin_email"
 	local pod token password created=false
 	if [ ! -s "$password_file" ]; then
-		head -c 24 /dev/urandom | base64 | tr -d '=+/' | head -c 24 >"$password_file"
-		chmod 600 "$password_file"
+		(umask 077 && head -c 24 /dev/urandom | base64 | tr -d '=+/' | head -c 24 >"$password_file")
 		created=true
 	fi
 	password=$(cat "$password_file")
@@ -390,8 +390,7 @@ bootstrap_admin() {
 		--org-name Personal --max-projects 10 --token-name "install-$(date +%Y%m%d%H%M%S)" \
 		--password-stdin) || die "the admin bootstrap failed in the API pod"
 	[ -n "$token" ] || die "the admin bootstrap printed no token"
-	printf '%s\n' "$token" >"$state_dir/admin-token"
-	chmod 600 "$state_dir/admin-token"
+	(umask 077 && printf '%s\n' "$token" >"$state_dir/admin-token")
 	if [ "$created" = true ]; then
 		note "password written to $password_file (mode 600)"
 	else
