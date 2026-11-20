@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Browser, consoleCredentials, signIn } from '../src/console.ts'
 import { suiteContext } from '../src/env.ts'
-import { Studio, envoyPassword, studioLink, studioOrigin, studioPublicOrigin } from '../src/studio.ts'
+import { Studio, envoyPassword, studioLink, studioOrigin, studioPath, studioPublicOrigin } from '../src/studio.ts'
 import { target } from '../src/target.ts'
 
 const { projectRef } = suiteContext()
@@ -27,7 +27,7 @@ async function followHandOff(console: Browser, studio: Studio): Promise<{ status
 
 	let url = target().hostUrl(handOff)
 	for (let hop = 0; hop < 5; hop++) {
-		const path = url.slice(studioOrigin(projectRef).length) || '/'
+		const path = studioPath(url)
 		const answer = await studio.get(path)
 		if (answer.status === 200) return { status: answer.status, body: answer.body, url }
 		assert.ok(
@@ -105,7 +105,7 @@ test('no Studio answer carries the basic auth password or a WWW-Authenticate', a
 	const link = await console.get(studioLink(projectRef))
 	watch('the console Studio route', link)
 	const handOff = link.location ?? ''
-	const enter = await studio.get(handOff.slice(studioOrigin(projectRef).length))
+	const enter = await studio.get(studioPath(handOff))
 	watch('the enter', enter)
 	watch('the root redirect', await studio.get('/'))
 	watch('the Studio page', await studio.get('/project/default'))
@@ -126,7 +126,7 @@ test('the same ticket a second time is refused', async () => {
 	const studio = new Studio(studioOrigin(projectRef))
 
 	const link = await console.get(studioLink(projectRef))
-	const path = (link.location ?? '').slice(studioOrigin(projectRef).length)
+	const path = studioPath(link.location ?? '')
 	assert.match(path, /^\/_sibilla\/enter\?ticket=/, `the console redirected to ${link.location}`)
 
 	const first = await studio.get(path)

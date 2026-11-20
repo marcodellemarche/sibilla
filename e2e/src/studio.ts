@@ -16,6 +16,13 @@ export function studioPublicOrigin(ref: string): string {
 	return target().studioPublicOrigin(ref)
 }
 
+// studioPath is the path and query of a Studio URL the platform printed, which
+// the suite then asks its own Studio origin for.
+export function studioPath(url: string): string {
+	const parsed = new URL(url)
+	return `${parsed.pathname}${parsed.search}`
+}
+
 export type StudioAnswer = {
 	status: number
 	body: string
