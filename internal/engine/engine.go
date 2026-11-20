@@ -431,6 +431,10 @@ func (e *Engine) keySecretName(ref string) string { return e.fullname(ref) + "-j
 // authSecretName is the secret the operator writes the database password to.
 func (e *Engine) authSecretName(ref string) string { return e.fullname(ref) + "-postgres-auth" }
 
+// envoyAuthSecretName is the secret the operator writes the Envoy basic auth
+// credential to.
+func (e *Engine) envoyAuthSecretName(ref string) string { return e.fullname(ref) + "-envoy-auth" }
+
 // projectName is the name of the operator's Project resource, which is the
 // fullname too.
 func (e *Engine) projectName(ref string) string { return e.fullname(ref) }

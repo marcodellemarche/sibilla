@@ -71,6 +71,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /organizations/{slug}/projects/{ref}/delete", s.withSession(s.handleProjectDeleteConfirm))
 	mux.HandleFunc("POST /organizations/{slug}/projects/{ref}/delete", s.withSession(s.handleProjectDelete))
 	mux.HandleFunc("GET /projects/{ref}", s.withSession(s.handleProject))
+	mux.HandleFunc("GET /projects/{ref}/studio", s.withSession(s.handleStudio))
 	mux.HandleFunc("GET /access-tokens", s.withSession(s.handleAccessTokens))
 	mux.HandleFunc("POST /access-tokens", s.withSession(s.handleAccessTokenCreate))
 	mux.HandleFunc("POST /access-tokens/{id}/revoke", s.withSession(s.handleAccessTokenRevoke))
@@ -323,6 +324,20 @@ func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *
 			APIURL         string
 		}{Project: shown, PublishableKey: publishableKey, KeyMessage: keyMessage, APIURL: s.consoleURL},
 	})
+}
+
+// handleStudio hands the browser to the project's Studio: the API makes a
+// one-time ticket and the redirect carries it to the Studio host, which turns it
+// into a session cookie of its own.
+func (s *server) handleStudio(w http.ResponseWriter, r *http.Request, session *session) {
+	ref := r.PathValue("ref")
+	target, err := s.api.studioTicket(r.Context(), session.token, ref)
+	if err != nil {
+		s.apiFailure(w, r, session, err, "the Studio hand-off")
+		return
+	}
+	// The address is the API's, not the user's: no open redirect.
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // --- access tokens --------------------------------------------------------------

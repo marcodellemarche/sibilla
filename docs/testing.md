@@ -27,11 +27,15 @@ Projects answer at `http://<ref>.sibilla.localhost:18000`: the platform generate
 
 A project's database is reachable from the host at `db.<ref>.sibilla.localhost:5432`, the platform's router. TLS is on in every project's Postgres, with a self-signed certificate the engine generated for that name, and the router picks the project from the server name in the handshake. A plaintext connection gets `this port needs TLS and the server name of a known project`.
 
+Each project's Studio answers at `http://<ref>.studio.sibilla.localhost:18000`: a wildcard Ingress for `*.studio.sibilla.localhost` sends those hosts to the API, which routes them by the `Host` header. The tenant hosts `<ref>.sibilla.localhost:18000` do not match it.
+
 The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
 
 ## The console
 
 The console runs in the cluster next to the API, at `http://console.sibilla.localhost:18000`, and is built and deployed by `env-up` like the rest; `make env-console` rebuilds only it. It has its own line in `make env-status`. `docs/spec/console.md` has the pages and the `/platform/` routes.
+
+The Studio proxy's tests are `go test ./cmd/sibilla-api -run TestStudio`: they run the ticket route and the Studio host against a fake upstream and a real store, and cover the wrong ref, a reused ticket, an expired ticket, a revoked console token, a missing cookie, a forged cookie, another organization's user and the credential never reaching the browser.
 
 The console's own tests are `go test ./cmd/sibilla-console`: they run the pages against a fake platform API with a cookie jar, so they cover the sessions, the forgery check, every page's happy path, an API failure shown instead of swallowed, and that no password, token or session id reaches the console's log.
 
@@ -129,6 +133,13 @@ The CLI tests need two things besides the CLI itself: the profile `deploy/dev/cl
 | `a client with only the publishable key reads no notes` | the publishable key alone sees nothing in a table behind row-level security |
 | `a user round-trips a file under its own prefix and the other user cannot read it` | the storage policies: a user uploads and downloads its own bytes, and the other user's download fails |
 | `a user receives its own insert and the other user does not` | Realtime `postgres_changes` delivers an insert to its owner's subscription and not to the other user's |
+| `the console opens the project's Studio with no second login` | the project page has the Open Studio link, the console's `/projects/{ref}/studio` answers a redirect to `<ref>.studio.<domain>/_sibilla/enter?ticket=...`, the ticket is spent for a host-only cookie, and `/project/default` comes back as a 200 Studio page |
+| `Studio runs a query through its own API and the answer is 42` | with that cookie, a `POST /api/platform/pg-meta/default/query` of `select 6 * 7 as answer` reaches the project's own postgres-meta and answers a row holding 42, which appears nowhere in the query |
+| `no Studio answer carries the basic auth password or a WWW-Authenticate` | the password from the project's `<fullname>-envoy-auth` secret is read with kubectl and searched for in every Studio answer's headers and body, and no answer carries a `WWW-Authenticate` header |
+| `the same ticket a second time is refused` | redeeming one ticket twice answers 303 then 403 |
+| `a forged Studio cookie gets 403` | a request with no cookie and one with a made-up session id both answer 403 |
+| `a user of another organization cannot get a Studio ticket` | `POST /platform/projects/{ref}/studio-ticket` with another organization's token answers 404 |
+| `signing out of the console ends the Studio session within 30 seconds` | after `POST /sign-out`, the Studio host answers 403 within the 30 second recheck window |
 
 Realtime on a fresh project sometimes drops the first change for a few seconds. The fixture subscribes, then inserts probe rows until one arrives, with a 60 second deadline and a failure that says how many probes arrived. Once a probe has arrived the real test runs once: no retry hides a broken subscription.
 

@@ -351,6 +351,29 @@ spec:
                 port:
                   number: 80
 ---
+# Each project's Studio on a host of its own: the API routes by the Host
+# header, and the tenant hosts <ref>.<domain> are not covered.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sibilla-studio
+  namespace: sibilla-system
+  labels:
+    app: sibilla-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: "*.studio.sibilla.localhost"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sibilla-api
+                port:
+                  number: 80
+---
 # The console: server-rendered pages over the API, at console.sibilla.localhost.
 apiVersion: apps/v1
 kind: Deployment
