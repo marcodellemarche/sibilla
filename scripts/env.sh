@@ -222,7 +222,8 @@ create_cluster() {
 # Pods inherit the host's search domains, so with ndots:5 every in-cluster lookup
 # also waits on the host's resolvers for <name>.<host domain>, seconds per query.
 drop_host_search_domains() {
-	docker exec "$node_name" sed -i '/^search /d' /etc/resolv.conf ||
+	# A bind mount: rewrite it in place, sed -i cannot replace it.
+	docker exec "$node_name" sh -c 'kept=$(grep -v "^search " /etc/resolv.conf) && printf "%s\n" "$kept" >/etc/resolv.conf' ||
 		die "cannot drop the host's search domains in the node"
 	kubectl -n kube-system rollout restart deployment/coredns >/dev/null ||
 		die "cannot restart CoreDNS"
