@@ -80,18 +80,40 @@ The `e2e typecheck` step installs the suite's dependencies from `e2e/package-loc
 
 The pinned versions are `SHELLCHECK_VERSION`, `SHELLCHECK_SHA256` and `STATICCHECK_VERSION` at the top of the `Makefile`, and nowhere else. They live in `.cache/`, which is gitignored: the first `make check` fetches staticcheck through the Go module proxy and the shellcheck release from GitHub, verifies its SHA-256, and every run after that reuses the cache without network access.
 
-## The project chart
+## The charts
 
-The chart a project is installed from ships in the repository: `deploy/charts/supabase-project.tgz`, the upstream `supabase-project` chart, is embedded in the engine (`deploy/charts.go`) and loaded from memory with the Helm SDK's `loader.LoadArchive`. Creating a project needs no outbound connection, and `CHART_REPO` in `deploy/versions.env` is left to `scripts/env.sh`, which installs the operator chart with the Helm CLI on the host.
+Two charts ship in the repository, both embedded and both loaded from an archive so no chart repository has to be reachable:
 
-Three things have to agree: the archive, `PROJECT_CHART_SHA256` and `CHART_VERSION` in `deploy/versions.env`. `deploy/charts_test.go` fails when the archive's checksum is not the pinned one or when its `Chart.yaml` name and version are not `PROJECT_CHART` and `CHART_VERSION`, and the engine refuses to install a chart whose checksum differs from the pin.
+- `deploy/charts/supabase-project.tgz`, the upstream `supabase-project` chart the engine installs a project from (`deploy/charts.go`, `loader.LoadArchive`).
+- `deploy/charts/supabase-operator.tgz`, the operator chart. `scripts/env.sh` installs it with the Helm CLI, and the bundle carries it so a server install needs no chart repository either.
 
-To bump the chart:
+Three things have to agree for each chart: the archive, its pinned checksum and `CHART_VERSION` in `deploy/versions.env`. `deploy/charts_test.go` fails when an archive's checksum is not the pinned one or when its `Chart.yaml` name and version are not the chart's and `CHART_VERSION`, and the engine refuses to install a project chart whose checksum differs from the pin.
+
+To bump the charts:
 
 1. Set `CHART_VERSION` in `deploy/versions.env` to the new version.
-2. Run `scripts/fetch-project-chart.sh`. It downloads the pinned chart, compares it with `PROJECT_CHART_SHA256` and writes `deploy/charts/supabase-project.tgz`; on a bump it fails and prints the new checksum.
-3. Put that checksum into `PROJECT_CHART_SHA256` and run the script again.
+2. Run `scripts/fetch-project-chart.sh`. It downloads both pinned charts, compares them with `PROJECT_CHART_SHA256` and `OPERATOR_CHART_SHA256`, and writes them; on a bump it fails and prints the new checksum.
+3. Put the new checksums into `deploy/versions.env` and run the script again.
 4. `make check`, then `make env-up` and `make env-smoke`: the new chart has to install a project on the local environment.
+
+## A fresh server: the bundle and the VM
+
+`make dist` builds the bundle a server installs from (`docs/install.md`), and four targets run that install on a throwaway QEMU VM on this machine. Everything the VM leaves lives under `.cache/vm` and goes with `make vm-down`.
+
+| Target | What it does |
+|---|---|
+| `make dist` | Builds our three images and writes `dist/sibilla-<git describe>.tar.gz`. |
+| `make vm-up` | Creates the VM and waits for SSH. Idempotent: when it is already running it says so. |
+| `make vm-install` | Copies the newest bundle to the VM and runs `install.sh` on it. The second run changes nothing. |
+| `make vm-smoke` | From this machine through the VM's forwarded ports: reads the install's token, creates a project through the API, waits for `ACTIVE_HEALTHY`, checks the publishable key answers the project's auth health, checks Mailpit, links the project with the pinned CLI and pushes a migration through the 5432 router, then deletes the project. One `PASS`/`FAIL` line per step. |
+| `make vm-status` | What is running, what the install recorded, and the node. |
+| `make vm-down` | Stops the VM and removes `.cache/vm`. |
+
+The VM is Ubuntu 24.04 (the dated cloud image pinned in `deploy/versions.env`, checked by SHA-256), 4 CPUs and 8 GiB of RAM, with QEMU from one pinned nixpkgs revision and user-mode networking. The host forwards 2222 to the VM's SSH, 18080 to its port 80, 5432 to the router and 6443 to the Kubernetes API. A per-VM SSH key and a cloud-init seed are generated under `.cache/vm`.
+
+The domain is `sibilla.127.0.0.1.sslip.io`: every name under it resolves to `127.0.0.1` through public DNS, so the install is tried with a domain that is not `sibilla.localhost` and this machine reaches the VM without a hosts-file edit.
+
+The local environment and the VM both use host port 5432: never run both at once.
 
 To add a step, add a block to the `check` recipe in the `Makefile`: print a header, run the tool so its own output reaches the terminal, then call `record <step name> <exit code>`. The summary line and the exit code follow from that. A tool that has to be downloaded goes in `.cache/` with its version at the top of the `Makefile`.
 

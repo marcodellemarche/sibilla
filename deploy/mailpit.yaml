@@ -1,5 +1,6 @@
-# Mailpit, the local mail catcher. Its SMTP service is what every project's
-# auth sends to; its UI and API come back to the host through the ingress.
+# Mailpit, the test mail catcher a `--with-test-mail` install adds. Its SMTP
+# service is what every project's auth sends to; its UI and API are reachable
+# at mail.<domain> through the ingress.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,10 +19,8 @@ spec:
         app: mailpit
     spec:
       containers:
-        # The tag is pinned in deploy/versions.env and substituted by
-        # scripts/env.sh, the only place scripts read versions from.
         - name: mailpit
-          image: MAILPIT_IMAGE_PLACEHOLDER
+          image: __MAILPIT_IMAGE__
           args:
             - "--smtp"
             - "0.0.0.0:1025"
@@ -66,7 +65,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: mail.sibilla.localhost
+    - host: mail.__DOMAIN__
       http:
         paths:
           - path: /

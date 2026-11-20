@@ -1,4 +1,6 @@
-# The platform in the local environment: the platform Postgres and the API.
+# The platform: its Postgres, the API, the console, the 5432 router and their
+# ingress. scripts/manifests.sh fills in the placeholders, so the local
+# environment and a server install deploy this same file.
 
 apiVersion: v1
 kind: ConfigMap
@@ -6,20 +8,20 @@ metadata:
   name: sibilla-api-config
   namespace: sibilla-system
 data:
-  SIBILLA_PROJECT_DOMAIN: sibilla.localhost
+  SIBILLA_PROJECT_DOMAIN: __DOMAIN__
   SIBILLA_PUBLIC_URL_SCHEME: http
-  SIBILLA_PUBLIC_URL_PORT: "18000"
+  SIBILLA_PUBLIC_URL_PORT: "__PUBLIC_URL_PORT__"
   SIBILLA_INGRESS_CLASS: traefik
-  SIBILLA_SMTP_HOST: mailpit.sibilla-system.svc
-  SIBILLA_SMTP_PORT: "25"
-  SIBILLA_SMTP_SENDER: Sibilla dev
+  SIBILLA_SMTP_HOST: __SMTP_HOST__
+  SIBILLA_SMTP_PORT: "__SMTP_PORT__"
+  SIBILLA_SMTP_SENDER: __SMTP_SENDER__
   # Who the engine acts as inside the cluster: the account the RoleBinding in
   # each project namespace is written for.
   SIBILLA_SERVICE_ACCOUNT_NAME: sibilla-api
   SIBILLA_SERVICE_ACCOUNT_NAMESPACE: sibilla-system
 ---
-# The database password never goes through this manifest: scripts/env.sh
-# creates the sibilla-db Secret (with a generated password) if it is missing.
+# The database password never goes through this manifest: the caller creates
+# the sibilla-db Secret (with a generated password) if it is missing.
 # Applying this file twice cannot reset a live password.
 apiVersion: apps/v1
 kind: StatefulSet
@@ -40,10 +42,8 @@ spec:
         app: sibilla-db
     spec:
       containers:
-        # The tag is pinned in deploy/versions.env and substituted by
-        # scripts/env.sh.
         - name: postgres
-          image: PLATFORM_POSTGRES_IMAGE_PLACEHOLDER
+          image: __PLATFORM_POSTGRES_IMAGE__
           env:
             - name: POSTGRES_DB
               value: sibilla
@@ -230,12 +230,8 @@ spec:
       serviceAccountName: sibilla-api
       containers:
         - name: api
-          # The tag is pinned in deploy/versions.env and substituted by
-          # scripts/env.sh; the digested variant of the runtime base is what
-          # the pinned digest in versions.env itself points at.
-          image: SIBILLA_API_IMAGE_PLACEHOLDER
-          # The tag is mutable in the local registry, so every rollout pulls it.
-          imagePullPolicy: Always
+          image: __API_IMAGE__
+          imagePullPolicy: __IMAGE_PULL_POLICY__
           envFrom:
             - configMapRef:
                 name: sibilla-api-config
@@ -283,22 +279,19 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: router
-          # The tag is pinned in deploy/versions.env and substituted by
-          # scripts/env.sh.
-          image: SIBILLA_ROUTER_IMAGE_PLACEHOLDER
-          # The tag is mutable in the local registry, so every rollout pulls it.
-          imagePullPolicy: Always
+          image: __ROUTER_IMAGE__
+          imagePullPolicy: __IMAGE_PULL_POLICY__
           env:
             - name: SIBILLA_ROUTER_LISTEN_ADDR
               value: 0.0.0.0:5432
             - name: SIBILLA_ROUTER_DOMAIN
-              value: sibilla.localhost
+              value: __DOMAIN__
           ports:
             - containerPort: 5432
               name: postgres
 ---
 # A LoadBalancer, because a client outside the cluster is the one the CLI is:
-# k3d maps a host port to it, the way it maps 18000 to the ingress.
+# k3d maps a host port to it; a server takes it from the host directly.
 apiVersion: v1
 kind: Service
 metadata:
@@ -340,7 +333,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: api.sibilla.localhost
+    - host: api.__DOMAIN__
       http:
         paths:
           - path: /
@@ -363,7 +356,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: "*.studio.sibilla.localhost"
+    - host: "*.studio.__DOMAIN__"
       http:
         paths:
           - path: /
@@ -374,7 +367,7 @@ spec:
                 port:
                   number: 80
 ---
-# The console: server-rendered pages over the API, at console.sibilla.localhost.
+# The console: server-rendered pages over the API, at console.<domain>.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -396,20 +389,16 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: console
-          # The tag is pinned in deploy/versions.env and substituted by
-          # scripts/env.sh.
-          image: SIBILLA_CONSOLE_IMAGE_PLACEHOLDER
-          # The tag is mutable in the local registry, so every rollout pulls it.
-          imagePullPolicy: Always
+          image: __CONSOLE_IMAGE__
+          imagePullPolicy: __IMAGE_PULL_POLICY__
           env:
             - name: SIBILLA_CONSOLE_LISTEN_ADDR
               value: 0.0.0.0:8080
             - name: SIBILLA_API_URL
               value: http://sibilla-api.sibilla-system.svc
             - name: SIBILLA_CONSOLE_URL
-              value: http://console.sibilla.localhost:18000
-            # The local environment is plain HTTP, so a Secure cookie would
-            # never come back.
+              value: __CONSOLE_URL__
+            # Plain HTTP only, so a Secure cookie would never come back.
             - name: SIBILLA_CONSOLE_SECURE_COOKIES
               value: "false"
           ports:
@@ -446,7 +435,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: console.sibilla.localhost
+    - host: console.__DOMAIN__
       http:
         paths:
           - path: /

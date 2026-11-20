@@ -23,6 +23,9 @@ inotify_limit=/proc/sys/fs/inotify/max_user_instances
 # shellcheck disable=SC1091
 # the versions file is part of the repository
 source "$here/deploy/versions.env"
+# shellcheck disable=SC1091
+# the manifest renderer, shared with the server install
+source "$here/scripts/manifests.sh"
 # shellcheck disable=SC2153
 read -ra preload_images -d "" <<<"$PRELOAD_IMAGES" || true
 preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE")
@@ -295,8 +298,8 @@ build_console_image() {
 
 install_operator() {
 	note "installing $OPERATOR_CHART $CHART_VERSION"
-	timeout 600 helm install "$OPERATOR_CHART" "$OPERATOR_CHART" --repo "$CHART_REPO" \
-		--version "$CHART_VERSION" --namespace "$operator_ns" --create-namespace \
+	timeout 600 helm install "$OPERATOR_CHART" "$here/deploy/charts/$OPERATOR_CHART.tgz" \
+		--namespace "$operator_ns" --create-namespace \
 		--wait --timeout 10m >/dev/null ||
 		die "operator chart did not install and become ready in 10 minutes"
 	kubectl wait -n "$operator_ns" --for=condition=Available deployment --all --timeout=300s >/dev/null ||
@@ -306,7 +309,9 @@ install_operator() {
 install_mailpit() {
 	note "installing Mailpit"
 	local manifest="$cache/mailpit.yaml"
-	sed "s|MAILPIT_IMAGE_PLACEHOLDER|$MAILPIT_IMAGE|" "$here/deploy/dev/mailpit.yaml" >"$manifest"
+	render_manifest "$here/deploy/mailpit.yaml" "$manifest" \
+		"DOMAIN=$domain" "MAILPIT_IMAGE=$MAILPIT_IMAGE" ||
+		die "cannot render the Mailpit manifest"
 	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
 	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the Mailpit manifest"
 	kubectl wait -n "$system_ns" --for=condition=Available deployment/mailpit --timeout=300s >/dev/null ||
@@ -442,11 +447,19 @@ install_platform() {
 			die "cannot create the database password secret"
 	fi
 	manifest="$cache/platform.yaml"
-	sed -e "s|PLATFORM_POSTGRES_IMAGE_PLACEHOLDER|$PLATFORM_POSTGRES_IMAGE|" \
-		-e "s|SIBILLA_API_IMAGE_PLACEHOLDER|$(cluster_api_image)|" \
-		-e "s|SIBILLA_ROUTER_IMAGE_PLACEHOLDER|$(cluster_router_image)|" \
-		-e "s|SIBILLA_CONSOLE_IMAGE_PLACEHOLDER|$(cluster_console_image)|" \
-		"$here/deploy/dev/platform.yaml" >"$manifest"
+	render_platform "$here" "$cache" \
+		"DOMAIN=$domain" \
+		"PUBLIC_URL_PORT=$host_http_port" \
+		"CONSOLE_URL=$(console_url)" \
+		"SMTP_HOST=mailpit.$system_ns.svc" \
+		"SMTP_PORT=25" \
+		"SMTP_SENDER=Sibilla dev" \
+		"IMAGE_PULL_POLICY=Always" \
+		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
+		"API_IMAGE=$(cluster_api_image)" \
+		"ROUTER_IMAGE=$(cluster_router_image)" \
+		"CONSOLE_IMAGE=$(cluster_console_image)" ||
+		die "cannot render the platform manifest"
 	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the platform manifest"
 	note "waiting for the platform database and the API"
 	kubectl wait -n "$system_ns" --for=condition=Ready pod -l app=sibilla-db --timeout=300s >/dev/null ||
