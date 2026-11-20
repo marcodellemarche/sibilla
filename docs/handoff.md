@@ -1,6 +1,6 @@
 # Handoff
 
-Written 2026-11-19, during the fourth session. The harness is done; milestone 1 is under way.
+Written 2026-11-20, during the fifth session. The harness is done; milestone 1 is under way.
 
 ## What happened
 
@@ -25,7 +25,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. Task 027 (the full e2e suite against the VM). Marco chose a local VM over his test machine (ARM, not clean, runs his services) on 2026-11-20; ARM is for later.
+1. Task 027: the full e2e suite against the VM, the milestone 1 exit criterion. Make the VM's names resolve without public DNS: one smoke run failed when sslip.io through the home router's IPv6 resolver briefly gave no IPv4 answer and the CLI took it for an IPv6-only database host (`DbConfigIpv6Error`). Marco chose a local VM over his test machine (ARM, not clean, runs his services) on 2026-11-20; ARM is for later. After milestone 1, HTTPS comes before milestone 2 (agreed with Marco).
 
 ## Things to know
 
