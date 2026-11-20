@@ -1,4 +1,4 @@
-# The local environment and the checks on arm64
+# 028: The local environment and the checks on arm64
 
 ## Goal
 
@@ -22,7 +22,7 @@ There is a k3d cluster `sibilla-dev` (containers `k3d-sibilla-dev-*`) left over 
 
 ## Scope
 
-1. Pick the architecture once from `uname -m` (`x86_64` maps to `amd64`, `aarch64` and `arm64` map to `arm64`, anything else fails with a clear message), in the scripts that download tools.
+1. Pick the architecture once from `uname -m` (`x86_64` maps to `amd64`, `aarch64` maps to `arm64`, anything else fails with a clear message), in the scripts that download tools.
 2. k3d: download `k3d-linux-<arch>` and check it against a SHA-256 pinned in `deploy/versions.env`, one variable per architecture (for example `K3D_SHA256_AMD64`, `K3D_SHA256_ARM64`). Take both values from the release's `checksums.txt` for `v5.9.0` and confirm them by hashing the files you download. Cache the binary under a path that contains the version and the architecture, so a stale binary of another version or architecture is never reused.
 3. shellcheck: the same, with the `linux.x86_64` and `linux.aarch64` archives of 0.11.0 and one pinned checksum each in the `Makefile`. Update the Makefile comment that says a new version needs the x86_64 checksum. The cached install directory must contain the architecture.
 4. `scripts/check-selftest.sh`: if it refers to the shellcheck path or the checksum, keep it working.

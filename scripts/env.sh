@@ -30,7 +30,7 @@ preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE")
 # cache path carries it so a binary of the other architecture is never reused.
 case "$(uname -m)" in
 x86_64) host_arch=amd64 ;;
-aarch64 | arm64) host_arch=arm64 ;;
+aarch64) host_arch=arm64 ;;
 *)
 	printf 'FAIL: unsupported architecture %s: k3d is downloaded for amd64 and arm64 only\n' "$(uname -m)" >&2
 	exit 1
@@ -179,21 +179,19 @@ restore_inotify_limit() {
 
 cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 
-# kubelet_config_args appends the arguments that let the node start on a cgroup
-# v1 host: k3s 1.37's kubelet refuses one by default (failCgroupV1), and the
-# option exists only in the kubelet config file, not as a flag.
-kubelet_config_args() { # name of the array to append to
-	local -n target_array=$1
-	[ "$(stat -fc %T /sys/fs/cgroup/)" = cgroup2fs ] && return 0
-	local file="$cache/kubelet-cgroup-v1.yaml"
-	cat >"$file" <<-'EOF'
+host_on_cgroup_v1() { [ "$(stat -fc %T /sys/fs/cgroup/)" != cgroup2fs ]; }
+
+# k3s 1.37's kubelet refuses a cgroup v1 host unless its config file sets
+# failCgroupV1: false; there is no flag for it.
+kubelet_cgroup_v1_config="$cache/kubelet-cgroup-v1.yaml"
+kubelet_cgroup_v1_node_path=/etc/rancher/k3s/kubelet-cgroup-v1.yaml
+
+write_kubelet_cgroup_v1_config() {
+	cat >"$kubelet_cgroup_v1_config" <<-'EOF'
 		apiVersion: kubelet.config.k8s.io/v1beta1
 		kind: KubeletConfiguration
 		failCgroupV1: false
 	EOF
-	local node_path=/etc/rancher/k3s/kubelet-cgroup-v1.yaml
-	target_array+=(-v "$file:$node_path" --k3s-arg "--kubelet-arg=config=$node_path@server:0")
-	note "the host is cgroup v1: telling the kubelet to start anyway"
 }
 
 registry_healthy() { docker inspect -f '{{.State.Running}}' "k3d-$registry_name" 2>/dev/null | grep -q true; }
@@ -235,7 +233,12 @@ create_cluster() {
 		-p "$host_pg_port:5432@loadbalancer"
 		--registry-use "k3d-$registry_name:$registry_port"
 		--kubeconfig-update-default=false --kubeconfig-switch-context=false)
-	kubelet_config_args args
+	if host_on_cgroup_v1; then
+		note "the host is cgroup v1: telling the kubelet to start anyway"
+		write_kubelet_cgroup_v1_config
+		args+=(-v "$kubelet_cgroup_v1_config:$kubelet_cgroup_v1_node_path@server:0"
+			--k3s-arg "--kubelet-arg=config=$kubelet_cgroup_v1_node_path@server:0")
+	fi
 	timeout 600 "$k3d" cluster create "$cluster" "${args[@]}" >/dev/null ||
 		die "cannot create the cluster"
 	write_kubeconfig

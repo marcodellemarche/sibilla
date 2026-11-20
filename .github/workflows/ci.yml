@@ -53,13 +53,9 @@ jobs:
         # so the same step works on an amd64 or an arm64 runner.
         run: |
           case "$(uname -m)" in
-            x86_64) arch=amd64 ;;
-            aarch64 | arm64) arch=arm64 ;;
+            x86_64) arch=amd64; kubectl_sha256=$KUBECTL_SHA256_AMD64; helm_sha256=$HELM_SHA256_AMD64 ;;
+            aarch64) arch=arm64; kubectl_sha256=$KUBECTL_SHA256_ARM64; helm_sha256=$HELM_SHA256_ARM64 ;;
             *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
-          esac
-          case "$arch" in
-            amd64) kubectl_sha256=$KUBECTL_SHA256_AMD64; helm_sha256=$HELM_SHA256_AMD64 ;;
-            arm64) kubectl_sha256=$KUBECTL_SHA256_ARM64; helm_sha256=$HELM_SHA256_ARM64 ;;
           esac
 
           kubectl_url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"

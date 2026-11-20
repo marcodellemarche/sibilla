@@ -20,9 +20,6 @@ SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_X86_64)
 else ifeq ($(HOST_MACHINE),aarch64)
 SHELLCHECK_SUFFIX := linux.aarch64
 SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_AARCH64)
-else ifeq ($(HOST_MACHINE),arm64)
-SHELLCHECK_SUFFIX := linux.aarch64
-SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_AARCH64)
 else
 $(error unsupported architecture $(HOST_MACHINE): shellcheck is downloaded for x86_64 and aarch64 only)
 endif
