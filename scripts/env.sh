@@ -179,6 +179,23 @@ restore_inotify_limit() {
 
 cluster_exists() { "$k3d" cluster get "$cluster" >/dev/null 2>&1; }
 
+# kubelet_config_args appends the arguments that let the node start on a cgroup
+# v1 host: k3s 1.37's kubelet refuses one by default (failCgroupV1), and the
+# option exists only in the kubelet config file, not as a flag.
+kubelet_config_args() { # name of the array to append to
+	local -n args=$1
+	[ "$(stat -fc %T /sys/fs/cgroup/)" = cgroup2fs ] && return 0
+	local file="$cache/kubelet-cgroup-v1.yaml"
+	cat >"$file" <<-'EOF'
+		apiVersion: kubelet.config.k8s.io/v1beta1
+		kind: KubeletConfiguration
+		failCgroupV1: false
+	EOF
+	node_target="/etc/rancher/k3s/kubelet-cgroup-v1.yaml"
+	args+=(-v "$file:$node_target" --k3s-arg "--kubelet-arg=config=$node_target@server:0")
+	note "the host is cgroup v1: telling the kubelet to start anyway"
+}
+
 registry_healthy() { docker inspect -f '{{.State.Running}}' "k3d-$registry_name" 2>/dev/null | grep -q true; }
 
 port_free() { # port
@@ -213,11 +230,13 @@ create_cluster() {
 	# The registry is created first so the cluster can pull the API image
 	# from it; its host port is fixed, so both addresses are stable.
 	registry_healthy || create_registry
-	timeout 600 "$k3d" cluster create "$cluster" --image "$K3S_IMAGE" \
-		-p "$host_http_port:80@loadbalancer" \
-		-p "$host_pg_port:5432@loadbalancer" \
-		--registry-use "k3d-$registry_name:$registry_port" \
-		--kubeconfig-update-default=false --kubeconfig-switch-context=false >/dev/null ||
+	local args=(--image "$K3S_IMAGE"
+		-p "$host_http_port:80@loadbalancer"
+		-p "$host_pg_port:5432@loadbalancer"
+		--registry-use "k3d-$registry_name:$registry_port"
+		--kubeconfig-update-default=false --kubeconfig-switch-context=false)
+	kubelet_config_args args
+	timeout 600 "$k3d" cluster create "$cluster" "${args[@]}" >/dev/null ||
 		die "cannot create the cluster"
 	write_kubeconfig
 	# The node object appears a few seconds after k3d returns and kubectl
