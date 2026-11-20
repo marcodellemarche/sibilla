@@ -4,6 +4,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## What happened
 
+- Task 026: `make dist` builds `dist/sibilla-<git describe>.tar.gz` (our three images as one archive, the pinned k3s and helm binaries, both charts, the manifests, `SHA256SUMS`); `scripts/install.sh` runs on a fresh Ubuntu 24.04 server and installs k3s with a kubelet resolv.conf that drops the host's search domains, imports the images, installs the operator and the platform, bootstraps the admin and prints the URLs. `make vm-up`/`vm-install`/`vm-smoke`/`vm-down` try it on a throwaway QEMU VM at `sibilla.127.0.0.1.sslip.io` (host ports 2222, 18080, 5432, 6443). `deploy/platform.yaml` and `deploy/mailpit.yaml` moved out of `deploy/dev/` and now carry `__PLACEHOLDER__`s that `scripts/manifests.sh` fills for both the local environment and a server. The operator chart ships in `deploy/charts/` with `OPERATOR_CHART_SHA256`, like the project chart. `docs/install.md` has the install; `docs/testing.md` the VM targets.
 - Task 025: Studio per project on `<ref>.studio.sibilla.localhost:18000`, proxied by the API (decision 0014, update) after a one-time ticket from the console. Studio sessions live in the API's memory: an API restart signs everyone out of Studio.
 - Task 023: the console (`cmd/sibilla-console`, `console.sibilla.localhost:18000`, decision 0014). `make env-bootstrap` sets a password in `.cache/local-env/platform-password`. Sign-in has no rate limit yet (spec `docs/spec/console.md`, Limits).
 - Task 024: the project chart is embedded in the engine (`deploy/charts/`, checksum in `deploy/versions.env`); the API never downloads it. `make env-up` drops the host's DNS search domains from the node: with them, every Go lookup of an in-cluster name from a pod waited on the host's resolvers (8 s per lookup with a home router's `Home` and Tailscale's domain), which showed up as 504s on magic links and router timeouts.
@@ -24,7 +25,7 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 
 ## Do next
 
-1. Task 026 (install command, brief `docs/tasks/026-install-on-a-fresh-server.md`), then 027 (e2e against the VM). Marco chose a local VM over his test machine (ARM, not clean, runs his services) on 2026-11-20; ARM is for later.
+1. Task 027 (the full e2e suite against the VM). Marco chose a local VM over his test machine (ARM, not clean, runs his services) on 2026-11-20; ARM is for later.
 
 ## Things to know
 
@@ -36,6 +37,8 @@ Written 2026-11-19, during the fourth session. The harness is done; milestone 1 
 - Runs that build a cluster need more than 45 minutes: use `timeout 90m`. Tell the implementer to commit as soon as the script runs end to end once, and not to explore by hand in a kept cluster. When a run times out, save its work with a WIP commit before resuming.
 - `.cache/logs/run-pi.sh <worktree> <timeout> <log> <pi args>` runs pi and stops it after 10 minutes without a model answer (not while a tool call runs).
 - pi can hang on its first model request with no output. Check that the session file under `~/.pi/agent/sessions/` keeps growing; if it has not changed for a while, stop the run and resume the same session id.
+- The VM and the local environment both want host port 5432. `make vm-down` before `make env-up` and the other way round.
+- `make dist` names the bundle after `git describe --tags --always --dirty`, and there are no tags, so it is the short commit plus `-dirty` while the tree is dirty. `make vm-install` always copies the newest archive in `dist/`.
 - If e2e fails at random with 504s on magic links or router timeouts, time a DNS lookup from a pod first (a static Go binary with `net.LookupIP` copied into the Mailpit pod does it); slow in-cluster lookups mean host search domains reached the pods.
 - k3d networks keep the DNS server the host had when they were created. If the host changes network, the node cannot pull anything (`lookup registry-1.docker.io: Try again`); `make env-down` and `make env-up` fix it.
 - The Model B model service failed mid-run twice (HTTP 502, then 401). Before resuming, check that `https://models.example.com/v1/models` answers (401 without a key is fine); the `172.16.0.10` address in the error is behind the gateway and not reachable from here.

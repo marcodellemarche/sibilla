@@ -37,13 +37,13 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 022: login roles out of pulls | done: the platform mints one fixed role, `cli_login_postgres`, which the CLI's diff engine excludes from pulled migrations by exact name; a mint reuses the role and rotates its password; the e2e pull test checks the migration for `cli_login` and none is there |
 | Milestone 1, task 024: the project chart in the engine | done: the pinned `supabase-project` chart ships in `deploy/charts/` with its SHA-256 in `deploy/versions.env`, embedded with `go:embed`; creating a project needs no outbound connection; the local cluster drops the host's DNS search domains, which made every in-cluster lookup from Go wait seconds |
 | Milestone 1, task 023: the console | done: `cmd/sibilla-console` at `console.sibilla.localhost`, server-rendered, a client of the API only (decision 0014); email and password sign-in (argon2id), sessions server side, a forgery token on every form, organizations, create, list and delete projects, the project page with its key and how to link it, access tokens for the CLI; `/platform/` routes on the API; 18 e2e tests |
+| Milestone 1, task 026: one install command on a fresh server | done: `make dist` builds a bundle with our three images, the pinned k3s and helm binaries, the operator chart and the manifests; `scripts/install.sh` installs k3s with a kubelet resolv.conf without the host's search domains, imports the images, installs the operator and the platform, bootstraps the admin and prints the URLs; a second run changes nothing; `make vm-up`/`vm-install`/`vm-smoke`/`vm-down` run it on a throwaway Ubuntu 24.04 QEMU VM at `sibilla.127.0.0.1.sslip.io`; the install refuses a foreign k3s and a taken port 80 |
 | Milestone 1, task 025: Studio behind the console | done: "Open Studio" opens the project's stock Studio on `<ref>.studio.<domain>` with no second login; the API issues a one-time ticket, sets a host-only cookie on the Studio host and proxies to the project's Envoy with the basic auth header added server side; signing out or leaving the organization ends it within 30 seconds; 26 e2e tests |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 
 ## Next
 
-1. Task 026: one install command on a fresh Ubuntu 24.04 server, tried on a local QEMU VM with a smoke test. In progress (`model-b`).
-2. Task 027: the full e2e suite against the VM (the milestone 1 exit criterion).
+1. Task 027: the full e2e suite against the VM (the milestone 1 exit criterion).
 
 ## Open questions
 
