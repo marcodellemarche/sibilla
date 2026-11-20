@@ -415,7 +415,7 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 			pr.Out.Host = upstream.Host
 			pr.Out.Header.Set("Authorization", header)
 			// Envoy strips the Authorization header before Studio sees it.
-			pr.Out.Header.Del("Cookie")
+			withoutStudioCookie(pr.Out)
 		},
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("WWW-Authenticate")
@@ -430,6 +430,18 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// withoutStudioCookie takes our session cookie out of a request to Envoy and
+// keeps any cookie Studio set for itself.
+func withoutStudioCookie(r *http.Request) {
+	cookies := r.Cookies()
+	r.Header.Del("Cookie")
+	for _, cookie := range cookies {
+		if cookie.Name != studioCookie {
+			r.AddCookie(cookie)
+		}
+	}
 }
 
 // setStudioCookie writes the host-only Studio session cookie. No Domain

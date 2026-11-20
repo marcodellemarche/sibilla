@@ -158,7 +158,10 @@ func TestStudioTicketAndEnter(t *testing.T) {
 		}
 
 		cookie := openStudio(t, handler, ref, token)
-		rec := page(t, handler, ref, "/project/default", cookie)
+		req := studioRequest(http.MethodGet, ref, "/project/default", "", cookie)
+		req.AddCookie(&http.Cookie{Name: "studio_own", Value: "kept"})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Studio") {
 			t.Fatalf("the proxied page answered %d: %s", rec.Code, rec.Body.String())
 		}
@@ -166,8 +169,8 @@ func TestStudioTicketAndEnter(t *testing.T) {
 		if seen.auth != want {
 			t.Fatalf("the upstream saw Authorization %q, want the project's own credential", seen.auth)
 		}
-		if seen.cookie != "" {
-			t.Fatalf("the upstream saw Cookie %q, want none", seen.cookie)
+		if seen.cookie != "studio_own=kept" {
+			t.Fatalf("the upstream saw Cookie %q, want only Studio's own cookie", seen.cookie)
 		}
 	})
 
