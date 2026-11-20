@@ -45,7 +45,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Task 027: the full e2e suite against the VM (the milestone 1 exit criterion).
+1. Task 027: the full e2e suite against the VM (the milestone 1 exit criterion). In progress (`model-b`).
 
 ## Open questions
 
