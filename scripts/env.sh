@@ -215,7 +215,20 @@ create_cluster() {
 		sleep 2
 	done
 	kubectl wait --for=condition=Ready node --all --timeout=300s >/dev/null || die "node not ready"
+	drop_host_search_domains
 	note "node $node_name ready"
+}
+
+# Pods inherit the host's search domains, so with ndots:5 every in-cluster lookup
+# also waits on the host's resolvers for <name>.<host domain>, seconds per query.
+drop_host_search_domains() {
+	# A bind mount: rewrite it in place, sed -i cannot replace it.
+	docker exec "$node_name" sh -c 'kept=$(grep -v "^search " /etc/resolv.conf) && printf "%s\n" "$kept" >/etc/resolv.conf' ||
+		die "cannot drop the host's search domains in the node"
+	kubectl -n kube-system rollout restart deployment/coredns >/dev/null ||
+		die "cannot restart CoreDNS"
+	kubectl -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null ||
+		die "CoreDNS did not come back"
 }
 
 build_image() { # dockerfile tag name

@@ -15,9 +15,9 @@ func TestLoadSetsEveryKeyTheEngineNeeds(t *testing.T) {
 		key   string
 		value string
 	}{
-		{"CHART_REPO", versions.ChartRepo},
 		{"PROJECT_CHART", versions.ProjectChart},
 		{"CHART_VERSION", versions.ChartVersion},
+		{"PROJECT_CHART_SHA256", versions.ProjectChartSHA256},
 		{"OPERATOR_CHART", versions.OperatorChart},
 		{"K3S_IMAGE", versions.K3SImage},
 	}

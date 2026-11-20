@@ -16,10 +16,10 @@ var versionsFile string
 type Versions struct {
 	K3DVersion             string
 	K3SImage               string
-	ChartRepo              string
 	OperatorChart          string
 	ProjectChart           string
 	ChartVersion           string
+	ProjectChartSHA256     string
 	MailpitImage           string
 	PlatformPostgresImage  string
 	ProjectPostgresVersion string
@@ -35,10 +35,10 @@ type Versions struct {
 var required = []string{
 	"K3D_VERSION",
 	"K3S_IMAGE",
-	"CHART_REPO",
 	"OPERATOR_CHART",
 	"PROJECT_CHART",
 	"CHART_VERSION",
+	"PROJECT_CHART_SHA256",
 	"MAILPIT_IMAGE",
 	"PLATFORM_POSTGRES_IMAGE",
 	"PROJECT_POSTGRES_VERSION",
@@ -75,10 +75,10 @@ func Load() (Versions, error) {
 	return Versions{
 		K3DVersion:             values["K3D_VERSION"],
 		K3SImage:               values["K3S_IMAGE"],
-		ChartRepo:              values["CHART_REPO"],
 		OperatorChart:          values["OPERATOR_CHART"],
 		ProjectChart:           values["PROJECT_CHART"],
 		ChartVersion:           values["CHART_VERSION"],
+		ProjectChartSHA256:     strings.ToLower(values["PROJECT_CHART_SHA256"]),
 		MailpitImage:           values["MAILPIT_IMAGE"],
 		PlatformPostgresImage:  values["PLATFORM_POSTGRES_IMAGE"],
 		ProjectPostgresVersion: values["PROJECT_POSTGRES_VERSION"],

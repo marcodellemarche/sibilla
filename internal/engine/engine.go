@@ -20,7 +20,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"helm.sh/helm/v4/pkg/action"
-	"helm.sh/helm/v4/pkg/chart/loader"
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
 	"helm.sh/helm/v4/pkg/release"
@@ -207,13 +206,9 @@ func (e *Engine) Create(ctx context.Context, ref string) error {
 		return err
 	}
 
-	path, err := e.locateChart()
+	loaded, err := e.loadChart()
 	if err != nil {
 		return err
-	}
-	loaded, err := loader.Load(path)
-	if err != nil {
-		return fmt.Errorf("engine: load chart %s: %w", path, err)
 	}
 
 	actions, err := e.actionConfig(ref)
@@ -424,17 +419,6 @@ func (e *Engine) actionConfig(ref string) (*action.Configuration, error) {
 		return nil, fmt.Errorf("engine: set up the Helm client for %s: %w", ref, err)
 	}
 	return actions, nil
-}
-
-// locateChart downloads the pinned chart from the pinned repository, from the
-// Helm content cache when it is already there, and returns the file.
-func (e *Engine) locateChart() (string, error) {
-	options := action.ChartPathOptions{RepoURL: e.versions.ChartRepo, Version: e.versions.ChartVersion}
-	path, err := options.LocateChart(e.versions.ProjectChart, e.settings)
-	if err != nil {
-		return "", fmt.Errorf("engine: fetch chart %s %s from %s: %w", e.versions.ProjectChart, e.versions.ChartVersion, e.versions.ChartRepo, err)
-	}
-	return path, nil
 }
 
 // fullname is the release fullname: the chart joins the release name and its

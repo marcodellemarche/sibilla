@@ -65,6 +65,19 @@ The `e2e typecheck` step installs the suite's dependencies from `e2e/package-loc
 
 The pinned versions are `SHELLCHECK_VERSION`, `SHELLCHECK_SHA256` and `STATICCHECK_VERSION` at the top of the `Makefile`, and nowhere else. They live in `.cache/`, which is gitignored: the first `make check` fetches staticcheck through the Go module proxy and the shellcheck release from GitHub, verifies its SHA-256, and every run after that reuses the cache without network access.
 
+## The project chart
+
+The chart a project is installed from ships in the repository: `deploy/charts/supabase-project.tgz`, the upstream `supabase-project` chart, is embedded in the engine (`deploy/charts.go`) and loaded from memory with the Helm SDK's `loader.LoadArchive`. Creating a project needs no outbound connection, and `CHART_REPO` in `deploy/versions.env` is left to `scripts/env.sh`, which installs the operator chart with the Helm CLI on the host.
+
+Three things have to agree: the archive, `PROJECT_CHART_SHA256` and `CHART_VERSION` in `deploy/versions.env`. `deploy/charts_test.go` fails when the archive's checksum is not the pinned one or when its `Chart.yaml` name and version are not `PROJECT_CHART` and `CHART_VERSION`, and the engine refuses to install a chart whose checksum differs from the pin.
+
+To bump the chart:
+
+1. Set `CHART_VERSION` in `deploy/versions.env` to the new version.
+2. Run `scripts/fetch-project-chart.sh`. It downloads the pinned chart, compares it with `PROJECT_CHART_SHA256` and writes `deploy/charts/supabase-project.tgz`; on a bump it fails and prints the new checksum.
+3. Put that checksum into `PROJECT_CHART_SHA256` and run the script again.
+4. `make check`, then `make env-up` and `make env-smoke`: the new chart has to install a project on the local environment.
+
 To add a step, add a block to the `check` recipe in the `Makefile`: print a header, run the tool so its own output reaches the terminal, then call `record <step name> <exit code>`. The summary line and the exit code follow from that. A tool that has to be downloaded goes in `.cache/` with its version at the top of the `Makefile`.
 
 `make check-selftest` proves the checks can fail. It copies the repository into a temporary directory, checks that `make check` passes on the unchanged copy, then applies one break at a time to a fresh copy: wrong formatting, a wrong `Printf` verb, an unused function, a failing test, an unquoted variable in a shell script, a file that does not compile, and a test file in `e2e/` with a type error. For each it asserts that `make check` exits non-zero, that the summary marks the expected step `FAIL`, and that the output names the broken file. It prints one `PASS` or `FAIL` line per case, prints the whole `make check` output of a failing case, removes its temporary directories on exit, and exits non-zero if any case failed. Each copy links the real `e2e/node_modules`, so the self-test typechecks without the network.
