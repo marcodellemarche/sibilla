@@ -66,6 +66,11 @@ func (e *Engine) Query(ctx context.Context, ref string, query string, parameters
 			return QueryResult{}, fmt.Errorf("engine: make the transaction of %s read only: %w", ref, err)
 		}
 	}
+	// The statements run as postgres, the role a project owner gets on the
+	// hosted platform, not as the superuser the connection opens with.
+	if _, err := tx.Exec(ctx, "set local role postgres"); err != nil {
+		return QueryResult{}, fmt.Errorf("engine: run as postgres in %s: %w", ref, err)
+	}
 
 	rows, err := tx.Query(ctx, query, parameters...)
 	if err != nil {
@@ -182,6 +187,12 @@ func (e *Engine) ApplyMigration(ctx context.Context, ref, name, query string) (M
 		return Migration{}, fmt.Errorf("engine: begin a transaction in %s: %w", ref, err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	// The migration's statements run as postgres, the role a project owner
+	// gets on the hosted platform, not the superuser the connection opens with.
+	if _, err := tx.Exec(ctx, "set local role postgres"); err != nil {
+		return Migration{}, fmt.Errorf("engine: run as postgres in %s: %w", ref, err)
+	}
 
 	// The version is the timestamp the hosted platform's apply_migration uses,
 	// which is also what a CLI migration file starts with.
