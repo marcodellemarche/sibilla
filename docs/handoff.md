@@ -7,11 +7,15 @@ An unattended planner run ("longrun m2") works on milestone 2 on the branch `mil
 Plan for milestone 2, one task each, numbered from 029:
 
 1. 029 `functions deploy` stores functions through the API (both modes, list, delete; no serving). Closed, brief in `docs/tasks/done/029-functions-deploy-api.md`.
-2. 030 serve them (brief `docs/tasks/030-serve-functions.md`): the Edge Runtime per project at the pin of decision 0016, the stored functions delivered to it, a redeploy served within a bound, secrets as its environment, JWT verification, supabase-js `functions.invoke` in the suite. Lean for delivery: an init container from our own API image fetches the project's functions with a per-project read token, and a deploy rolls the Edge Runtime Deployment; check first whether the operator's main service (servicePath only, no eszip) can serve the eszip uploads, otherwise unbundle them with the stock image.
-3. The official MCP server against our API.
+2. 030 serve them. Closed, brief in `docs/tasks/done/030-serve-functions.md`.
+3. 031 the official MCP server against our API (brief `docs/tasks/031-mcp-server.md`): the pinned `@supabase/mcp-server-supabase` 0.19.0 in stdio mode with `--api-url`; new routes `database/query`, `database/migrations`, `api-keys/legacy`, `functions/{slug}/body`, `organizations/{slug}`, `profile`; e2e through an MCP client. Its `get_project_url` returns `https://<ref>.supabase.red` for any non-Supabase API URL (hard-coded upstream): documented as a known limit, not worked around.
 4. `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
 
-State (end of cycle 1, 2026-11-21): task 029 is closed, verified by the planner from scratch (`make check`, `env-up`, `env-smoke`, `make e2e` twice at 31 of 31, `platform-smoke`, `check-selftest`, `env-down`, clean tree) and merged into `milestone-2`; CI (amd64) is green on it, `check` and `e2e`. Decisions 0016 (the Edge Runtime follows the CLI's bundler tag, `v1.79.1`) and 0017 (how functions are served: our main service derived from the operator's, a sync sidecar from the API image polling a per-project internal route, pool key per version) are written. `docs/research/edge-runtime.md` has what the stock runtime does with eszips. The brief for task 030 is ready: start it next, in a worktree `~/sibilla-030` on `task/030-serve-functions`.
+State (end of cycle 3, 2026-11-21): task 030 is closed, verified by the planner from scratch (`make check`, `env-up`, `env-smoke`, `make e2e` twice at 36 of 36, `platform-smoke`, `check-selftest`, `dist`, `env-down`, clean tree), plus by hand: project A's sync token on project B's route is 404, a user token on the sync route is 404, a sync token on a `/v1` route is 401, no sync token, function text or secret value in the API's logs or in `audit_events`, a deleted Edge Runtime pod comes back serving our main service. Merged into `milestone-2`. Cycle 2 timed out at 240 minutes while pi was still running; cycle 3 picked up its resumed run. The brief for task 031 is ready: start it next, in a worktree `~/sibilla-031` on `task/031-mcp-server` from `milestone-2`.
+
+Choices made alone in cycle 3 (reversible): the worker pool key is slug, version and a digest of the secrets (decision 0017 has an update), because a worker's environment is fixed when it starts; the MCP task covers the `account`, `database`, `development` and `functions` groups only, the rest (`docs`, `debugging`, `branching`, `storage`, `notebooks`, `feedback`) is out.
+
+Follow-ups noticed, not done: the API logs every sync poll (one line per project every 2 s), which will be noisy with many projects; projects created before task 030 have no sync token and no Edge Runtime until something reinstalls them (nothing does today).
 
 Things learned in this run:
 
@@ -20,6 +24,9 @@ Things learned in this run:
 - An orphaned `tail -f` of the earlier `arm64` longrun's log was spinning a full core since 2026-11-20; the planner killed it. If the host feels slow, look for leftovers like that first (`ps -eo pid,etime,pcpu,args --sort=-pcpu | head`).
 - pi tends to rerun the whole verification sequence (about 45 minutes here) more than once. Tell it the planner reruns it, and give it a timeout that leaves room for its report.
 - The repository's commits carry no trailers (`AGENTS.md`), whatever a harness suggests.
+- `make env-up` on this host spends about 17 minutes importing images into the node; a whole verification sequence takes about 50 minutes.
+- A test killed by a timeout leaves `sibilla-pgtest-*` Postgres containers running (they are ours, from `internal/pgtest`); remove them.
+- When waiting on pi, do not use `pgrep -f` on a pattern that also appears in the waiting command itself: it matches itself and never ends.
 
 Written 2026-11-21, at the end of the fifth session. Milestone 1 is closed. The harness is done; milestone 1 is under way.
 
