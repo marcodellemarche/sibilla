@@ -11,11 +11,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -51,13 +51,22 @@ type syncStateLayout struct {
 func runFunctionsSync(args []string) {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 
-	flags := flag.NewFlagSet("sibilla-api functions-sync", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	apiURL := flags.String("api", envOrDefault("SIBILLA_API_URL", "http://sibilla-api.sibilla-system.svc.cluster.local:8080"), "the platform API's base URL")
-	root := flags.String("root", envOrDefault(FunctionsRootEnv, "/var/lib/sibilla/functions"), "where the functions are kept")
-	interval := flags.Duration("interval", syncInterval, "how often to poll")
-	if err := flags.Parse(args); err != nil {
-		os.Exit(2)
+	apiURL := os.Getenv("SIBILLA_API_URL")
+	if apiURL == "" {
+		apiURL = "http://sibilla-api.sibilla-system.svc"
+	}
+	root := os.Getenv(FunctionsRootEnv)
+	if root == "" {
+		root = "/var/lib/sibilla/functions"
+	}
+	// readFileSyncedOnly is a switch for tests. --interval is how often to poll.
+	interval := syncInterval
+	for i, arg := range args {
+		if arg == "--interval" && i+1 < len(args) {
+			if parsed, err := time.ParseDuration(args[i+1]); err == nil {
+				interval = parsed
+			}
+		}
 	}
 	token := os.Getenv(SyncTokenEnv)
 	if token == "" {
@@ -67,28 +76,27 @@ func runFunctionsSync(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	ref := os.Getenv("SIBILLA_PROJECT_REF")
+	if ref == "" {
+		log.Fatalf("functions-sync: SIBILLA_PROJECT_REF is required, so the sidecar knows which project it serves")
+	}
 	s := &functionsSyncer{
-		api:      *apiURL,
+		api:      apiURL,
+		ref:      ref,
 		token:    token,
-		root:     *root,
-		interval: *interval,
+		root:     root,
+		interval: interval,
 	}
 	if err := s.loop(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("functions-sync: %v", err)
 	}
 }
 
-func envOrDefault(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
-}
-
 // functionsSyncer polls until ctx ends. One failed poll keeps what is on disk:
 // an API down for a while takes nothing away from callers.
 type functionsSyncer struct {
 	api      string
+	ref      string
 	token    string
 	root     string
 	interval time.Duration
@@ -222,8 +230,11 @@ func (s *functionsSyncer) sync(ctx context.Context) error {
 // fetchAnswer polls the API. The current revision goes in a header, and an
 // answer that says unchanged means the disk copy is what the API would send.
 func (s *functionsSyncer) fetchAnswer(ctx context.Context, revision string) (syncAnswer, error) {
+	// The ref travels as a query parameter: the route is one fixed path for
+	// every project, so the running API version and the sidecar's never have
+	// to agree on the path shape.
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		s.api+"/internal/functions-sync", nil)
+		s.api+"/internal/functions-sync?ref="+url.QueryEscape(s.ref), nil)
 	if err != nil {
 		return syncAnswer{}, err
 	}
@@ -254,7 +265,7 @@ const maxSyncAnswer = 64 << 20
 // fetchBody downloads one function's eszip through the body route.
 func (s *functionsSyncer) fetchBody(ctx context.Context, slug string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		s.api+"/internal/functions-sync/"+slug+"/body", nil)
+		s.api+"/internal/functions-sync/"+url.PathEscape(slug)+"/body?ref="+url.QueryEscape(s.ref), nil)
 	if err != nil {
 		return nil, err
 	}

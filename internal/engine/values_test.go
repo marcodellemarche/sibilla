@@ -26,7 +26,7 @@ func devConfig() Config {
 		SMTPPort:        25,
 		SMTPSender:      "Sibilla dev",
 		APIImage:        "k3d-sibilla-dev-registry:12345/sibilla-api:dev",
-		APIURL:          "http://sibilla-api.sibilla-system.svc.cluster.local:8080",
+		APIURL:          "http://sibilla-api.sibilla-system.svc",
 	}
 }
 

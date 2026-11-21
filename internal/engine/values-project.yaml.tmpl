@@ -85,6 +85,8 @@ edgeRuntime:
             - name: deno-cache
               mountPath: /root/.cache/deno
         - name: functions-sync
+          args:
+            - functions-sync
           image: "{{.APIImage}}"
           env:
             - name: SIBILLA_API_URL
@@ -96,6 +98,10 @@ edgeRuntime:
                   key: token
             - name: SIBILLA_FUNCTIONS_ROOT
               value: /var/lib/sibilla/functions
+            - name: SIBILLA_PROJECT_REF
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           volumeMounts:
             - name: functions-data
               mountPath: /var/lib/sibilla/functions

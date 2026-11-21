@@ -59,7 +59,7 @@ type syncFunctionEntry struct {
 // the metadata of every live function, the sources of a --use-api deploy, and
 // the project's secrets.
 func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
-	project, ok := a.syncProject(w, r)
+	project, ok := a.syncProject(w, r, r.URL.Query().Get("ref"))
 	if !ok {
 		return
 	}
@@ -136,7 +136,7 @@ func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
 // handleFunctionsSyncBody answers one bundled function's body, byte for byte as
 // the CLI uploaded it.
 func (a *api) handleFunctionsSyncBody(w http.ResponseWriter, r *http.Request) {
-	project, ok := a.syncProject(w, r)
+	project, ok := a.syncProject(w, r, r.URL.Query().Get("ref"))
 	if !ok {
 		return
 	}
@@ -158,13 +158,13 @@ func (a *api) handleFunctionsSyncBody(w http.ResponseWriter, r *http.Request) {
 // syncProject authenticates the sync token and resolves the ref it names. The
 // token names its own project: another ref is 404. A user's access token is
 // refused without a lookup, and a sync token fails the user routes by its shape. A denied one never increments one of the field counters.
-func (a *api) syncProject(w http.ResponseWriter, r *http.Request) (store.Project, bool) {
+func (a *api) syncProject(w http.ResponseWriter, r *http.Request, ref string) (store.Project, bool) {
 	token := bearerValue(r.Header.Get("Authorization"))
 	if token == "" {
 		writeError(w, http.StatusUnauthorized, "the sync token is missing")
 		return store.Project{}, false
 	}
-	project, err := a.backend.SyncTokenProject(r.Context(), token, r.PathValue("ref"))
+	project, err := a.backend.SyncTokenProject(r.Context(), token, ref)
 	if errors.Is(err, store.ErrNotFound) {
 		// One answer for an unknown token, another project's ref and a token
 		// of a deleted project: none of them says which.
