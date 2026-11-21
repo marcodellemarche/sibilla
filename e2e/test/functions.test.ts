@@ -172,7 +172,7 @@ test('the CLI deletes a function and the list no longer shows it', () => {
 	assert.equal(deleted.status, 0, `functions delete exited ${deleted.status}:\n${deleted.output}`)
 
 	const listed = deployedFunctions(workdir, profile, token)
-	assert.deepEqual([...listed.keys()], ['withshared'], `functions list after the delete = ${[...listed.keys()]}`)
+	assert.deepEqual([...listed.keys()], ['withshared', 'withsecret'], `functions list after the delete = ${[...listed.keys()]}`)
 })
 
 test('another organization cannot list or deploy the project\'s functions', async () => {
@@ -215,11 +215,12 @@ test('another organization cannot list or deploy the project\'s functions', asyn
 // The functions answer on the project's URL under /functions/v1/, through
 // supabase-js and through plain fetch with the publishable key.
 
-// functionsFetch calls one function with fetch.
+// functionsFetch calls one function with fetch. The publishable key is the
+// apikey, the way supabase-js sends it; a caller may override every header.
 async function functionsFetch(slug: string, headers?: Record<string, string>): Promise<Response> {
 	const { projectUrl, publishableKey } = suiteContext()
 	return await fetch(`${projectUrl}/functions/v1/${slug}`, {
-		headers: { apikey: publishableKey, ...headers },
+		headers: { ...(publishableKey ? { apikey: publishableKey } : {}), ...headers },
 		signal: AbortSignal.timeout(30000),
 	})
 }
@@ -272,7 +273,7 @@ test('both functions answer after a bundled deploy, through supabase-js and fetc
 		assert.equal(viaClient, 'the withsibling function answered through its sibling module',
 			`functions.invoke(withsibling) answered ${JSON.stringify(viaClient)}`)
 		const viaFetch = await (await functionsFetch('withshared', {
-			Authorization: `Bearer ${(await keysOfSuite()).publishableKey}`,
+			Authorization: `Bearer ${(await keysOfSuite()).anonKey}`,
 		})).text()
 		assert.match(viaFetch, /hello withshared from the shared module/,
 			`fetch(withshared) answered ${JSON.stringify(viaFetch)}`)
@@ -291,7 +292,7 @@ test('a --use-api redeploy of changed code is served without a restart', async (
 
 	await untilTrue(async () => {
 		const answer = await (await functionsFetch('withshared', {
-			Authorization: `Bearer ${(await keysOfSuite()).publishableKey}`,
+			Authorization: `Bearer ${(await keysOfSuite()).anonKey}`,
 		})).text()
 		assert.match(answer, /redeployed withshared/, `the redeploy is not served: ${JSON.stringify(answer)}`)
 	}, 15000, 'the changed code was not served')
@@ -300,7 +301,7 @@ test('a --use-api redeploy of changed code is served without a restart', async (
 test('a secret set is visible to a function within seconds', async () => {
 	const { options } = await withDeployedFunctions('functions-secret')
 
-	const set = cli(['secrets', 'set', 'SEEN_BY_FUNCTION=a value from secrets set'], options)
+	const set = cli(['secrets', 'set', 'SEEN_BY_FUNCTION=a value from secrets set', '--yes'], options)
 	assert.equal(set.status, 0, `secrets set exited ${set.status}:\n${set.output}`)
 
 	// withsecret answers with the secret's value, so the poll proves the
@@ -316,18 +317,18 @@ test('verify_jwt is honoured per function', async () => {
 	const { workdir } = await withDeployedFunctions('functions-jwt')
 
 	// withsibling has verify_jwt = false in config.toml: it answers with no
-	// Authorization header at all. withshared keeps the default: 401 without a
-	// token, 200 with the publishable key.
-	const { publishableKey } = await keysOfSuite()
+	// credentials at all. withshared keeps the default: 401 with no credentials,
+	// and 200 with the anon key, which is how the CLI itself proves a caller.
+	const { anonKey } = await keysOfSuite()
 	await untilTrue(async () => {
-		const open = await functionsFetch('withsibling')
-		assert.equal(open.status, 200, `withsibling with no Authorization answered ${open.status}`)
+		const open = await functionsFetch('withsibling', {})
+		assert.equal(open.status, 200, `withsibling with no credentials answered ${open.status}`)
 
-		const refused = await functionsFetch('withshared')
-		assert.equal(refused.status, 401, `withshared with no Authorization answered ${refused.status}, want 401`)
+		const refused = await functionsFetch('withshared', { apikey: 'sb_publishable_unknown' })
+		assert.equal(refused.status, 401, `withshared with no credentials answered ${refused.status}, want 401`)
 
-		const allowed = await functionsFetch('withshared', { Authorization: `Bearer ${publishableKey}` })
-		assert.equal(allowed.status, 200, `withshared with the publishable key answered ${allowed.status}, want 200`)
+		const allowed = await functionsFetch('withshared', { Authorization: `Bearer ${anonKey}` })
+		assert.equal(allowed.status, 200, `withshared with the anon key answered ${allowed.status}, want 200`)
 	}, 30000, 'verify_jwt was not honoured')
 })
 
@@ -344,7 +345,7 @@ test('functions delete makes the function 404', async () => {
 })
 
 // keysOfSuite reads the suite's own keys, the mandatorily revealed pair.
-async function keysOfSuite(): Promise<{ publishableKey: string }> {
+async function keysOfSuite(): Promise<{ anonKey: string }> {
 	const { projectRef, platformToken } = suiteContext()
 	const response = await fetch(`${target().apiUrl}/v1/projects/${projectRef}/api-keys?reveal=true`, {
 		headers: { Authorization: `Bearer ${platformToken}` },
@@ -353,9 +354,9 @@ async function keysOfSuite(): Promise<{ publishableKey: string }> {
 	assert.equal(response.status, 200, `api-keys answered ${response.status}`)
 	const keys = (await response.json()) as { name: string; type: string; api_key: string | null }[]
 	for (const key of keys) {
-		if (key.type === 'publishable' && key.api_key !== null) {
-			return { publishableKey: key.api_key }
+		if (key.type === 'legacy' && key.name === 'anon' && key.api_key !== null) {
+			return { anonKey: key.api_key }
 		}
 	}
-	throw new Error('no publishable key in the api-keys answer')
+	throw new Error('no anon key in the api-keys answer')
 }
