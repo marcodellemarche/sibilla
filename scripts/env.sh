@@ -124,7 +124,10 @@ ensure_host_image() {
 		note "the cached $what is unusable, pulling it again"
 	fi
 	pull_image_uncached "$pin" || die "cannot pull $pin"
-	docker tag "$pin" "$reference" || die "cannot tag $pin as $reference"
+	# Docker refuses a tag that holds a digest, and a pin asked for as it is needs none.
+	if [ "$reference" != "$pin" ]; then
+		docker tag "$pin" "$reference" || die "cannot tag $pin as $reference"
+	fi
 	if docker save -o "$file.download" "$reference" 2>/dev/null; then
 		mv "$file.download" "$file"
 	else
