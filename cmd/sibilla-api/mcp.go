@@ -13,9 +13,9 @@ import (
 	"sibilla/internal/store"
 )
 
-// The routes the official MCP server's in-scope tools call: the SQL query
-// and migration routes, the legacy key flag, one function's files, an
-// organization by slug and the caller's profile.
+// The routes the official MCP server's in-scope tools call: the SQL query and
+// migration routes, the legacy key flag, one function's files, an organization
+// by slug and the caller's profile.
 
 // maxSQLBody bounds one query or migration an MCP client may send: the
 // server's own limit, so one request cannot fill the API's memory.
@@ -161,7 +161,8 @@ func (a *api) handleLegacyAPIKeys(w http.ResponseWriter, r *http.Request, user s
 // handleFunctionBody answers one function's files as multipart/form-data, the
 // shape get_edge_function reads: one file part per uploaded source, named by
 // its workdir-relative path. A function the platform holds as a bundle has no
-// sources, so the answer carries the stored bytes under the entrypoint path.
+// sources, and the platform does not extract files out of an eszip: the answer
+// is an empty multipart body, the function's metadata is what the tool has.
 func (a *api) handleFunctionBody(w http.ResponseWriter, r *http.Request, user store.User) {
 	project, ok := a.projectForUser(w, r, user)
 	if !ok {
@@ -174,31 +175,13 @@ func (a *api) handleFunctionBody(w http.ResponseWriter, r *http.Request, user st
 		writeError(w, http.StatusInternalServerError, "cannot read the function's files")
 		return
 	}
-	if len(files) == 0 {
-		// The platform holds this function as a bundle, not as sources. The
-		// tools expect the entrypoint to be there, so answer the stored bytes
-		// under the entrypoint path the metadata carries.
-		function, err := a.backend.FunctionBySlug(r.Context(), project.Ref, slug)
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "function not found")
-			return
-		}
-		if err != nil {
-			a.logger.Printf("read function %s of %s: %v", slug, project.Ref, err)
-			writeError(w, http.StatusInternalServerError, "cannot read the function")
-			return
-		}
-		body, err := a.backend.FunctionBody(r.Context(), project.Ref, slug)
-		if err != nil {
-			a.logger.Printf("read the body of %s of %s: %v", slug, project.Ref, err)
-			writeError(w, http.StatusInternalServerError, "cannot read the function's body")
-			return
-		}
-		name := function.EntrypointPath
-		if name == "" {
-			name = "index.ts"
-		}
-		files = map[string][]byte{(strings.TrimPrefix(name, "supabase/functions/")): body}
+	if _, err := a.backend.FunctionBySlug(r.Context(), project.Ref, slug); errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "function not found")
+		return
+	} else if err != nil {
+		a.logger.Printf("read function %s of %s: %v", slug, project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the function")
+		return
 	}
 
 	writer := multipartWriter(w)

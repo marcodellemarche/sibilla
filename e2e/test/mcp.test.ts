@@ -55,13 +55,14 @@ test('the server lists the suite\'s project and its organization, unscoped', asy
 	)
 	assert.equal(organization.name, organizations.organizations[0]!.name, 'get_organization answered another name')
 
-	// A token the platform refuses fails the tools, the message the platform sent.
+	// A token the platform refuses fails the tools: the server answers its own
+	// fixed 401 message, so the model is told the token is the problem.
 	const refused = await McpServer.start({ token: refusedToken(), features: ['account'] })
 	t.after(() => refused.close())
 	await assert.rejects(
 		() => refused.call('list_projects'),
-		/the access token is not valid/,
-		'a refused token did not surface the platform\'s message',
+		/Unauthorized. Please provide a valid access token/,
+		'a refused token did not fail the tools',
 	)
 })
 
@@ -146,7 +147,16 @@ test('the scoped server answers the database, development and functions tools', 
 		'the generated types have no ' + migrationTable + ' table',
 	)
 
-	// The functions the suite deployed show up, with their files.
+	// The CLI deploys the suite's functions as sources (--use-api), so the body
+	// route answers files: the platform holds no text sources of a bundle.
+	const workdirFunctions = mkdtempSync(join(tmpdir(), 'sibilla-mcp-functions-'))
+	cpSync(join(e2eRoot, 'supabase'), join(workdirFunctions, 'supabase'), { recursive: true })
+	const functionsOptions = { workdir: workdirFunctions, profile: cliProfile, token: platformToken, env: dbEnv() }
+	const functionsLinked = cli(['link', '--project-ref', projectRef], functionsOptions)
+	assert.equal(functionsLinked.status, 0, `link exited ${functionsLinked.status}:\n${functionsLinked.output}`)
+	const functionsDeployed = cli(['functions', 'deploy', '--use-api', '--yes'], functionsOptions)
+	assert.equal(functionsDeployed.status, 0, `functions deploy --use-api exited ${functionsDeployed.status}:\n${functionsDeployed.output}`)
+
 	const functions = await server.callJson<FunctionsAnswer>('list_edge_functions')
 	const deployed = (functions.functions ?? []).map((entry) => entry.slug)
 	assert.ok(
