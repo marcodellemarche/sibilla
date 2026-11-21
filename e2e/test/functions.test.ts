@@ -215,12 +215,14 @@ test('another organization cannot list or deploy the project\'s functions', asyn
 // The functions answer on the project's URL under /functions/v1/, through
 // supabase-js and through plain fetch with the publishable key.
 
-// functionsFetch calls one function with fetch. The publishable key is the
-// apikey, the way supabase-js sends it; a caller may override every header.
-async function functionsFetch(slug: string, headers?: Record<string, string>): Promise<Response> {
+// functionsFetch calls one function with fetch, with the publishable key as the
+// apikey the way supabase-js sends it. A caller may override every header, and
+// with the key switched off it sends no apikey at all, which is how the
+// verify_jwt test reaches the runtime with no credentials.
+async function functionsFetch(slug: string, headers?: Record<string, string>, withKey = true): Promise<Response> {
 	const { projectUrl, publishableKey } = suiteContext()
 	return await fetch(`${projectUrl}/functions/v1/${slug}`, {
-		headers: { ...(publishableKey ? { apikey: publishableKey } : {}), ...headers },
+		headers: { ...(withKey && publishableKey ? { apikey: publishableKey } : {}), ...headers },
 		signal: AbortSignal.timeout(30000),
 	})
 }
@@ -314,20 +316,28 @@ test('a secret set is visible to a function within seconds', async () => {
 })
 
 test('verify_jwt is honoured per function', async () => {
-	const { workdir } = await withDeployedFunctions('functions-jwt')
+	await withDeployedFunctions('functions-jwt')
 
 	// withsibling has verify_jwt = false in config.toml: it answers with no
-	// credentials at all. withshared keeps the default: 401 with no credentials,
-	// and 200 with the anon key, which is how the CLI itself proves a caller.
+	// headers at all. withshared keeps the default: the main service itself
+	// refuses a request with no credentials, and the anon key, which is how the
+	// CLI itself proves a caller, satisfies the check.
 	const { anonKey } = await keysOfSuite()
 	await untilTrue(async () => {
-		const open = await functionsFetch('withsibling', {})
+		const open = await functionsFetch('withsibling', undefined, false)
 		assert.equal(open.status, 200, `withsibling with no credentials answered ${open.status}`)
 
-		const refused = await functionsFetch('withshared', { apikey: 'sb_publishable_unknown' })
+		const refused = await functionsFetch('withshared', undefined, false)
 		assert.equal(refused.status, 401, `withshared with no credentials answered ${refused.status}, want 401`)
+		// The refusal has to be the main service's own, so a 401 that came from
+		// anywhere in front of it does not pass.
+		const refusal = (await refused.json()) as { code?: string; message?: string }
+		assert.equal(refusal.code, 'UNAUTHORIZED_NO_AUTH_HEADER',
+			`the 401 of withshared is another layer's: ${JSON.stringify(refusal)}`)
+		assert.equal(refusal.message, 'Missing authorization header',
+			`the 401 of withshared is another layer's: ${JSON.stringify(refusal)}`)
 
-		const allowed = await functionsFetch('withshared', { Authorization: `Bearer ${anonKey}` })
+		const allowed = await functionsFetch('withshared', { Authorization: `Bearer ${anonKey}` }, false)
 		assert.equal(allowed.status, 200, `withshared with the anon key answered ${allowed.status}, want 200`)
 	}, 30000, 'verify_jwt was not honoured')
 })
