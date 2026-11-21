@@ -18,8 +18,10 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -122,7 +124,7 @@ func (s *functionsSyncer) currentRevision() string {
 // reader sees either the old manifest or the new one, never half of one.
 func (s *functionsSyncer) switchCurrent(answer syncAnswer) error {
 	for i := range answer.Functions {
-		answer.Functions[i].Dir = versionDir(answer.Functions[i].Slug, answer.Functions[i].Version)
+		answer.Functions[i].Dir = s.dirOf(answer.Functions[i])
 	}
 	body, err := json.Marshal(manifest{
 		Revision:  answer.Revision,
@@ -224,7 +226,10 @@ func (s *functionsSyncer) sync(ctx context.Context) error {
 	if err := s.store(ctx, answer); err != nil {
 		return err
 	}
-	return s.switchCurrent(answer)
+	if err := s.switchCurrent(answer); err != nil {
+		return err
+	}
+	return s.sweep(answer)
 }
 
 // fetchAnswer polls the API. The current revision goes in a header, and an
@@ -297,107 +302,17 @@ func (s *functionsSyncer) store(ctx context.Context, answer syncAnswer) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// sweep removes the version directories no manifest names. Old workers keep
+// running from memory; only the bytes go. It runs after the switch, so the
+// directories the previous manifest named are never gone while it names them.
+func (s *functionsSyncer) sweep(answer syncAnswer) error {
 	keep := make([]string, 0, len(answer.Functions))
 	for _, fn := range answer.Functions {
 		keep = append(keep, versionDir(fn.Slug, fn.Version))
 	}
-	if err := s.sweep(keep); err != nil {
-		return err
-	}
-	return nil
-}
-
-// versionDir is the directory one version of one function lives in.
-func versionDir(slug string, version int) string {
-	return fmt.Sprintf("data/%s-%d", slug, version)
-}
-
-// eszipZa256Of returns the hex digest of a body, matching what the API sends.
-func eszipSha256Of(body []byte) string {
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
-}
-
-// storeFunction writes one function's code, complete, in its version
-// directory. The EZBR wrapper the CLI uploads is the API's stored form; the
-// runtime wants the plain eszip, so the brotli layer is removed here.
-func (s *functionsSyncer) storeFunction(ctx context.Context, fn syncFunctionEntry) error {
-	dir := filepath.Join(s.root, versionDir(fn.Slug, fn.Version))
-	if fn.Mode == "eszip" {
-		body, err := s.fetchBody(ctx, fn.Slug)
-		if err != nil {
-			return err
-		}
-		if got := eszipSha256Of(body); got != fn.EzbrSha256 {
-			return fmt.Errorf("the body of %s hashed %s, want %s", fn.Slug, got, fn.EzbrSha256)
-		}
-		eszip, err := unEZBR(body)
-		if err != nil {
-			return fmt.Errorf("the body of %s: %w", fn.Slug, err)
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(dir, "body.eszip"), eszip, 0o644); err != nil {
-			return err
-		}
-		return nil
-	}
-
-	// Sources: the uploaded tree works as the worker's servicePath when the
-	// entrypoint is at its root, which it always is for a --use-api deploy. A
-	// tree whose root has no index.ts gets one that re-exports the uploaded
-	// entrypoint.
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	hasEntrypointAtRoot := false
-	for _, file := range fn.Files {
-		cleaned, ok := cleanSyncFilePath(file.Path)
-		if !ok {
-			return fmt.Errorf("the file %q of %s is not a local path", file.Path, fn.Slug)
-		}
-		// The JSON carries the file bytes base64; encoding/json decodes a
-		// []byte field straight from them.
-		if got := eszipSha256Of(file.Body); got != file.Sha256 {
-			return fmt.Errorf("the file %q of %s hashed %s, want %s", file.Path, fn.Slug, got, file.Sha256)
-		}
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, cleaned)), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(dir, cleaned), file.Body, 0o644); err != nil {
-			return err
-		}
-		if cleaned == "index.ts" {
-			hasEntrypointAtRoot = true
-		}
-	}
-	if fn.Entrypoint != "" && fn.Entrypoint != "index.ts" && !hasEntrypointAtRoot {
-		shim := fmt.Sprintf("import * as mod from './%s'\nexport const handler = mod.default\n", fn.Entrypoint)
-		if err := os.WriteFile(filepath.Join(dir, "index.ts"), []byte(shim), 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// cleanSyncFilePath is the stored, cleaned form of an uploaded path, the same
-// rule the upload route applied before storing it.
-func cleanSyncFilePath(name string) (string, bool) {
-	cleaned, message := cleanFunctionFilePath(name)
-	if message != "" {
-		return "", false
-	}
-	return cleaned, true
-}
-
-// sweep removes the version directories no manifest names. Old workers keep
-// running from memory; only the bytes go.
-func (s *functionsSyncer) keep(keep []string) error {
-	return s.sweep(keep)
-}
-
-func (s *functionsSyncer) sweep(keep []string) error {
 	dataDir := filepath.Join(s.root, "data")
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
@@ -417,6 +332,104 @@ func (s *functionsSyncer) sweep(keep []string) error {
 		}
 	}
 	return nil
+}
+
+// versionDir is the directory one version of one function lives in.
+func versionDir(slug string, version int) string {
+	return fmt.Sprintf("data/%s-%d", slug, version)
+}
+
+// dirOf is where the runtime finds one function's code inside the version
+// directory: an eszip at its root, the function's own directory in the
+// workdir-relative layout the CLI uploaded for sources.
+func (s *functionsSyncer) dirOf(fn syncFunctionEntry) string {
+	if fn.Mode != "sources" {
+		return versionDir(fn.Slug, fn.Version)
+	}
+	// The entrypoint is the upload's workdir-relative path: the fn directory
+	// is its parent joined under the version dir's root.
+	entry := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(fn.Entrypoint, "/")))
+	dir, _ := path.Split(entry)
+	return path.Join(versionDir(fn.Slug, fn.Version), path.Clean(dir))
+}
+
+// eszipZa256Of returns the hex digest of a body, matching what the API sends.
+func eszipSha256Of(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// storeFunction writes one function's code into a staging directory and
+// renames it into place, so the runtime never reads a half-written version:
+// a manifest names the directory only after every file is in it.
+func (s *functionsSyncer) storeFunction(ctx context.Context, fn syncFunctionEntry) error {
+	dir := filepath.Join(s.root, versionDir(fn.Slug, fn.Version))
+	staging := dir + ".next"
+
+	// The EZBR wrapper the CLI uploads is the API's stored form; the runtime
+	// wants the plain eszip, so the brotli layer is removed here.
+	if fn.Mode == "eszip" {
+		body, err := s.fetchBody(ctx, fn.Slug)
+		if err != nil {
+			return err
+		}
+		if got := eszipSha256Of(body); got != fn.EzbrSha256 {
+			return fmt.Errorf("the body of %s hashed %s, want %s", fn.Slug, got, fn.EzbrSha256)
+		}
+		eszip, err := unEZBR(body)
+		if err != nil {
+			return fmt.Errorf("the body of %s: %w", fn.Slug, err)
+		}
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(staging, "body.eszip"), eszip, 0o644); err != nil {
+			return err
+		}
+	} else {
+		// Sources: the CLI uploads its workdir-relative tree, so the worker's
+		// servicePath is the function's own directory inside it, the layout
+		// its imports (a sibling, a ../_shared) were written against.
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return err
+		}
+		for _, file := range fn.Files {
+			cleaned, ok := cleanSyncFilePath(file.Path)
+			if !ok {
+				return fmt.Errorf("the file %q of %s is not a local path", file.Path, fn.Slug)
+			}
+			// The JSON carries the file bytes base64; encoding/json decodes a
+			// []byte field straight from them.
+			if got := eszipSha256Of(file.Body); got != file.Sha256 {
+				return fmt.Errorf("the file %q of %s hashed %s, want %s", file.Path, fn.Slug, got, file.Sha256)
+			}
+			target := filepath.Join(staging, cleaned)
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(target, file.Body, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := syncDir(staging); err != nil {
+		return err
+	}
+	// Another sync of the same version may have landed first; both hold the
+	// same bytes, so either name winning is correct.
+	_ = os.Rename(staging, dir)
+	return syncDir(filepath.Dir(dir))
+}
+
+// cleanSyncFilePath is the stored, cleaned form of an uploaded path, the same
+// rule the upload route applied before storing it.
+func cleanSyncFilePath(name string) (string, bool) {
+	cleaned, message := cleanFunctionFilePath(name)
+	if message != "" {
+		return "", false
+	}
+	return cleaned, true
 }
 
 // unEZBR removes the CLI's wrapper from a bundle: the four bytes EZBR followed

@@ -293,6 +293,10 @@ async function verifyJWT(req: Request): Promise<Response | null> {
 
 Deno.serve({ onError }, async (req: Request) => {
   const manifest = await readManifest()
+  // The secrets revision rides in the pool key, so a `secrets set` with no
+  // deploy still reaches the next request: the old worker drains and the new
+  // one starts with the fresh environment.
+  const secretsRevision = manifest ? JSON.stringify(manifest.secrets ?? {}) : ''
   const url = new URL(req.url)
   const slug = url.pathname.split('/')[1]
   const fn = manifest?.functions.find((entry) => entry.slug === slug)
@@ -340,19 +344,33 @@ Deno.serve({ onError }, async (req: Request) => {
         return await callWorker(retryReq, retriesLeft - 1)
       }
       console.error(e)
+      // A worker that died stays dead: keep it in the pool and every request
+      // fails the same way. Drop it, so the next request retries a fresh one.
+      if (
+        e instanceof Deno.errors.WorkerAlreadyRetired ||
+        e instanceof Deno.errors.InvalidWorkerResponse ||
+        e instanceof Deno.errors.WorkerRequestCancelled
+      ) {
+        workers.delete(poolKey)
+      }
       return getFunctionErrorResponse(resolveRuntimeError(e))
     }
   }
   return await callWorker(req)
 })
 
-// workers holds one user worker per function version. The pool key is the slug
-// and the version, so the first request after a deploy runs the new version
-// and the old worker drains on its own.
+// workers holds one user worker per function version and secrets revision. The
+// pool key is slug, version and secrets, so the first request after a deploy or
+// a `secrets set` runs the new code or the fresh environment, and an old worker
+// drains on its own.
 const workers = new Map<string, Deno.UserWorker>()
 
-async function acquireWorker(fn: FunctionEntry, secrets: Record<string, string>): Promise<Deno.UserWorker> {
-  const poolKey = `${fn.slug}-${fn.version}`
+async function acquireWorker(
+  fn: FunctionEntry,
+  secrets: Record<string, string>,
+  secretsRevision: string,
+): Promise<Deno.UserWorker> {
+  const poolKey = `${fn.slug}-${fn.version}-${secretsRevision}`
   const existing = workers.get(poolKey)
   if (existing !== undefined) return existing
 

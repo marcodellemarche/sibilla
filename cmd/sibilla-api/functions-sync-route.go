@@ -84,13 +84,15 @@ func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
 		if fn.EzbrSha256 != "" {
 			entry.Mode = "eszip"
 		} else {
+			// The workdir-relative entrypoint path is what the sidecar locates
+			// the function's own directory by.
+			entry.Entrypoint = fn.EntrypointPath
 			files, err := a.backend.FunctionFiles(r.Context(), project.Ref, fn.Slug)
 			if err != nil {
 				a.logger.Printf("sync: read the files of %s of %s: %v", fn.Slug, project.Ref, err)
 				writeError(w, http.StatusInternalServerError, "cannot read the function's files")
 				return
 			}
-			entry.Entrypoint = "index.ts"
 			entry.Files = []syncAnswerFile{}
 			for path, body := range files {
 				entry.Files = append(entry.Files, syncAnswerFile{
@@ -114,16 +116,17 @@ func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
 		answer.Secrets[secret.Name] = secret.Value
 	}
 
-	// The revision covers the function metadata and the secret names, never
-	// the secret values: they travel on every full answer, so a changed value
-	// comes with the next revision the sidecar does not recognize. Nothing
-	// else in it can move without the sidecar noticing.
+	// The revision carries a digest of every secret, so a changed value moves
+	// it and the sidecar fetches the whole answer again; the values never
+	// appear in the revision itself.
 	names := make([]string, 0, len(answer.Secrets))
 	for name := range answer.Secrets {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	revision += "secrets:" + strings.Join(names, ",")
+	for _, name := range names {
+		revision += name + ":" + sha256Hex([]byte(answer.Secrets[name])) + ";"
+	}
 
 	answer.Revision = sha256Hex([]byte(revision))
 	if r.Header.Get(syncRevisionHeader) == answer.Revision {
