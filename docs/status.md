@@ -46,6 +46,8 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
+On the branch `milestone-2`: milestone 2, task by task (plan in `handoff.md`). Decision 0016: the Edge Runtime follows the CLI's bundler tag. Task 029 (functions deploy through the API) is in progress.
+
 1. Milestone 1 is closed: the end-to-end suite passes on a fresh server from one install command (task 027).
 2. HTTPS, before milestone 2 (agreed with Marco).
 3. A CI job for the VM, if a runner has KVM.
@@ -55,7 +57,6 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Question | Who decides | Current lean |
 |---|---|---|
 | License | Marco | Apache-2.0, same as most of upstream |
-| Edge Runtime version: follow the CLI's bundler tag or the self-hosted stack's | planner, before milestone 2 | undecided; they differ today (`v1.79.1` and `v1.77.9`) |
 
 ## Implementer comparison
 

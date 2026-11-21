@@ -1,5 +1,18 @@
 # Handoff
 
+## Milestone 2 run (branch `milestone-2`)
+
+An unattended planner run ("longrun m2") works on milestone 2 on the branch `milestone-2`, while another planner rewrites the product docs on `main`. Marco's rules for it are in `~/.local/state/longrun/m2/ANSWERS.md`: each task on `task/NNN-slug` from `milestone-2`, merged back after verification, `milestone-2` pushed after each closed task, one draft pull request from `milestone-2` to `main`, never push or merge into `main`; do not edit `docs/vision.md`, `docs/roadmap.md`, decisions 0002, 0003, 0014 or `AGENTS.md`; merge `origin/main` at the start of a cycle if it moved. Items 1 (product discussion) and 2 (HTTPS) of "Do next" below are handled elsewhere: skip them.
+
+Plan for milestone 2, one task each, numbered from 029:
+
+1. 029 `functions deploy` stores functions through the API (both modes, list, delete; no serving). Brief `docs/tasks/029-functions-deploy-api.md`.
+2. 030 serve them: the Edge Runtime per project at the pin of decision 0016, the stored functions delivered to it, a redeploy served within a bound, secrets as its environment, JWT verification, supabase-js `functions.invoke` in the suite. Lean for delivery: an init container from our own API image fetches the project's functions with a per-project read token, and a deploy rolls the Edge Runtime Deployment; check first whether the operator's main service (servicePath only, no eszip) can serve the eszip uploads, otherwise unbundle them with the stock image.
+3. The official MCP server against our API.
+4. `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
+
+State: decision 0016 (Edge Runtime follows the CLI's bundler tag, `v1.79.1`) is written. Task 029 is with pi in the worktree `~/sibilla-029` (session `sibilla-029-impl`, report and log in `~/.local/state/longrun/m2/logs/`).
+
 Written 2026-11-21, at the end of the fifth session. Milestone 1 is closed. The harness is done; milestone 1 is under way.
 
 ## What happened
