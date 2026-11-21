@@ -40,14 +40,6 @@ const SyncTokenEnv = "SIBILLA_SYNC_TOKEN"
 // reads. Nothing else in the pod owns it.
 const FunctionsRootEnv = "SIBILLA_FUNCTIONS_ROOT"
 
-// syncStateDir is where the last complete sync lives: a manifest.json the
-// main service reads per request, next to the version directories it names.
-type syncStateLayout struct {
-	root  string
-	api   string
-	token string
-}
-
 // runFunctionsSync is the entry point of the subcommand: it reads the
 // environment, runs a first sync, then polls until the pod goes away.
 func runFunctionsSync(args []string) {
