@@ -172,7 +172,7 @@ test('the CLI deletes a function and the list no longer shows it', () => {
 	assert.equal(deleted.status, 0, `functions delete exited ${deleted.status}:\n${deleted.output}`)
 
 	const listed = deployedFunctions(workdir, profile, token)
-	assert.deepEqual([...listed.keys()], ['withshared', 'withsecret'], `functions list after the delete = ${[...listed.keys()]}`)
+	assert.deepEqual([...listed.keys()].sort(), ['withsecret', 'withshared'], `functions list after the delete = ${[...listed.keys()]}`)
 })
 
 test('another organization cannot list or deploy the project\'s functions', async () => {

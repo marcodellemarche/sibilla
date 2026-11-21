@@ -315,9 +315,10 @@ Deno.serve({ onError }, async (req: Request) => {
     if (refused !== null) return refused
   }
 
+  const poolKey = `${fn.slug}-${fn.version}-${secretsRevision}`
   let worker: Deno.UserWorker
   try {
-    worker = await acquireWorker(fn, manifest?.secrets ?? {})
+    worker = await acquireWorker(fn, manifest?.secrets ?? {}, secretsRevision)
   } catch (e) {
     console.error(e)
     return getFunctionErrorResponse(resolveRuntimeError(e))
