@@ -7,8 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,7 +51,7 @@ func runFunctionsSync(args []string) {
 	if root == "" {
 		root = "/var/lib/sibilla/functions"
 	}
-	// readFileSyncedOnly is a switch for tests. --interval is how often to poll.
+	// --interval is how often to poll; the tests drive sync() directly.
 	interval := syncInterval
 	for i, arg := range args {
 		if arg == "--interval" && i+1 < len(args) {
@@ -119,9 +117,10 @@ func (s *functionsSyncer) switchCurrent(answer syncAnswer) error {
 		answer.Functions[i].Dir = s.dirOf(answer.Functions[i])
 	}
 	body, err := json.Marshal(manifest{
-		Revision:  answer.Revision,
-		Functions: answer.Functions,
-		Secrets:   answer.Secrets,
+		Revision:        answer.Revision,
+		Functions:       answer.Functions,
+		Secrets:         answer.Secrets,
+		SecretsRevision: answer.SecretsRevision,
 	})
 	if err != nil {
 		return err
@@ -152,9 +151,10 @@ const (
 // manifest is the file the main service reads: an answer with the functions'
 // directories filled in.
 type manifest struct {
-	Revision  string              `json:"revision"`
-	Functions []syncFunctionEntry `json:"functions"`
-	Secrets   map[string]string   `json:"secrets"`
+	Revision        string              `json:"revision"`
+	Functions       []syncFunctionEntry `json:"functions"`
+	Secrets         map[string]string   `json:"secrets"`
+	SecretsRevision string              `json:"secrets_revision"`
 }
 
 // syncDir fsyncs a directory, so a rename inside it survives a crash.
@@ -348,17 +348,17 @@ func (s *functionsSyncer) dirOf(fn syncFunctionEntry) string {
 	return path.Join(versionDir(fn.Slug, fn.Version), path.Clean(dir))
 }
 
-// eszipZa256Of returns the hex digest of a body, matching what the API sends.
-func eszipSha256Of(body []byte) string {
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:])
-}
-
 // storeFunction writes one function's code into a staging directory and
 // renames it into place, so the runtime never reads a half-written version:
 // a manifest names the directory only after every file is in it.
 func (s *functionsSyncer) storeFunction(ctx context.Context, fn syncFunctionEntry) error {
 	dir := filepath.Join(s.root, versionDir(fn.Slug, fn.Version))
+	// A rename is how a version directory ever appears, so one that exists is
+	// complete: a `secrets set` moves the revision but does not make every
+	// function's bytes download again.
+	if _, err := os.Stat(dir); err == nil {
+		return nil
+	}
 	staging := dir + ".next"
 
 	// The EZBR wrapper the CLI uploads is the API's stored form; the runtime
@@ -368,7 +368,7 @@ func (s *functionsSyncer) storeFunction(ctx context.Context, fn syncFunctionEntr
 		if err != nil {
 			return err
 		}
-		if got := eszipSha256Of(body); got != fn.EzbrSha256 {
+		if got := sha256Hex(body); got != fn.EzbrSha256 {
 			return fmt.Errorf("the body of %s hashed %s, want %s", fn.Slug, got, fn.EzbrSha256)
 		}
 		eszip, err := unEZBR(body)
@@ -395,7 +395,7 @@ func (s *functionsSyncer) storeFunction(ctx context.Context, fn syncFunctionEntr
 			}
 			// The JSON carries the file bytes base64; encoding/json decodes a
 			// []byte field straight from them.
-			if got := eszipSha256Of(file.Body); got != file.Sha256 {
+			if got := sha256Hex(file.Body); got != file.Sha256 {
 				return fmt.Errorf("the file %q of %s hashed %s, want %s", file.Path, fn.Slug, got, file.Sha256)
 			}
 			target := filepath.Join(staging, cleaned)
@@ -427,15 +427,22 @@ func cleanSyncFilePath(name string) (string, bool) {
 	return cleaned, true
 }
 
+// maxEszipSize bounds what unEZBR writes: the upload limit already bounds
+// the compressed body, but a small brotli stream can inflate to anything.
+const maxEszipSize = 4 * maxFunctionUpload
+
 // unEZBR removes the CLI's wrapper from a bundle: the four bytes EZBR followed
 // by a brotli stream, and inside it the plain eszip the runtime serves.
 func unEZBR(body []byte) ([]byte, error) {
 	if !bytes.HasPrefix(body, []byte("EZBR")) {
 		return nil, errors.New("the body does not start with EZBR")
 	}
-	eszip, err := io.ReadAll(brotli.NewReader(bytes.NewReader(body[len("EZBR"):])))
+	eszip, err := io.ReadAll(io.LimitReader(brotli.NewReader(bytes.NewReader(body[len("EZBR"):])), maxEszipSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("brotli: %w", err)
+	}
+	if len(eszip) > maxEszipSize {
+		return nil, fmt.Errorf("the decompressed body is over %d bytes", maxEszipSize)
 	}
 	if !bytes.HasPrefix(eszip, []byte("ESZI")) {
 		return nil, errors.New("the decompressed body is not an eszip")

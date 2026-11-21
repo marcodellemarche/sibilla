@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func bundledAnswer(t *testing.T, version int, marker string) syncAnswer {
 	body := eszipBody(t, marker)
 	return syncAnswer{
 		Revision:  fmt.Sprintf("rev-bundled-%d", version),
-		Functions: []syncFunctionEntry{{Slug: "hello", Version: version, VerifyJWT: true, Mode: "eszip", EzbrSha256: eszipSha256Of(body)}},
+		Functions: []syncFunctionEntry{{Slug: "hello", Version: version, VerifyJWT: true, Mode: "eszip", EzbrSha256: sha256Hex(body)}},
 	}
 }
 
@@ -110,7 +111,7 @@ func sourcesAnswer(version int, verify bool) syncAnswer {
 			Entrypoint: "supabase/functions/withsources/index.ts",
 			Files: []syncAnswerFile{{
 				Path:   "supabase/functions/withsources/index.ts",
-				Sha256: eszipSha256Of([]byte("the sources of the function")),
+				Sha256: sha256Hex([]byte("the sources of the function")),
 				Body:   []byte("the sources of the function"),
 			}}}},
 	}
@@ -251,15 +252,42 @@ func TestSyncWritesTheSecrets(t *testing.T) {
 
 	// A `secrets set` moves the revision and writes the value into the
 	// manifest, secrets the workers are given.
-	answer.Secrets = map[string]string{"A_SECRET": "a value"}
+	answer.Secrets = map[string]string{"A_SECRET": "a-value-the-pool-key-must-not-carry-a"}
+	answer.SecretsRevision = secretsRevisionOf(answer.Secrets)
 	answer.Revision = "rev-with-secret"
 	api.deploy(answer)
 	if err := s.sync(context.Background()); err != nil {
 		t.Fatalf("sync the secrets: %v", err)
 	}
 	manifest := readManifest(t, s.root)
-	if got, ok := manifest.Secrets["A_SECRET"]; !ok || got != "a value" {
-		t.Errorf("the manifest holds the secrets %#v, want A_SECRET=a value", manifest.Secrets)
+	if got, ok := manifest.Secrets["A_SECRET"]; !ok || got != "a-value-the-pool-key-must-not-carry-a" {
+		t.Errorf("the manifest holds the secrets %#v", manifest.Secrets)
+	}
+	if manifest.SecretsRevision != answer.SecretsRevision {
+		t.Errorf("the manifest's secrets_revision = %q, want the answer's %q", manifest.SecretsRevision, answer.SecretsRevision)
+	}
+	// The manifest carries the values for the workers, but the revision is
+	// what the pool key is built from, and it holds only their digest.
+
+	// The secrets revision moves with the value and never holds it.
+	answer.Secrets = map[string]string{"A_SECRET": "another-value-the-pool-key-must-not-carry-b"}
+	answer.SecretsRevision = secretsRevisionOf(answer.Secrets)
+	answer.Revision = "rev-with-secret-2"
+	api.deploy(answer)
+	if err := s.sync(context.Background()); err != nil {
+		t.Fatalf("sync the changed secret: %v", err)
+	}
+	manifest = readManifest(t, s.root)
+	if manifest.SecretsRevision != answer.SecretsRevision {
+		t.Errorf("the manifest's secrets_revision = %q after a `secrets set`, want it to move to %q", manifest.SecretsRevision, answer.SecretsRevision)
+	}
+	if manifest.SecretsRevision == "" {
+		t.Fatal("the secrets_revision is empty")
+	}
+	for _, value := range []string{"a-value-the-pool-key-must-not-carry-a", "another-value-the-pool-key-must-not-carry-b"} {
+		if strings.Contains(manifest.SecretsRevision, value) {
+			t.Errorf("the secrets_revision %q holds the value %q", manifest.SecretsRevision, value)
+		}
 	}
 }
 
@@ -356,4 +384,88 @@ func dumpManifest(t *testing.T, root string) string {
 		return fmt.Sprintf("(no manifest: %v)", err)
 	}
 	return string(raw)
+}
+
+// secretsRevisionOf digests the secrets the way the route does: the sorted
+// names and values, hashed. The sidecar copies the answer's revision into the
+// manifest, so the test builds one the same way to compare.
+func secretsRevisionOf(secrets map[string]string) string {
+	names := make([]string, 0, len(secrets))
+	for name := range secrets {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	hashed := ""
+	for _, name := range names {
+		hashed += name + ":" + sha256Hex([]byte(secrets[name])) + ";"
+	}
+	return sha256Hex([]byte(hashed))
+}
+
+func TestSyncSkipsAFunctionItAlreadyHas(t *testing.T) {
+	api := &syncAPI{bodyOf: map[string][]byte{"hello": eszipBody(t, "the bundle")}}
+	api.deploy(bundledAnswer(t, 1, "the bundle"))
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
+	s := &functionsSyncer{api: server.URL, ref: "aaaaaaaaaaaaaaaaaaaa", token: "sbsync_test", root: t.TempDir(), interval: 10 * time.Millisecond}
+
+	if err := s.sync(context.Background()); err != nil {
+		t.Fatalf("the first sync: %v", err)
+	}
+	if api.polls != 1 {
+		t.Fatalf("the first sync polled %d times, want 1", api.polls)
+	}
+
+	// Only the secrets move: the answer still names the same version of the
+	// bundled function, so the sidecar switches the manifest without fetching
+	// its body again.
+	answer := bundledAnswer(t, 1, "the bundle")
+	answer.Secrets = map[string]string{"A_SECRET": "a fresh value"}
+	answer.SecretsRevision = secretsRevisionOf(answer.Secrets)
+	answer.Revision = "rev-only-secrets"
+	api.deploy(answer)
+	if err := s.sync(context.Background()); err != nil {
+		t.Fatalf("the secrets-only sync: %v", err)
+	}
+	manifest := readManifest(t, s.root)
+	if got, ok := manifest.Secrets["A_SECRET"]; !ok || got != "a fresh value" {
+		t.Errorf("the manifest holds the secrets %#v after a `secrets set`", manifest.Secrets)
+	}
+	if manifest.Functions[0].Version != 1 {
+		t.Errorf("the functions moved to version %d, want 1", manifest.Functions[0].Version)
+	}
+	if api.polls != 2 {
+		t.Errorf("the secrets-only sync polled %d times, want 2: the version directory is what saves a download", api.polls)
+	}
+}
+
+func TestUnEZBRCapsTheDecompressedSize(t *testing.T) {
+	// A body shaped like the CLI's, whose brotli stream decompresses to more
+	// than the bound: refused, not allocated.
+	huge := bytes.Repeat([]byte("a"), 96<<20)
+	var compressed bytes.Buffer
+	writer := brotli.NewWriter(&compressed)
+	if _, err := writer.Write(huge); err != nil {
+		t.Fatalf("brotli the test body: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close the brotli writer: %v", err)
+	}
+	body := append([]byte("EZBR"), compressed.Bytes()...)
+
+	if _, err := unEZBR(body); err == nil {
+		t.Fatal("a body over the cap decompressed without an error")
+	} else if !strings.Contains(err.Error(), "over") {
+		t.Errorf("the error for an over-sized eszip is %q, want the cap", err.Error())
+	}
+
+	// A body under the cap still decompresses whole.
+	small := eszipBody(t, "a small eszip")
+	eszip, err := unEZBR(small)
+	if err != nil {
+		t.Fatalf("unEZBR of a small body: %v", err)
+	}
+	if !strings.Contains(string(eszip), "a small eszip") {
+		t.Errorf("the small body decompressed to %q", eszip)
+	}
 }

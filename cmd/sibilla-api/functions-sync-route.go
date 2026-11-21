@@ -20,14 +20,18 @@ import (
 // answer can say nothing changed without saying anything else.
 const syncRevisionHeader = "X-Sibilla-Revision"
 
-// syncAnswer is the whole answer: the functions, with the files of a sources
-// deploy inside them, and the secrets. Unchanged is the only field set when
-// the revision the sidecar sent is current.
+// syncAnswer is the whole answer, with the secrets' own revision in it.
+// Unchanged is the only field set when the revision the sidecar sent is current.
 type syncAnswer struct {
 	Revision  string              `json:"revision"`
 	Unchanged bool                `json:"unchanged"`
 	Functions []syncFunctionEntry `json:"functions"`
 	Secrets   map[string]string   `json:"secrets"`
+	// SecretsRevision is the digest of the sorted names and values, the same
+	// one the revision is built from. The sidecar copies it into the manifest
+	// and the runtime uses it in the worker pool key, so no secret value ever
+	// reaches it.
+	SecretsRevision string `json:"secrets_revision"`
 }
 
 // syncAnswerFile is one source file, with its bytes and their digest: the
@@ -50,8 +54,8 @@ type syncFunctionEntry struct {
 	Entrypoint string           `json:"entrypoint,omitempty"`
 	EzbrSha256 string           `json:"ezbr_sha256,omitempty"`
 	Files      []syncAnswerFile `json:"files"`
-	// Dir is filled by the sidecar: where this version's code lives. The API
-	// leaves it empty, and no sidecar ever sends it back.
+	// Dir is where this version's code lives, filled by the sidecar when it
+	// writes the manifest.
 	Dir string `json:"dir,omitempty"`
 }
 
@@ -116,17 +120,20 @@ func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
 		answer.Secrets[secret.Name] = secret.Value
 	}
 
-	// The revision carries a digest of every secret, so a changed value moves
-	// it and the sidecar fetches the whole answer again; the values never
-	// appear in the revision itself.
+	// The revision and the secrets revision both carry a digest of every
+	// secret, so a changed value moves them and the sidecar fetches the whole
+	// answer again; the values never appear in either.
 	names := make([]string, 0, len(answer.Secrets))
 	for name := range answer.Secrets {
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	secretsRevision := ""
 	for _, name := range names {
+		secretsRevision += name + ":" + sha256Hex([]byte(answer.Secrets[name])) + ";"
 		revision += name + ":" + sha256Hex([]byte(answer.Secrets[name])) + ";"
 	}
+	answer.SecretsRevision = sha256Hex([]byte(secretsRevision))
 
 	answer.Revision = sha256Hex([]byte(revision))
 	if r.Header.Get(syncRevisionHeader) == answer.Revision {
@@ -160,7 +167,7 @@ func (a *api) handleFunctionsSyncBody(w http.ResponseWriter, r *http.Request) {
 
 // syncProject authenticates the sync token and resolves the ref it names. The
 // token names its own project: another ref is 404. A user's access token is
-// refused without a lookup, and a sync token fails the user routes by its shape. A denied one never increments one of the field counters.
+// refused without a lookup, and a sync token fails the user routes by its shape.
 func (a *api) syncProject(w http.ResponseWriter, r *http.Request, ref string) (store.Project, bool) {
 	token := bearerValue(r.Header.Get("Authorization"))
 	if token == "" {

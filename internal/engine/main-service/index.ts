@@ -40,6 +40,9 @@ type Manifest = {
   revision: string
   functions: FunctionEntry[]
   secrets: Record<string, string>
+  // secrets_revision is a digest of the secrets the sidecar computes, so no
+  // value ever reaches the pool key.
+  secrets_revision?: string
 }
 
 type AuthFailure = {
@@ -296,7 +299,7 @@ Deno.serve({ onError }, async (req: Request) => {
   // The secrets revision rides in the pool key, so a `secrets set` with no
   // deploy still reaches the next request: the old worker drains and the new
   // one starts with the fresh environment.
-  const secretsRevision = manifest ? JSON.stringify(manifest.secrets ?? {}) : ''
+  const secretsRevision = manifest?.secrets_revision ?? ''
   const url = new URL(req.url)
   const slug = url.pathname.split('/')[1]
   const fn = manifest?.functions.find((entry) => entry.slug === slug)
@@ -361,9 +364,10 @@ Deno.serve({ onError }, async (req: Request) => {
 })
 
 // workers holds one user worker per function version and secrets revision. The
-// pool key is slug, version and secrets, so the first request after a deploy or
-// a `secrets set` runs the new code or the fresh environment, and an old worker
-// drains on its own.
+// pool key is slug, version and the secrets revision, so the first request after
+// a deploy or a `secrets set` runs the new code or the fresh environment; the
+// entries of the same slug with another key are dropped once a new worker
+// exists, and the old workers drain on their own.
 const workers = new Map<string, Deno.UserWorker>()
 
 async function acquireWorker(
@@ -408,5 +412,11 @@ async function acquireWorker(
     })
   }
   workers.set(poolKey, worker)
+  // The pool only needs the current key of a slug: the workers of the old
+  // versions keep draining while their requests run, but their entries have
+  // nothing left to answer afterwards.
+  for (const key of workers.keys()) {
+    if (key !== poolKey && key.startsWith(`${fn.slug}-`)) workers.delete(key)
+  }
   return worker
 }
