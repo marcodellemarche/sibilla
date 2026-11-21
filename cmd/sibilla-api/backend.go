@@ -70,6 +70,14 @@ func (b storeBackend) FunctionBySlug(ctx context.Context, projectRef, slug strin
 	return b.s.FunctionBySlug(ctx, projectRef, slug)
 }
 
+func (b storeBackend) FunctionBody(ctx context.Context, projectRef, slug string) ([]byte, error) {
+	return b.s.FunctionBody(ctx, projectRef, slug)
+}
+
+func (b storeBackend) FunctionFiles(ctx context.Context, projectRef, slug string) (map[string][]byte, error) {
+	return b.s.FunctionFiles(ctx, projectRef, slug)
+}
+
 func (b storeBackend) CreateFunctionBundle(ctx context.Context, actor store.Actor, projectRef string, bundle store.FunctionBundle) (store.Function, error) {
 	return b.s.CreateFunctionBundle(ctx, actor, projectRef, bundle)
 }
@@ -120,4 +128,12 @@ func (b storeBackend) IssueToken(ctx context.Context, actor store.Actor, params 
 
 func (b storeBackend) RevokeToken(ctx context.Context, actor store.Actor, tokenID uuid.UUID) error {
 	return b.s.RevokeToken(ctx, actor, tokenID)
+}
+
+func (b storeBackend) SyncTokenProject(ctx context.Context, token, projectRef string) (store.Project, error) {
+	return b.s.SyncTokenProject(ctx, token, projectRef)
+}
+
+func (b storeBackend) EnsureSyncToken(ctx context.Context, projectRef, digest string) (string, error) {
+	return b.s.EnsureSyncToken(ctx, projectRef, digest)
 }

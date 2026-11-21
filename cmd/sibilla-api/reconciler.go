@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -122,9 +123,24 @@ func (r *reconciler) release(ref string) {
 // ready. An install failure or the deadline moves it to failed, with the reason
 // in the audit event.
 func (r *reconciler) create(ctx context.Context, project store.Project) {
-	err := r.engine.Create(ctx, project.Ref)
+	token, err := r.syncToken(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: sync token of %s: %v", project.Ref, err)
+		r.failIfOverdue(ctx, project, "the sync token could not be drawn")
+		return
+	}
+
+	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token})
 	switch {
 	case err == nil:
+		// The hash lands only after the install that wrote the Secret with
+		// this token succeeded: an install that failed leaves no row, so
+		// the next pass draws a token that matches what it writes.
+		if _, err := r.backend.EnsureSyncToken(ctx, project.Ref, store.SyncTokenDigest(token)); err != nil {
+			r.logger.Printf("reconciler: keep the sync token of %s: %v", project.Ref, err)
+			r.failIfOverdue(ctx, project, "the sync token could not be kept")
+			return
+		}
 	case errors.Is(err, engine.ErrInstallFailed):
 		r.markFailed(ctx, project, "the install failed: "+err.Error())
 		return
@@ -145,6 +161,22 @@ func (r *reconciler) create(ctx context.Context, project store.Project) {
 	}
 
 	r.markFromStatus(ctx, project)
+}
+
+// syncToken hands the API the plaintext of the project's sync token. The
+// Secret in the project's namespace is the only place it lives, so that is
+// where a reinstall reads it from; a project without one gets a fresh token,
+// kept in the Secret this create is about to write.
+func (r *reconciler) syncToken(ctx context.Context, ref string) (string, error) {
+	token, err := r.engine.SyncToken(ctx, ref)
+	if err == nil {
+		return token, nil
+	}
+	plaintext, _, err := store.NewSyncToken()
+	if err != nil {
+		return "", fmt.Errorf("draw a sync token: %w", err)
+	}
+	return plaintext, nil
 }
 
 // ready marks a project healthy when the engine reports it ready, and says

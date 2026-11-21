@@ -22,6 +22,11 @@ type Config struct {
 	// namespace gets a RoleBinding for it.
 	ServiceAccountName      string
 	ServiceAccountNamespace string
+	// APIImage is the image the functions-sync sidecar runs, which is this
+	// process's own; APIURL is where a project pod reaches this API from
+	// inside the cluster.
+	APIImage string
+	APIURL   string
 }
 
 // FromEnv reads the environment, with the same names the deployment sets. An
@@ -39,6 +44,8 @@ func FromEnv() (Config, error) {
 	config.SMTPSender = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_SENDER"))
 	config.ServiceAccountName = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAME"))
 	config.ServiceAccountNamespace = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAMESPACE"))
+	config.APIImage = strings.TrimSpace(os.Getenv("SIBILLA_API_IMAGE"))
+	config.APIURL = strings.TrimSpace(os.Getenv("SIBILLA_API_URL"))
 
 	for name, value := range map[string]string{
 		"SIBILLA_DATABASE_URL":      config.DatabaseURL,

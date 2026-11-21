@@ -1,6 +1,6 @@
 # Functions
 
-What the platform API does with a project's Edge Functions, as of task 029: the routes `functions deploy`, `list` and `delete` of the official CLI call (decision 0002). Nothing serves a function yet; this task keeps exactly what the client uploaded so the next one can.
+Deploying and serving a project's Edge Functions: the routes `functions deploy`, `list` and `delete` of the official CLI call (decision 0002), and the Edge Runtime in the project's stack that serves what was uploaded (tasks 029 and 030).
 
 ## What is stored
 
@@ -73,10 +73,29 @@ These are ours, not the hosted platform's.
 
 Every write is audited in the same transaction, as `function.created`, `function.deployed`, `function.updated` or `function.deleted`, with the slug, the version and, for a deploy, the shape it arrived in (`bundle` or `sources`). The code never reaches the audit log, and no route logs a body: the request log has the method, the path and the status, and a function's path carries its slug and nothing else.
 
+## How a function is served
+
+The project chart's `EdgeRuntime` component is enabled with three changes through the values, none to the upstream image: the image is `EDGE_RUNTIME_IMAGE` (decision 0016), the main service is ours from a ConfigMap (`sibilla-functions-main`, written by the engine when it creates the project), and a `functions-sync` sidecar runs the platform API's own image (`sibilla-api functions-sync`) sharing an `emptyDir` with the runtime.
+
+A request reaches the project's Envoy, whose `/functions/v1/` route rewrites the prefix and passes the slug to the runtime. The main service (derived from the operator 0.8.4 one: same routing, same JWT checks, same worker options) reads a manifest the sidecar keeps, checks `verify_jwt` for that function (default true, as on the hosted platform), and creates a user worker from the function's local copy: the bundle through `maybeEszip` with the brotli layer of `EZBR` removed, the sources through `servicePath` at the function's own directory in the workdir-relative layout the CLI uploaded. The worker pool key is the slug, the version and a digest of the secrets, so the first request after a deploy or a `secrets set` runs the new code or the fresh environment, and an old worker drains on its own; the digest (not the values) is what the key holds, because a worker's environment is fixed when it starts. The project's secrets are added to the worker's environment. A worker that died is dropped from the pool, so the next request retries a fresh one. An unknown or removed function is 404, and so is everything until the sidecar's first sync finishes.
+
+The sidecar polls the API every 2 seconds. Nothing changed is a cheap answer (a revision header in, an empty `unchanged` answer out); something changed is a download of every live function's code, written into a staging directory next to the old versions and renamed into place, and then a single atomic manifest switch: a request never sees half a deploy. The versions no manifest names are swept after the switch.
+
+## The internal route
+
+`GET /internal/functions-sync?ref=<ref>` (and `GET /internal/functions-sync/{slug}/body?ref=<ref>`) are outside `/v1` and `/platform`, and they take the project's sync token and nothing else. The engine draws the token when the project is installed and writes it into the Secret `sibilla-sync` in the project's namespace; the API stores only its SHA-256, and only after the install that wrote the Secret succeeded. The token names its own project: another ref, an unknown token and a token of a deleted project are all the same 404. A user's access token is refused without a lookup, and a sync token fails every user route by its shape (`sbsync_`, not `sbp_`).
+
+## Limits
+
+- **Poll interval**: 2 seconds (a `--interval` flag overrides it for tests). A deploy, a `secrets set` and a `functions delete` are live within a few seconds of the API storing them.
+- **API down**: a failed poll changes nothing: the sidecar keeps serving and retrying with the copy it has, and the first successful poll brings it current.
+- **Empty volume**: from an empty `emptyDir` every request answers 404 until the sidecar's first sync completes, seconds after the pod starts.
+- **Envoy translates the publishable key**: the operator's Envoy turns a valid `apikey: sb_publishable_...` into the internal asymmetric JWT and injects it as `sb-api-key`, the way the hosted platform's gateway does. A request with no credentials at all is what the per-function `verify_jwt` check rejects with 401.
+
 ## What is not done yet
 
-- Serving a function: no Edge Runtime in a project's values, no path on the tenant host. That is task 030, and decision 0016 pins the image it will run: `EDGE_RUNTIME_IMAGE` in `deploy/versions.env`, kept equal to the tag the pinned CLI bundles with by a test.
-- `verify_jwt`: stored, not enforced.
-- Secrets as a function's environment: the project's secrets are in `sibilla-secrets` in its namespace (`spec/projects.md`), and nothing passes them to a runtime yet.
-- `functions download`, `functions serve`, and `GET .../functions/{slug}/body`: not served.
 - Import maps and `static_patterns` beyond storing their paths and their values.
+- `functions download`, `functions serve`, function logs.
+- A per-function import map: the runtime gets none, so imports resolve against the uploaded files only.
+- Network isolation: every project pod can reach the platform API; the sync token is what keeps one project from reading another's functions.
+- A limit on functions per project.

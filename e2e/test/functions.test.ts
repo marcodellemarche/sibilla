@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { cli } from '../src/cli.ts'
+import { sleep } from '../src/clients.ts'
+import { createClient } from '@supabase/supabase-js'
 import { e2eRoot, suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
@@ -91,11 +93,11 @@ test('the CLI deploys both functions in the default mode, and a second deploy up
 
 	const first = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(first.status, 0, `functions deploy exited ${first.status}:\n${first.output}`)
-	assert.deepEqual(lastJson(first.output).functions?.slice().sort(), ['withshared', 'withsibling'],
+	assert.deepEqual(lastJson(first.output).functions?.slice().sort(), ['withsecret', 'withshared', 'withsibling'],
 		`the deploy did not report both functions:\n${first.output}`)
 
 	const deployed = deployedFunctions(workdir, profile, token)
-	assert.deepEqual([...deployed.keys()].sort(), ['withshared', 'withsibling'], `functions list = ${[...deployed.keys()]}`)
+	assert.deepEqual([...deployed.keys()].sort(), ['withsecret', 'withshared', 'withsibling'], `functions list = ${[...deployed.keys()]}`)
 	const firstVersions = versionsOf(deployed)
 	for (const [slug, version] of firstVersions) {
 		assert.ok(version >= 1, `${slug} is at version ${version} after a deploy`)
@@ -170,7 +172,7 @@ test('the CLI deletes a function and the list no longer shows it', () => {
 	assert.equal(deleted.status, 0, `functions delete exited ${deleted.status}:\n${deleted.output}`)
 
 	const listed = deployedFunctions(workdir, profile, token)
-	assert.deepEqual([...listed.keys()], ['withshared'], `functions list after the delete = ${[...listed.keys()]}`)
+	assert.deepEqual([...listed.keys()].sort(), ['withsecret', 'withshared'], `functions list after the delete = ${[...listed.keys()]}`)
 })
 
 test('another organization cannot list or deploy the project\'s functions', async () => {
@@ -205,5 +207,166 @@ test('another organization cannot list or deploy the project\'s functions', asyn
 
 	// The project's own functions are still there and untouched.
 	const still = versionsOf(deployedFunctions(workdir, profile, token))
-	assert.equal(still.size, 2, `the project has ${still.size} functions after the refused deploy, want 2`)
+	assert.equal(still.size, 3, `the project has ${still.size} functions after the refused deploy, want 3`)
 })
+
+// --- serving ----------------------------------------------------------------
+
+// The functions answer on the project's URL under /functions/v1/, through
+// supabase-js and through plain fetch with the publishable key.
+
+// functionsFetch calls one function with fetch, with the publishable key as the
+// apikey the way supabase-js sends it. A caller may override every header, and
+// with the key switched off it sends no apikey at all, which is how the
+// verify_jwt test reaches the runtime with no credentials.
+async function functionsFetch(slug: string, headers?: Record<string, string>, withKey = true): Promise<Response> {
+	const { projectUrl, publishableKey } = suiteContext()
+	return await fetch(`${projectUrl}/functions/v1/${slug}`, {
+		headers: { ...(withKey && publishableKey ? { apikey: publishableKey } : {}), ...headers },
+		signal: AbortSignal.timeout(30000),
+	})
+}
+
+// functionsClient calls one function with supabase-js the way an application
+// would: no Authorization header, only the publishable key in apikey.
+async function functionsInvoke(slug: string): Promise<string> {
+	const { projectUrl, publishableKey } = suiteContext()
+	const client = createClient(projectUrl, publishableKey, {
+		auth: { persistSession: false, autoRefreshToken: false },
+	})
+	const { data, error } = await client.functions.invoke(slug)
+	if (error !== null) throw new Error(`functions.invoke(${slug}): ${error.message}`)
+	return (data ?? '') as string
+}
+
+// untilTrue polls what a deploy takes to be served: the poll interval, a
+// download, a worker. Deploys settle well inside ten seconds; the deadline
+// covers a slow machine.
+async function untilTrue(what: () => Promise<void>, deadlineMs: number, message: string): Promise<void> {
+	const deadline = Date.now() + deadlineMs
+	for (;;) {
+		try {
+			await what()
+			return
+		} catch (error) {
+			if (Date.now() > deadline) {
+				throw new Error(`${message} within ${deadlineMs / 1000}s: ${error instanceof Error ? error.message : String(error)}`)
+			}
+		}
+		await sleep(1000)
+	}
+}
+
+// withDeployedFunctions deploys both functions and hands the CLI options over.
+async function withDeployedFunctions(tag: string) {
+	const { workdir, profile, token } = linkedProject(tag)
+	const options = aFunctionsCli(workdir, profile, token)
+	const deployed = cli(['functions', 'deploy', '--yes'], options)
+	assert.equal(deployed.status, 0, `functions deploy exited ${deployed.status}:\n${deployed.output}`)
+	return { workdir, profile, token, options }
+}
+
+test('both functions answer after a bundled deploy, through supabase-js and fetch', async () => {
+	await withDeployedFunctions('functions-serve')
+
+	// One import comes from a sibling file, the other from ../_shared.
+	await untilTrue(async () => {
+		const viaClient = await functionsInvoke('withsibling')
+		assert.equal(viaClient, 'the withsibling function answered through its sibling module',
+			`functions.invoke(withsibling) answered ${JSON.stringify(viaClient)}`)
+		const viaFetch = await (await functionsFetch('withshared', {
+			Authorization: `Bearer ${(await keysOfSuite()).anonKey}`,
+		})).text()
+		assert.match(viaFetch, /hello withshared from the shared module/,
+			`fetch(withshared) answered ${JSON.stringify(viaFetch)}`)
+	}, 30000, 'the functions were not served after the deploy')
+})
+
+test('a --use-api redeploy of changed code is served without a restart', async () => {
+	const { workdir, options } = await withDeployedFunctions('functions-redeploy')
+
+	// Changed code, deployed through --use-api: the sources reach the same
+	// function, the version moves, and the next request runs the new code.
+	const file = join(workdir, functionsPath, '_shared', 'greeting.ts')
+	writeFileSync(file, 'export function greeting(name: string): string {\n\treturn `redeployed ${name}`\n}\n')
+	const deployed = cli(['functions', 'deploy', '--use-api', '--yes'], options)
+	assert.equal(deployed.status, 0, `functions deploy --use-api exited ${deployed.status}:\n${deployed.output}`)
+
+	await untilTrue(async () => {
+		const answer = await (await functionsFetch('withshared', {
+			Authorization: `Bearer ${(await keysOfSuite()).anonKey}`,
+		})).text()
+		assert.match(answer, /redeployed withshared/, `the redeploy is not served: ${JSON.stringify(answer)}`)
+	}, 15000, 'the changed code was not served')
+})
+
+test('a secret set is visible to a function within seconds', async () => {
+	const { options } = await withDeployedFunctions('functions-secret')
+
+	const set = cli(['secrets', 'set', 'SEEN_BY_FUNCTION=a value from secrets set', '--yes'], options)
+	assert.equal(set.status, 0, `secrets set exited ${set.status}:\n${set.output}`)
+
+	// withsecret answers with the secret's value, so the poll proves the
+	// value crossed from `secrets set` to the worker's environment.
+	await untilTrue(async () => {
+		const answer = (await functionsInvoke('withsecret')).trim()
+		assert.equal(answer, 'a value from secrets set',
+			`the function does not see the secret yet: ${JSON.stringify(answer)}`)
+	}, 15000, 'the secret did not reach the function')
+})
+
+test('verify_jwt is honoured per function', async () => {
+	await withDeployedFunctions('functions-jwt')
+
+	// withsibling has verify_jwt = false in config.toml: it answers with no
+	// headers at all. withshared keeps the default: the main service itself
+	// refuses a request with no credentials, and the anon key, which is how the
+	// CLI itself proves a caller, satisfies the check.
+	const { anonKey } = await keysOfSuite()
+	await untilTrue(async () => {
+		const open = await functionsFetch('withsibling', undefined, false)
+		assert.equal(open.status, 200, `withsibling with no credentials answered ${open.status}`)
+
+		const refused = await functionsFetch('withshared', undefined, false)
+		assert.equal(refused.status, 401, `withshared with no credentials answered ${refused.status}, want 401`)
+		// The refusal has to be the main service's own, so a 401 that came from
+		// anywhere in front of it does not pass.
+		const refusal = (await refused.json()) as { code?: string; message?: string }
+		assert.equal(refusal.code, 'UNAUTHORIZED_NO_AUTH_HEADER',
+			`the 401 of withshared is another layer's: ${JSON.stringify(refusal)}`)
+		assert.equal(refusal.message, 'Missing authorization header',
+			`the 401 of withshared is another layer's: ${JSON.stringify(refusal)}`)
+
+		const allowed = await functionsFetch('withshared', { Authorization: `Bearer ${anonKey}` }, false)
+		assert.equal(allowed.status, 200, `withshared with the anon key answered ${allowed.status}, want 200`)
+	}, 30000, 'verify_jwt was not honoured')
+})
+
+test('functions delete makes the function 404', async () => {
+	const { options } = await withDeployedFunctions('functions-unserved')
+
+	const deleted = cli(['functions', 'delete', 'withsibling', '--yes'], options)
+	assert.equal(deleted.status, 0, `functions delete exited ${deleted.status}:\n${deleted.output}`)
+
+	await untilTrue(async () => {
+		const answer = await functionsFetch('withsibling')
+		assert.equal(answer.status, 404, `the deleted function answered ${answer.status}, want 404`)
+	}, 15000, 'the deleted function was still served')
+})
+
+// keysOfSuite reads the suite's own keys, the mandatorily revealed pair.
+async function keysOfSuite(): Promise<{ anonKey: string }> {
+	const { projectRef, platformToken } = suiteContext()
+	const response = await fetch(`${target().apiUrl}/v1/projects/${projectRef}/api-keys?reveal=true`, {
+		headers: { Authorization: `Bearer ${platformToken}` },
+		signal: AbortSignal.timeout(30000),
+	})
+	assert.equal(response.status, 200, `api-keys answered ${response.status}`)
+	const keys = (await response.json()) as { name: string; type: string; api_key: string | null }[]
+	for (const key of keys) {
+		if (key.type === 'legacy' && key.name === 'anon' && key.api_key !== null) {
+			return { anonKey: key.api_key }
+		}
+	}
+	throw new Error('no anon key in the api-keys answer')
+}
