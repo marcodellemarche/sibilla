@@ -22,6 +22,13 @@ type valuesData struct {
 	SMTPHost       string
 	SMTPPort       int
 	SMTPSender     string
+	// The Edge Runtime's parts: the image of the runtime itself, the main
+	// service's ConfigMap, the image the sync sidecar runs (the API's own) and
+	// where the sidecar reaches the platform API from inside the cluster.
+	EdgeRuntimeImage       string
+	FunctionsMainConfigMap string
+	APIImage               string
+	APIURL                 string
 }
 
 // values renders the chart values for a project and parses them into what the
@@ -37,14 +44,18 @@ func (e *Engine) values(ref string) (map[string]any, error) {
 	}
 
 	data := valuesData{
-		PublicURL:      e.PublicURL(ref),
-		TLSSecretName:  e.TLSSecretName(ref),
-		Host:           e.Host(ref),
-		IngressClass:   e.config.IngressClass,
-		SMTPAdminEmail: "admin@" + e.config.ProjectDomain,
-		SMTPHost:       e.config.SMTPHost,
-		SMTPPort:       e.config.SMTPPort,
-		SMTPSender:     e.config.SMTPSender,
+		PublicURL:              e.PublicURL(ref),
+		EdgeRuntimeImage:       e.versions.EdgeRuntimeImage,
+		FunctionsMainConfigMap: FunctionsMainConfigMapName,
+		APIImage:               e.config.APIImage,
+		APIURL:                 e.config.APIURL,
+		TLSSecretName:          e.TLSSecretName(ref),
+		Host:                   e.Host(ref),
+		IngressClass:           e.config.IngressClass,
+		SMTPAdminEmail:         "admin@" + e.config.ProjectDomain,
+		SMTPHost:               e.config.SMTPHost,
+		SMTPPort:               e.config.SMTPPort,
+		SMTPSender:             e.config.SMTPSender,
 	}
 	var rendered bytes.Buffer
 	if err := tmpl.Execute(&rendered, data); err != nil {

@@ -16,7 +16,8 @@ import (
 // The API holds this instead of the engine itself so the tests can run against
 // a fake.
 type engineBackend interface {
-	Create(ctx context.Context, ref string) error
+	Create(ctx context.Context, ref string, params engine.CreateParams) error
+	SyncToken(ctx context.Context, ref string) (string, error)
 	Status(ctx context.Context, ref string) (engine.Status, error)
 	Keys(ctx context.Context, ref string) (engine.Keys, error)
 	Delete(ctx context.Context, ref string) error

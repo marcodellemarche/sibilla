@@ -35,6 +35,8 @@ type backend interface {
 	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
 	FunctionsForProject(ctx context.Context, projectRef string) ([]store.Function, error)
 	FunctionBySlug(ctx context.Context, projectRef, slug string) (store.Function, error)
+	FunctionBody(ctx context.Context, projectRef, slug string) ([]byte, error)
+	FunctionFiles(ctx context.Context, projectRef, slug string) (map[string][]byte, error)
 	CreateFunctionBundle(ctx context.Context, actor store.Actor, projectRef string, bundle store.FunctionBundle) (store.Function, error)
 	UpdateFunctionBundle(ctx context.Context, actor store.Actor, projectRef, slug string, bundle store.FunctionBundle) (store.Function, error)
 	DeployFunctionSources(ctx context.Context, actor store.Actor, projectRef string, sources store.FunctionSources) (store.Function, error)
@@ -48,6 +50,8 @@ type backend interface {
 	TokensForUser(ctx context.Context, userID uuid.UUID) ([]store.AccessToken, error)
 	IssueToken(ctx context.Context, actor store.Actor, params store.IssueTokenParams) (store.AccessToken, string, error)
 	RevokeToken(ctx context.Context, actor store.Actor, tokenID uuid.UUID) error
+	SyncTokenProject(ctx context.Context, token, projectRef string) (store.Project, error)
+	EnsureSyncToken(ctx context.Context, projectRef, digest string) (string, error)
 }
 
 // publicURL is how a project's host is addressed from outside: the scheme, the
@@ -125,6 +129,11 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("POST /platform/access-tokens", a.withToken(a.handleAccessTokenCreate))
 	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
 	mux.Handle("POST /platform/projects/{ref}/studio-ticket", a.withToken(a.handleStudioTicket))
+	// The sidecar is infrastructure, not a user: these take the project's sync
+	// token, which the user routes refuse by shape and these refuse everything
+	// else for.
+	mux.Handle("GET /internal/functions-sync", http.HandlerFunc(a.handleFunctionsSync))
+	mux.Handle("GET /internal/functions-sync/{slug}/body", http.HandlerFunc(a.handleFunctionsSyncBody))
 	return a, a.logRequests(a.byHost(mux))
 }
 

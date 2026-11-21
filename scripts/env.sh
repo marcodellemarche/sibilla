@@ -474,6 +474,7 @@ install_platform() {
 		"DOMAIN=$domain" \
 		"PUBLIC_URL_PORT=$host_http_port" \
 		"CONSOLE_URL=$(console_url)" \
+		"API_URL=http://sibilla-api.$system_ns.svc.cluster.local:8080" \
 		"SMTP_HOST=mailpit.$system_ns.svc" \
 		"SMTP_PORT=25" \
 		"SMTP_SENDER=Sibilla dev" \

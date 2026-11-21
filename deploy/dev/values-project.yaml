@@ -41,8 +41,59 @@ singleDatabase:
             secretName: "__NAME__-supabase-project-postgres-tls"
             defaultMode: 0640
 
+# The Edge Runtime serves the functions the CLI deploys. The overlay mirrors
+# internal/engine/values-project.yaml.tmpl, with the images and the addresses
+# the local environment has.
 edgeRuntime:
-  enable: false
+  enable: true
+  config:
+    - name: SIBILLA_FUNCTIONS_ROOT
+      value: /var/lib/sibilla/functions
+  pod:
+    spec:
+      volumes:
+        - name: functions-data
+          emptyDir: {}
+        - name: functions-main
+          configMap:
+            name: "sibilla-functions-main"
+      containers:
+        - name: edge-runtime
+          image: "supabase/edge-runtime:v1.79.1"
+          args:
+            - start
+            - --user-worker-request-idle-timeout
+            - "150000"
+            - --main-service
+            - /home/deno/functions/main
+          volumeMounts:
+            - name: functions-main
+              mountPath: /home/deno/functions/main/index.ts
+              subPath: index.ts
+              readOnly: true
+            - name: functions-main
+              mountPath: /home/deno/functions/main/memory-pressure.ts
+              subPath: memory-pressure.ts
+              readOnly: true
+            - name: functions-data
+              mountPath: /var/lib/sibilla/functions
+            - name: deno-cache
+              mountPath: /root/.cache/deno
+        - name: functions-sync
+          image: "k3d-sibilla-dev-registry:12345/sibilla-api:dev"
+          env:
+            - name: SIBILLA_API_URL
+              value: "http://sibilla-api.sibilla-system.svc.cluster.local:8080"
+            - name: SIBILLA_SYNC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sibilla-sync
+                  key: token
+            - name: SIBILLA_FUNCTIONS_ROOT
+              value: /var/lib/sibilla/functions
+          volumeMounts:
+            - name: functions-data
+              mountPath: /var/lib/sibilla/functions
 
 supavisor:
   enable: false

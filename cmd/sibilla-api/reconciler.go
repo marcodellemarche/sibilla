@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -122,7 +123,14 @@ func (r *reconciler) release(ref string) {
 // ready. An install failure or the deadline moves it to failed, with the reason
 // in the audit event.
 func (r *reconciler) create(ctx context.Context, project store.Project) {
-	err := r.engine.Create(ctx, project.Ref)
+	token, err := r.syncToken(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: sync token of %s: %v", project.Ref, err)
+		r.failIfOverdue(ctx, project, "the sync token could not be drawn")
+		return
+	}
+
+	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token})
 	switch {
 	case err == nil:
 	case errors.Is(err, engine.ErrInstallFailed):
@@ -145,6 +153,26 @@ func (r *reconciler) create(ctx context.Context, project store.Project) {
 	}
 
 	r.markFromStatus(ctx, project)
+}
+
+// syncToken hands the API the plaintext of the project's sync token. The
+// Secret in the project's namespace is the only place it lives, so that is
+// where a reinstall reads it from; a project without one gets a fresh token
+// whose hash the store keeps.
+func (r *reconciler) syncToken(ctx context.Context, ref string) (string, error) {
+	token, err := r.engine.SyncToken(ctx, ref)
+	if err == nil {
+		return token, nil
+	}
+
+	plaintext, digest, err := store.NewSyncToken()
+	if err != nil {
+		return "", fmt.Errorf("draw a sync token: %w", err)
+	}
+	if _, err := r.backend.EnsureSyncToken(ctx, ref, digest); err != nil {
+		return "", err
+	}
+	return plaintext, nil
 }
 
 // ready marks a project healthy when the engine reports it ready, and says

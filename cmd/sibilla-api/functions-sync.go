@@ -1,0 +1,425 @@
+package main
+
+// functions-sync: the subcommand a project's Edge Runtime pod runs next to the runtime.
+// It polls the platform API with the project's sync token and keeps a local copy of
+// the project's functions and secrets for the main service to serve.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/andybalholm/brotli"
+)
+
+// syncInterval is how often the sidecar polls. The platform promises a deploy
+// is live within seconds of the API storing it; two of them cover it.
+const syncInterval = 2 * time.Second
+
+// SyncTokenEnv names the sync token in the sidecar's environment; the pod
+// fills it from the sibilla-sync Secret.
+const SyncTokenEnv = "SIBILLA_SYNC_TOKEN"
+
+// FunctionsRootEnv names the directory the sidecar writes and the main service
+// reads. Nothing else in the pod owns it.
+const FunctionsRootEnv = "SIBILLA_FUNCTIONS_ROOT"
+
+// syncStateDir is where the last complete sync lives: a manifest.json the
+// main service reads per request, next to the version directories it names.
+type syncStateLayout struct {
+	root  string
+	api   string
+	token string
+}
+
+// runFunctionsSync is the entry point of the subcommand: it reads the
+// environment, runs a first sync, then polls until the pod goes away.
+func runFunctionsSync(args []string) {
+	log.SetFlags(log.LstdFlags | log.LUTC)
+
+	flags := flag.NewFlagSet("sibilla-api functions-sync", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	apiURL := flags.String("api", envOrDefault("SIBILLA_API_URL", "http://sibilla-api.sibilla-system.svc.cluster.local:8080"), "the platform API's base URL")
+	root := flags.String("root", envOrDefault(FunctionsRootEnv, "/var/lib/sibilla/functions"), "where the functions are kept")
+	interval := flags.Duration("interval", syncInterval, "how often to poll")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	token := os.Getenv(SyncTokenEnv)
+	if token == "" {
+		log.Fatalf("functions-sync: %s is required", SyncTokenEnv)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	s := &functionsSyncer{
+		api:      *apiURL,
+		token:    token,
+		root:     *root,
+		interval: *interval,
+	}
+	if err := s.loop(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatalf("functions-sync: %v", err)
+	}
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// functionsSyncer polls until ctx ends. One failed poll keeps what is on disk:
+// an API down for a while takes nothing away from callers.
+type functionsSyncer struct {
+	api      string
+	token    string
+	root     string
+	interval time.Duration
+	client   *http.Client
+}
+
+// currentRevision reads the revision of what is on disk, empty when nothing
+// has ever been synced.
+func (s *functionsSyncer) currentRevision() string {
+	data, err := os.ReadFile(filepath.Join(s.root, currentDir, manifestFile))
+	if err != nil {
+		return ""
+	}
+	var answer syncAnswer
+	if json.Unmarshal(data, &answer) != nil {
+		return ""
+	}
+	return answer.Revision
+}
+
+// switchCurrent makes a sync answer become what the runtime serves, in one
+// step: the manifest is written aside and renamed over the old one, so a
+// reader sees either the old manifest or the new one, never half of one.
+func (s *functionsSyncer) switchCurrent(answer syncAnswer) error {
+	for i := range answer.Functions {
+		answer.Functions[i].Dir = versionDir(answer.Functions[i].Slug, answer.Functions[i].Version)
+	}
+	body, err := json.Marshal(manifest{
+		Revision:  answer.Revision,
+		Functions: answer.Functions,
+		Secrets:   answer.Secrets,
+	})
+	if err != nil {
+		return err
+	}
+	current := filepath.Join(s.root, currentDir)
+	if err := os.MkdirAll(current, 0o755); err != nil {
+		return err
+	}
+	manifestPath := filepath.Join(current, manifestFile)
+	staged := manifestPath + ".next"
+	if err := writeFileSynced(staged, body); err != nil {
+		return err
+	}
+	if err := os.Rename(staged, manifestPath); err != nil {
+		return err
+	}
+	// The runtime resolves each function's directory against the manifest, so
+	// the data directories a manifest names have to be there before it lands.
+	return syncDir(current)
+}
+
+// currentDir and manifestFile are what the main service reads.
+const (
+	currentDir   = "current"
+	manifestFile = "manifest.json"
+)
+
+// manifest is the file the main service reads: an answer with the functions'
+// directories filled in.
+type manifest struct {
+	Revision  string              `json:"revision"`
+	Functions []syncFunctionEntry `json:"functions"`
+	Secrets   map[string]string   `json:"secrets"`
+}
+
+// syncDir fsyncs a directory, so a rename inside it survives a crash.
+func syncDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return err
+	}
+	return dir.Close()
+}
+
+func writeFileSynced(path string, body []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (s *functionsSyncer) loop(ctx context.Context) error {
+	if s.client == nil {
+		s.client = &http.Client{Timeout: 30 * time.Second}
+	}
+	log.Printf("functions-sync: keeping %s from %s", s.root, s.api)
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+	for {
+		if err := s.sync(ctx); err != nil {
+			log.Printf("functions-sync: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *functionsSyncer) sync(ctx context.Context) error {
+	answer, err := s.fetchAnswer(ctx, s.currentRevision())
+	if err != nil {
+		return err
+	}
+	if answer.Unchanged {
+		return nil
+	}
+	if err := s.store(ctx, answer); err != nil {
+		return err
+	}
+	return s.switchCurrent(answer)
+}
+
+// fetchAnswer polls the API. The current revision goes in a header, and an
+// answer that says unchanged means the disk copy is what the API would send.
+func (s *functionsSyncer) fetchAnswer(ctx context.Context, revision string) (syncAnswer, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		s.api+"/internal/functions-sync", nil)
+	if err != nil {
+		return syncAnswer{}, err
+	}
+	request.Header.Set("Authorization", "Bearer "+s.token)
+	if revision != "" {
+		request.Header.Set("X-Sibilla-Revision", revision)
+	}
+	response, err := s.client.Do(request)
+	if err != nil {
+		return syncAnswer{}, fmt.Errorf("poll the platform API: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return syncAnswer{}, fmt.Errorf("the platform API answered %d", response.StatusCode)
+	}
+	var answer syncAnswer
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxSyncAnswer)).Decode(&answer); err != nil {
+		return syncAnswer{}, fmt.Errorf("read the sync answer: %w", err)
+	}
+	return answer, nil
+}
+
+// maxSyncAnswer bounds one sync answer. It holds every source file of every
+// function, so it is the upload limit the routes already apply per deploy,
+// with room for a project with many functions.
+const maxSyncAnswer = 64 << 20
+
+// fetchBody downloads one function's eszip through the body route.
+func (s *functionsSyncer) fetchBody(ctx context.Context, slug string) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		s.api+"/internal/functions-sync/"+slug+"/body", nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+s.token)
+	response, err := s.client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("download the body of %s: %w", slug, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the body of %s answered %d", slug, response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxFunctionUpload+1))
+	if err != nil {
+		return nil, fmt.Errorf("read the body of %s: %w", slug, err)
+	}
+	if len(body) > maxFunctionUpload {
+		return nil, fmt.Errorf("the body of %s is over the limit", slug)
+	}
+	return body, nil
+}
+
+// store writes a whole answer to disk: every function's code in a directory
+// named after its version, so the manifest can point at complete code only.
+// A failed store leaves the previous manifest pointing at what it named.
+func (s *functionsSyncer) store(ctx context.Context, answer syncAnswer) error {
+	for _, fn := range answer.Functions {
+		if err := s.storeFunction(ctx, fn); err != nil {
+			return err
+		}
+	}
+	keep := make([]string, 0, len(answer.Functions))
+	for _, fn := range answer.Functions {
+		keep = append(keep, versionDir(fn.Slug, fn.Version))
+	}
+	if err := s.sweep(keep); err != nil {
+		return err
+	}
+	return nil
+}
+
+// versionDir is the directory one version of one function lives in.
+func versionDir(slug string, version int) string {
+	return fmt.Sprintf("data/%s-%d", slug, version)
+}
+
+// eszipZa256Of returns the hex digest of a body, matching what the API sends.
+func eszipSha256Of(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// storeFunction writes one function's code, complete, in its version
+// directory. The EZBR wrapper the CLI uploads is the API's stored form; the
+// runtime wants the plain eszip, so the brotli layer is removed here.
+func (s *functionsSyncer) storeFunction(ctx context.Context, fn syncFunctionEntry) error {
+	dir := filepath.Join(s.root, versionDir(fn.Slug, fn.Version))
+	if fn.Mode == "eszip" {
+		body, err := s.fetchBody(ctx, fn.Slug)
+		if err != nil {
+			return err
+		}
+		if got := eszipSha256Of(body); got != fn.EzbrSha256 {
+			return fmt.Errorf("the body of %s hashed %s, want %s", fn.Slug, got, fn.EzbrSha256)
+		}
+		eszip, err := unEZBR(body)
+		if err != nil {
+			return fmt.Errorf("the body of %s: %w", fn.Slug, err)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "body.eszip"), eszip, 0o644); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	// Sources: the uploaded tree works as the worker's servicePath when the
+	// entrypoint is at its root, which it always is for a --use-api deploy. A
+	// tree whose root has no index.ts gets one that re-exports the uploaded
+	// entrypoint.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	hasEntrypointAtRoot := false
+	for _, file := range fn.Files {
+		cleaned, ok := cleanSyncFilePath(file.Path)
+		if !ok {
+			return fmt.Errorf("the file %q of %s is not a local path", file.Path, fn.Slug)
+		}
+		// The JSON carries the file bytes base64; encoding/json decodes a
+		// []byte field straight from them.
+		if got := eszipSha256Of(file.Body); got != file.Sha256 {
+			return fmt.Errorf("the file %q of %s hashed %s, want %s", file.Path, fn.Slug, got, file.Sha256)
+		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, cleaned)), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, cleaned), file.Body, 0o644); err != nil {
+			return err
+		}
+		if cleaned == "index.ts" {
+			hasEntrypointAtRoot = true
+		}
+	}
+	if fn.Entrypoint != "" && fn.Entrypoint != "index.ts" && !hasEntrypointAtRoot {
+		shim := fmt.Sprintf("import * as mod from './%s'\nexport const handler = mod.default\n", fn.Entrypoint)
+		if err := os.WriteFile(filepath.Join(dir, "index.ts"), []byte(shim), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cleanSyncFilePath is the stored, cleaned form of an uploaded path, the same
+// rule the upload route applied before storing it.
+func cleanSyncFilePath(name string) (string, bool) {
+	cleaned, message := cleanFunctionFilePath(name)
+	if message != "" {
+		return "", false
+	}
+	return cleaned, true
+}
+
+// sweep removes the version directories no manifest names. Old workers keep
+// running from memory; only the bytes go.
+func (s *functionsSyncer) keep(keep []string) error {
+	return s.sweep(keep)
+}
+
+func (s *functionsSyncer) sweep(keep []string) error {
+	dataDir := filepath.Join(s.root, "data")
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if !slices.Contains(keep, "data/"+entry.Name()) {
+			if err := os.RemoveAll(filepath.Join(dataDir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// unEZBR removes the CLI's wrapper from a bundle: the four bytes EZBR followed
+// by a brotli stream, and inside it the plain eszip the runtime serves.
+func unEZBR(body []byte) ([]byte, error) {
+	if !bytes.HasPrefix(body, []byte("EZBR")) {
+		return nil, errors.New("the body does not start with EZBR")
+	}
+	eszip, err := io.ReadAll(brotli.NewReader(bytes.NewReader(body[len("EZBR"):])))
+	if err != nil {
+		return nil, fmt.Errorf("brotli: %w", err)
+	}
+	if !bytes.HasPrefix(eszip, []byte("ESZI")) {
+		return nil, errors.New("the decompressed body is not an eszip")
+	}
+	return eszip, nil
+}

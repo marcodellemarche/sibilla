@@ -4,3 +4,8 @@ project_id = "sibilla-e2e"
 # classic migrations only, so the declarative schema paths stay empty.
 [db.migrations]
 schema_paths = []
+
+# The suite proves verify_jwt per function: withsibling turns the check off,
+# withshared keeps the default and answers 401 without a token.
+[functions.withsibling]
+verify_jwt = false

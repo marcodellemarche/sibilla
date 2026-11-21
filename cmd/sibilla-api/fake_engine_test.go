@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -41,6 +42,8 @@ type fakeEngine struct {
 	// createBlock holds a ref's Create until the channel is closed, so a test
 	// can prove one slow install does not hold up the others.
 	createBlock map[string]chan struct{}
+	// syncTokens holds the sync token of each Create, in the order they ran.
+	syncTokens []string
 
 	// The database side: the login role and the secrets a test asked for, and
 	// the errors it wants back.
@@ -91,9 +94,10 @@ func newFakeEngine() *fakeEngine {
 	}
 }
 
-func (f *fakeEngine) Create(ctx context.Context, ref string) error {
+func (f *fakeEngine) Create(ctx context.Context, ref string, params engine.CreateParams) error {
 	f.mu.Lock()
 	f.created = append(f.created, ref)
+	f.syncTokens = append(f.syncTokens, params.SyncToken)
 	block := f.createBlock[ref]
 	err := f.createErrors[ref]
 	f.mu.Unlock()
@@ -300,4 +304,21 @@ func (f *fakeEngine) setTypesError(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.typesError = err
+}
+
+// SyncToken answers with the sync token the reconciler passed to the previous
+// Create, so a second pass finds the token the first one left in the namespace.
+func (f *fakeEngine) SyncToken(ctx context.Context, ref string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.created) - 1; i >= 0; i-- {
+		if f.created[i] == ref && f.syncTokens[i] != "" {
+			return f.syncTokens[i], nil
+		}
+	}
+	return "", fmt.Errorf("engine: read the sync token of %s: not found", ref)
+}
+
+func (f *fakeEngine) EnsureSyncToken(ctx context.Context, projectRef, digest string) (string, error) {
+	return digest, nil // tests use a real store for this, so the fake here is unreachable
 }

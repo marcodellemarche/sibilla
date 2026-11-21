@@ -43,8 +43,62 @@ singleDatabase:
             secretName: "{{.TLSSecretName}}"
             defaultMode: 0640
 
+# The Edge Runtime serves the functions the CLI deploys. The overlay is a
+# strategic merge: containers merge by name, but args, volumeMounts and
+# volumes have no merge key and replace the operator's lists, so everything it
+# sets is repeated here, with three changes: the image is the pinned one the
+# CLI bundles with (decision 0016), --main-service points at our ConfigMap, and
+# the functions-sync sidecar keeps the local copy the main service reads.
 edgeRuntime:
-  enable: false
+  enable: true
+  config:
+    - name: SIBILLA_FUNCTIONS_ROOT
+      value: /var/lib/sibilla/functions
+  pod:
+    spec:
+      volumes:
+        - name: functions-data
+          emptyDir: {}
+        - name: functions-main
+          configMap:
+            name: "{{.FunctionsMainConfigMap}}"
+      containers:
+        - name: edge-runtime
+          image: "{{.EdgeRuntimeImage}}"
+          args:
+            - start
+            - --user-worker-request-idle-timeout
+            - "150000"
+            - --main-service
+            - /home/deno/functions/main
+          volumeMounts:
+            - name: functions-main
+              mountPath: /home/deno/functions/main/index.ts
+              subPath: index.ts
+              readOnly: true
+            - name: functions-main
+              mountPath: /home/deno/functions/main/memory-pressure.ts
+              subPath: memory-pressure.ts
+              readOnly: true
+            - name: functions-data
+              mountPath: /var/lib/sibilla/functions
+            - name: deno-cache
+              mountPath: /root/.cache/deno
+        - name: functions-sync
+          image: "{{.APIImage}}"
+          env:
+            - name: SIBILLA_API_URL
+              value: "{{.APIURL}}"
+            - name: SIBILLA_SYNC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sibilla-sync
+                  key: token
+            - name: SIBILLA_FUNCTIONS_ROOT
+              value: /var/lib/sibilla/functions
+          volumeMounts:
+            - name: functions-data
+              mountPath: /var/lib/sibilla/functions
 
 supavisor:
   enable: false
