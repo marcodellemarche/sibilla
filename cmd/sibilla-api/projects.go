@@ -25,6 +25,9 @@ type engineBackend interface {
 	Secrets(ctx context.Context, ref string) ([]engine.Secret, error)
 	SetSecrets(ctx context.Context, ref string, values map[string]string) error
 	DeleteSecrets(ctx context.Context, ref string, names []string) error
+	Query(ctx context.Context, ref string, query string, parameters []any, readOnly bool) (engine.QueryResult, error)
+	Migrations(ctx context.Context, ref string) ([]engine.Migration, error)
+	ApplyMigration(ctx context.Context, ref, name, query string) (engine.Migration, error)
 	TypeScriptTypes(ctx context.Context, ref string, includedSchemas []string) (string, error)
 	EnvoyAuth(ctx context.Context, ref string) (engine.EnvoyAuth, error)
 	EnvoyURL(ref string) string
