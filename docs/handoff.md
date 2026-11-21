@@ -2,7 +2,7 @@
 
 ## Milestone 2 run (branch `milestone-2`)
 
-An unattended planner run ("longrun m2") works on milestone 2 on the branch `milestone-2`, while another planner rewrites the product docs on `main`. Marco's rules for it are in `~/.local/state/longrun/m2/ANSWERS.md`: each task on `task/NNN-slug` from `milestone-2`, merged back after verification, `milestone-2` pushed after each closed task, one draft pull request from `milestone-2` to `main`, never push or merge into `main`; do not edit `docs/vision.md`, `docs/roadmap.md`, decisions 0002, 0003, 0014 or `AGENTS.md`; merge `origin/main` at the start of a cycle if it moved. Items 1 (product discussion) and 2 (HTTPS) of "Do next" below are handled elsewhere: skip them.
+An unattended planner run ("longrun m2") works on milestone 2 on the branch `milestone-2`, while another planner rewrites the product docs on `main`. Marco's rules for it are in `~/.local/state/longrun/m2/ANSWERS.md`: each task on `task/NNN-slug` from `milestone-2`, merged back after verification, `milestone-2` pushed after each closed task, one draft pull request from `milestone-2` to `main` (PR 2: read its live body before updating it after each task), never push or merge into `main`; do not edit `docs/vision.md`, `docs/roadmap.md`, decisions 0002, 0003, 0014 or `AGENTS.md`; merge `origin/main` at the start of a cycle if it moved. Items 1 (product discussion) and 2 (HTTPS) of "Do next" below are handled elsewhere: skip them.
 
 Plan for milestone 2, one task each, numbered from 029:
 
@@ -11,7 +11,7 @@ Plan for milestone 2, one task each, numbered from 029:
 3. The official MCP server against our API.
 4. `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
 
-State (end of cycle 1, 2026-11-21): task 029 is closed, verified by the planner from scratch (`make check`, `env-up`, `env-smoke`, `make e2e` twice at 31 of 31, `platform-smoke`, `check-selftest`, `env-down`, clean tree) and merged into `milestone-2`. Decisions 0016 (the Edge Runtime follows the CLI's bundler tag, `v1.79.1`) and 0017 (how functions are served: our main service derived from the operator's, a sync sidecar from the API image polling a per-project internal route, pool key per version) are written. `docs/research/edge-runtime.md` has what the stock runtime does with eszips. The brief for task 030 is ready: start it next, in a worktree `~/sibilla-030` on `task/030-serve-functions`.
+State (end of cycle 1, 2026-11-21): task 029 is closed, verified by the planner from scratch (`make check`, `env-up`, `env-smoke`, `make e2e` twice at 31 of 31, `platform-smoke`, `check-selftest`, `env-down`, clean tree) and merged into `milestone-2`; CI (amd64) is green on it, `check` and `e2e`. Decisions 0016 (the Edge Runtime follows the CLI's bundler tag, `v1.79.1`) and 0017 (how functions are served: our main service derived from the operator's, a sync sidecar from the API image polling a per-project internal route, pool key per version) are written. `docs/research/edge-runtime.md` has what the stock runtime does with eszips. The brief for task 030 is ready: start it next, in a worktree `~/sibilla-030` on `task/030-serve-functions`.
 
 Things learned in this run:
 
