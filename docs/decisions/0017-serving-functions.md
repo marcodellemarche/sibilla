@@ -23,3 +23,7 @@ Each project runs one stock Edge Runtime (the operator's `EdgeRuntime` component
 - We own a main service of a few hundred lines that tracks the operator's. When the operator is bumped, diff its main service against ours and carry over its fixes; the end-to-end suite deploys and calls functions on every run.
 - Every project pod polls the API. The interval and an `ETag`-style check keep that cheap; it is a cost to revisit with many projects.
 - Project pods can reach the platform API inside the cluster. There is no network isolation between namespaces yet (spike 2), so this adds no new path, but the per-project token is what keeps one project from reading another's functions.
+
+## Update, task 030 review
+
+The worker pool key is the slug, the version and the secrets revision, not the slug and version alone: a worker's environment is fixed when the worker starts, so a `secrets set` with no deploy has to move the key for the next request to see the new value. The secrets revision is a digest the sidecar writes into the manifest, so no secret value ever reaches the key.
