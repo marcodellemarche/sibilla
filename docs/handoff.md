@@ -26,9 +26,10 @@ Written 2026-11-21, at the end of the fifth session. Milestone 1 is closed. The 
 
 ## Do next
 
-1. HTTPS, before milestone 2 (agreed with Marco on 2026-11-20): it needs a brief and a decision (certificates from Let's Encrypt through the ingress, a certificate the operator brings, or both; what happens to the console and Studio cookies, which become `Secure`; how the VM and the local environment test it).
-2. Then milestone 2 (`docs/roadmap.md`): functions deploy, the official MCP server, `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
-3. Open product questions Marco raised: a rate limit on sign-in, password reset, inviting members, ARM servers (his test machine is aarch64), deploying web apps like Vercel or Netlify (not in the roadmap).
+1. Before anything else, a product discussion with Marco (2026-11-21): he wants one complete, unified, easy product that covers what Supabase does and also what Vercel and Netlify do (static hosting, functions, and whatever else they offer), used as one app rather than a set of separate products. Review `docs/vision.md`, `docs/roadmap.md` and decision 0003 (our console plus the stock Studio per project, which look different) against that goal, research what Vercel and Netlify offer with sources, and propose how the vision, the roadmap and the user experience change. Marco decides; then update the docs.
+2. HTTPS, before milestone 2 (agreed with Marco on 2026-11-20): it needs a brief and a decision (certificates from Let's Encrypt through the ingress, a certificate the operator brings, or both; what happens to the console and Studio cookies, which become `Secure`; how the VM and the local environment test it).
+3. Then milestone 2 (`docs/roadmap.md`): functions deploy, the official MCP server, `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
+4. Open product questions Marco raised: a rate limit on sign-in, password reset, inviting members, ARM servers (his test machine is aarch64), deploying web apps like Vercel or Netlify (not in the roadmap).
 
 ## Things to know
 
