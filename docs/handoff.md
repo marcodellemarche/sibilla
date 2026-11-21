@@ -1,9 +1,10 @@
 # Handoff
 
-Written 2026-11-20, during the fifth session. The harness is done; milestone 1 is under way.
+Written 2026-11-21, at the end of the fifth session. Milestone 1 is closed. The harness is done; milestone 1 is under way.
 
 ## What happened
 
+- Task 027, milestone 1 exit: `make vm-e2e` builds the bundle, boots a fresh Ubuntu VM, installs with `install.sh --domain vm.sibilla.localhost`, runs the whole suite against it (`SIBILLA_E2E_TARGET=vm`, `e2e/src/target.ts`) and destroys the VM. Verified by the planner twice in a row, 26 of 26 each. The pinned Ubuntu image is kept in `.cache/vm-base` of the main checkout. The local `make e2e` rerun failed once in `env-up` (operator not ready in 10 minutes) on a host with load average 26; Marco closed the task on the VM runs. If it fails again on an idle host, look at it.
 - Task 026: `make dist` builds `dist/sibilla-<git describe>.tar.gz` (our three images as one archive, the pinned k3s and helm binaries, both charts, the manifests, `SHA256SUMS`); `scripts/install.sh` runs on a fresh Ubuntu 24.04 server and installs k3s with a kubelet resolv.conf that drops the host's search domains, imports the images, installs the operator and the platform, bootstraps the admin and prints the URLs. `make vm-up`/`vm-install`/`vm-smoke`/`vm-down` try it on a throwaway QEMU VM at `sibilla.127.0.0.1.sslip.io` (host ports 2222, 18080, 5432, 6443). `deploy/platform.yaml` and `deploy/mailpit.yaml` moved out of `deploy/dev/` and now carry `__PLACEHOLDER__`s that `scripts/manifests.sh` fills for both the local environment and a server. The operator chart ships in `deploy/charts/` with `OPERATOR_CHART_SHA256`, like the project chart. `docs/install.md` has the install; `docs/testing.md` the VM targets.
 - Task 025: Studio per project on `<ref>.studio.sibilla.localhost:18000`, proxied by the API (decision 0014, update) after a one-time ticket from the console. Studio sessions live in the API's memory: an API restart signs everyone out of Studio.
 - Task 023: the console (`cmd/sibilla-console`, `console.sibilla.localhost:18000`, decision 0014). `make env-bootstrap` sets a password in `.cache/local-env/platform-password`. Sign-in has no rate limit yet (spec `docs/spec/console.md`, Limits).
@@ -25,7 +26,9 @@ Written 2026-11-20, during the fifth session. The harness is done; milestone 1 i
 
 ## Do next
 
-1. Task 027: the full e2e suite against the VM, the milestone 1 exit criterion. Make the VM's names resolve without public DNS: one smoke run failed when sslip.io through the home router's IPv6 resolver briefly gave no IPv4 answer and the CLI took it for an IPv6-only database host (`DbConfigIpv6Error`). Marco chose a local VM over his test machine (ARM, not clean, runs his services) on 2026-11-20; ARM is for later. After milestone 1, HTTPS comes before milestone 2 (agreed with Marco).
+1. HTTPS, before milestone 2 (agreed with Marco on 2026-11-20): it needs a brief and a decision (certificates from Let's Encrypt through the ingress, a certificate the operator brings, or both; what happens to the console and Studio cookies, which become `Secure`; how the VM and the local environment test it).
+2. Then milestone 2 (`docs/roadmap.md`): functions deploy, the official MCP server, `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
+3. Open product questions Marco raised: a rate limit on sign-in, password reset, inviting members, ARM servers (his test machine is aarch64), deploying web apps like Vercel or Netlify (not in the roadmap).
 
 ## Things to know
 
