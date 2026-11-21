@@ -197,9 +197,6 @@ func writeFileSynced(path string, body []byte) error {
 }
 
 func (s *functionsSyncer) loop(ctx context.Context) error {
-	if s.client == nil {
-		s.client = &http.Client{Timeout: 30 * time.Second}
-	}
 	log.Printf("functions-sync: keeping %s from %s", s.root, s.api)
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
@@ -247,6 +244,9 @@ func (s *functionsSyncer) fetchAnswer(ctx context.Context, revision string) (syn
 	if revision != "" {
 		request.Header.Set("X-Sibilla-Revision", revision)
 	}
+	if s.client == nil {
+		s.client = &http.Client{Timeout: 30 * time.Second}
+	}
 	response, err := s.client.Do(request)
 	if err != nil {
 		return syncAnswer{}, fmt.Errorf("poll the platform API: %w", err)
@@ -275,6 +275,9 @@ func (s *functionsSyncer) fetchBody(ctx context.Context, slug string) ([]byte, e
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+s.token)
+	if s.client == nil {
+		s.client = &http.Client{Timeout: 30 * time.Second}
+	}
 	response, err := s.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("download the body of %s: %w", slug, err)
