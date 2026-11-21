@@ -829,6 +829,29 @@ remove_cli_leftovers() {
 
 # --- usage -----------------------------------------------------------------------
 
+# cmd_mcp starts the pinned MCP server against the local environment, for a
+# person to try with an MCP client of their own.
+cmd_mcp() {
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	project_token || die "no platform token; run: make env-up"
+	local ref="${NAME:-}"
+	if [ -z "$ref" ]; then
+		# The first healthy project of the token, so a person does not have to
+		# look the ref up first. NAME=<ref> names one explicitly.
+		ref=$(api_request 200 "$(api_url)/v1/projects" |
+			python3 -c 'import json, sys; print(next((p["ref"] for p in json.load(sys.stdin) if p["status"] == "ACTIVE_HEALTHY"), ""))') || die "cannot read the projects"
+		[ -n "$ref" ] || die "the token has no healthy project; create one with make env-project-create"
+	fi
+	note "starting mcp-server-supabase $MCP_SERVER_VERSION against $(api_url), scoped to project $ref"
+	printf 'point an MCP client at stdio, or press Ctrl-C to stop\n' >&2
+	exec node "$here/e2e/node_modules/@supabase/mcp-server-supabase/dist/cli.js" \
+		--api-url "$(api_url)" --access-token "$token" --project-ref "$ref" \
+		--features "${FEATURES:-account,database,development,functions}"
+}
+
 usage() {
 	cat <<'EOF'
 usage: scripts/env.sh <command>
@@ -844,6 +867,9 @@ commands:
   bootstrap EMAIL=e       create the first user and org, set the console password
                           (PASSWORD=, generated and kept otherwise), write the
                           token and the password to the cache
+  mcp [NAME=<ref>] [FEATURES=<groups>]
+                          start the pinned MCP server on stdio against the
+                          local environment, scoped to a project
   down                    delete everything and restore the host
 EOF
 }
@@ -856,6 +882,7 @@ project-delete) shift; cmd_project_delete "$@" ;;
 api) shift; cmd_api "$@" ;;
 console) shift; cmd_console "$@" ;;
 bootstrap) shift; cmd_bootstrap "$@" ;;
+mcp) shift; cmd_mcp "$@" ;;
 down) shift; cmd_down "$@" ;;
 *) usage >&2; exit 2 ;;
 esac
