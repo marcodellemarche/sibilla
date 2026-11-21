@@ -277,6 +277,76 @@ func TestFunctionsDeploySources(t *testing.T) {
 	}
 }
 
+func TestFunctionsStoreTheCleanedFileName(t *testing.T) {
+	handler, s, _ := newProjectAPI(t)
+	_, token, org := userWithOrg(t, s, "one@example.com", "one")
+	project := healthyProjectFor(t, handler, s, token, org.Slug, "functions")
+
+	rec := postMultipart(t, handler, token, functionsPath(project.Ref)+"/deploy?slug=withlib", multipartUpload{
+		metadata: `{"name":"withlib","entrypoint_path":"supabase/functions/withlib/index.ts"}`,
+		files: map[string][]byte{
+			"supabase/functions/withlib/./index.ts":    []byte(`export const one = 1`),
+			"supabase/functions//withlib/answer.ts":    []byte(`export const two = 2`),
+			"supabase/functions/withlib/other/../a.ts": []byte(`export const three = 3`),
+		},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("deploy = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+
+	// One row per file, under the name it cleans to: a name that only differs in
+	// its empty segments or its single dots is the same file.
+	files, err := s.FunctionFiles(context.Background(), project.Ref, "withlib")
+	if err != nil {
+		t.Fatalf("read the stored files: %v", err)
+	}
+	want := []string{
+		"supabase/functions/withlib/a.ts",
+		"supabase/functions/withlib/answer.ts",
+		"supabase/functions/withlib/index.ts",
+	}
+	got := sortedKeys(files)
+	if len(got) != len(want) {
+		t.Fatalf("stored %v, want %v", got, want)
+	}
+	for i, name := range want {
+		if got[i] != name {
+			t.Errorf("stored %v, want %v", got, want)
+			break
+		}
+	}
+}
+
+func TestFunctionsRefuseTwoFilesWithTheSameCleanedName(t *testing.T) {
+	handler, s, _ := newProjectAPI(t)
+	_, token, org := userWithOrg(t, s, "one@example.com", "one")
+	project := healthyProjectFor(t, handler, s, token, org.Slug, "functions")
+
+	// Two parts whose names clean to one path would be written to the same file,
+	// so the upload is refused instead of one silently replacing the other.
+	rec := postMultipart(t, handler, token, functionsPath(project.Ref)+"/deploy?slug=withlib", multipartUpload{
+		metadata: `{"name":"withlib","entrypoint_path":"supabase/functions/withlib/index.ts"}`,
+		files: map[string][]byte{
+			"supabase/functions/withlib/index.ts":   []byte(`export const one = 1`),
+			"supabase/functions/withlib/./index.ts": []byte(`export const two = 2`),
+		},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("deploy = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if message := decodeJSON[apiError](t, rec).Message; !strings.Contains(message, "same name") {
+		t.Errorf("message = %q, want it to name the collision", message)
+	}
+
+	files, err := s.FunctionFiles(context.Background(), project.Ref, "withlib")
+	if err != nil {
+		t.Fatalf("read the stored files: %v", err)
+	}
+	if len(files) != 0 {
+		t.Errorf("the refused upload stored %v", sortedKeys(files))
+	}
+}
+
 func TestFunctionsBulkUpdate(t *testing.T) {
 	handler, s, _ := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")

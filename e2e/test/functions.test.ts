@@ -197,9 +197,11 @@ test('another organization cannot list or deploy the project\'s functions', asyn
 	assert.equal(listed.status, 404, `an outsider listing the functions got ${listed.status}, want 404`)
 
 	// And the CLI with that token cannot deploy either: the list it reads first is
-	// already refused.
+	// refused with the same 404.
 	const refused = cli(['functions', 'deploy', '--yes'], { ...options, token: outsider })
 	assert.notEqual(refused.status, 0, `a deploy with another organization's token exited 0:\n${refused.output}`)
+	assert.match(refused.output, /unexpected list functions status 404/,
+		`a deploy with another organization's token failed for another reason:\n${refused.output}`)
 
 	// The project's own functions are still there and untouched.
 	const still = versionsOf(deployedFunctions(workdir, profile, token))

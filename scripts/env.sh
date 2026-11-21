@@ -110,21 +110,22 @@ pull_image_uncached() {
 
 # ensure_host_image puts an image on the host's Docker, from the tar cache when
 # there is one and from the registry otherwise, and fills the cache.
-# Arguments: image, cache file, what to call it.
+# Arguments: pin, the reference a client asks for, cache file, what to call it.
 ensure_host_image() {
-	local image=$1 file=$2 what=$3
-	if docker image inspect "$image" >/dev/null 2>&1; then
+	local pin=$1 reference=$2 file=$3 what=$4
+	if docker image inspect "$reference" >/dev/null 2>&1; then
 		return 0
 	fi
 	if [ -f "$file" ]; then
 		note "loading $what from $file"
-		if docker load -i "$file" >/dev/null 2>&1 && docker image inspect "$image" >/dev/null 2>&1; then
+		if docker load -i "$file" >/dev/null 2>&1 && docker image inspect "$reference" >/dev/null 2>&1; then
 			return 0
 		fi
 		note "the cached $what is unusable, pulling it again"
 	fi
-	pull_image_uncached "$image" || die "cannot pull $image"
-	if docker save -o "$file.download" "$image" 2>/dev/null; then
+	pull_image_uncached "$pin" || die "cannot pull $pin"
+	docker tag "$pin" "$reference" || die "cannot tag $pin as $reference"
+	if docker save -o "$file.download" "$reference" 2>/dev/null; then
 		mv "$file.download" "$file"
 	else
 		rm -f "$file.download"
@@ -133,11 +134,12 @@ ensure_host_image() {
 }
 
 ensure_shadow_postgres() {
-	ensure_host_image "$CLI_SHADOW_POSTGRES_IMAGE" "$shadow_cache" "the CLI shadow Postgres"
+	ensure_host_image "$CLI_SHADOW_POSTGRES_IMAGE" "$CLI_SHADOW_POSTGRES_IMAGE" "$shadow_cache" "the CLI shadow Postgres"
 }
 
 ensure_bundler_image() {
-	ensure_host_image "$CLI_BUNDLER_IMAGE" "$bundler_cache" "the CLI bundler image"
+	# The CLI's bundler asks Docker for the tag, without the digest.
+	ensure_host_image "$CLI_BUNDLER_IMAGE" "${CLI_BUNDLER_IMAGE%%@*}" "$bundler_cache" "the CLI bundler image"
 }
 
 pull_images() {

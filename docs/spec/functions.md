@@ -66,7 +66,7 @@ These are ours, not the hosted platform's.
 
 - **Size**: a body over 20 MiB is 413. The eszip and the multipart upload are read with that limit, so a client cannot fill the platform database with one request.
 - **Slug**: `^[A-Za-z][A-Za-z0-9_-]*$`, the rule the CLI applies to a directory under `supabase/functions` before it sends anything. The API schema narrows it to `^[A-Za-z0-9_-]+$`; the stricter of the two is what a slug has to pass. A slug that is not one is 400 before anything is stored.
-- **File names**: an uploaded path that is not local after cleaning is 400 before anything is stored: absolute, climbing out with `..`, holding a backslash, or empty. The CLI itself uploads a `../`-relative name for a file imported from outside its working directory, so a name like that is refused rather than joined onto a directory: the names become the tree the runtime resolves imports against.
+- **File names**: an uploaded path is stored as its cleaned, slash-separated name, so `supabase/functions/x/./a.ts` and `supabase/functions/x/a.ts` are one file and one row. A path that is not local after cleaning is 400 before anything is stored: absolute, climbing out with `..`, holding a backslash, or empty. Two parts of one upload that clean to the same name are 400 as well, rather than one silently replacing the other. The CLI itself uploads a `../`-relative name for a file imported from outside its working directory, so a name like that is refused rather than joined onto a directory: the names become the tree the runtime resolves imports against.
 - **The bundle**: a body that does not start with `EZBR` is 400.
 
 ## The audit log

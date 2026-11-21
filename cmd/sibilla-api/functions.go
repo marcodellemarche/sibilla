@@ -284,9 +284,12 @@ func readFunctionSources(w http.ResponseWriter, r *http.Request, slug string) (s
 				return store.FunctionSources{}, "the metadata part is not JSON: " + err.Error()
 			}
 		case strings.HasPrefix(part.FormName(), "file"):
-			name := partFileName(part)
-			if message := checkFunctionFilePath(name); message != "" {
+			name, message := cleanFunctionFilePath(partFileName(part))
+			if message != "" {
 				return store.FunctionSources{}, message
+			}
+			if _, taken := files[name]; taken {
+				return store.FunctionSources{}, "two uploaded files have the same name: " + name
 			}
 			files[name] = contents
 		default:
@@ -431,22 +434,24 @@ func checkFunctionSlug(slug string) string {
 	return ""
 }
 
-// checkFunctionFilePath returns why an uploaded file's path is refused, and an
-// empty string when it is fine. The names arrive from the client and become the
-// tree the runtime resolves imports against.
-func checkFunctionFilePath(name string) string {
+// cleanFunctionFilePath returns an uploaded file's path as it is stored, and the
+// reason it is refused. The names arrive from the client and become the tree the
+// runtime resolves imports against, so the cleaned name is what is stored:
+// `x/./a.ts` and `x/a.ts` are one file, not two rows written to one place.
+func cleanFunctionFilePath(name string) (string, string) {
 	if name == "" {
-		return "an uploaded file has no name"
+		return "", "an uploaded file has no name"
 	}
 	if strings.ContainsRune(name, '\\') {
-		return "an uploaded file name cannot contain a backslash: " + name
+		return "", "an uploaded file name cannot contain a backslash: " + name
 	}
-	// filepath.IsLocal refuses an absolute path, a path that climbs out with ..,
-	// and an empty name, on the platform the API runs on.
-	if !filepath.IsLocal(filepath.FromSlash(path.Clean(name))) {
-		return "an uploaded file name must be a path inside the function's tree: " + name
+	cleaned := path.Clean(name)
+	// filepath.IsLocal refuses an absolute path and a path that climbs out with
+	// .., on the platform the API runs on.
+	if !filepath.IsLocal(filepath.FromSlash(cleaned)) {
+		return "", "an uploaded file name must be a path inside the function's tree: " + name
 	}
-	return ""
+	return cleaned, ""
 }
 
 // queryBool reads an optional boolean query parameter.
