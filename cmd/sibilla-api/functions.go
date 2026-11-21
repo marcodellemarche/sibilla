@@ -435,9 +435,8 @@ func checkFunctionSlug(slug string) string {
 }
 
 // cleanFunctionFilePath returns an uploaded file's path as it is stored, and the
-// reason it is refused. The names arrive from the client and become the tree the
-// runtime resolves imports against, so the cleaned name is what is stored:
-// `x/./a.ts` and `x/a.ts` are one file, not two rows written to one place.
+// reason it is refused. `x/./a.ts` and `x/a.ts` are one file, so the cleaned name
+// is the one stored.
 func cleanFunctionFilePath(name string) (string, string) {
 	if name == "" {
 		return "", "an uploaded file has no name"
