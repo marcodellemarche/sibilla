@@ -100,21 +100,21 @@ test('the CLI deploys both functions in the default mode, and a second deploy up
 	for (const [slug, version] of firstVersions) {
 		assert.ok(version >= 1, `${slug} is at version ${version} after a deploy`)
 	}
-	// The list echoes the digest of the bundle, which is what the CLI compares a
-	// second deploy against.
+
+	// The second deploy of unchanged code: the CLI compares the digest of the
+	// bundle it just built with the one the list reports, and uploads nothing.
+	const second = cli(['functions', 'deploy', '--yes'], options)
+	assert.equal(second.status, 0, `the second functions deploy exited ${second.status}:\n${second.output}`)
+	assert.deepEqual(versionsOf(deployedFunctions(workdir, profile, token)), firstVersions,
+		`the second deploy of unchanged code moved a version:\n${second.output}`)
+
+	// That comparison is only possible because the list echoes the digest.
 	for (const [slug, row] of deployed) {
 		assert.ok(
 			row.ezbr_sha256 !== undefined && /^[0-9a-f]{64}$/.test(row.ezbr_sha256),
 			`functions list does not echo a SHA-256 for ${slug}: ${JSON.stringify(row)}`,
 		)
 	}
-
-	// The second deploy of unchanged code: the CLI compares its own digest with
-	// the list's and uploads nothing, so no version moves.
-	const second = cli(['functions', 'deploy', '--yes'], options)
-	assert.equal(second.status, 0, `the second functions deploy exited ${second.status}:\n${second.output}`)
-	assert.deepEqual(versionsOf(deployedFunctions(workdir, profile, token)), firstVersions,
-		`the second deploy moved a version:\n${second.output}`)
 })
 
 test('the CLI deploys with --use-api and the versions move', () => {
