@@ -32,6 +32,8 @@ type Versions struct {
 	SibillaAPIBuildImage   string
 	SibillaAPIRuntimeImage string
 	CliShadowPostgresImage string
+	EdgeRuntimeImage       string
+	CliBundlerImage        string
 	InotifyWanted          int
 	PreloadImages          []string
 	UbuntuImageURL         string
@@ -61,6 +63,8 @@ var required = []string{
 	"SIBILLA_API_BUILD_IMAGE",
 	"SIBILLA_API_RUNTIME_IMAGE",
 	"CLI_SHADOW_POSTGRES_IMAGE",
+	"EDGE_RUNTIME_IMAGE",
+	"CLI_BUNDLER_IMAGE",
 	"INOTIFY_WANTED",
 	"PRELOAD_IMAGES",
 	"UBUNTU_IMAGE_URL",
@@ -111,6 +115,8 @@ func Load() (Versions, error) {
 		SibillaAPIBuildImage:   values["SIBILLA_API_BUILD_IMAGE"],
 		SibillaAPIRuntimeImage: values["SIBILLA_API_RUNTIME_IMAGE"],
 		CliShadowPostgresImage: values["CLI_SHADOW_POSTGRES_IMAGE"],
+		EdgeRuntimeImage:       values["EDGE_RUNTIME_IMAGE"],
+		CliBundlerImage:        values["CLI_BUNDLER_IMAGE"],
 		InotifyWanted:          wanted,
 		PreloadImages:          strings.Fields(values["PRELOAD_IMAGES"]),
 		UbuntuImageURL:         values["UBUNTU_IMAGE_URL"],
