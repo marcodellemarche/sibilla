@@ -62,6 +62,34 @@ func (b storeBackend) ProjectsByStatus(ctx context.Context, statuses ...store.Pr
 	return b.s.ProjectsByStatus(ctx, statuses...)
 }
 
+func (b storeBackend) FunctionsForProject(ctx context.Context, projectRef string) ([]store.Function, error) {
+	return b.s.FunctionsForProject(ctx, projectRef)
+}
+
+func (b storeBackend) FunctionBySlug(ctx context.Context, projectRef, slug string) (store.Function, error) {
+	return b.s.FunctionBySlug(ctx, projectRef, slug)
+}
+
+func (b storeBackend) CreateFunctionBundle(ctx context.Context, actor store.Actor, projectRef string, bundle store.FunctionBundle) (store.Function, error) {
+	return b.s.CreateFunctionBundle(ctx, actor, projectRef, bundle)
+}
+
+func (b storeBackend) UpdateFunctionBundle(ctx context.Context, actor store.Actor, projectRef, slug string, bundle store.FunctionBundle) (store.Function, error) {
+	return b.s.UpdateFunctionBundle(ctx, actor, projectRef, slug, bundle)
+}
+
+func (b storeBackend) DeployFunctionSources(ctx context.Context, actor store.Actor, projectRef string, sources store.FunctionSources) (store.Function, error) {
+	return b.s.DeployFunctionSources(ctx, actor, projectRef, sources)
+}
+
+func (b storeBackend) UpdateFunctionMetadata(ctx context.Context, actor store.Actor, projectRef string, items []store.FunctionMetadata) ([]store.Function, error) {
+	return b.s.UpdateFunctionMetadata(ctx, actor, projectRef, items)
+}
+
+func (b storeBackend) DeleteFunction(ctx context.Context, actor store.Actor, projectRef, slug string) (store.Function, error) {
+	return b.s.DeleteFunction(ctx, actor, projectRef, slug)
+}
+
 func (b storeBackend) RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error {
 	return b.s.RecordAudit(ctx, actor, organizationID, projectRef, action, details)
 }

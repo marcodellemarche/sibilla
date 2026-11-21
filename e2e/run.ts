@@ -15,6 +15,7 @@ const testFiles = [
 	'test/console.test.ts',
 	'test/studio.test.ts',
 	'test/cli.test.ts',
+	'test/functions.test.ts',
 	'test/secrets.test.ts',
 	'test/router.test.ts',
 	'test/api.test.ts',

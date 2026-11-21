@@ -127,6 +127,10 @@ To add a step, add a block to the `check` recipe in the `Makefile`: print a head
 
 Spikes verify themselves with one script each, `spikes/<name>/verify.sh`, which exits 0 only when every pass criterion holds and prints which criterion failed otherwise. They are not part of `make check`.
 
+The functions routes' tests are `go test ./cmd/sibilla-api -run TestFunctions`: they run every route against a real store, and cover another organization getting 404, the 400 cases (a slug that is a path or has a dot, a body with no `EZBR` magic, an uploaded file named `../../etc/x.ts`, `/etc/x.ts` or with a backslash), 413 over 20 MiB, 409 on a project that is not healthy, the duplicate-slug path with the message the CLI looks for, the version bump on an update and on a `--use-api` redeploy, and the list echoing `ezbr_sha256`. One test checks that no bundle or source bytes reach the request log or the audit log.
+
+`go test ./deploy` holds the check of decision 0016: `EDGE_RUNTIME_IMAGE` has to be the tag the pinned CLI bundles functions with, read out of `e2e/node_modules/@supabase/cli-linux-*/bin/supabase`. It skips with a message when the CLI is not installed, and fails with both values when the two disagree.
+
 ## Store tests
 
 The platform store (`internal/store`) is tested against a real Postgres, so `make check` and `go test ./internal/...` need Docker. `internal/pgtest` starts one container per test binary from `PLATFORM_POSTGRES_IMAGE` in `deploy/versions.env`, on a random local port, gives each test a fresh database, and removes the container when the binary ends, also when a test fails. Container names start with `sibilla-pgtest-`. When Docker is not reachable the tests fail at once with a message that says so, instead of timing out.
@@ -157,6 +161,8 @@ The run creates one project with a unique name through the platform API (`POST /
 
 The suite is a Node package in `e2e/` with the built-in `node:test` runner. Node 24 runs the TypeScript files directly. The tests run one file at a time, and the run prints one line per test with its name.
 
+`functions deploy` in its default mode bundles with an image the CLI pulls on the host's Docker: `public.ecr.aws/supabase/edge-runtime:v1.79.1`, the first registry of the CLI's own order, pinned by digest as `CLI_BUNDLER_IMAGE`. `env-up` preloads it the way it preloads the CLI's shadow Postgres, and CI caches both tars.
+
 The CLI tests need two things besides the CLI itself: a profile (`name`, `api_url`, `dashboard_url`, `project_host`; the CLI fails on unknown keys), passed with `--profile`, and the suite's platform token in `SUPABASE_ACCESS_TOKEN`. `e2e/run.ts` writes the profile for the target into a temporary directory, so no profile is kept in the repository. There is no database password anywhere: `db push` and `migration list` mint a login role through the Management API, which is the route this suite is here to prove. `link` probes `https://<ref>.<domain>` on 443, which nothing answers on either target; those probes are best effort, `link` exits 0 and writes no version files. The e2e runs the CLI with `--agent yes` so its output survives inside CI.
 
 | Test | What it proves |
@@ -167,6 +173,11 @@ The CLI tests need two things besides the CLI itself: a profile (`name`, `api_ur
 | `the CLI applies the migrations and a second push finds nothing to apply` | `link` in a temporary copy of `e2e/supabase`, then `supabase db push --remote --yes` with no database password applies `e2e/supabase/migrations/` through the router as the login role the API minted, and the second push reports the database as up to date. A bare `--remote` is the linked project: without it CLI 3.2.0 targets a local stack on 127.0.0.1:54322 |
 | `the CLI lists the migration as applied on the database` | `supabase migration list --remote` has a row with both sides filled for the migration |
 | `the CLI pulls the linked project's schema` | in a temporary copy of `e2e/supabase` with the migration removed, `migration repair --status reverted` clears the history entry (the pull refuses while local files and the remote history disagree), then `db pull --remote --yes` exits 0, writes one migration file that creates the `notes` table, and `migration list` then shows the pulled file's version in the remote history. The pull runs the CLI's bundled pg-delta engine, which starts the shadow Postgres pinned as `CLI_SHADOW_POSTGRES_IMAGE` on the host's Docker, so `env-up` preloads it like the others |
+| `the CLI deploys both functions in the default mode, and a second deploy uploads nothing` | `functions deploy --yes` in a temporary copy of `e2e/supabase` bundles both functions with the CLI's Docker bundler and exits 0, `functions list` shows both with a version and the SHA-256 of their bundle, and a second `functions deploy --yes` of the same code moves no version: the CLI compares its digest with the list's and uploads nothing |
+| `the CLI deploys with --use-api and the versions move` | after a bundled deploy, `functions deploy --use-api --yes` uploads the sources as multipart and exits 0, and each function's version is one more than before |
+| `the CLI deploys one changed function and only its version moves` | a change in `e2e/supabase/functions/_shared/greeting.ts` then `functions deploy withshared --yes` moves `withshared`'s version by one and leaves `withsibling`'s alone |
+| `the CLI deletes a function and the list no longer shows it` | `functions delete withsibling --yes` exits 0 and `functions list` has the other function only |
+| `another organization cannot list or deploy the project's functions` | a user of another organization gets 404 from `GET /v1/projects/{ref}/functions` and a non-zero `functions deploy`, and the project's own functions are untouched |
 | `the CLI sets, lists and unsets secrets` | `supabase secrets set FOO=...` exits 0, `secrets list` shows the name and the SHA-256 digest of the value and never the value, `secrets unset` removes it |
 | `a wrong password is refused with the sign-in page and no session` | posting the sign-in form with a wrong password answers 401 with the one message and sets no session cookie |
 | `a form posted without the forgery token is refused` | a signed-in form post with no `csrf` field answers 403 and changes nothing |
