@@ -6,12 +6,20 @@ An unattended planner run ("longrun m2") works on milestone 2 on the branch `mil
 
 Plan for milestone 2, one task each, numbered from 029:
 
-1. 029 `functions deploy` stores functions through the API (both modes, list, delete; no serving). Brief `docs/tasks/029-functions-deploy-api.md`.
-2. 030 serve them: the Edge Runtime per project at the pin of decision 0016, the stored functions delivered to it, a redeploy served within a bound, secrets as its environment, JWT verification, supabase-js `functions.invoke` in the suite. Lean for delivery: an init container from our own API image fetches the project's functions with a per-project read token, and a deploy rolls the Edge Runtime Deployment; check first whether the operator's main service (servicePath only, no eszip) can serve the eszip uploads, otherwise unbundle them with the stock image.
+1. 029 `functions deploy` stores functions through the API (both modes, list, delete; no serving). Closed, brief in `docs/tasks/done/029-functions-deploy-api.md`.
+2. 030 serve them (brief `docs/tasks/030-serve-functions.md`): the Edge Runtime per project at the pin of decision 0016, the stored functions delivered to it, a redeploy served within a bound, secrets as its environment, JWT verification, supabase-js `functions.invoke` in the suite. Lean for delivery: an init container from our own API image fetches the project's functions with a per-project read token, and a deploy rolls the Edge Runtime Deployment; check first whether the operator's main service (servicePath only, no eszip) can serve the eszip uploads, otherwise unbundle them with the stock image.
 3. The official MCP server against our API.
 4. `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
 
-State: decision 0016 (Edge Runtime follows the CLI's bundler tag, `v1.79.1`) is written. Task 029 is with pi in the worktree `~/sibilla-029` (session `sibilla-029-impl`, report and log in `~/.local/state/longrun/m2/logs/`).
+State (end of cycle 1, 2026-11-21): task 029 is closed, verified by the planner from scratch (`make check`, `env-up`, `env-smoke`, `make e2e` twice at 31 of 31, `platform-smoke`, `check-selftest`, `env-down`, clean tree) and merged into `milestone-2`. Decisions 0016 (the Edge Runtime follows the CLI's bundler tag, `v1.79.1`) and 0017 (how functions are served: our main service derived from the operator's, a sync sidecar from the API image polling a per-project internal route, pool key per version) are written. `docs/research/edge-runtime.md` has what the stock runtime does with eszips. The brief for task 030 is ready: start it next, in a worktree `~/sibilla-030` on `task/030-serve-functions`.
+
+Things learned in this run:
+
+- `docker pull repo:tag@digest` stores the image without its tag, and `docker tag` refuses a target that holds a digest. `ensure_host_image` in `scripts/env.sh` handles both: the pin is pulled, and tagged with the reference the client asks for only when that differs.
+- `functions delete` needs `--yes` under `--agent yes`.
+- An orphaned `tail -f` of the earlier `arm64` longrun's log was spinning a full core since 2026-11-20; the planner killed it. If the host feels slow, look for leftovers like that first (`ps -eo pid,etime,pcpu,args --sort=-pcpu | head`).
+- pi tends to rerun the whole verification sequence (about 45 minutes here) more than once. Tell it the planner reruns it, and give it a timeout that leaves room for its report.
+- The repository's commits carry no trailers (`AGENTS.md`), whatever a harness suggests.
 
 Written 2026-11-21, at the end of the fifth session. Milestone 1 is closed. The harness is done; milestone 1 is under way.
 
