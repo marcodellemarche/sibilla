@@ -93,11 +93,11 @@ test('the CLI deploys both functions in the default mode, and a second deploy up
 
 	const first = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(first.status, 0, `functions deploy exited ${first.status}:\n${first.output}`)
-	assert.deepEqual(lastJson(first.output).functions?.slice().sort(), ['withshared', 'withsibling'],
+	assert.deepEqual(lastJson(first.output).functions?.slice().sort(), ['withsecret', 'withshared', 'withsibling'],
 		`the deploy did not report both functions:\n${first.output}`)
 
 	const deployed = deployedFunctions(workdir, profile, token)
-	assert.deepEqual([...deployed.keys()].sort(), ['withshared', 'withsibling'], `functions list = ${[...deployed.keys()]}`)
+	assert.deepEqual([...deployed.keys()].sort(), ['withsecret', 'withshared', 'withsibling'], `functions list = ${[...deployed.keys()]}`)
 	const firstVersions = versionsOf(deployed)
 	for (const [slug, version] of firstVersions) {
 		assert.ok(version >= 1, `${slug} is at version ${version} after a deploy`)

@@ -133,6 +133,14 @@ func (r *reconciler) create(ctx context.Context, project store.Project) {
 	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token})
 	switch {
 	case err == nil:
+		// The hash lands only after the install that wrote the Secret with
+		// this token succeeded: an install that failed leaves no row, so
+		// the next pass draws a token that matches what it writes.
+		if _, err := r.backend.EnsureSyncToken(ctx, project.Ref, store.SyncTokenDigest(token)); err != nil {
+			r.logger.Printf("reconciler: keep the sync token of %s: %v", project.Ref, err)
+			r.failIfOverdue(ctx, project, "the sync token could not be kept")
+			return
+		}
 	case errors.Is(err, engine.ErrInstallFailed):
 		r.markFailed(ctx, project, "the install failed: "+err.Error())
 		return
@@ -157,20 +165,16 @@ func (r *reconciler) create(ctx context.Context, project store.Project) {
 
 // syncToken hands the API the plaintext of the project's sync token. The
 // Secret in the project's namespace is the only place it lives, so that is
-// where a reinstall reads it from; a project without one gets a fresh token
-// whose hash the store keeps.
+// where a reinstall reads it from; a project without one gets a fresh token,
+// kept in the Secret this create is about to write.
 func (r *reconciler) syncToken(ctx context.Context, ref string) (string, error) {
 	token, err := r.engine.SyncToken(ctx, ref)
 	if err == nil {
 		return token, nil
 	}
-
-	plaintext, digest, err := store.NewSyncToken()
+	plaintext, _, err := store.NewSyncToken()
 	if err != nil {
 		return "", fmt.Errorf("draw a sync token: %w", err)
-	}
-	if _, err := r.backend.EnsureSyncToken(ctx, ref, digest); err != nil {
-		return "", err
 	}
 	return plaintext, nil
 }

@@ -26,8 +26,12 @@ func NewSyncToken() (plaintext, digest string, err error) {
 		return "", "", fmt.Errorf("generate a sync token: %w", err)
 	}
 	plaintext = SyncTokenPrefix + hex.EncodeToString(buf)
-	digest = hex.EncodeToString(hashToken(plaintext))
-	return plaintext, digest, nil
+	return plaintext, SyncTokenDigest(plaintext), nil
+}
+
+// SyncTokenDigest is the stored form of a sync token: its SHA-256, in hex.
+func SyncTokenDigest(plaintext string) string {
+	return hex.EncodeToString(hashToken(plaintext))
 }
 
 // EnsureSyncToken stores the digest of a project's sync token. A project
