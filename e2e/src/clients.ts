@@ -3,7 +3,8 @@
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
-import { mailpitApi, suiteContext } from './env.ts'
+import { suiteContext } from './env.ts'
+import { target } from './target.ts'
 
 export const bucket = 'notes-files'
 
@@ -25,7 +26,7 @@ type MailpitMessageBody = { HTML?: string; Text?: string }
 export type Mail = { id: string; link: string }
 
 async function messages(): Promise<MailpitMessage[]> {
-	const response = await fetch(`${mailpitApi}/messages`)
+	const response = await fetch(`${target().mailpitApi}/messages`)
 	if (!response.ok) throw new Error(`Mailpit answered ${response.status} on /messages`)
 	const body = (await response.json()) as { messages?: MailpitMessage[] }
 	return body.messages ?? []
@@ -41,7 +42,7 @@ export async function waitForMagicLink(address: string, timeoutMs = 30000): Prom
 		seen = all.map((message) => message.To?.[0]?.Address ?? '?')
 		const found = all.find((message) => message.To?.[0]?.Address === address)
 		if (found !== undefined) {
-			const response = await fetch(`${mailpitApi}/message/${found.ID}`)
+			const response = await fetch(`${target().mailpitApi}/message/${found.ID}`)
 			if (!response.ok) throw new Error(`Mailpit answered ${response.status} on /message/${found.ID}`)
 			const body = (await response.json()) as MailpitMessageBody
 			const html = body.HTML ?? ''

@@ -2,8 +2,12 @@
 // through the platform API, then the tests, then the project goes away again.
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createProject, deleteProject } from './src/project.ts'
-import { cliProfile, databaseHost, databasePort, e2eRoot, mailpitApi, platformToken as readPlatformToken } from './src/env.ts'
+import { e2eRoot } from './src/env.ts'
+import { target } from './src/target.ts'
 
 const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
@@ -60,6 +64,7 @@ function runTests(env: NodeJS.ProcessEnv): Promise<number> {
 let running: ChildProcess | null = null
 
 async function main(): Promise<number> {
+	const platform = target()
 	const name = projectName()
 	let ref: string | null = null
 	let stopping = false
@@ -95,14 +100,19 @@ async function main(): Promise<number> {
 	process.on('SIGINT', onSignal)
 	process.on('SIGTERM', onSignal)
 
+	// The profile describes this target, so it is written for the run and not
+	// kept in the repository.
+	const profileDir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-profile-'))
 	let status = 1
 	try {
+		console.log(`target: ${platform.name} (${platform.apiUrl})`)
 		console.log(`creating project ${name} through the platform API`)
 		const keys = await createProject(name)
 		ref = keys.projectRef
 		note(`url: ${keys.projectUrl}`)
+		note(`console: ${platform.consoleUrl}`)
 
-		note(`database on ${databaseHost(ref)}:${databasePort}`)
+		note(`database on ${platform.databaseHost(ref)}:${platform.databasePort}`)
 
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
@@ -111,11 +121,11 @@ async function main(): Promise<number> {
 			SIBILLA_E2E_PROJECT_URL: keys.projectUrl,
 			SIBILLA_E2E_PUBLISHABLE_KEY: keys.publishableKey,
 			SIBILLA_E2E_SECRET_KEY: keys.secretKey,
-			SIBILLA_E2E_DB_HOST: databaseHost(ref),
-			SIBILLA_E2E_DB_PORT: String(databasePort),
-			SIBILLA_E2E_MAILPIT_API: mailpitApi,
-			SIBILLA_E2E_PLATFORM_TOKEN: readPlatformToken(),
-			SIBILLA_E2E_CLI_PROFILE: cliProfile,
+			SIBILLA_E2E_DB_HOST: platform.databaseHost(ref),
+			SIBILLA_E2E_DB_PORT: String(platform.databasePort),
+			SIBILLA_E2E_MAILPIT_API: platform.mailpitApi,
+			SIBILLA_E2E_PLATFORM_TOKEN: platform.platformToken(),
+			SIBILLA_E2E_CLI_PROFILE: platform.cliProfile(profileDir),
 		}
 
 		console.log('')

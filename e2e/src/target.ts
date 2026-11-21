@@ -1,0 +1,358 @@
+// The platform the suite runs against: SIBILLA_E2E_TARGET picks one, so no test
+// file knows the domain, the ports, the kubeconfig or how a user is made.
+
+import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { repoRoot } from './env.ts'
+
+export type TargetName = 'local' | 'vm'
+
+// bootstrapUser creates a user and its organization, issues it a token and
+// sets its password.
+export type BootstrapRequest = { email: string; orgSlug: string; orgName: string }
+
+export type ConsoleCredentials = { email: string; password: string }
+
+export type Target = {
+	readonly name: TargetName
+	// domain is what projects, the API, the console and Studio live under.
+	readonly domain: string
+	// httpPort is the port the suite reaches those hosts on from this machine.
+	readonly httpPort: number
+	// publicHttpPort is the port the platform itself puts in its URLs, which is
+	// not the one the suite reaches it on when the platform sits behind a
+	// forwarded port. null means the URLs carry no port.
+	readonly publicHttpPort: number | null
+	readonly databasePort: number
+	readonly apiUrl: string
+	readonly consoleUrl: string
+	readonly mailpitApi: string
+	// kubeconfigPath is the kubeconfig of the cluster the platform runs in.
+	kubeconfigPath(): string
+	// cliProfile writes the CLI profile of this platform and returns its path.
+	cliProfile(directory: string): string
+	projectUrl(ref: string): string
+	databaseHost(ref: string): string
+	// studioOrigin is the address the suite reaches a project's Studio on.
+	studioOrigin(ref: string): string
+	// studioPublicOrigin is the same host as the platform prints it.
+	studioPublicOrigin(ref: string): string
+	// hostUrl turns a URL the platform printed into one the suite can reach.
+	hostUrl(url: string): string
+	// platformToken is the token of the suite's own user, bootstrapped when the
+	// cache has none.
+	platformToken(): string
+	consoleCredentials(): ConsoleCredentials
+	// bootstrapUser creates another user with its own organization and returns
+	// its token. The suite's own user and its cached files are left as they were.
+	bootstrapUser(request: BootstrapRequest): string
+}
+
+type BootstrapResult = { token: string; password: string }
+
+const suiteOrgSlug = 'personal'
+const suiteOrgName = 'Personal'
+
+function readOrEmpty(file: string): string {
+	try {
+		return readFileSync(file, 'utf8').trim()
+	} catch {
+		return ''
+	}
+}
+
+function writePrivate(file: string, value: string): void {
+	writeFileSync(file, `${value}\n`, { mode: 0o600 })
+	chmodSync(file, 0o600)
+}
+
+// password keeps the suite's console password in a file, generating it once so
+// a second run signs in with the password the first one set.
+function password(file: string): string {
+	const kept = readOrEmpty(file)
+	if (kept !== '') return kept
+	const generated = randomBytes(18).toString('base64url')
+	mkdirSync(dirname(file), { recursive: true })
+	writePrivate(file, generated)
+	return generated
+}
+
+// base carries what both targets do the same way: the addresses built from the
+// domain, the cached token and password, and the profile.
+abstract class BaseTarget implements Target {
+	abstract readonly name: TargetName
+
+	abstract readonly domain: string
+
+	abstract readonly httpPort: number
+
+	abstract readonly publicHttpPort: number | null
+
+	abstract readonly databasePort: number
+
+	// cacheDir holds the token, the password and the kubeconfig of this target.
+	protected abstract readonly cacheDir: string
+
+	abstract kubeconfigPath(): string
+
+	// runBootstrap does the work of one bootstrap and returns its token.
+	protected abstract runBootstrap(request: BootstrapRequest): BootstrapResult
+
+	get apiUrl(): string {
+		return `http://api.${this.domain}:${this.httpPort}`
+	}
+
+	get consoleUrl(): string {
+		return `http://console.${this.domain}:${this.httpPort}`
+	}
+
+	get mailpitApi(): string {
+		return `http://mail.${this.domain}:${this.httpPort}/api/v1`
+	}
+
+	private get tokenFile(): string {
+		return join(this.cacheDir, 'platform-token')
+	}
+
+	private get emailFile(): string {
+		return join(this.cacheDir, 'platform-email')
+	}
+
+	private get passwordFile(): string {
+		return join(this.cacheDir, 'platform-password')
+	}
+
+	// suiteEmail is the address of the user the rest of the suite signs in as.
+	protected get suiteEmail(): string {
+		return `sibilla-e2e@${this.domain}`
+	}
+
+	cliProfile(directory: string): string {
+		const file = join(directory, 'cli-profile.yaml')
+		writeFileSync(
+			file,
+			[
+				`name: sibilla-${this.name}`,
+				`api_url: ${this.apiUrl}`,
+				`dashboard_url: ${this.consoleUrl}`,
+				`project_host: ${this.domain}`,
+				'',
+			].join('\n'),
+		)
+		return file
+	}
+
+	projectUrl(ref: string): string {
+		return `http://${ref}.${this.domain}:${this.httpPort}`
+	}
+
+	databaseHost(ref: string): string {
+		return `db.${ref}.${this.domain}`
+	}
+
+	studioOrigin(ref: string): string {
+		return `http://${ref}.studio.${this.domain}:${this.httpPort}`
+	}
+
+	studioPublicOrigin(ref: string): string {
+		return `http://${ref}.studio.${this.domain}${this.publicHttpPort === null ? '' : `:${this.publicHttpPort}`}`
+	}
+
+	hostUrl(url: string): string {
+		const parsed = new URL(url)
+		const underDomain = parsed.hostname === this.domain || parsed.hostname.endsWith(`.${this.domain}`)
+		if (!underDomain || parsed.port !== '') return url
+		parsed.port = String(this.httpPort)
+		return parsed.toString()
+	}
+
+	platformToken(): string {
+		return this.suiteUser().token
+	}
+
+	consoleCredentials(): ConsoleCredentials {
+		// The same user as the token, bootstrapped with it when the cache has
+		// nothing usable: the password belongs to the address the platform set it
+		// for, so a stale one is as useless as a stale token.
+		const user = this.suiteUser()
+		return { email: user.email, password: user.password }
+	}
+
+	bootstrapUser(request: BootstrapRequest): string {
+		const saved = [this.tokenFile, this.emailFile, this.passwordFile].map((file) => ({
+			file,
+			content: readOrEmpty(file),
+		}))
+		try {
+			return this.runBootstrap(request).token
+		} finally {
+			for (const { file, content } of saved) {
+				if (content === '') continue
+				writePrivate(file, content)
+			}
+		}
+	}
+
+	// suiteUser is memoised. The first call reuses the cached token when the
+	// platform still accepts it and bootstraps the suite's user otherwise, which
+	// is what a cluster thrown away since the last run needs.
+	private suite: BootstrapResult & { email: string } | null = null
+
+	private suiteUser(): BootstrapResult & { email: string } {
+		if (this.suite !== null) return this.suite
+		const cached = readOrEmpty(this.tokenFile)
+		const keptPassword = readOrEmpty(this.passwordFile)
+		if (cached !== '' && keptPassword !== '' && this.accepts(cached)) {
+			this.suite = { token: cached, password: keptPassword, email: readOrEmpty(this.emailFile) || this.suiteEmail }
+			return this.suite
+		}
+		console.log(`   > no usable platform token for ${this.name}, bootstrapping ${this.suiteEmail}`)
+		const result = this.runBootstrap({ email: this.suiteEmail, orgSlug: suiteOrgSlug, orgName: suiteOrgName })
+		mkdirSync(this.cacheDir, { recursive: true })
+		writePrivate(this.tokenFile, result.token)
+		writePrivate(this.emailFile, this.suiteEmail)
+		writePrivate(this.passwordFile, result.password)
+		this.suite = { ...result, email: this.suiteEmail }
+		return this.suite
+	}
+
+	// accepts says whether the platform still knows a cached token, so a token
+	// of a cluster that was thrown away does not fail every test with 401.
+	private accepts(token: string): boolean {
+		const result = spawnSync(
+			'curl',
+			['-fsS', '-o', '/dev/null', '-m', '10', '-H', `Authorization: Bearer ${token}`, `${this.apiUrl}/v1/organizations`],
+			{ encoding: 'utf8', timeout: 20000 },
+		)
+		return result.status === 0
+	}
+}
+
+// localTarget is the platform `make env-up` runs in k3d on this machine.
+class LocalTarget extends BaseTarget {
+	readonly name = 'local'
+
+	readonly domain = 'sibilla.localhost'
+
+	readonly httpPort = 18000
+
+	// scripts/env.sh renders the platform with this port in its URLs, so they
+	// already carry the one the suite reaches it on.
+	readonly publicHttpPort = 18000
+
+	readonly databasePort = Number(process.env.SIBILLA_E2E_ROUTER_PORT ?? 5432)
+
+	protected readonly cacheDir = join(repoRoot, '.cache', 'local-env')
+
+	kubeconfigPath(): string {
+		return join(this.cacheDir, 'kubeconfig')
+	}
+
+	// runBootstrap goes through make env-bootstrap, the same command a person
+	// runs: it bootstraps in the API pod, sets the console password and writes
+	// the token and the password to the cache.
+	protected runBootstrap(request: BootstrapRequest): BootstrapResult {
+		const result = spawnSync(
+			'make',
+			['--no-print-directory', 'env-bootstrap', `EMAIL=${request.email}`, `ORG_SLUG=${request.orgSlug}`, `ORG_NAME=${request.orgName}`],
+			{ cwd: repoRoot, encoding: 'utf8' },
+		)
+		if (result.status !== 0) {
+			throw new Error(`make env-bootstrap exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
+		}
+		const token = readOrEmpty(join(this.cacheDir, 'platform-token'))
+		const keptPassword = readOrEmpty(join(this.cacheDir, 'platform-password'))
+		if (token === '') throw new Error(`make env-bootstrap wrote no token into ${this.cacheDir}`)
+		if (keptPassword === '') throw new Error(`make env-bootstrap wrote no password into ${this.cacheDir}`)
+		return { token, password: keptPassword }
+	}
+}
+
+// vmTarget is the platform `make vm-install` installs on the throwaway VM. The
+// suite reaches it through the VM's forwarded ports: HTTP on 18080 for the VM's
+// 80, the router on 5432 and the Kubernetes API on 6443.
+class VmTarget extends BaseTarget {
+	readonly name = 'vm'
+
+	readonly domain = 'vm.sibilla.localhost'
+
+	readonly httpPort = 18080
+
+	// The install is on port 80, so the platform's own URLs carry no port.
+	readonly publicHttpPort = null
+
+	readonly databasePort = 5432
+
+	protected readonly cacheDir = join(repoRoot, '.cache', 'vm')
+
+	kubeconfigPath(): string {
+		const file = join(this.cacheDir, 'kubeconfig')
+		if (existsSync(file)) return file
+		// scripts/vm.sh owns how to reach the VM; it copies the k3s kubeconfig,
+		// whose server is 127.0.0.1:6443, the port it forwards.
+		const result = spawnSync(join(repoRoot, 'scripts', 'vm.sh'), ['kubeconfig'], { cwd: repoRoot, encoding: 'utf8' })
+		if (result.status !== 0) {
+			throw new Error(`scripts/vm.sh kubeconfig exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
+		}
+		return file
+	}
+
+	private kubectl(args: string[], input?: string): string {
+		const result = spawnSync('kubectl', args, {
+			encoding: 'utf8',
+			env: { ...process.env, KUBECONFIG: this.kubeconfigPath() },
+			...(input === undefined ? {} : { input }),
+		})
+		if (result.status !== 0) {
+			throw new Error(`kubectl ${args.join(' ')} exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
+		}
+		return result.stdout.trim()
+	}
+
+	// runBootstrap runs the API's own bootstrap command in the API pod, the way
+	// scripts/env.sh does on the local environment. The password goes in on
+	// stdin, so it is in no command line.
+	protected runBootstrap(request: BootstrapRequest): BootstrapResult {
+		const keptPassword = password(join(this.cacheDir, 'platform-password'))
+		const pod = this.kubectl([
+			'get', 'pod', '-n', 'sibilla-system', '-l', 'app=sibilla-api', '-o', 'jsonpath={.items[0].metadata.name}',
+		])
+		if (pod === '') throw new Error('the VM has no API pod: is the platform installed?')
+		const token = this.kubectl(
+			[
+				'exec', '-i', '-n', 'sibilla-system', pod, '--', '/sibilla-api', 'admin', 'bootstrap',
+				'--email', request.email,
+				'--org-slug', request.orgSlug,
+				'--org-name', request.orgName,
+				'--max-projects', '10',
+				'--token-name', `e2e-${Date.now()}`,
+				'--password-stdin',
+			],
+			`${keptPassword}\n`,
+		)
+		if (token === '') throw new Error('the admin bootstrap printed no token')
+		return { token, password: keptPassword }
+	}
+}
+
+let chosen: Target | null = null
+
+// target is the platform this run talks to: `vm` or, by default, the local
+// environment.
+export function target(): Target {
+	if (chosen !== null) return chosen
+	const name = (process.env.SIBILLA_E2E_TARGET ?? 'local').trim()
+	switch (name) {
+		case 'local':
+			chosen = new LocalTarget()
+			break
+		case 'vm':
+			chosen = new VmTarget()
+			break
+		default:
+			throw new Error(`SIBILLA_E2E_TARGET is ${JSON.stringify(name)}: it is local or vm`)
+	}
+	return chosen
+}

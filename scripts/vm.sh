@@ -10,8 +10,11 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$here/deploy/versions.env"
 
 vm_dir="$here/.cache/vm"
+# The base image is 600 MB and the same for every VM, so it lives outside
+# vm_dir: vm-down removes the VM and must not cost the next run a download.
+base_dir="$here/.cache/vm-base"
 disk="$vm_dir/disk.qcow2"
-base_image="$vm_dir/ubuntu-base.img"
+base_image="$base_dir/ubuntu-base.img"
 seed="$vm_dir/seed.iso"
 pidfile="$vm_dir/qemu.pid"
 serial_log="$vm_dir/serial.log"
@@ -23,10 +26,15 @@ ssh_port=2222
 http_port=18080
 pg_port=5432
 api_port=6443
+# The IPv4 forwards QEMU makes; vm-forwards.mjs repeats them on ::1, where a
+# name under .localhost resolves first.
+forwarded_ports=("$ssh_port" "$http_port" "$pg_port" "$api_port")
+forwards_pidfile="$vm_dir/forwards.pid"
 
-# The VM's own name: every host under it resolves to 127.0.0.1 through public
-# DNS, so the install is tried with a domain that is not sibilla.localhost.
-domain=sibilla.127.0.0.1.sslip.io
+# The VM's domain: everything under .localhost resolves to loopback on the host
+# with no DNS server at all. Public DNS failed a smoke run once (sslip.io had no
+# IPv4 answer for a moment and the CLI took the database host for IPv6 only).
+domain=vm.sibilla.localhost
 vm_user=ubuntu
 
 note() { printf '   > %s\n' "$*"; }
@@ -83,7 +91,12 @@ fetch_base_image() {
 		return 0
 	fi
 	note "downloading the pinned Ubuntu 24.04 image"
-	curl -fsSL --retry 3 -o "$base_image.download" "$UBUNTU_IMAGE_URL" || die "cannot download $UBUNTU_IMAGE_URL"
+	mkdir -p "$base_dir"
+	# The speed limit turns a stalled connection into a failure instead of a
+	# download that sits there for hours.
+	curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 10240 --speed-time 60 \
+		-o "$base_image.download" "$UBUNTU_IMAGE_URL" ||
+		{ rm -f "$base_image.download"; die "cannot download $UBUNTU_IMAGE_URL"; }
 	local got
 	got=$(sha256sum "$base_image.download" | cut -d' ' -f1)
 	[ "$got" = "$UBUNTU_IMAGE_SHA256" ] || {
@@ -138,11 +151,34 @@ cmd_up() {
 		-device virtio-net-pci,netdev=net0 \
 		-display none -serial "file:$serial_log" -pidfile "$pidfile" -daemonize ||
 		die "cannot start QEMU"
+	start_forwards
 	wait_ssh
 	printf 'up: %s, domain %s\n' "$(vm_ip)" "$domain"
 }
 
 vm_ip() { printf '127.0.0.1:%s' "$ssh_port"; }
+
+# start_forwards repeats QEMU's forwards on ::1, so a client that resolves the
+# VM's names to ::1 reaches the VM without falling back to 127.0.0.1.
+start_forwards() {
+	stop_forwards
+	node "$here/scripts/vm-forwards.mjs" "${forwarded_ports[@]}" &
+	printf '%s\n' "$!" >"$forwards_pidfile"
+	local _
+	for _ in $(seq 50); do
+		ss -Hltn 'sport = :'"$http_port" | grep -q '\[::1\]' && return 0
+		sleep 0.2
+	done
+	die "the ::1 forwards did not come up"
+}
+
+stop_forwards() {
+	[ -f "$forwards_pidfile" ] || return 0
+	local pid
+	pid=$(cat "$forwards_pidfile")
+	kill "$pid" 2>/dev/null || true
+	rm -f "$forwards_pidfile"
+}
 
 wait_ssh() {
 	note "waiting for SSH"
@@ -179,6 +215,19 @@ cmd_install() {
 		sudo /tmp/sibilla/install.sh --domain $domain --admin-email admin@$domain --with-test-mail"
 }
 
+# cmd_kubeconfig copies the VM's k3s kubeconfig here with its server pointing at
+# the forwarded Kubernetes API port, for the suite and for kubectl by hand.
+cmd_kubeconfig() {
+	running || die "the VM is not up: make vm-up"
+	mkdir -p "$vm_dir"
+	vm_ssh 'sudo cat /etc/rancher/k3s/k3s.yaml' >"$vm_dir/kubeconfig.download" ||
+		die "cannot read the VM's kubeconfig"
+	sed "s#https://127.0.0.1:6443#https://127.0.0.1:$api_port#" "$vm_dir/kubeconfig.download" >"$vm_dir/kubeconfig"
+	rm -f "$vm_dir/kubeconfig.download"
+	chmod 600 "$vm_dir/kubeconfig"
+	printf 'kubeconfig: %s\n' "$vm_dir/kubeconfig"
+}
+
 cmd_status() {
 	if running; then
 		printf 'vm: running, pid %s, SSH %s, HTTP 127.0.0.1:%s, Postgres 127.0.0.1:%s\n' \
@@ -196,6 +245,7 @@ cmd_status() {
 
 cmd_down() {
 	local failed=0
+	stop_forwards
 	if running; then
 		local pid
 		pid=$(cat "$pidfile")
@@ -221,12 +271,14 @@ cmd_down() {
 	fi
 	[ "$failed" -eq 0 ] || die "the VM is not fully gone"
 	printf 'down: the VM and %s are gone\n' "$vm_dir"
+	[ -f "$base_image" ] && printf 'down: the pinned Ubuntu image stays in %s for the next run (rm -rf %s to remove it)\n' "$base_dir" "$base_dir"
 }
 
 case "${1:-}" in
 up) shift; cmd_up "$@" ;;
 install) shift; cmd_install "$@" ;;
+kubeconfig) shift; cmd_kubeconfig "$@" ;;
 status) shift; cmd_status "$@" ;;
 down) shift; cmd_down "$@" ;;
-*) printf 'usage: scripts/vm.sh up|install|status|down\n' >&2; exit 2 ;;
+*) printf 'usage: scripts/vm.sh up|install|kubeconfig|status|down\n' >&2; exit 2 ;;
 esac

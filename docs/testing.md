@@ -107,11 +107,17 @@ To bump the charts:
 | `make vm-install` | Copies the newest bundle to the VM and runs `install.sh` on it. The second run changes nothing. |
 | `make vm-smoke` | From this machine through the VM's forwarded ports: reads the install's token, creates a project through the API, waits for `ACTIVE_HEALTHY`, checks the publishable key answers the project's auth health, checks Mailpit, links the project with the pinned CLI and pushes a migration through the 5432 router, then deletes the project. One `PASS`/`FAIL` line per step. |
 | `make vm-status` | What is running, what the install recorded, and the node. |
-| `make vm-down` | Stops the VM and removes `.cache/vm`. |
+| `make vm-kubeconfig` | Copies the VM's k3s kubeconfig to `.cache/vm/kubeconfig` with its server on the forwarded port 6443, for the suite and for kubectl by hand. |
+| `make vm-down` | Stops the VM and removes `.cache/vm`. The pinned Ubuntu image stays in `.cache/vm-base`. |
+| `make vm-e2e` | The whole end-to-end suite against the VM: `dist`, `vm-up`, `vm-install`, then the suite with `SIBILLA_E2E_TARGET=vm`. The VM goes away at the end also when the suite fails; `VM_KEEP=1` keeps it. |
 
 The VM is Ubuntu 24.04 (the dated cloud image pinned in `deploy/versions.env`, checked by SHA-256), 4 CPUs and 8 GiB of RAM, with QEMU from one pinned nixpkgs revision and user-mode networking. The host forwards 2222 to the VM's SSH, 18080 to its port 80, 5432 to the router and 6443 to the Kubernetes API. A per-VM SSH key and a cloud-init seed are generated under `.cache/vm`.
 
-The domain is `sibilla.127.0.0.1.sslip.io`: every name under it resolves to `127.0.0.1` through public DNS, so the install is tried with a domain that is not `sibilla.localhost` and this machine reaches the VM without a hosts-file edit.
+The domain is `vm.sibilla.localhost`. Every name under `.localhost` resolves to loopback on the host with no DNS server involved, so this machine reaches the VM without a hosts-file edit and without depending on a public resolver: one smoke run failed when a lookup through the home router briefly gave no IPv4 answer and the CLI took the database host for an IPv6-only one (`DbConfigIpv6Error`).
+
+QEMU's user-mode networking takes an IPv4 host address only, so its forwards listen on `127.0.0.1`. A name under `.localhost` resolves to `::1` first here, so `scripts/vm.sh` runs `scripts/vm-forwards.mjs`, which listens on the same ports on `::1` and passes each connection to `127.0.0.1`: no client has to fall back from one address family to the other. Nothing inside the cluster resolves the platform's own names: the console reaches the API as `sibilla-api.sibilla-system.svc`, the router computes a project's Postgres from the TLS server name, and a project's URLs are only ever printed for the outside world.
+
+The pinned Ubuntu image is kept in `.cache/vm-base`, outside the VM's own directory, so `make vm-down` costs the next run no 600 MB download.
 
 The local environment and the VM both use host port 5432: never run both at once.
 
@@ -127,17 +133,35 @@ The platform store (`internal/store`) is tested against a real Postgres, so `mak
 
 ## End to end
 
-`make e2e` runs `env-up` first, so it works on a machine where the environment is not up yet, then installs the suite's dependencies when they are missing and runs `e2e/run.ts`. From no environment it takes about 15 minutes, most of it `env-up` and the project becoming ready; on a running environment it takes about 3 minutes, of which about a minute and a half is the project being created and deleted.
+`make e2e` runs `env-up` first, so it works on a machine where the environment is not up yet, then installs the suite's dependencies when they are missing and runs `e2e/run.ts` with `SIBILLA_E2E_TARGET=local`. `make vm-e2e` runs the same suite against the VM with `SIBILLA_E2E_TARGET=vm`. From no environment it takes about 15 minutes, most of it `env-up` and the project becoming ready; on a running environment it takes about 3 minutes, of which about a minute and a half is the project being created and deleted.
 
-The run creates one project with a unique name through the platform API (`POST /v1/projects` with the token from `make env-bootstrap`, waiting for `ACTIVE_HEALTHY` and reading the keys from `api-keys?reveal=true`; a missing token is bootstrapped with the fixed development address `sibilla-e2e@sibilla.localhost`). There is no port-forward: the CLI reaches the project's database through the platform's 5432 router at `db.<ref>.sibilla.localhost:5432`, which `env-up` maps to the host. At the end, also when a test fails or the run is interrupted, the project is deleted through the API. `SIBILLA_E2E_KEEP=1 make e2e` keeps the project instead and prints the ref to delete it with.
+### The target
+
+`e2e/src/target.ts` is the one place that knows where the platform is. `SIBILLA_E2E_TARGET` picks it: `local` (the default) or `vm`. A target gives the suite the domain, the port it reaches the platform on, the kubeconfig, the platform token, the console address and password, the Mailpit address, the project and Studio addresses, and the CLI profile. No test file knows which one it runs against.
+
+| | `local` | `vm` |
+|---|---|---|
+| domain | `sibilla.localhost` | `vm.sibilla.localhost` |
+| port the suite uses | 18000 | 18080 (the VM's 80) |
+| port in the platform's own URLs | 18000 | none |
+| router | host 5432, `env-up`'s port mapping | host 5432, the VM's forward |
+| kubeconfig | `.cache/local-env/kubeconfig` | `.cache/vm/kubeconfig`, written by `scripts/vm.sh kubeconfig` |
+| a user | `make env-bootstrap`, which writes the token and the password to `.cache/local-env` | `sibilla-api admin bootstrap` in the API pod through that kubeconfig, the same command |
+| where the token and password are kept | `.cache/local-env/platform-*` | `.cache/vm/platform-*` |
+
+The VM's install puts no port in its URLs, because it is on 80 there. The console builds a Studio hand-off from the platform's own URL, so the suite takes the path and query out of that URL and asks its own Studio origin for it. That is the only place the two addresses differ, and `target.hostUrl` is what bridges them.
+
+The suite bootstraps one user for itself (`sibilla-e2e@<domain>`) and keeps its token and password in the target's cache. A cached token the platform refuses (a cluster that was thrown away) is bootstrapped again. A test that needs a second user of another organization calls `target.bootstrapUser`, which leaves the suite's own user and its cached files as they were.
+
+The run creates one project with a unique name through the platform API (`POST /v1/projects` with the suite's token, waiting for `ACTIVE_HEALTHY` and reading the keys from `api-keys?reveal=true`). There is no port-forward: the CLI reaches the project's database through the platform's 5432 router at `db.<ref>.<domain>:5432`, which `env-up` maps to the host and the VM forwards. At the end, also when a test fails or the run is interrupted, the project is deleted through the API. `SIBILLA_E2E_KEEP=1 make e2e` keeps the project instead and prints the ref to delete it with.
 
 The suite is a Node package in `e2e/` with the built-in `node:test` runner. Node 24 runs the TypeScript files directly. The tests run one file at a time, and the run prints one line per test with its name.
 
-The CLI tests need two things besides the CLI itself: the profile `deploy/dev/cli-profile.yaml` (`name`, `api_url` pointing at `http://api.sibilla.localhost:18000`, `dashboard_url` at the future console host, `project_host` `sibilla.localhost`; the CLI fails on unknown keys), passed with `--profile`, and the token from `.cache/local-env/platform-token` in `SUPABASE_ACCESS_TOKEN`. There is no database password anywhere: `db push` and `migration list` mint a login role through the Management API, which is the route this suite is here to prove. `link` probes `https://<ref>.sibilla.localhost` on 443, which nothing answers in this environment; those probes are best effort, `link` exits 0 and writes no version files. The e2e runs the CLI with `--agent yes` so its output survives inside CI.
+The CLI tests need two things besides the CLI itself: a profile (`name`, `api_url`, `dashboard_url`, `project_host`; the CLI fails on unknown keys), passed with `--profile`, and the suite's platform token in `SUPABASE_ACCESS_TOKEN`. `e2e/run.ts` writes the profile for the target into a temporary directory, so no profile is kept in the repository. There is no database password anywhere: `db push` and `migration list` mint a login role through the Management API, which is the route this suite is here to prove. `link` probes `https://<ref>.<domain>` on 443, which nothing answers on either target; those probes are best effort, `link` exits 0 and writes no version files. The e2e runs the CLI with `--agent yes` so its output survives inside CI.
 
 | Test | What it proves |
 |---|---|
-| `the CLI lists the project created through the platform` | `supabase projects list` with the profile in `deploy/dev/cli-profile.yaml` and the suite's token contains the project's ref and name |
+| `the CLI lists the project created through the platform` | `supabase projects list` with the profile `run.ts` wrote for the target and the suite's token contains the project's ref and name |
 | `the CLI links the project` | `supabase link --project-ref <ref>` exits 0 in a temporary working directory and writes `supabase/.temp/project-ref` |
 | `the CLI refuses a token the platform does not know` | `projects list` with a well-formed unknown token exits non-zero with an authorization error |
 | `the CLI applies the migrations and a second push finds nothing to apply` | `link` in a temporary copy of `e2e/supabase`, then `supabase db push --remote --yes` with no database password applies `e2e/supabase/migrations/` through the router as the login role the API minted, and the second push reports the database as up to date. A bare `--remote` is the linked project: without it CLI 3.2.0 targets a local stack on 127.0.0.1:54322 |

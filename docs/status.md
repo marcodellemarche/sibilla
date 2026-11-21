@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-20.
+Last updated: 2026-11-21.
 
 ## Where we are
 
@@ -40,12 +40,15 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 1, task 026: one install command on a fresh server | done: `make dist` builds a bundle with our three images, the pinned k3s and helm binaries, the operator chart and the manifests; `scripts/install.sh` installs k3s with a kubelet resolv.conf without the host's search domains, imports the images, installs the operator and the platform, bootstraps the admin and prints the URLs; a second run changes nothing; `make vm-up`/`vm-install`/`vm-smoke`/`vm-down` run it on a throwaway Ubuntu 24.04 QEMU VM at `sibilla.127.0.0.1.sslip.io`; the install refuses a foreign k3s and a taken port 80 |
 | Milestone 1, task 025: Studio behind the console | done: "Open Studio" opens the project's stock Studio on `<ref>.studio.<domain>` with no second login; the API issues a one-time ticket, sets a host-only cookie on the Studio host and proxies to the project's Envoy with the basic auth header added server side; signing out or leaving the organization ends it within 30 seconds; 26 e2e tests |
 | Milestone 1, task 026: the install command | done: `make dist` builds a bundle (our images, both charts, pinned k3s and helm, checksums); `sudo ./install.sh --domain <d> --admin-email <e>` installs everything on a fresh Ubuntu 24.04, keeps the host's DNS search domains out of the pods, is idempotent and refuses a foreign k3s or taken ports; `make vm-up / vm-install / vm-smoke / vm-down` try it on a local QEMU VM (decision 0015, `docs/install.md`) |
+| Milestone 1, task 027: the whole e2e suite against the VM | done: `e2e/src/target.ts` is the one place that knows where the platform is (`SIBILLA_E2E_TARGET=local` or `vm`), so no test file knows which it runs against; the VM's install and the suite both use `vm.sibilla.localhost`, which resolves to loopback with no DNS server; `scripts/vm.sh` repeats QEMU's IPv4 forwards on `::1` because a `.localhost` name resolves there first, and the pinned Ubuntu image lives in `.cache/vm-base` so a second run downloads nothing; `make vm-e2e` runs the bundle, the VM, the install and all 26 tests and takes the VM away at the end, `VM_KEEP=1` keeping it. The milestone 1 exit criterion is met: the suite passes on a fresh server from one install command, twice in a row, and still passes locally |
 | Harness, task 013: CI | done: GitHub Actions on the private `marcodellemarche/sibilla`, `check` on every push (about 30 s), `e2e` on `main`, pull requests and by hand (about 14 min); a gofmt break and an RLS break each fail with the cause in the log |
 | Harness, task 028: arm64 | done: `make check`, `env-up`, `env-smoke` and `e2e` pass on an arm64 Linux host too; k3d, shellcheck, kubectl and helm are downloaded for the host architecture against a pinned SHA-256 each; on a cgroup v1 host the kubelet gets `failCgroupV1: false` (k3s 1.37 refuses v1 otherwise), to drop once no host we use is on v1; `internal/pgtest` removes its anonymous volumes |
 
 ## Next
 
-1. Task 027: the full e2e suite against the VM (the milestone 1 exit criterion). In progress (`model-b`).
+1. Milestone 1 is closed: the end-to-end suite passes on a fresh server from one install command (task 027).
+2. HTTPS, before milestone 2 (agreed with Marco).
+3. A CI job for the VM, if a runner has KVM.
 
 ## Open questions
 

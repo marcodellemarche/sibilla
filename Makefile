@@ -40,7 +40,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap platform-smoke env-down e2e engine-test dist vm-up vm-install vm-smoke vm-status vm-down
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap platform-smoke env-down e2e e2e-deps engine-test dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -124,6 +124,9 @@ platform-smoke:
 env-down:
 	@scripts/env.sh down
 
+e2e-deps:
+	@$(E2E_DEPS)
+
 e2e:
 	@$(MAKE) --no-print-directory env-up
 	@$(E2E_DEPS)
@@ -155,3 +158,12 @@ vm-status:
 
 vm-down:
 	@scripts/vm.sh down
+
+vm-kubeconfig:
+	@scripts/vm.sh kubeconfig
+
+# The whole suite against the server the bundle installs on the VM: the bundle,
+# the VM, the install, then the suite with SIBILLA_E2E_TARGET=vm. The VM goes
+# away at the end, also when the suite fails; VM_KEEP=1 keeps it.
+vm-e2e:
+	@scripts/vm-e2e.sh
