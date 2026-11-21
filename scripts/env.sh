@@ -792,9 +792,33 @@ cmd_down() {
 		note "deleting registry $registry_name"
 		docker rm -f "k3d-$registry_name" >/dev/null || die "cannot delete the registry"
 	fi
+	remove_cli_leftovers
+	# k3d 5.9.0 leaves the cluster's own bridge network behind when it deletes
+	# the cluster; it is empty at this point.
+	if docker network inspect "k3d-$cluster" >/dev/null 2>&1; then
+		note "deleting the leftover network k3d-$cluster"
+		docker network rm "k3d-$cluster" >/dev/null || die "cannot delete the leftover network k3d-$cluster"
+	fi
 	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" \
 		"$cache/platform-token" "$cache/platform-password" "$cache/platform-email" "$shadow_cache" "$bundler_cache"
 	printf 'down: cluster %s removed, cache entries of the environment removed\n' "$cluster"
+}
+
+# remove_cli_leftovers removes the Docker volume and network the CLI creates for
+# the suite's project when it bundles functions. The CLI labels them with the
+# config's project_id and never removes them.
+remove_cli_leftovers() {
+	local project_id name
+	project_id=$(sed -n 's/^project_id *= *"\(.*\)"$/\1/p' "$here/e2e/supabase/config.toml" | head -1)
+	[ -n "$project_id" ] || return 0
+	for name in $(docker volume ls --filter "label=com.supabase.cli.project=$project_id" --format '{{.Name}}'); do
+		note "deleting the CLI's volume $name"
+		docker volume rm -f "$name" >/dev/null || die "cannot delete the CLI's volume $name"
+	done
+	for name in $(docker network ls --filter "label=com.supabase.cli.project=$project_id" --format '{{.Name}}'); do
+		note "deleting the CLI's network $name"
+		docker network rm "$name" >/dev/null || die "cannot delete the CLI's network $name"
+	done
 }
 
 # --- usage -----------------------------------------------------------------------
