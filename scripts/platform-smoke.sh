@@ -10,8 +10,10 @@ cache="$here/.cache/local-env"
 # The kubectl calls in this script need the environment's cluster.
 [ -f "$cache/kubeconfig" ] || { printf 'FAIL prerequisites: no environment found, run make env-up\n' >&2; exit 1; }
 export KUBECONFIG="$cache/kubeconfig"
+# Every host is signed by the environment's local CA.
+export CURL_CA_BUNDLE="$cache/ca.crt"
 
-api_url="http://api.sibilla.localhost:18000"
+api_url="https://api.sibilla.localhost:18443"
 email="smoke-$(date +%Y%m%d%H%M%S)@example.com"
 org_slug="smoke-org"
 org_name="Smoke Org"
@@ -139,7 +141,7 @@ EOF
 project_answers() {
 	local code
 	code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' \
-		-H "apikey: $publishable_key" "http://$project_ref.sibilla.localhost:18000/auth/v1/health")
+		-H "apikey: $publishable_key" "https://$project_ref.sibilla.localhost:18443/auth/v1/health")
 	[ "$code" = 200 ] || { note "auth/v1/health answered $code, want 200"; return 1; }
 }
 

@@ -47,3 +47,15 @@ render_platform() {
 			"$domain" "$mailpit" || return 1
 	fi
 }
+
+# render_https <repo> <output directory> <domain> <issuer> <platform hosts>:
+# writes https.yaml and, when an issuer is given, the platform certificate
+# https-certificate.yaml next to it (decision 0018).
+render_https() {
+	local repo=$1 outdir=$2 domain=$3 issuer=$4 hosts=$5
+	mkdir -p "$outdir"
+	render_manifest "$repo/deploy/https.yaml" "$outdir/https.yaml" "DOMAIN=$domain" || return 1
+	[ -n "$issuer" ] || return 0
+	render_manifest "$repo/deploy/https-certificate.yaml" "$outdir/https-certificate.yaml" \
+		"TLS_ISSUER=$issuer" "PLATFORM_HOSTS=$hosts"
+}

@@ -24,11 +24,12 @@ qemu_link="$vm_dir/qemu"
 
 ssh_port=2222
 http_port=18080
+https_port=18443
 pg_port=5432
 api_port=6443
 # The IPv4 forwards QEMU makes; vm-forwards.mjs repeats them on ::1, where a
 # name under .localhost resolves first.
-forwarded_ports=("$ssh_port" "$http_port" "$pg_port" "$api_port")
+forwarded_ports=("$ssh_port" "$http_port" "$https_port" "$pg_port" "$api_port")
 forwards_pidfile="$vm_dir/forwards.pid"
 
 # The VM's domain: everything under .localhost resolves to loopback on the host
@@ -135,7 +136,7 @@ cmd_up() {
 	qemu=$(qemu_binary)
 	check_qemu_version "$qemu"
 	local port
-	for port in "$ssh_port" "$http_port" "$pg_port" "$api_port"; do
+	for port in "${forwarded_ports[@]}"; do
 		port_free "$port" || die "host port $port is taken and the VM needs it: $(ss -Hltnp "sport = :$port" | tail -1)"
 	done
 	fetch_base_image
@@ -143,11 +144,11 @@ cmd_up() {
 	rm -f "$disk" "$serial_log" "$pidfile"
 	"$(dirname "$qemu")/qemu-img" create -q -f qcow2 -F qcow2 -b "$base_image" "$disk" 40G ||
 		die "cannot create the disk"
-	note "starting the VM (HTTP on 127.0.0.1:$http_port, 5432 on $pg_port, SSH on $ssh_port)"
+	note "starting the VM (HTTPS on 127.0.0.1:$https_port, HTTP on $http_port, 5432 on $pg_port, SSH on $ssh_port)"
 	"$qemu" -name sibilla-vm -machine q35,accel=kvm -cpu host -smp 4 -m 8192 \
 		-drive "file=$disk,if=virtio,format=qcow2" \
 		-drive "file=$seed,if=virtio,format=raw,readonly=on" \
-		-netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$pg_port-:5432,hostfwd=tcp:127.0.0.1:$api_port-:6443" \
+		-netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$ssh_port-:22,hostfwd=tcp:127.0.0.1:$http_port-:80,hostfwd=tcp:127.0.0.1:$https_port-:443,hostfwd=tcp:127.0.0.1:$pg_port-:5432,hostfwd=tcp:127.0.0.1:$api_port-:6443" \
 		-device virtio-net-pci,netdev=net0 \
 		-display none -serial "file:$serial_log" -pidfile "$pidfile" -daemonize ||
 		die "cannot start QEMU"
@@ -202,17 +203,40 @@ bundle_archive() {
 	printf '%s' "$archive"
 }
 
+# make_certificate plays the operator who brings a certificate: a CA of the
+# VM's own, which the suite trusts, signs a wildcard for the two names
+# install.sh asks for.
+make_certificate() {
+	[ -s "$vm_dir/tls.crt" ] && return 0
+	note "making a CA and a wildcard certificate for $domain"
+	(umask 077 &&
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+			-keyout "$vm_dir/ca.key" -out "$vm_dir/ca.crt" -days 30 -subj "/CN=Sibilla VM CA" \
+			-addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign &&
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+			-keyout "$vm_dir/tls.key" -out "$vm_dir/tls.csr" -subj "/CN=*.$domain" &&
+		openssl x509 -req -in "$vm_dir/tls.csr" -CA "$vm_dir/ca.crt" -CAkey "$vm_dir/ca.key" \
+			-CAcreateserial -days 30 -out "$vm_dir/tls.crt" \
+			-extfile <(printf 'subjectAltName=DNS:*.%s,DNS:*.studio.%s\nextendedKeyUsage=serverAuth\n' "$domain" "$domain")) \
+		>/dev/null 2>&1 || die "cannot make the VM's certificate"
+	rm -f "$vm_dir/tls.csr"
+}
+
 cmd_install() {
 	running || die "the VM is not up: make vm-up"
 	local archive
 	archive=$(bundle_archive)
-	note "copying $(basename "$archive") to the VM"
+	make_certificate
+	note "copying $(basename "$archive") and the certificate to the VM"
 	vm_scp "$archive" "$vm_user@127.0.0.1:/tmp/bundle.tar.gz"
+	vm_scp "$vm_dir/tls.crt" "$vm_user@127.0.0.1:/tmp/tls.crt"
+	vm_scp "$vm_dir/tls.key" "$vm_user@127.0.0.1:/tmp/tls.key"
 	note "unpacking and running the install"
 	vm_ssh "set -e
 		sudo rm -rf /tmp/sibilla && mkdir -p /tmp/sibilla
 		sudo tar -xzf /tmp/bundle.tar.gz -C /tmp/sibilla
-		sudo /tmp/sibilla/install.sh --domain $domain --admin-email admin@$domain --with-test-mail"
+		sudo /tmp/sibilla/install.sh --domain $domain --admin-email admin@$domain --with-test-mail \
+			--tls-cert /tmp/tls.crt --tls-key /tmp/tls.key"
 }
 
 # cmd_kubeconfig copies the VM's k3s kubeconfig here with its server pointing at
@@ -230,8 +254,8 @@ cmd_kubeconfig() {
 
 cmd_status() {
 	if running; then
-		printf 'vm: running, pid %s, SSH %s, HTTP 127.0.0.1:%s, Postgres 127.0.0.1:%s\n' \
-			"$(cat "$pidfile")" "$(vm_ip)" "$http_port" "$pg_port"
+		printf 'vm: running, pid %s, SSH %s, HTTPS 127.0.0.1:%s, Postgres 127.0.0.1:%s\n' \
+			"$(cat "$pidfile")" "$(vm_ip)" "$https_port" "$pg_port"
 		if vm_ssh true 2>/dev/null; then
 			vm_ssh 'if sudo test -f /var/lib/sibilla/install.env; then echo "install:"; sudo cat /var/lib/sibilla/install.env; else echo "install: not installed"; fi
 				sudo k3s kubectl get nodes 2>/dev/null | tail -n +2 || true'

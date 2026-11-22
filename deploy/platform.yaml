@@ -9,9 +9,12 @@ metadata:
   namespace: sibilla-system
 data:
   SIBILLA_PROJECT_DOMAIN: __DOMAIN__
-  SIBILLA_PUBLIC_URL_SCHEME: http
+  SIBILLA_PUBLIC_URL_SCHEME: https
   SIBILLA_PUBLIC_URL_PORT: "__PUBLIC_URL_PORT__"
   SIBILLA_INGRESS_CLASS: traefik
+  # The cert-manager ClusterIssuer each project's certificate comes from, empty
+  # when the operator brought a certificate that covers every project.
+  SIBILLA_TLS_ISSUER: "__TLS_ISSUER__"
   SIBILLA_SMTP_HOST: __SMTP_HOST__
   SIBILLA_SMTP_PORT: "__SMTP_PORT__"
   SIBILLA_SMTP_SENDER: __SMTP_SENDER__
@@ -405,9 +408,9 @@ spec:
               value: http://sibilla-api.sibilla-system.svc
             - name: SIBILLA_CONSOLE_URL
               value: __CONSOLE_URL__
-            # Plain HTTP only, so a Secure cookie would never come back.
+            # Traefik terminates TLS: the console itself only sees HTTP.
             - name: SIBILLA_CONSOLE_SECURE_COOKIES
-              value: "false"
+              value: "true"
           ports:
             - containerPort: 8080
               name: http

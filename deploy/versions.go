@@ -14,33 +14,35 @@ var versionsFile string
 
 // Versions is the parsed content of versions.env.
 type Versions struct {
-	K3DVersion             string
-	K3SImage               string
-	K3SVersion             string
-	K3SSHA256AMD64         string
-	HelmVersion            string
-	HelmTarballSHA256      string
-	HelmSHA256AMD64        string
-	OperatorChart          string
-	OperatorChartSHA256    string
-	ProjectChart           string
-	ChartVersion           string
-	ProjectChartSHA256     string
-	MailpitImage           string
-	PlatformPostgresImage  string
-	ProjectPostgresVersion string
-	SibillaAPIBuildImage   string
-	SibillaAPIRuntimeImage string
-	CliShadowPostgresImage string
-	EdgeRuntimeImage       string
-	CliBundlerImage        string
-	McpServerVersion       string
-	InotifyWanted          int
-	PreloadImages          []string
-	UbuntuImageURL         string
-	UbuntuImageSHA256      string
-	QemuNixpkgs            string
-	QemuVersion            string
+	K3DVersion              string
+	K3SImage                string
+	K3SVersion              string
+	K3SSHA256AMD64          string
+	HelmVersion             string
+	HelmTarballSHA256       string
+	HelmSHA256AMD64         string
+	OperatorChart           string
+	OperatorChartSHA256     string
+	ProjectChart            string
+	ChartVersion            string
+	ProjectChartSHA256      string
+	CertManagerChartVersion string
+	CertManagerChartSHA256  string
+	MailpitImage            string
+	PlatformPostgresImage   string
+	ProjectPostgresVersion  string
+	SibillaAPIBuildImage    string
+	SibillaAPIRuntimeImage  string
+	CliShadowPostgresImage  string
+	EdgeRuntimeImage        string
+	CliBundlerImage         string
+	McpServerVersion        string
+	InotifyWanted           int
+	PreloadImages           []string
+	UbuntuImageURL          string
+	UbuntuImageSHA256       string
+	QemuNixpkgs             string
+	QemuVersion             string
 }
 
 // required lists the keys Load refuses to go without, so a missing pin is an
@@ -58,6 +60,8 @@ var required = []string{
 	"PROJECT_CHART",
 	"CHART_VERSION",
 	"PROJECT_CHART_SHA256",
+	"CERT_MANAGER_CHART_VERSION",
+	"CERT_MANAGER_CHART_SHA256",
 	"MAILPIT_IMAGE",
 	"PLATFORM_POSTGRES_IMAGE",
 	"PROJECT_POSTGRES_VERSION",
@@ -99,33 +103,35 @@ func Load() (Versions, error) {
 	}
 
 	return Versions{
-		K3DVersion:             values["K3D_VERSION"],
-		K3SImage:               values["K3S_IMAGE"],
-		K3SVersion:             values["K3S_VERSION"],
-		K3SSHA256AMD64:         strings.ToLower(values["K3S_SHA256_AMD64"]),
-		HelmVersion:            values["HELM_VERSION"],
-		HelmTarballSHA256:      strings.ToLower(values["HELM_TARBALL_SHA256"]),
-		HelmSHA256AMD64:        strings.ToLower(values["HELM_SHA256_AMD64"]),
-		OperatorChart:          values["OPERATOR_CHART"],
-		OperatorChartSHA256:    strings.ToLower(values["OPERATOR_CHART_SHA256"]),
-		ProjectChart:           values["PROJECT_CHART"],
-		ChartVersion:           values["CHART_VERSION"],
-		ProjectChartSHA256:     strings.ToLower(values["PROJECT_CHART_SHA256"]),
-		MailpitImage:           values["MAILPIT_IMAGE"],
-		PlatformPostgresImage:  values["PLATFORM_POSTGRES_IMAGE"],
-		ProjectPostgresVersion: values["PROJECT_POSTGRES_VERSION"],
-		SibillaAPIBuildImage:   values["SIBILLA_API_BUILD_IMAGE"],
-		SibillaAPIRuntimeImage: values["SIBILLA_API_RUNTIME_IMAGE"],
-		CliShadowPostgresImage: values["CLI_SHADOW_POSTGRES_IMAGE"],
-		EdgeRuntimeImage:       values["EDGE_RUNTIME_IMAGE"],
-		CliBundlerImage:        values["CLI_BUNDLER_IMAGE"],
-		McpServerVersion:       values["MCP_SERVER_VERSION"],
-		InotifyWanted:          wanted,
-		PreloadImages:          strings.Fields(values["PRELOAD_IMAGES"]),
-		UbuntuImageURL:         values["UBUNTU_IMAGE_URL"],
-		UbuntuImageSHA256:      strings.ToLower(values["UBUNTU_IMAGE_SHA256"]),
-		QemuNixpkgs:            values["QEMU_NIXPKGS"],
-		QemuVersion:            values["QEMU_VERSION"],
+		K3DVersion:              values["K3D_VERSION"],
+		K3SImage:                values["K3S_IMAGE"],
+		K3SVersion:              values["K3S_VERSION"],
+		K3SSHA256AMD64:          strings.ToLower(values["K3S_SHA256_AMD64"]),
+		HelmVersion:             values["HELM_VERSION"],
+		HelmTarballSHA256:       strings.ToLower(values["HELM_TARBALL_SHA256"]),
+		HelmSHA256AMD64:         strings.ToLower(values["HELM_SHA256_AMD64"]),
+		OperatorChart:           values["OPERATOR_CHART"],
+		OperatorChartSHA256:     strings.ToLower(values["OPERATOR_CHART_SHA256"]),
+		ProjectChart:            values["PROJECT_CHART"],
+		ChartVersion:            values["CHART_VERSION"],
+		ProjectChartSHA256:      strings.ToLower(values["PROJECT_CHART_SHA256"]),
+		CertManagerChartVersion: values["CERT_MANAGER_CHART_VERSION"],
+		CertManagerChartSHA256:  strings.ToLower(values["CERT_MANAGER_CHART_SHA256"]),
+		MailpitImage:            values["MAILPIT_IMAGE"],
+		PlatformPostgresImage:   values["PLATFORM_POSTGRES_IMAGE"],
+		ProjectPostgresVersion:  values["PROJECT_POSTGRES_VERSION"],
+		SibillaAPIBuildImage:    values["SIBILLA_API_BUILD_IMAGE"],
+		SibillaAPIRuntimeImage:  values["SIBILLA_API_RUNTIME_IMAGE"],
+		CliShadowPostgresImage:  values["CLI_SHADOW_POSTGRES_IMAGE"],
+		EdgeRuntimeImage:        values["EDGE_RUNTIME_IMAGE"],
+		CliBundlerImage:         values["CLI_BUNDLER_IMAGE"],
+		McpServerVersion:        values["MCP_SERVER_VERSION"],
+		InotifyWanted:           wanted,
+		PreloadImages:           strings.Fields(values["PRELOAD_IMAGES"]),
+		UbuntuImageURL:          values["UBUNTU_IMAGE_URL"],
+		UbuntuImageSHA256:       strings.ToLower(values["UBUNTU_IMAGE_SHA256"]),
+		QemuNixpkgs:             values["QEMU_NIXPKGS"],
+		QemuVersion:             values["QEMU_VERSION"],
 	}, nil
 }
 

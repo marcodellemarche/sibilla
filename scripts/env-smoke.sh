@@ -5,12 +5,15 @@ set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
+# Every host is signed by the environment's local CA.
+export CURL_CA_BUNDLE="$here/.cache/local-env/ca.crt"
+
 project="smoke"
-url="http://$project.sibilla.localhost:18000"
+url="https://$project.sibilla.localhost:18443"
 # The project's ref, read from env-project-create's output: the platform
 # generates it, and every later step addresses the project through it.
 ref=
-mail_api="http://mail.sibilla.localhost:18000/api/v1"
+mail_api="https://mail.sibilla.localhost:18443/api/v1"
 # Unique per run: a leftover mail from an earlier smoke must never be
 # read as this run's magic link.
 address="smoke-$(date +%Y%m%d%H%M%S)-$$@example.com"
@@ -53,7 +56,7 @@ create_project() {
 		printf '%s\n' "$out"
 		return 1
 	fi
-	url="http://$ref.sibilla.localhost:18000"
+	url="https://$ref.sibilla.localhost:18443"
 	note "ref: $ref"
 	note "publishable key: $key"
 }

@@ -1,0 +1,14 @@
+# The platform hosts' certificate, Traefik's default. Each project asks for its
+# own through its Ingress (internal/engine/values-project.yaml.tmpl).
+
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sibilla-platform
+  namespace: sibilla-system
+spec:
+  secretName: sibilla-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: __TLS_ISSUER__
+  dnsNames: [__PLATFORM_HOSTS__]

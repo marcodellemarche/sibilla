@@ -11,6 +11,7 @@ cluster="sibilla-dev"
 operator_ns="supabase-operator"
 system_ns="sibilla-system"
 host_http_port=18000
+host_https_port=18443
 host_pg_port=5432
 domain="sibilla.localhost"
 registry_name="sibilla-dev-registry"
@@ -44,13 +45,17 @@ k3d_sha256_var="K3D_SHA256_${host_arch^^}"
 
 k3d="$cache/bin/k3d-$K3D_VERSION-$host_arch"
 export KUBECONFIG="$cache/kubeconfig"
+# The local CA every HTTPS host is signed with (decision 0018). It outlives the
+# cluster, so a client that trusts it once keeps trusting it.
+ca_cert="$cache/ca.crt"
+ca_key="$cache/ca.key"
 node_name="k3d-$cluster-server-0"
 
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 require_tools() {
-	for tool in docker kubectl helm curl awk; do
+	for tool in docker kubectl helm curl awk openssl; do
 		command -v "$tool" >/dev/null || die "missing tool: $tool"
 	done
 }
@@ -256,6 +261,7 @@ create_cluster() {
 	registry_healthy || create_registry
 	local args=(--image "$K3S_IMAGE"
 		-p "$host_http_port:80@loadbalancer"
+		-p "$host_https_port:443@loadbalancer"
 		-p "$host_pg_port:5432@loadbalancer"
 		--registry-use "k3d-$registry_name:$registry_port"
 		--kubeconfig-update-default=false --kubeconfig-switch-context=false)
@@ -328,6 +334,45 @@ install_operator() {
 		die "operator deployment not available"
 }
 
+# ensure_local_ca writes the CA once and keeps it across env-down.
+ensure_local_ca() {
+	[ -s "$ca_cert" ] && [ -s "$ca_key" ] && return 0
+	note "creating the local CA $ca_cert"
+	(umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+		-keyout "$ca_key" -out "$ca_cert" -days 3650 -subj "/CN=Sibilla local CA" \
+		-addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
+		>/dev/null 2>&1) || die "cannot create the local CA"
+}
+
+# install_https gives every host a certificate from cert-manager signed by the
+# local CA: the Let's Encrypt path of decision 0018 with another issuer.
+install_https() {
+	ensure_local_ca
+	note "installing cert-manager $CERT_MANAGER_CHART_VERSION"
+	timeout 600 helm upgrade --install cert-manager "$here/deploy/charts/cert-manager.tgz" \
+		--namespace cert-manager --create-namespace --set crds.enabled=true \
+		--wait --timeout 10m >/dev/null ||
+		die "cert-manager did not install and become ready in 10 minutes"
+	kubectl create secret tls sibilla-local-ca -n cert-manager --cert "$ca_cert" --key "$ca_key" \
+		--dry-run=client -o yaml | kubectl apply -f - >/dev/null || die "cannot write the local CA secret"
+	kubectl apply -f "$here/deploy/dev/local-ca-issuer.yaml" >/dev/null || die "cannot apply the local CA issuer"
+	# k3s installs Traefik's CRDs a little after the node is ready.
+	kubectl wait --for=condition=Established crd/tlsstores.traefik.io --timeout=300s >/dev/null ||
+		die "Traefik's TLSStore CRD did not appear"
+	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
+	render_https "$here" "$cache" "$domain" sibilla-local-ca "api.$domain, console.$domain, mail.$domain" ||
+		die "cannot render the HTTPS manifests"
+	kubectl apply -f "$cache/https.yaml" -f "$cache/https-certificate.yaml" >/dev/null ||
+		die "cannot apply the HTTPS manifests"
+	kubectl wait -n "$system_ns" --for=condition=Ready certificate/sibilla-platform --timeout=300s >/dev/null ||
+		die "the platform certificate was not issued"
+	note "HTTPS on port $host_https_port, signed by $ca_cert"
+}
+
+https_healthy() {
+	[ "$(kubectl get certificate -n "$system_ns" sibilla-platform -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]
+}
+
 install_mailpit() {
 	note "installing Mailpit"
 	local manifest="$cache/mailpit.yaml"
@@ -360,7 +405,7 @@ cmd_up() {
 	download_k3d
 	if cluster_exists; then
 		write_kubeconfig
-		if cluster_healthy && operator_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy && console_healthy; then
+		if cluster_healthy && operator_healthy && https_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy && console_healthy; then
 			raise_inotify_limit
 			# The registry can be missing while everything else is up: a deleted
 			# registry would only surface at the next env-api push.
@@ -377,14 +422,15 @@ cmd_up() {
 	ensure_shadow_postgres
 	ensure_bundler_image
 	install_operator
+	install_https
 	install_mailpit
 	registry_healthy || create_registry
 	build_api_image
 	build_router_image
 	build_console_image
 	install_platform
-	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTP ingress on port %s, Postgres router on port %s\n' \
-		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_http_port" "$host_pg_port"
+	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTPS on port %s (redirect on %s), Postgres router on port %s\n' \
+		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_https_port" "$host_http_port" "$host_pg_port"
 }
 
 # --- project state ---------------------------------------------------------------
@@ -401,7 +447,7 @@ secret_value() { # namespace secret key
 	kubectl get secret -n "$1" "$2" -o go-template="{{index .data \"$3\" | base64decode}}" 2>/dev/null
 }
 
-project_url() { printf 'http://%s.%s:%s' "$1" "$domain" "$host_http_port"; }
+project_url() { printf 'https://%s.%s:%s' "$1" "$domain" "$host_https_port"; }
 
 project_keys_file() { printf '%s/project-%s.env' "$cache" "$1"; }
 
@@ -443,13 +489,16 @@ db_healthy() {
 	[ "$(kubectl get pod -n "$system_ns" -l app=sibilla-db -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]
 }
 
-api_url() { printf 'http://api.%s:%s' "$domain" "$host_http_port"; }
-console_url() { printf 'http://console.%s:%s' "$domain" "$host_http_port"; }
+api_url() { printf 'https://api.%s:%s' "$domain" "$host_https_port"; }
+console_url() { printf 'https://console.%s:%s' "$domain" "$host_https_port"; }
+
+# platform_curl is curl for the platform's own hosts, which the local CA signs.
+platform_curl() { curl --cacert "$ca_cert" "$@"; }
 
 wait_api_ready() {
 	local _ code
 	for _ in $(seq 60); do
-		code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$(api_url)/healthz" 2>/dev/null)
+		code=$(platform_curl -s -o /dev/null -m 5 -w '%{http_code}' "$(api_url)/healthz" 2>/dev/null)
 		[ "$code" = 200 ] && return 0
 		sleep 5
 	done
@@ -472,7 +521,8 @@ install_platform() {
 	manifest="$cache/platform.yaml"
 	render_platform "$here" "$cache" \
 		"DOMAIN=$domain" \
-		"PUBLIC_URL_PORT=$host_http_port" \
+		"PUBLIC_URL_PORT=$host_https_port" \
+		"TLS_ISSUER=sibilla-local-ca" \
 		"CONSOLE_URL=$(console_url)" \
 		"API_URL=http://sibilla-api.$system_ns.svc" \
 		"SMTP_HOST=mailpit.$system_ns.svc" \
@@ -511,7 +561,7 @@ project_token() {
 	fi
 	if [ -s "$token_file" ]; then
 		token=$(tr -d '\n' <"$token_file")
-		curl -fsS -m 10 -H "Authorization: Bearer $token" "$(api_url)/v1/projects" -o /dev/null 2>/dev/null && return 0
+		platform_curl -fsS -m 10 -H "Authorization: Bearer $token" "$(api_url)/v1/projects" -o /dev/null 2>/dev/null && return 0
 		token=""
 	fi
 	note "no usable token in $token_file, bootstrapping sibilla-env@sibilla.localhost"
@@ -534,7 +584,7 @@ api_request() {
 	local wanted=$1 status
 	shift
 	local response
-	response=$(curl -sS -m 30 -w '\n%{http_code}' "$@" -H "Authorization: Bearer $token" 2>/dev/null)
+	response=$(platform_curl -sS -m 30 -w '\n%{http_code}' "$@" -H "Authorization: Bearer $token" 2>/dev/null)
 	status=$(tail -n1 <<<"$response")
 	sed '$d' <<<"$response"
 	if [ "$status" != "$wanted" ]; then
@@ -654,7 +704,10 @@ cmd_status() {
 		printf 'operator (%s %s): %s\n' "$OPERATOR_CHART" "$CHART_VERSION" "$line_value"
 
 		if mailpit_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
-		printf 'Mailpit (%s): %s, http://mail.%s:%s\n' "$MAILPIT_IMAGE" "$line_value" "$domain" "$host_http_port"
+		printf 'Mailpit (%s): %s, https://mail.%s:%s\n' "$MAILPIT_IMAGE" "$line_value" "$domain" "$host_https_port"
+
+		if https_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'HTTPS (cert-manager %s, local CA %s): %s\n' "$CERT_MANAGER_CHART_VERSION" "$ca_cert" "$line_value"
 
 		if db_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
 		printf 'platform database (%s): %s\n' "$PLATFORM_POSTGRES_IMAGE" "$line_value"
@@ -847,7 +900,7 @@ cmd_mcp() {
 	fi
 	note "starting mcp-server-supabase $MCP_SERVER_VERSION against $(api_url), scoped to project $ref"
 	printf 'point an MCP client at stdio, or press Ctrl-C to stop\n' >&2
-	exec node "$here/e2e/node_modules/@supabase/mcp-server-supabase/dist/cli.js" \
+	NODE_EXTRA_CA_CERTS=$ca_cert exec node "$here/e2e/node_modules/@supabase/mcp-server-supabase/dist/cli.js" \
 		--api-url "$(api_url)" --access-token "$token" --project-ref "$ref" \
 		--features "${FEATURES:-account,database,development,functions}"
 }

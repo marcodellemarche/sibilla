@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"testing"
 
 	"helm.sh/helm/v4/pkg/chart"
@@ -34,6 +35,21 @@ func TestOperatorChartArchiveMatchesThePins(t *testing.T) {
 
 	checkChartArchive(t, "deploy/charts/supabase-operator.tgz", OperatorChartArchive,
 		versions.OperatorChartSHA256, versions.OperatorChart, versions.ChartVersion)
+}
+
+// cert-manager is installed by the scripts, not by the API, so its archive is
+// read from disk rather than embedded.
+func TestCertManagerChartArchiveMatchesThePins(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	archive, err := os.ReadFile("charts/cert-manager.tgz")
+	if err != nil {
+		t.Fatalf("read the cert-manager chart: %v", err)
+	}
+	checkChartArchive(t, "deploy/charts/cert-manager.tgz", archive,
+		versions.CertManagerChartSHA256, "cert-manager", versions.CertManagerChartVersion)
 }
 
 // checkChartArchive holds the three files that have to agree for one chart: the

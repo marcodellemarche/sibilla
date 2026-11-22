@@ -2,12 +2,19 @@
 # installs the project chart with the result. Default set of decision 0004.
 
 project:
-  publicUrl: "http://__NAME__.sibilla.localhost:18000"
+  publicUrl: "https://__NAME__.sibilla.localhost:18443"
 
 ingress:
   enable: true
   className: traefik
   host: "__NAME__.sibilla.localhost"
+  annotations:
+    cert-manager.io/cluster-issuer: sibilla-local-ca
+  tls:
+    - secretName: "__NAME__-supabase-project-https"
+      hosts:
+        - "__NAME__.sibilla.localhost"
+        - "__NAME__.studio.sibilla.localhost"
 
 # Postgres serves TLS so the 5432 router can route by the server name. The
 # overlay is a strategic merge: containers merge by name, but args has no merge
@@ -116,9 +123,9 @@ vector:
 auth:
   config:
     - name: GOTRUE_SITE_URL
-      value: "http://__NAME__.sibilla.localhost:18000"
+      value: "https://__NAME__.sibilla.localhost:18443"
     - name: GOTRUE_URI_ALLOW_LIST
-      value: "http://__NAME__.sibilla.localhost:18000"
+      value: "https://__NAME__.sibilla.localhost:18443"
     - name: GOTRUE_DISABLE_SIGNUP
       value: "false"
     - name: GOTRUE_EXTERNAL_EMAIL_ENABLED

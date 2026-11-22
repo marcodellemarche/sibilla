@@ -1,0 +1,10 @@
+# Let's Encrypt's place in the local environment, which cannot reach it.
+# scripts/env.sh writes the CA into the Secret.
+
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: sibilla-local-ca
+spec:
+  ca:
+    secretName: sibilla-local-ca

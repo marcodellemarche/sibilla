@@ -1,0 +1,27 @@
+# Port 80 only redirects (decision 0018). sibilla-tls holds the operator's
+# certificate, or the one deploy/https-certificate.yaml has cert-manager issue.
+
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: TLSStore
+metadata:
+  name: default
+  namespace: sibilla-system
+spec:
+  defaultCertificate:
+    secretName: sibilla-tls

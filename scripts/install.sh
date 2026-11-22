@@ -32,6 +32,9 @@ smtp_host=""
 smtp_port="25"
 smtp_sender="Sibilla"
 with_test_mail=false
+acme_email=""
+tls_cert=""
+tls_key=""
 
 # The image tags the bundle carries, from bundle.env, and the URLs the summary
 # prints; main sets them.
@@ -60,9 +63,15 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --smtp-host <h>       the SMTP server a project's auth sends mail through
   --smtp-port <p>       its port, 25 by default
   --smtp-sender <name>  the sender name that mail carries
+  --acme-email <e>      get every certificate from Let's Encrypt, which
+                        writes to this address about the account
+  --tls-cert <file>     a certificate (PEM, with its chain) for *.<d> and
+  --tls-key <file>      *.studio.<d>, and its key, instead of Let's Encrypt
   -h, --help            this text
 
-The install is HTTP only, on port 80. The admin password is written to
+Every host answers on HTTPS (443); port 80 only redirects. Pass --acme-email,
+or --tls-cert and --tls-key. To renew a certificate you brought, run the
+install again with the new files. The admin password is written to
 /var/lib/sibilla/admin-password (mode 600) and printed once.
 EOF
 }
@@ -76,6 +85,9 @@ parse_args() {
 		--smtp-host) smtp_host=${2:-}; shift 2 || die "--smtp-host needs a value" ;;
 		--smtp-port) smtp_port=${2:-}; shift 2 || die "--smtp-port needs a value" ;;
 		--smtp-sender) smtp_sender=${2:-}; shift 2 || die "--smtp-sender needs a value" ;;
+		--acme-email) acme_email=${2:-}; shift 2 || die "--acme-email needs a value" ;;
+		--tls-cert) tls_cert=${2:-}; shift 2 || die "--tls-cert needs a value" ;;
+		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
 		-h | --help) usage; exit 0 ;;
 		*) usage >&2; die "unknown argument: $1" ;;
 		esac
@@ -96,6 +108,33 @@ parse_args() {
 		smtp_sender="Sibilla test mail"
 	fi
 	[[ "$smtp_port" =~ ^[0-9]+$ ]] || die "--smtp-port must be a port number, not '$smtp_port'"
+	if [ -n "$acme_email" ] && { [ -n "$tls_cert" ] || [ -n "$tls_key" ]; }; then
+		die "--acme-email and --tls-cert are two ways to get certificates: pick one"
+	fi
+	if [ -n "$acme_email" ]; then
+		[[ "$acme_email" == *@*.* ]] || die "--acme-email must be an email address, not '$acme_email'"
+	else
+		[ -n "$tls_cert" ] && [ -n "$tls_key" ] ||
+			die "every host is served on HTTPS: pass --acme-email for Let's Encrypt, or --tls-cert and --tls-key"
+	fi
+}
+
+# check_certificate refuses a certificate that would leave a host unverifiable:
+# it must cover the platform hosts and any project and Studio host, and the key
+# must be its own.
+check_certificate() {
+	local host
+	command -v openssl >/dev/null || die "checking --tls-cert needs openssl (apt-get install openssl)"
+	[ -r "$tls_cert" ] || die "cannot read --tls-cert $tls_cert"
+	[ -r "$tls_key" ] || die "cannot read --tls-key $tls_key"
+	openssl x509 -in "$tls_cert" -noout -checkend 86400 >/dev/null ||
+		die "$tls_cert is not a certificate, or it expires within a day"
+	for host in "console.$domain" "api.$domain" "any-project.$domain" "any-project.studio.$domain"; do
+		openssl x509 -in "$tls_cert" -noout -checkhost "$host" | grep -q ' does match ' ||
+			die "$tls_cert does not cover $host: it needs *.$domain and *.studio.$domain"
+	done
+	[ "$(openssl x509 -in "$tls_cert" -noout -pubkey)" = "$(openssl pkey -in "$tls_key" -pubout 2>/dev/null)" ] ||
+		die "$tls_key is not the key of $tls_cert"
 }
 
 # --- preflight ------------------------------------------------------------------
@@ -115,7 +154,7 @@ require_arch() {
 verify_bundle() {
 	local file want
 	step "checking the bundle"
-	for file in k3s helm images.tar "charts/$OPERATOR_CHART.tgz"; do
+	for file in k3s helm images.tar "charts/$OPERATOR_CHART.tgz" charts/cert-manager.tgz; do
 		[ -f "$bundle/$file" ] || die "the bundle has no $file"
 	done
 	[ -f "$bundle/SHA256SUMS" ] || die "the bundle has no SHA256SUMS"
@@ -145,7 +184,15 @@ already_installed() {
 		[ "$(state_value SMTP_HOST)" = "$smtp_host" ] &&
 		[ "$(state_value SMTP_PORT)" = "$smtp_port" ] &&
 		[ "$(state_value SMTP_SENDER)" = "$smtp_sender" ] &&
-		[ "$(state_value TEST_MAIL)" = "$with_test_mail" ]
+		[ "$(state_value TEST_MAIL)" = "$with_test_mail" ] &&
+		[ "$(state_value TLS)" = "$(tls_source)" ]
+}
+
+# tls_source is what the install record keeps of the certificate choice: the
+# ACME address, or "own" for a certificate the operator brings, whose files may
+# change on every run.
+tls_source() {
+	if [ -n "$acme_email" ]; then printf 'acme:%s' "$acme_email"; else printf own; fi
 }
 
 # refuse_foreign_k3s refuses a machine whose k3s this install did not make.
@@ -179,7 +226,7 @@ refuse_taken_ports() {
 		return 0
 	fi
 	local port
-	for port in 80 5432; do
+	for port in 80 443 5432; do
 		port_free "$port" ||
 			die "port $port is taken, and the platform needs it. What listens: $(port_listener "$port")"
 	done
@@ -307,6 +354,71 @@ install_operator() {
 	note "operator ready"
 }
 
+# --- HTTPS -----------------------------------------------------------------------
+
+# install_https makes Traefik serve every host on 443 and redirect 80 (decision
+# 0018): with the operator's certificate as the default one, or with cert-manager
+# and Let's Encrypt.
+install_https() {
+	step "setting up HTTPS"
+	mkdir -p "$state_dir/manifests"
+	k3s kubectl create namespace "$namespace" >/dev/null 2>&1 || true
+	# k3s installs Traefik's CRDs a little after the node is ready.
+	local _
+	for _ in $(seq 60); do
+		k3s kubectl get crd tlsstores.traefik.io >/dev/null 2>&1 && break
+		sleep 5
+	done
+	k3s kubectl wait --for=condition=Established crd/tlsstores.traefik.io --timeout=300s >/dev/null ||
+		die "Traefik's TLSStore CRD did not appear"
+	if [ -n "$acme_email" ]; then
+		install_cert_manager
+		render_manifest "$bundle/deploy/letsencrypt.yaml" "$state_dir/manifests/letsencrypt.yaml" \
+			"ACME_EMAIL=$acme_email" || die "cannot render the Let's Encrypt issuer"
+		k3s kubectl apply -f "$state_dir/manifests/letsencrypt.yaml" >/dev/null ||
+			die "cannot apply the Let's Encrypt issuer"
+		local hosts="api.$domain, console.$domain"
+		[ "$with_test_mail" = true ] && hosts="$hosts, mail.$domain"
+		render_https "$bundle" "$state_dir/manifests" "$domain" letsencrypt "$hosts" ||
+			die "cannot render the HTTPS manifests"
+		k3s kubectl apply -f "$state_dir/manifests/https.yaml" -f "$state_dir/manifests/https-certificate.yaml" >/dev/null ||
+			die "cannot apply the HTTPS manifests"
+		note "Let's Encrypt issues the platform certificate once api.$domain and console.$domain reach this server on port 80"
+	else
+		apply_own_certificate
+		render_https "$bundle" "$state_dir/manifests" "$domain" "" "" ||
+			die "cannot render the HTTPS manifests"
+		k3s kubectl apply -f "$state_dir/manifests/https.yaml" >/dev/null ||
+			die "cannot apply the HTTPS manifests"
+		note "every host is served with $tls_cert"
+	fi
+}
+
+install_cert_manager() {
+	note "installing cert-manager $CERT_MANAGER_CHART_VERSION"
+	timeout 600 helm upgrade --install cert-manager "$bundle/charts/cert-manager.tgz" \
+		--namespace cert-manager --create-namespace --set crds.enabled=true \
+		--wait --timeout 10m >/dev/null ||
+		die "cert-manager did not install and become ready"
+}
+
+# apply_own_certificate writes the operator's certificate into the Secret the
+# default TLSStore names; Traefik picks a changed Secret up on its own.
+apply_own_certificate() {
+	k3s kubectl create secret tls sibilla-tls -n "$namespace" --cert "$tls_cert" --key "$tls_key" \
+		--dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null ||
+		die "cannot write the certificate into the cluster"
+}
+
+# wait_platform_certificate waits for Let's Encrypt, but a certificate that is
+# not there yet is no reason to fail the install: DNS may still be on its way.
+wait_platform_certificate() {
+	[ -n "$acme_email" ] || return 0
+	k3s kubectl wait -n "$namespace" --for=condition=Ready certificate/sibilla-platform --timeout=300s >/dev/null 2>&1 && return 0
+	printf 'install: warning: Let'"'"'s Encrypt has not issued the platform certificate yet. Check that api.%s and console.%s resolve to this server and that port 80 is open, then: k3s kubectl describe certificate -n %s sibilla-platform\n' \
+		"$domain" "$domain" "$namespace" >&2
+}
+
 # ensure_database_password generates the platform database's password once and
 # keeps it in a Secret: it is in no manifest, so applying one cannot reset it.
 ensure_database_password() {
@@ -328,7 +440,8 @@ install_platform() {
 	render_platform "$bundle" "$state_dir/manifests" \
 		"DOMAIN=$domain" \
 		"PUBLIC_URL_PORT=" \
-		"CONSOLE_URL=http://console.$domain" \
+		"TLS_ISSUER=$([ -n "$acme_email" ] && printf letsencrypt)" \
+		"CONSOLE_URL=https://console.$domain" \
 		"API_URL=http://sibilla-api.$namespace.svc" \
 		"SMTP_HOST=$smtp_host" \
 		"SMTP_PORT=$smtp_port" \
@@ -364,7 +477,8 @@ install_platform() {
 wait_api_ready() {
 	local _ code
 	for _ in $(seq 60); do
-		code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$api_url/healthz" 2>/dev/null || true)
+		# -k: this waits for the API, and Let's Encrypt may not have issued yet.
+		code=$(curl -k -s -o /dev/null -m 5 -w '%{http_code}' "$api_url/healthz" 2>/dev/null || true)
 		[ "$code" = 200 ] && return 0
 		sleep 5
 	done
@@ -410,6 +524,7 @@ record_install() {
 		printf 'SMTP_PORT=%s\n' "$smtp_port"
 		printf 'SMTP_SENDER=%s\n' "$smtp_sender"
 		printf 'TEST_MAIL=%s\n' "$with_test_mail"
+		printf 'TLS=%s\n' "$(tls_source)"
 	} >"$state_file"
 	chmod 600 "$state_file"
 }
@@ -418,10 +533,10 @@ print_summary() {
 	printf '\nSibilla is installed.\n'
 	printf '  console: %s\n' "$console_url"
 	printf '  API:     %s\n' "$api_url"
-	printf '  projects: http://<ref>.%s\n' "$domain"
+	printf '  projects: https://<ref>.%s\n' "$domain"
 	printf '  database: db.<ref>.%s:5432 (TLS, the server name picks the project)\n' "$domain"
 	if [ "$with_test_mail" = true ]; then
-		printf '  mail:    http://mail.%s\n' "$domain"
+		printf '  mail:    https://mail.%s\n' "$domain"
 	fi
 	printf '  first user: %s\n' "$admin_email"
 	printf '  its password: %s (root only)\n' "$password_file"
@@ -433,16 +548,23 @@ main() {
 	require_arch
 	verify_bundle
 	refuse_foreign_k3s
+	if [ -z "$acme_email" ]; then
+		check_certificate
+	fi
 
-	api_url="http://api.$domain"
-	console_url="http://console.$domain"
+	api_url="https://api.$domain"
+	console_url="https://console.$domain"
 	# shellcheck disable=SC2153 # MAILPIT_IMAGE is the pin, mailpit_image the value
 	if [ "$with_test_mail" = true ]; then
 		mailpit_image=$MAILPIT_IMAGE
 	fi
 
 	if already_installed; then
-		printf 'Sibilla is already installed for %s with these arguments: nothing to do.\n' "$domain"
+		if [ -z "$acme_email" ]; then
+			apply_own_certificate
+			note "certificate $tls_cert applied"
+		fi
+		printf 'Sibilla is already installed for %s with these arguments: nothing else to do.\n' "$domain"
 		print_summary
 		return 0
 	fi
@@ -459,8 +581,10 @@ main() {
 	install_k3s
 	import_images
 	install_operator
+	install_https
 	install_platform
 	wait_api_ready
+	wait_platform_certificate
 	bootstrap_admin
 	record_install
 	print_summary

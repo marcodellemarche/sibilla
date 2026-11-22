@@ -13,12 +13,16 @@ vm_dir="$here/.cache/vm"
 ssh_key="$vm_dir/id_ed25519"
 known_hosts="$vm_dir/known_hosts"
 ssh_port=2222
-http_port=18080
+https_port=18443
 domain=vm.sibilla.localhost
+# The CA scripts/vm.sh signed the VM's certificate with: curl and the CLI
+# trust it the way an operator's clients trust a real one.
+export CURL_CA_BUNDLE="$vm_dir/ca.crt"
+export NODE_EXTRA_CA_CERTS="$vm_dir/ca.crt"
 vm_user=ubuntu
 
-api_url="http://api.$domain:$http_port"
-mail_api="http://mail.$domain:$http_port/api/v1"
+api_url="https://api.$domain:$https_port"
+mail_api="https://mail.$domain:$https_port/api/v1"
 cli_profile="$vm_dir/cli-profile.yaml"
 cli="$here/e2e/node_modules/supabase/dist/supabase.js"
 
@@ -106,7 +110,7 @@ mailpit_answers() {
 auth_health() {
 	local code
 	code=$(curl -s -o /dev/null -m 30 -w '%{http_code}' \
-		-H "apikey: $publishable" "http://$ref.$domain:$http_port/auth/v1/health")
+		-H "apikey: $publishable" "https://$ref.$domain:$https_port/auth/v1/health")
 	[ "$code" = 200 ] || { printf 'auth health answered %s\n' "$code"; return 1; }
 }
 
@@ -118,7 +122,7 @@ push_migration() {
 	cat >"$cli_profile" <<EOF
 name: sibilla-vm
 api_url: $api_url
-dashboard_url: http://console.$domain:$http_port
+dashboard_url: https://console.$domain:$https_port
 project_host: $domain
 EOF
 	workdir=$(mktemp -d) || return 1

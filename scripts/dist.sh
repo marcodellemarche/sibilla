@@ -73,6 +73,10 @@ install -m 0644 "$here/deploy/versions.env" "$work/versions.env"
 install -m 0644 "$here/deploy/platform.yaml" "$work/deploy/platform.yaml"
 install -m 0644 "$here/deploy/mailpit.yaml" "$work/deploy/mailpit.yaml"
 install -m 0644 "$here/deploy/charts/$OPERATOR_CHART.tgz" "$work/charts/$OPERATOR_CHART.tgz"
+install -m 0644 "$here/deploy/charts/cert-manager.tgz" "$work/charts/cert-manager.tgz"
+for manifest in https.yaml https-certificate.yaml letsencrypt.yaml; do
+	install -m 0644 "$here/deploy/$manifest" "$work/deploy/$manifest"
+done
 install -m 0755 "$downloads/k3s-$K3S_VERSION" "$work/k3s"
 install -m 0755 "$cache/helm-$HELM_VERSION" "$work/helm"
 mv "$cache/images.tar" "$work/images.tar"
