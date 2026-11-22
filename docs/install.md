@@ -2,7 +2,7 @@
 
 One command installs the platform on a fresh Ubuntu 24.04 server (amd64): k3s, the community operator, the platform database, the API, the console, the 5432 router and, on a test install, Mailpit. After it, a project can be created through the API and reached from another machine, and the CLI links it and pushes a migration through the router.
 
-The install is HTTP only, on port 80. TLS, upgrades and ARM are not part of it.
+Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). Upgrades and ARM are not part of the install.
 
 ## The bundle
 
@@ -13,7 +13,9 @@ The install is HTTP only, on port 80. TLS, upgrades and ARM are not part of it.
 | `install.sh` | the install, run as root on the server |
 | `manifests.sh` | the renderer that fills the manifest placeholders |
 | `deploy/platform.yaml`, `deploy/mailpit.yaml` | the platform and the test mail catcher, with `__PLACEHOLDERS__` |
+| `deploy/https.yaml`, `deploy/https-certificate.yaml`, `deploy/letsencrypt.yaml` | the HTTPS setup: the redirect and the default certificate, the platform certificate and the Let's Encrypt issuer |
 | `charts/supabase-operator.tgz` | the pinned operator chart, so the install needs no chart repository |
+| `charts/cert-manager.tgz` | the pinned cert-manager chart, installed only for Let's Encrypt |
 | `k3s` | the pinned k3s binary, checked by SHA-256 before it runs |
 | `helm` | the pinned Helm CLI, checked by SHA-256 |
 | `images.tar` | our three images (API, console, router) as one `docker save` archive |
@@ -21,7 +23,7 @@ The install is HTTP only, on port 80. TLS, upgrades and ARM are not part of it.
 | `bundle.env` | the version the bundle was built from, which the image tags carry |
 | `SHA256SUMS` | the checksum of each file, checked before anything runs |
 
-Upstream images (Postgres, GoTrue, PostgREST, Realtime, storage, Studio, Envoy, the operator) are not in the bundle: the server pulls them from their registries, at the versions pinned in `deploy/versions.env`.
+Upstream images (Postgres, GoTrue, PostgREST, Realtime, storage, Studio, Envoy, the operator, cert-manager) are not in the bundle: the server pulls them from their registries, at the versions pinned in `deploy/versions.env`.
 
 ## Installing
 
@@ -30,7 +32,8 @@ Copy the bundle to the server, unpack it, run the script:
 ```sh
 tar -xzf sibilla-<version>.tar.gz
 sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
-  --smtp-host smtp.example.com --smtp-port 587 --smtp-sender Sibilla
+  --smtp-host smtp.example.com --smtp-port 587 --smtp-sender Sibilla \
+  --acme-email me@example.com
 ```
 
 For a test install with a mail catcher instead of a real SMTP server, pass `--with-test-mail`: Mailpit answers at `mail.<domain>` and every project's auth sends its mail there.
@@ -41,17 +44,33 @@ For a test install with a mail catcher instead of a real SMTP server, pass `--wi
 | `--admin-email <e>` | the first user, and the address its password belongs to |
 | `--with-test-mail` | install Mailpit at `mail.<domain>` |
 | `--smtp-host <h>`, `--smtp-port <p>`, `--smtp-sender <name>` | where a project's auth sends mail, when it is not the test catcher |
+| `--acme-email <e>` | get the certificates from Let's Encrypt; it writes to this address about the account |
+| `--tls-cert <file>`, `--tls-key <file>` | a certificate you bring (PEM, chain included) and its key, instead of Let's Encrypt |
 
 Every name under the domain must resolve to the server, at the API, the console, the project hosts and the Studio hosts. A wildcard `*.<domain>` record covers the projects and Studio; the API and console are two more records, or part of the same wildcard.
+
+## Certificates
+
+Pass exactly one of the two.
+
+**Let's Encrypt** (`--acme-email`). The install adds cert-manager and an issuer for the Let's Encrypt production directory with the HTTP-01 challenge. One certificate covers `api.<domain>` and `console.<domain>` (and `mail.<domain>` on a test install); every project gets its own for `<ref>.<domain>` and `<ref>.studio.<domain>` when it is created, and loses it when it is deleted. cert-manager renews them. What it needs:
+
+- the DNS records above, public, pointing at the server;
+- ports 80 and 443 reachable from the internet: Let's Encrypt fetches the challenge on 80, follows the redirect to 443 and reads it there;
+- at most 50 new certificates a week for one registered domain (Let's Encrypt's limit): one per project plus one for the platform. Create more projects than that in a week and bring a wildcard instead.
+
+A project answers with a valid certificate a few seconds to a minute after it is created; until then the server presents its fallback certificate. When the platform certificate is not issued within five minutes the install still finishes, with a warning; `k3s kubectl describe certificate -n sibilla-system sibilla-platform` says why (usually DNS or a closed port 80).
+
+**Your own certificate** (`--tls-cert`, `--tls-key`). It must cover `*.<domain>` and `*.studio.<domain>`: the install checks every name it needs and that the key belongs to the certificate, and refuses otherwise. It becomes the server's default certificate, so every project is covered with nothing issued per project. A wildcard from Let's Encrypt needs the DNS-01 challenge and your DNS provider's credentials: get it with your own tooling (certbot with your provider's plugin, for instance) and bring it. To renew, run the install again with the same arguments and the new files: it replaces the certificate and changes nothing else.
 
 The script:
 
 1. Checks the bundle against `SHA256SUMS`, and k3s and helm against their pins.
-2. Refuses a machine whose k3s it did not make, and one whose port 80 or 5432 is already taken.
+2. Refuses a machine whose k3s it did not make, and one whose port 80, 443 or 5432 is already taken. With `--tls-cert`, refuses a certificate that does not cover the names or does not match the key.
 3. Writes `/etc/sibilla/resolv.conf`, without the host's search domains, and points the kubelet at it.
 4. Installs k3s `v1.37.2+k3s1` as a systemd unit and waits for the node.
 5. Imports `images.tar` into k3s's containerd.
-6. Installs the operator chart, then the platform, and waits until the database, the API, the console and the router are ready.
+6. Installs the operator chart, then HTTPS (the redirect on port 80, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console and the router are ready.
 7. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).
 8. Prints the console URL, the API URL and where the password is.
 
@@ -61,10 +80,10 @@ Run it a second time with the same arguments and it says the install is already 
 
 | What | Where |
 |---|---|
-| Console | `http://console.<domain>` |
-| API | `http://api.<domain>` |
-| A project | `http://<ref>.<domain>` |
-| Studio | `http://<ref>.studio.<domain>` |
+| Console | `https://console.<domain>` |
+| API | `https://api.<domain>` |
+| A project | `https://<ref>.<domain>` |
+| Studio | `https://<ref>.studio.<domain>` |
 | A project's database | `db.<ref>.<domain>:5432`, TLS, the server name picks the project |
 | The first user's password | `/var/lib/sibilla/admin-password`, root only |
 | Its access token | `/var/lib/sibilla/admin-token`, root only |

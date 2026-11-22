@@ -8,7 +8,7 @@ It holds no state of its own and never touches the platform database, the cluste
 
 There is no sign-up: an administrator runs `sibilla-api admin bootstrap`, which sets the user's password (argon2id, `internal/password`) as well as creating the user and its organization. A user without a password cannot sign in and keeps using an access token.
 
-`POST /sign-in` with an email and a password asks the API for a console token and keeps it in memory, behind a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the console is served over HTTPS (`SIBILLA_CONSOLE_SECURE_COOKIES` forces it either way). A restart of the console signs everyone out, which decision 0014 accepts with one replica.
+`POST /sign-in` with an email and a password asks the API for a console token and keeps it in memory, behind a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the console is served over HTTPS (`SIBILLA_CONSOLE_SECURE_COOKIES` forces it either way; the platform manifest sets it to `true`, since every host is HTTPS). A restart of the console signs everyone out, which decision 0014 accepts with one replica.
 
 Every state-changing form carries a per-session token in a hidden `csrf` field. The sign-in form has no session yet, so it uses a double submit: the same token is in a cookie the form sets when it renders.
 
@@ -57,7 +57,7 @@ Each project's stock Studio is served on a host of its own, `<ref>.studio.<domai
 The hand-off has three steps.
 
 1. The project page's "Open Studio" link goes to `GET /projects/{ref}/studio` on the console, which calls `POST /platform/projects/{ref}/studio-ticket` with the user's token.
-2. The API makes a one-time ticket (60 seconds, bound to the ref and to the console token that asked for it) and answers the address `http://<ref>.studio.<domain>/_sibilla/enter?ticket=...`; the console redirects the browser there.
+2. The API makes a one-time ticket (60 seconds, bound to the ref and to the console token that asked for it) and answers the address `https://<ref>.studio.<domain>/_sibilla/enter?ticket=...`; the console redirects the browser there.
 3. The API spends the ticket, sets a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie on the Studio host, and redirects to `/`. From then on the API proxies every request on that host to the project's Envoy, adding the Envoy basic auth credential from `<fullname>-envoy-auth` and dropping any `WWW-Authenticate` from the answer, so the browser never sees the credential and never gets a basic auth prompt.
 
 A Studio session lives in the API's memory, tied to the user, the project and the console token that asked for the ticket. It ends when its console token is revoked or expires, or when the user leaves the organization: the API checks on a request and caches the answer for at most 30 seconds, so signing out of the console closes Studio within that window. A request for a host, a project or a session that does not check out is `403`, never a redirect, so the answer says nothing about which projects exist. Studio's streaming answers and its WebSocket upgrades are passed through unchanged.

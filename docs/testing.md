@@ -6,7 +6,9 @@ How to verify anything. This file grows with the harness; today it describes `ma
 
 `scripts/env.sh`, driven through Make targets, brings up everything a project needs on a development machine: a k3d cluster `sibilla-dev`, the pinned community operator, the Mailpit mail catcher, one namespace per project and one host name per project. `deploy/versions.env` holds every pinned version; scripts read it and nothing else.
 
-Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host ports 18000 (the ingress), 12345 (the image registry) and 5432 (the database router) free. The GitHub runner ships a Postgres on 5432, so CI stops it before `make e2e`; `env-up` refuses to create the cluster when something already holds the port, instead of letting that Postgres take the traffic. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18000.
+Prerequisites: Docker, kubectl, helm, curl, awk, jq, openssl; `*.sibilla.localhost` resolving to the loopback address, which systemd-resolved does on this machine and the GitHub Actions runner does too; host ports 18443 (the ingress on HTTPS), 18000 (its redirect from HTTP), 12345 (the image registry) and 5432 (the database router) free. The GitHub runner ships a Postgres on 5432, so CI stops it before `make e2e`; `env-up` refuses to create the cluster when something already holds the port, instead of letting that Postgres take the traffic. k3d is downloaded into `.cache/`, verified by checksum, nothing is installed system-wide. Port 443 is taken on the host, which is why the ingress answers on 18443.
+
+Every host is HTTPS (decision 0018). `env-up` makes a local CA once in `.cache/local-env/ca.crt` (kept across `env-down`, so a client that trusts it keeps trusting it), installs the pinned cert-manager with a `ClusterIssuer` of kind `CA` named `sibilla-local-ca`, and issues the platform certificate (API, console, Mailpit) as Traefik's default. Each project's Ingress asks the same issuer for a certificate covering `<ref>.sibilla.localhost` and `<ref>.studio.sibilla.localhost`: the Let's Encrypt path with another issuer. Port 18000 answers only with a redirect. curl needs `--cacert .cache/local-env/ca.crt`, Node and the CLI `NODE_EXTRA_CA_CERTS=.cache/local-env/ca.crt`.
 
 | Target | What it does |
 |---|---|
@@ -24,17 +26,17 @@ Prerequisites: Docker, kubectl, helm, curl, awk, jq; `*.sibilla.localhost` resol
 
 The host change: the environment raises `fs.inotify.max_user_instances` to 512 through the privileged node container when it is lower (Envoy aborts at the Linux default 128, and the limit is per user on the whole host, not namespaced). It prints `HOST CHANGE`, saves the original value under `.cache/local-env/inotify-original`, and `make env-down` restores it. After `env-down` the value is what it was before, and no container, volume or network named `sibilla-dev` is left.
 
-Projects answer at `http://<ref>.sibilla.localhost:18000`: the platform generates the ref (20 lowercase letters) at `POST /v1/projects`, and every later step addresses the project through it. A client on the host uses the publishable key as `apikey`. Mailpit's UI and query API are at `http://mail.sibilla.localhost:18000` (`/api/v1/messages`), and every project's auth sends its mail there with `GOTRUE_MAILER_AUTOCONFIRM=false`, so sign-ups and magic links really produce an email whose links point back at the project URL. The keys file `.cache/local-env/project-<ref>.env` holds `PROJECT_REF`, `PROJECT_URL`, `PUBLISHABLE_KEY` and `SECRET_KEY` for tests, all from `GET /v1/projects/{ref}/api-keys?reveal=true`. No database password is in it: a test that needs one mints a login role through `POST /v1/projects/{ref}/cli/login-role`, which is what the CLI does too.
+Projects answer at `https://<ref>.sibilla.localhost:18443`: the platform generates the ref (20 lowercase letters) at `POST /v1/projects`, and every later step addresses the project through it. A client on the host uses the publishable key as `apikey`. Mailpit's UI and query API are at `https://mail.sibilla.localhost:18443` (`/api/v1/messages`), and every project's auth sends its mail there with `GOTRUE_MAILER_AUTOCONFIRM=false`, so sign-ups and magic links really produce an email whose links point back at the project URL. The keys file `.cache/local-env/project-<ref>.env` holds `PROJECT_REF`, `PROJECT_URL`, `PUBLISHABLE_KEY` and `SECRET_KEY` for tests, all from `GET /v1/projects/{ref}/api-keys?reveal=true`. No database password is in it: a test that needs one mints a login role through `POST /v1/projects/{ref}/cli/login-role`, which is what the CLI does too.
 
 A project's database is reachable from the host at `db.<ref>.sibilla.localhost:5432`, the platform's router. TLS is on in every project's Postgres, with a self-signed certificate the engine generated for that name, and the router picks the project from the server name in the handshake. A plaintext connection gets `this port needs TLS and the server name of a known project`.
 
-Each project's Studio answers at `http://<ref>.studio.sibilla.localhost:18000`: a wildcard Ingress for `*.studio.sibilla.localhost` sends those hosts to the API, which routes them by the `Host` header. The tenant hosts `<ref>.sibilla.localhost:18000` do not match it.
+Each project's Studio answers at `https://<ref>.studio.sibilla.localhost:18443`: a wildcard Ingress for `*.studio.sibilla.localhost` sends those hosts to the API, which routes them by the `Host` header. The tenant hosts `<ref>.sibilla.localhost` do not match it.
 
 The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
 
 ## The console
 
-The console runs in the cluster next to the API, at `http://console.sibilla.localhost:18000`, and is built and deployed by `env-up` like the rest; `make env-console` rebuilds only it. It has its own line in `make env-status`. `docs/spec/console.md` has the pages and the `/platform/` routes.
+The console runs in the cluster next to the API, at `https://console.sibilla.localhost:18443`, and is built and deployed by `env-up` like the rest; `make env-console` rebuilds only it. It has its own line in `make env-status`. `docs/spec/console.md` has the pages and the `/platform/` routes.
 
 The Studio proxy's tests are `go test ./cmd/sibilla-api -run TestStudio`: they run the ticket route and the Studio host against a fake upstream and a real store, and cover the wrong ref, a reused ticket, an expired ticket, a revoked console token, a missing cookie, a forged cookie, another organization's user and the credential never reaching the browser.
 
@@ -48,7 +50,7 @@ The platform itself runs in the cluster: its Postgres (`sibilla-db`, a StatefulS
 
 A k3d registry (`sibilla-dev-registry`, host port 12345) receives the built image, so `env-api` is a build, a push and a rollout restart, seconds when the caches are warm. The database password is generated at `env-up` into the `sibilla-db` Secret and never written to the repository or printed; `env-bootstrap` writes the bootstrap token to `.cache/local-env/platform-token` with mode 600.
 
-The API is reachable at `http://api.sibilla.localhost:18000`: `GET /healthz` answers `ok` when the store answers a ping, and `GET /v1/organizations` with `Authorization: Bearer <token>` answers the token's organizations as `[{"id": <slug>, "name": <name>}]`; every refusal, missing, malformed, unknown, revoked or expired, is 401 with a JSON `message` body. Requests are logged one line each (method, path, status, duration) and the token never appears in a log.
+The API is reachable at `https://api.sibilla.localhost:18443`: `GET /healthz` answers `ok` when the store answers a ping, and `GET /v1/organizations` with `Authorization: Bearer <token>` answers the token's organizations as `[{"id": <slug>, "name": <name>}]`; every refusal, missing, malformed, unknown, revoked or expired, is 401 with a JSON `message` body. Requests are logged one line each (method, path, status, duration) and the token never appears in a log.
 
 `make env-bootstrap EMAIL=<e>` runs `sibilla-api admin bootstrap` in the API pod: it creates the user and the organization if they do not exist (as `store.SystemActor`), sets the user's password from stdin, issues a new token as that user and prints only the token on stdout, which the script captures. Running it twice issues a second token, keeps the first working and sets the password again to the same one.
 
@@ -58,7 +60,7 @@ The API is reachable at `http://api.sibilla.localhost:18000`: `GET /healthz` ans
 
 A project created with `POST /v1/projects` becomes `ACTIVE_HEALTHY` on its own: a reconciler inside the API process reads the projects in `creating` and `deleting` from the platform database every five seconds and calls the engine. The routes, the status mapping and what the reconciler does are in `spec/projects.md`.
 
-`make platform-smoke` proves the lifecycle end to end: it creates a project, restarts the API pod while the project is installing (the new pod resumes from the store), waits for `ACTIVE_HEALTHY` through `GET /v1/projects/{ref}`, reads `api-keys?reveal=true`, checks `GET http://<ref>.sibilla.localhost:18000/auth/v1/health` with the publishable key is 200, checks a user of another organization gets 404, `DELETE`s the project, waits for `GET` to be 404 and the namespace to be gone, and reads the audit log. A project a failed run leaves behind is deleted through the API on exit.
+`make platform-smoke` proves the lifecycle end to end: it creates a project, restarts the API pod while the project is installing (the new pod resumes from the store), waits for `ACTIVE_HEALTHY` through `GET /v1/projects/{ref}`, reads `api-keys?reveal=true`, checks `GET https://<ref>.sibilla.localhost:18443/auth/v1/health` with the publishable key is 200, checks a user of another organization gets 404, `DELETE`s the project, waits for `GET` to be 404 and the namespace to be gone, and reads the audit log. A project a failed run leaves behind is deleted through the API on exit.
 
 The engine's permissions are two ClusterRoles plus an admission policy (decision 0012). `sibilla-engine` is bound to the API's ServiceAccount and is the cluster-wide part: namespaces, creating RoleBindings, and `bind` limited by `resourceNames` to the other role. That other role, `sibilla-project`, holds everything the Helm SDK and the readiness rules need inside one project namespace (secrets, pods, jobs, ingresses, the operator's custom resources) and is never bound by the manifest: the engine creates a RoleBinding in each project namespace, labeled `sibilla.dev/project=true` at creation, when it creates that namespace. A ValidatingAdmissionPolicy denies the account's RoleBinding and namespace-deletion requests outside such labeled namespaces, so it cannot grant itself more anywhere else. `make platform-smoke` proves the split with `kubectl auth can-i`: no secret access in `sibilla-system`, `kube-system` or `supabase-operator`, the self-binding and a foreign namespace deletion are denied, and the account itself creates a labeled namespace with its RoleBinding and reads secrets only there.
 
@@ -105,14 +107,14 @@ To bump the charts:
 |---|---|
 | `make dist` | Builds our three images and writes `dist/sibilla-<git describe>.tar.gz`. |
 | `make vm-up` | Creates the VM and waits for SSH. Idempotent: when it is already running it says so. |
-| `make vm-install` | Copies the newest bundle to the VM and runs `install.sh` on it. The second run changes nothing. |
+| `make vm-install` | Makes a CA and a wildcard certificate for `*.vm.sibilla.localhost` and `*.studio.vm.sibilla.localhost` in `.cache/vm` (once per VM), copies them and the newest bundle to the VM and runs `install.sh --tls-cert --tls-key` on it, the bring-your-own path. The second run changes nothing. |
 | `make vm-smoke` | From this machine through the VM's forwarded ports: reads the install's token, creates a project through the API, waits for `ACTIVE_HEALTHY`, checks the publishable key answers the project's auth health, checks Mailpit, links the project with the pinned CLI and pushes a migration through the 5432 router, then deletes the project. One `PASS`/`FAIL` line per step. |
 | `make vm-status` | What is running, what the install recorded, and the node. |
 | `make vm-kubeconfig` | Copies the VM's k3s kubeconfig to `.cache/vm/kubeconfig` with its server on the forwarded port 6443, for the suite and for kubectl by hand. |
 | `make vm-down` | Stops the VM and removes `.cache/vm`. The pinned Ubuntu image stays in `.cache/vm-base`. |
 | `make vm-e2e` | The whole end-to-end suite against the VM: `dist`, `vm-up`, `vm-install`, then the suite with `SIBILLA_E2E_TARGET=vm`. The VM goes away at the end also when the suite fails; `VM_KEEP=1` keeps it. |
 
-The VM is Ubuntu 24.04 (the dated cloud image pinned in `deploy/versions.env`, checked by SHA-256), 4 CPUs and 8 GiB of RAM, with QEMU from one pinned nixpkgs revision and user-mode networking. The host forwards 2222 to the VM's SSH, 18080 to its port 80, 5432 to the router and 6443 to the Kubernetes API. A per-VM SSH key and a cloud-init seed are generated under `.cache/vm`.
+The VM is Ubuntu 24.04 (the dated cloud image pinned in `deploy/versions.env`, checked by SHA-256), 4 CPUs and 8 GiB of RAM, with QEMU from one pinned nixpkgs revision and user-mode networking. The host forwards 2222 to the VM's SSH, 18443 to its port 443, 18080 to its port 80, 5432 to the router and 6443 to the Kubernetes API. A per-VM SSH key and a cloud-init seed are generated under `.cache/vm`.
 
 The domain is `vm.sibilla.localhost`. Every name under `.localhost` resolves to loopback on the host with no DNS server involved, so this machine reaches the VM without a hosts-file edit and without depending on a public resolver: one smoke run failed when a lookup through the home router briefly gave no IPv4 answer and the CLI took the database host for an IPv6-only one (`DbConfigIpv6Error`).
 
@@ -157,14 +159,18 @@ The platform store (`internal/store`) is tested against a real Postgres, so `mak
 | | `local` | `vm` |
 |---|---|---|
 | domain | `sibilla.localhost` | `vm.sibilla.localhost` |
-| port the suite uses | 18000 | 18080 (the VM's 80) |
-| port in the platform's own URLs | 18000 | none |
+| HTTPS port the suite uses | 18443 | 18443 (the VM's 443) |
+| port in the platform's own URLs | 18443 | none |
+| HTTP port, a redirect only | 18000 | 18080 (the VM's 80) |
+| the CA every host is signed with | `.cache/local-env/ca.crt`, cert-manager's CA issuer | `.cache/vm/ca.crt`, the certificate `make vm-install` brought |
 | router | host 5432, `env-up`'s port mapping | host 5432, the VM's forward |
 | kubeconfig | `.cache/local-env/kubeconfig` | `.cache/vm/kubeconfig`, written by `scripts/vm.sh kubeconfig` |
 | a user | `make env-bootstrap`, which writes the token and the password to `.cache/local-env` | `sibilla-api admin bootstrap` in the API pod through that kubeconfig, the same command |
 | where the token and password are kept | `.cache/local-env/platform-*` | `.cache/vm/platform-*` |
 
-The VM's install puts no port in its URLs, because it is on 80 there. The console builds a Studio hand-off from the platform's own URL, so the suite takes the path and query out of that URL and asks its own Studio origin for it. That is the only place the two addresses differ, and `target.hostUrl` is what bridges them.
+`e2e/run.ts` starts itself again with `NODE_EXTRA_CA_CERTS` set to the target's CA when it is not already, because Node reads it only at startup; the test runner, the CLI and the MCP server inherit it. `e2e/test/https.test.ts` checks that the API, console, project and Studio hosts present a certificate the CA verifies for that name, that port 80 redirects permanently to HTTPS, and that the console's session cookie is `Secure`.
+
+The VM's install puts no port in its URLs, because it is on 443 there. The console builds a Studio hand-off from the platform's own URL, so the suite takes the path and query out of that URL and asks its own Studio origin for it. That is the only place the two addresses differ, and `target.hostUrl` is what bridges them.
 
 The suite bootstraps one user for itself (`sibilla-e2e@<domain>`) and keeps its token and password in the target's cache. A cached token the platform refuses (a cluster that was thrown away) is bootstrapped again. A test that needs a second user of another organization calls `target.bootstrapUser`, which leaves the suite's own user and its cached files as they were.
 
@@ -228,7 +234,7 @@ To read a failure, look at the line the runner printed for the test: it carries 
 
 ## Engine tests
 
-`make engine-test` runs `env-up` and then the `internal/engine` integration test, which is behind the build tag `engine` because it needs a cluster. `make check` never runs it. It creates a project with a random ref, waits for `Status` to be `Ready`, checks the keys, a 200 from `GET http://<ref>.sibilla.localhost:18000/auth/v1/health` with the publishable key, and that the project's Postgres answers `ssl = on` through the 5432 router with the certificate the engine wrote, checks that a second `Create` leaves the release revision alone, deletes the project and checks the namespace is gone. The project is deleted also when a check fails. From no environment it takes about 5 minutes, on a running one about 2.
+`make engine-test` runs `env-up` and then the `internal/engine` integration test, which is behind the build tag `engine` because it needs a cluster. `make check` never runs it. It creates a project with a random ref, waits for `Status` to be `Ready`, checks the keys, a 200 from `GET https://<ref>.sibilla.localhost:18443/auth/v1/health` with the publishable key, and that the project's Postgres answers `ssl = on` through the 5432 router with the certificate the engine wrote, checks that a second `Create` leaves the release revision alone, deletes the project and checks the namespace is gone. The project is deleted also when a check fails. From no environment it takes about 5 minutes, on a running one about 2.
 
 ## Planned
 
