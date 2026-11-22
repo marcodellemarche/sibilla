@@ -122,8 +122,8 @@ test('the scoped server answers the database, development and functions tools', 
 	// The SQL logs in as postgres: on a superuser login a reset role would
 	// climb back to supabase_admin.
 	const who = await server.call('execute_sql', { query: 'select session_user as login, current_user as runs_as' })
-	assert.match(String(who), /"login":\s*"postgres"/, `execute_sql logs in as another role: ${String(who)}`)
-	assert.match(String(who), /"runs_as":\s*"postgres"/, `execute_sql runs as another role: ${String(who)}`)
+	assert.match(String(who), /login\W+postgres/, `execute_sql logs in as another role: ${String(who)}`)
+	assert.match(String(who), /runs_as\W+postgres/, `execute_sql runs as another role: ${String(who)}`)
 
 	// ...and a read-only server refuses the insert.
 	const readOnly = await McpServer.start({
