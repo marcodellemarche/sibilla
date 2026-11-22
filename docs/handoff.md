@@ -1,6 +1,21 @@
 # Handoff
 
-Written 2026-11-22, at the end of the review of milestone 2. Milestones 1 and 2 are closed and on `main`.
+Written 2026-11-22, at the end of the review of milestone 2 and of task 033 (HTTPS). Milestones 1 and 2 are closed and on `main`, and every public host is HTTPS.
+
+## HTTPS on every public host (task 033, 2026-11-22)
+
+Decision 0018, brief `docs/tasks/done/033-https.md`, built by the planner (Claude Opus) straight on `main`. Every host answers on 443 through k3s's Traefik, port 80 only redirects (a `HelmChartConfig` for Traefik), and the `TLSStore` default serves the Secret `sibilla-tls` in `sibilla-system`. Two sources, exactly one at install: `--tls-cert`/`--tls-key` (a wildcard for `*.<domain>` and `*.studio.<domain>`, checked by `install.sh`, becomes the default certificate) or `--acme-email` (cert-manager v1.21.3, Let's Encrypt production, HTTP-01; one certificate for the platform hosts as the default, and one per project for `<ref>.<domain>` and `<ref>.studio.<domain>` requested by the project's Ingress through `SIBILLA_TLS_ISSUER`). The console cookie is `Secure` (`SIBILLA_CONSOLE_SECURE_COOKIES=true`), the Studio cookies already followed the scheme.
+
+Verified, from scratch each time: on the arm64 server, `make check` all PASS and `make e2e` 47 of 47 on the local environment (cert-manager with the CA issuer); on this amd64 machine, `make vm-e2e` 47 of 47 twice (install with `--tls-cert`/`--tls-key`, the second run on the final scripts) and `make e2e` 47 of 47 on the local environment. By hand: plain HTTP to the console answers 301 to `https://`, and curl without the local CA refuses the certificate.
+
+Not verified: the ACME exchange with Let's Encrypt. It needs a public domain whose records point at a server with ports 80 and 443 open, which is Marco's to provide. The local environment runs the same cert-manager path with a CA issuer instead, so only the issuer differs.
+
+Things to know:
+
+- The local CA is `.cache/local-env/ca.crt`, kept across `env-down`. curl needs `--cacert`, Node and the CLI `NODE_EXTRA_CA_CERTS`; `e2e/run.ts` restarts itself with it.
+- The local environment answers on 18443; 18000 only redirects. An environment created before this change fails `env-up`'s health check: `make env-down` first.
+- `env.sh` now raises `fs.inotify.max_user_instances` before it creates the cluster, through a throwaway privileged container of the k3s image: with the other project's kind cluster holding root's 128 instances here, k3s died with "too many open files" before the node existed.
+- OpenSSL 1.1 (the arm64 server) refuses `-addext basicConstraints` next to its default config's own; the scripts pass a config of their own to `openssl req`.
 
 ## Milestone 2 review and merge (2026-11-22)
 
@@ -61,8 +76,8 @@ Things learned in this run:
 
 ## Do next
 
-1. HTTPS on every public host: decision 0018, task 033 (on `main`, see the HTTPS section above when it exists).
-2. The product discussion with Marco (2026-11-21): he wants one complete, unified, easy product that covers what Supabase does and also what Vercel and Netlify do (static hosting, functions, and whatever else they offer), used as one app rather than a set of separate products. Review `docs/vision.md`, `docs/roadmap.md` and decision 0003 (our console plus the stock Studio per project, which look different) against that goal, research what Vercel and Netlify offer with sources, and propose how the vision, the roadmap and the user experience change. Marco decides; then update the docs.
+1. The product discussion with Marco (2026-11-21): he wants one complete, unified, easy product that covers what Supabase does and also what Vercel and Netlify do (static hosting, functions, and whatever else they offer), used as one app rather than a set of separate products. Review `docs/vision.md`, `docs/roadmap.md` and decision 0003 (our console plus the stock Studio per project, which look different) against that goal, research what Vercel and Netlify offer with sources, and propose how the vision, the roadmap and the user experience change. Marco decides; then update the docs.
+2. A first real install with `--acme-email` on a public domain (Marco's server and DNS): the one part of decision 0018 the suite cannot prove.
 3. Small follow-ups: a `.dockerignore` (each API build adds about a gigabyte of build cache), quieter logs for the sync polls, a reinstall path for projects created before task 030.
 4. Open product questions Marco raised: a rate limit on sign-in, password reset, inviting members, deploying web apps like Vercel or Netlify (not in the roadmap).
 

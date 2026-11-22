@@ -1,6 +1,6 @@
 # 0018: HTTPS on every public host
 
-Date: 2026-11-22. Status: accepted by the planner, waiting for Marco's review.
+Date: 2026-11-22. Status: accepted by the planner, built in task 033; Marco to review.
 
 ## Decision
 
