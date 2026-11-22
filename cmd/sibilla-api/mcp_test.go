@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -140,6 +142,30 @@ func TestDatabaseQueryReadOnlyRefusal(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "insert into t") {
 		t.Fatalf("the answer carries the SQL text: %s", rec.Body.String())
+	}
+}
+
+func TestDatabaseQueryLimitsSayWhichOne(t *testing.T) {
+	handler, _, fake, token, _, ref := seededSQL(t)
+	path := "/v1/projects/" + ref + "/database/query"
+
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("engine: wrapped: %w", engine.ErrTooManyRows), "rows, add a limit"},
+		{fmt.Errorf("engine: run the query: %w", context.DeadlineExceeded), "the statement ran over"},
+	} {
+		fake.mu.Lock()
+		fake.queryError = c.err
+		fake.mu.Unlock()
+		rec := do(t, handler, http.MethodPost, path, token, `{"query":"select 1"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), c.want) {
+			t.Fatalf("the answer does not say %q: %s", c.want, rec.Body.String())
+		}
 	}
 }
 

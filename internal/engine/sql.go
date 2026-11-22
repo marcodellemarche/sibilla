@@ -9,11 +9,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // ErrReadOnly is a write the read-only transaction refused. The message the
 // driver answers with, and this error, both reach the client.
 var ErrReadOnly = errors.New("engine: the read-only transaction refused a write")
+
+// ErrTooManyRows is an answer over MaxQueryRows.
+var ErrTooManyRows = fmt.Errorf("engine: the answer is over %d rows", MaxQueryRows)
 
 // StatementTimeout bounds one query the API runs for a client, so one runaway
 // statement cannot hold a connection of the platform.
@@ -23,7 +27,8 @@ const StatementTimeout = 30 * time.Second
 // API's memory or the client's context window.
 const MaxQueryRows = 1000
 
-// QueryResult is one row of a query's answer, the values in column order.
+// QueryResult is a query's answer: the column names and the rows, each row's
+// values in column order and ready for encoding/json.
 type QueryResult struct {
 	Columns []string
 	Rows    [][]any
@@ -97,18 +102,50 @@ func readRows(rows pgx.Rows) (QueryResult, error) {
 	for i, field := range fields {
 		columns[i] = field.Name
 	}
+	typeMap := rows.Conn().TypeMap()
 	result := QueryResult{Columns: columns}
 	for rows.Next() {
 		if len(result.Rows) >= MaxQueryRows {
-			return QueryResult{}, fmt.Errorf("engine: the answer is over %d rows", MaxQueryRows)
+			return QueryResult{}, ErrTooManyRows
 		}
 		values, err := rows.Values()
 		if err != nil {
 			return QueryResult{}, fmt.Errorf("engine: read a row: %w", err)
 		}
+		for i, value := range values {
+			values[i] = jsonValue(typeMap, fields[i].DataTypeOID, value)
+		}
 		result.Rows = append(result.Rows, values)
 	}
 	return result, nil
+}
+
+// jsonValue keeps what encoding/json writes well and turns anything else (a
+// uuid is [16]byte) into the text Postgres prints for it, array by element.
+func jsonValue(typeMap *pgtype.Map, oid uint32, value any) any {
+	if oid == pgtype.JSONOID || oid == pgtype.JSONBOID {
+		return value
+	}
+	switch v := value.(type) {
+	case nil, bool, string, time.Time, pgtype.Numeric,
+		int8, int16, int32, int64, int, uint8, uint16, uint32, uint64, float32, float64:
+		return v
+	case []any:
+		if t, ok := typeMap.TypeForOID(oid); ok {
+			if array, ok := t.Codec.(*pgtype.ArrayCodec); ok {
+				elements := make([]any, len(v))
+				for i, element := range v {
+					elements[i] = jsonValue(typeMap, array.ElementType.OID, element)
+				}
+				return elements
+			}
+		}
+	}
+	text, err := typeMap.Encode(oid, pgtype.TextFormatCode, value, nil)
+	if err != nil || text == nil {
+		return fmt.Sprint(value)
+	}
+	return string(text)
 }
 
 // isWriteInReadOnly is Postgres error 25006, read_only_sql_transaction.

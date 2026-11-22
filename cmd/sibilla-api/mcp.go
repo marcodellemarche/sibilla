@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -267,6 +269,14 @@ func (a *api) healthyProject(w http.ResponseWriter, r *http.Request, user store.
 func (a *api) writeSQLError(w http.ResponseWriter, err error) {
 	if errors.Is(err, engine.ErrReadOnly) {
 		writeError(w, http.StatusForbidden, "cannot execute a write statement in read-only mode")
+		return
+	}
+	if errors.Is(err, engine.ErrTooManyRows) {
+		writeError(w, http.StatusBadRequest, "the answer is over "+strconv.Itoa(engine.MaxQueryRows)+" rows, add a limit")
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		writeError(w, http.StatusBadRequest, "the statement ran over "+engine.StatementTimeout.String())
 		return
 	}
 	auditLogLine := err.Error()
