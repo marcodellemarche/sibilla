@@ -2,11 +2,10 @@ package engine
 
 import (
 	"context"
-	"crypto/elliptic"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math/big"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -163,9 +162,12 @@ func parseECKey(jwk map[string]json.RawMessage) (SigningKey, error) {
 	if err != nil {
 		return SigningKey{}, err
 	}
-	// A point that is not on the curve is not a key anyone can verify with.
-	if !elliptic.P256().IsOnCurve(x, y) {
-		return SigningKey{}, fmt.Errorf("the EC JWK of %s carries a point that is not on P-256", kid)
+	// A point that is not on the curve is not a key anyone can verify with;
+	// the ecdh constructor takes the uncompressed-point form and answers the
+	// same error for a wrong length and for a point off the curve.
+	point := append([]byte{0x04}, append(x, y...)...)
+	if _, err := ecdh.P256().NewPublicKey(point); err != nil {
+		return SigningKey{}, fmt.Errorf("the EC JWK of %s does not name a P-256 point: %w", kid, err)
 	}
 
 	// Built member by member, so a field of the input we do not know (such
@@ -194,7 +196,7 @@ func parseECKey(jwk map[string]json.RawMessage) (SigningKey, error) {
 
 // decodeCoordinate reads a P-256 coordinate of a JWK: base64url without
 // padding, 32 bytes.
-func decodeCoordinate(raw json.RawMessage, name string) (*big.Int, error) {
+func decodeCoordinate(raw json.RawMessage, name string) ([]byte, error) {
 	text := rawString(raw)
 	decoded, err := base64.RawURLEncoding.DecodeString(text)
 	if err != nil {
@@ -203,7 +205,7 @@ func decodeCoordinate(raw json.RawMessage, name string) (*big.Int, error) {
 	if len(decoded) != 32 {
 		return nil, fmt.Errorf("the %s of the EC JWK is %d bytes, want 32", name, len(decoded))
 	}
-	return new(big.Int).SetBytes(decoded), nil
+	return decoded, nil
 }
 
 // rawString reads a JSON member that must be a string, as a string.

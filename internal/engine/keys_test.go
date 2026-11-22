@@ -21,7 +21,11 @@ func operatorJWTKeys(t *testing.T, jwtSecret, kid string) string {
 	}
 	x := base64.RawURLEncoding.EncodeToString(private.X.FillBytes(make([]byte, 32)))
 	y := base64.RawURLEncoding.EncodeToString(private.Y.FillBytes(make([]byte, 32)))
-	d := base64.RawURLEncoding.EncodeToString(private.D.FillBytes(make([]byte, 32)))
+	raw, err := private.Bytes()
+	if err != nil {
+		t.Fatalf("encode the private key: %v", err)
+	}
+	d := base64.RawURLEncoding.EncodeToString(raw)
 	return fmt.Sprintf(
 		`[{"kty":"EC","kid":%q,"use":"sig","key_ops":["sign","verify"],"alg":"ES256","ext":true,"crv":"P-256","x":%q,"y":%q,"d":%q},{"kty":"oct","k":%q,"alg":"HS256"}]`,
 		kid, x, y, d, base64.RawURLEncoding.EncodeToString([]byte(jwtSecret)))
