@@ -141,7 +141,8 @@ cmd_up() {
 	done
 	fetch_base_image
 	write_seed
-	rm -f "$disk" "$serial_log" "$pidfile"
+	# A new disk has a new host key, so the one a lost VM left behind must go too.
+	rm -f "$disk" "$serial_log" "$pidfile" "$known_hosts"
 	"$(dirname "$qemu")/qemu-img" create -q -f qcow2 -F qcow2 -b "$base_image" "$disk" 40G ||
 		die "cannot create the disk"
 	note "starting the VM (HTTPS on 127.0.0.1:$https_port, HTTP on $http_port, 5432 on $pg_port, SSH on $ssh_port)"
