@@ -39,6 +39,8 @@ Check the compose network name first (`sudo docker network ls`). Set `_APP_SMTP_
 
 Follow `~/notes-appwrite/appwrite/README.md`: it sets up an empty Appwrite project from `appwrite.config.json` with the Appwrite CLI (tables, permissions, functions, the site) and says how to build and deploy the site. Deploying the site from git needs Appwrite's GitHub App configured on the instance (`_APP_VCS_GITHUB_*`); a manual upload of the built folder works without it. Note which one you used.
 
+If functions start failing with `fetch failed` or an executor timeout after the stack was stopped and started, `sudo docker compose restart` the whole stack: on the port's local instance only a full restart brought the function runtimes back.
+
 ## 4. Checklist and scorecard
 
 Run the checklist in `README.md` against `PORT.md`'s list of what is supposed to work, and fill `results/c.md`. For step 6 Appwrite keeps every deployment of a site and can activate an older one.
