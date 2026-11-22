@@ -50,7 +50,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-On the branch `milestone-2`: milestone 2, task by task (plan in `handoff.md`). Tasks 029 to 032 are closed: every item of milestone 2 is done and verified on this machine. What is left of the run is CI green on `milestone-2` with task 032 merged.
+On the branch `milestone-2`: milestone 2, task by task (plan in `handoff.md`). Tasks 029 to 032 are closed: every item of milestone 2 is done and verified on this machine. CI (amd64) is green on `milestone-2` with task 032 merged. Milestone 2 waits for Marco's review in the draft pull request 2.
 
 1. Milestone 1 is closed: the end-to-end suite passes on a fresh server from one install command (task 027).
 2. HTTPS, before milestone 2 (agreed with Marco).
