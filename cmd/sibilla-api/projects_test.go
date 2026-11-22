@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"sibilla/internal/engine"
 	"sibilla/internal/pgtest"
 	"sibilla/internal/store"
@@ -727,5 +729,168 @@ func TestReconcilerKeepsAProjectThatCameUpUnderADeadInstall(t *testing.T) {
 	}
 	if got := fake.deletedRefs(); len(got) != 0 {
 		t.Fatalf("the reconciler removed a healthy project: %v", got)
+	}
+}
+
+func TestProjectAPIKeyRoutes(t *testing.T) {
+	handler, s, fake := newProjectAPI(t)
+	_, token, org := userWithOrg(t, s, "keys-one@example.com", "keys-one")
+	created := createProject(t, handler, token, org.Slug, "first")
+	path := "/v1/projects/" + created.Ref + "/api-keys"
+	if _, err := s.SetProjectStatus(context.Background(), store.SystemActor, created.Ref, store.ProjectHealthy); err != nil {
+		t.Fatalf("move to healthy: %v", err)
+	}
+
+	list := decodeJSON[[]apiKeyResponse](t, do(t, handler, http.MethodGet, path+"?reveal=true", token, ""))
+	byID := map[string]apiKeyResponse{}
+	for _, key := range list {
+		byID[key.ID] = key
+	}
+	publishableID := apiKeyID(created.Ref, "publishable").String()
+	secretID := apiKeyID(created.Ref, "secret").String()
+	for _, id := range []string{publishableID, secretID, "anon", "service_role"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("the list has no key with id %s: %+v", id, list)
+		}
+	}
+	// The prefix of the new pair, and the timestamps from the jwt secret.
+	if got := byID[publishableID].Prefix; got == nil || *got != "sb_publishable_" {
+		t.Errorf("the publishable prefix = %v, want sb_publishable_", byID[publishableID].Prefix)
+	}
+	if got := byID[secretID].Prefix; got == nil || *got != "sb_secret_" {
+		t.Errorf("the secret prefix = %v, want sb_secret_", byID[secretID].Prefix)
+	}
+	for _, key := range list {
+		if key.Prefix != nil && key.Type == "legacy" {
+			t.Errorf("the legacy key %s carries a prefix", key.Name)
+		}
+		if key.InsertedAt == "" || key.UpdatedAt == "" {
+			t.Errorf("the key %s/%s has no timestamps: %+v", key.Name, key.Type, key)
+		}
+	}
+
+	// One key answers by its id, with the same reveal rule and the same
+	// value as the list.
+	for _, id := range []string{publishableID, secretID} {
+		one := decodeJSON[apiKeyResponse](t, do(t, handler, http.MethodGet, path+"/"+id+"?reveal=true", token, ""))
+		if one.ID != id || one.Type != byID[id].Type || *one.APIKey != *byID[id].APIKey {
+			t.Errorf("GET %s answered %+v, want the list's entry %+v", id, one, byID[id])
+		}
+		hidden := decodeJSON[apiKeyResponse](t, do(t, handler, http.MethodGet, path+"/"+id, token, ""))
+		if hidden.APIKey != nil {
+			t.Errorf("GET %s without reveal answered the value", id)
+		}
+	}
+
+	if rec := do(t, handler, http.MethodGet, path+"/"+uuid.NewString(), token, ""); rec.Code != http.StatusNotFound {
+		t.Errorf("an unknown id = %d, want 404", rec.Code)
+	}
+
+	// A project of another organization is not visible, and neither is the
+	// its keys: both are 404, so a ref leaks nothing.
+	_, outsider, _ := userWithOrg(t, s, "keys-two@example.com", "keys-two")
+	if rec := do(t, handler, http.MethodGet, path+"/"+publishableID, outsider, ""); rec.Code != http.StatusNotFound {
+		t.Errorf("an outsider = %d, want 404", rec.Code)
+	}
+
+	// The same 409 rule as the list, on a project that is still coming up:
+	// the lifecycle never moves a healthy project back to creating.
+	coming := createProject(t, handler, token, org.Slug, "second")
+	if rec := do(t, handler, http.MethodGet, "/v1/projects/"+coming.Ref+"/api-keys/"+publishableID, token, ""); rec.Code != http.StatusConflict {
+		t.Errorf("a not-healthy project = %d, want 409", rec.Code)
+	}
+	if _, err := s.SetProjectStatus(context.Background(), store.SystemActor, coming.Ref, store.ProjectFailed); err != nil {
+		t.Fatalf("move the coming project to failed: %v", err)
+	}
+	if rec := do(t, handler, http.MethodGet, "/v1/projects/"+coming.Ref+"/api-keys", token, ""); rec.Code != http.StatusConflict {
+		t.Errorf("a failed project = %d, want 409", rec.Code)
+	}
+	fake.setKeysError(errEngineUnavailable)
+	defer fake.setKeysError(nil)
+	if rec := do(t, handler, http.MethodGet, path+"/"+publishableID, token, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("a key read failure = %d, want 503", rec.Code)
+	}
+}
+
+func TestSigningKeyRoutes(t *testing.T) {
+	handler, s, fake := newProjectAPI(t)
+	_, token, org := userWithOrg(t, s, "signing-one@example.com", "signing-one")
+	created := createProject(t, handler, token, org.Slug, "first")
+	base := "/v1/projects/" + created.Ref + "/config/auth/signing-keys"
+	if _, err := s.SetProjectStatus(context.Background(), store.SystemActor, created.Ref, store.ProjectHealthy); err != nil {
+		t.Fatalf("move to healthy: %v", err)
+	}
+
+	answer := decodeJSON[struct {
+		Keys []signingKeyResponse `json:"keys"`
+	}](t, do(t, handler, http.MethodGet, base, token, ""))
+	if len(answer.Keys) != 2 {
+		t.Fatalf("got %d signing keys, want 2: %+v", len(answer.Keys), answer.Keys)
+	}
+	inUse, previously := answer.Keys[0], answer.Keys[1]
+	if inUse.Status != "in_use" || inUse.Algorithm != "ES256" {
+		t.Fatalf("the first key is %s/%s, want ES256 in use: %+v", inUse.Algorithm, inUse.Status, inUse)
+	}
+	if previously.Status != "previously_used" || previously.Algorithm != "HS256" {
+		t.Fatalf("the second key is %s/%s, want HS256 previously used: %+v", previously.Algorithm, previously.Status, previously)
+	}
+	if string(previously.PublicJWK) != "null" {
+		t.Errorf("the HS256 key answers a public JWK %s, want none", previously.PublicJWK)
+	}
+	// The ids are the stable derived ones, and the whole answer is free of
+	// private material.
+	if inUse.ID != signingKeyID(created.Ref, fake.keys.SigningKeys[0].KeyID).String() {
+		t.Errorf("the ES256 id = %s, want the derived one", inUse.ID)
+	}
+	if previously.ID != signingKeyID(created.Ref, "legacy").String() {
+		t.Errorf("the HS256 id = %s, want the derived legacy one", previously.ID)
+	}
+	for _, key := range answer.Keys {
+		body := string(key.PublicJWK)
+		if strings.Contains(body, `"k":`) || strings.Contains(body, `"d":`) {
+			t.Errorf("the %s key's public JWK leaks a private member: %s", key.Algorithm, body)
+		}
+		if _, err := uuid.Parse(key.ID); err != nil {
+			t.Errorf("the id %s is not a UUID: %v", key.ID, err)
+		}
+	}
+
+	// The {id} route answers the list's own entries, legacy the HS256 one,
+	// and an unknown id 404.
+	for _, key := range answer.Keys {
+		one := decodeJSON[signingKeyResponse](t, do(t, handler, http.MethodGet, base+"/"+key.ID, token, ""))
+		if one.ID != key.ID || one.Status != key.Status {
+			t.Errorf("GET %s answered %+v, want the list's %+v", key.ID, one, key)
+		}
+	}
+	legacy := decodeJSON[signingKeyResponse](t, do(t, handler, http.MethodGet, base+"/legacy", token, ""))
+	if legacy.ID != previously.ID {
+		t.Errorf("legacy answered %s, want the HS256 key %s", legacy.ID, previously.ID)
+	}
+	if rec := do(t, handler, http.MethodGet, base+"/"+uuid.NewString(), token, ""); rec.Code != http.StatusNotFound {
+		t.Errorf("an unknown id = %d, want 404", rec.Code)
+	}
+
+	// The outsider sees none of them.
+	_, outsider, _ := userWithOrg(t, s, "signing-two@example.com", "signing-two")
+	for _, suffix := range []string{"", "/" + inUse.ID, "/legacy"} {
+		if rec := do(t, handler, http.MethodGet, base+suffix, outsider, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("an outsider on %s = %d, want 404", suffix, rec.Code)
+		}
+	}
+
+	// Not healthy is 409, on the same still-creating project, and a cluster
+	// that does not answer is 503.
+	coming := createProject(t, handler, token, org.Slug, "second")
+	if rec := do(t, handler, http.MethodGet, base, token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("the healthy project's signing keys = %d, want 200", rec.Code)
+	}
+	if rec := do(t, handler, http.MethodGet, "/v1/projects/"+coming.Ref+"/config/auth/signing-keys", token, ""); rec.Code != http.StatusConflict {
+		t.Errorf("a not-healthy project = %d, want 409", rec.Code)
+	}
+	fake.setKeysError(errEngineUnavailable)
+	defer fake.setKeysError(nil)
+	if rec := do(t, handler, http.MethodGet, base, token, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("a key read failure = %d, want 503", rec.Code)
 	}
 }

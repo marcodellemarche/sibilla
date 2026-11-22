@@ -92,6 +92,10 @@ pull_image() {
 # after downloading and loads it before the suite runs.
 shadow_cache="$cache/shadow-postgres.tar"
 
+# functions deploy in its default mode bundles with an image the pinned CLI pulls
+# on the host's Docker, so it is preloaded the same way.
+bundler_cache="$cache/cli-bundler.tar"
+
 # pull_image_uncached pulls an image even when a copy is already local, so a
 # digest that moved on the registry replaces what we had. The shadow Postgres
 # is pinned by digest, so this is the CLI's own guarantee passed through.
@@ -104,25 +108,41 @@ pull_image_uncached() {
 	return 1
 }
 
-ensure_shadow_postgres() {
-	if docker image inspect "$CLI_SHADOW_POSTGRES_IMAGE" >/dev/null 2>&1; then
+# ensure_host_image puts an image on the host's Docker, from the tar cache when
+# there is one and from the registry otherwise, and fills the cache.
+# Arguments: pin, the reference a client asks for, cache file, what to call it.
+ensure_host_image() {
+	local pin=$1 reference=$2 file=$3 what=$4
+	if docker image inspect "$reference" >/dev/null 2>&1; then
 		return 0
 	fi
-	if [ -f "$shadow_cache" ]; then
-		note "loading the CLI shadow Postgres from $shadow_cache"
-		if docker load -i "$shadow_cache" >/dev/null 2>&1 && \
-			docker image inspect "$CLI_SHADOW_POSTGRES_IMAGE" >/dev/null 2>&1; then
+	if [ -f "$file" ]; then
+		note "loading $what from $file"
+		if docker load -i "$file" >/dev/null 2>&1 && docker image inspect "$reference" >/dev/null 2>&1; then
 			return 0
 		fi
-		note "the cached shadow image is unusable, pulling it again"
+		note "the cached $what is unusable, pulling it again"
 	fi
-	pull_image_uncached "$CLI_SHADOW_POSTGRES_IMAGE" || die "cannot pull $CLI_SHADOW_POSTGRES_IMAGE"
-	if docker save -o "$shadow_cache.download" "$CLI_SHADOW_POSTGRES_IMAGE" 2>/dev/null; then
-		mv "$shadow_cache.download" "$shadow_cache"
+	pull_image_uncached "$pin" || die "cannot pull $pin"
+	# Docker refuses a tag that holds a digest, and a pin asked for as it is needs none.
+	if [ "$reference" != "$pin" ]; then
+		docker tag "$pin" "$reference" || die "cannot tag $pin as $reference"
+	fi
+	if docker save -o "$file.download" "$reference" 2>/dev/null; then
+		mv "$file.download" "$file"
 	else
-		rm -f "$shadow_cache.download"
-		note "cannot cache the shadow Postgres image; the next run pulls it"
+		rm -f "$file.download"
+		note "cannot cache $what; the next run pulls it"
 	fi
+}
+
+ensure_shadow_postgres() {
+	ensure_host_image "$CLI_SHADOW_POSTGRES_IMAGE" "$CLI_SHADOW_POSTGRES_IMAGE" "$shadow_cache" "the CLI shadow Postgres"
+}
+
+ensure_bundler_image() {
+	# The CLI's bundler asks Docker for the tag, without the digest.
+	ensure_host_image "$CLI_BUNDLER_IMAGE" "${CLI_BUNDLER_IMAGE%%@*}" "$bundler_cache" "the CLI bundler image"
 }
 
 pull_images() {
@@ -133,6 +153,8 @@ pull_images() {
 	done
 	note "pulling $CLI_SHADOW_POSTGRES_IMAGE"
 	ensure_shadow_postgres || die "cannot have $CLI_SHADOW_POSTGRES_IMAGE on the host"
+	note "pulling $CLI_BUNDLER_IMAGE"
+	ensure_bundler_image || die "cannot have $CLI_BUNDLER_IMAGE on the host"
 	note "images on the host after $((SECONDS - started))s"
 }
 
@@ -353,6 +375,7 @@ cmd_up() {
 	pull_images
 	import_images
 	ensure_shadow_postgres
+	ensure_bundler_image
 	install_operator
 	install_mailpit
 	registry_healthy || create_registry
@@ -451,6 +474,7 @@ install_platform() {
 		"DOMAIN=$domain" \
 		"PUBLIC_URL_PORT=$host_http_port" \
 		"CONSOLE_URL=$(console_url)" \
+		"API_URL=http://sibilla-api.$system_ns.svc" \
 		"SMTP_HOST=mailpit.$system_ns.svc" \
 		"SMTP_PORT=25" \
 		"SMTP_SENDER=Sibilla dev" \
@@ -774,12 +798,59 @@ cmd_down() {
 		note "deleting registry $registry_name"
 		docker rm -f "k3d-$registry_name" >/dev/null || die "cannot delete the registry"
 	fi
+	remove_cli_leftovers
+	# k3d 5.9.0 leaves the cluster's own bridge network behind when it deletes
+	# the cluster; it is empty at this point.
+	if docker network inspect "k3d-$cluster" >/dev/null 2>&1; then
+		note "deleting the leftover network k3d-$cluster"
+		docker network rm "k3d-$cluster" >/dev/null || die "cannot delete the leftover network k3d-$cluster"
+	fi
 	rm -f "$KUBECONFIG" "$cache"/project-*.env "$cache"/values-*.yaml "$cache/platform.yaml" \
-		"$cache/platform-token" "$cache/platform-password" "$cache/platform-email" "$shadow_cache"
+		"$cache/platform-token" "$cache/platform-password" "$cache/platform-email" "$shadow_cache" "$bundler_cache"
 	printf 'down: cluster %s removed, cache entries of the environment removed\n' "$cluster"
 }
 
+# remove_cli_leftovers removes the Docker volume and network the CLI creates for
+# the suite's project when it bundles functions. The CLI labels them with the
+# config's project_id and never removes them.
+remove_cli_leftovers() {
+	local project_id name
+	project_id=$(sed -n 's/^project_id *= *"\(.*\)"$/\1/p' "$here/e2e/supabase/config.toml" | head -1)
+	[ -n "$project_id" ] || return 0
+	for name in $(docker volume ls --filter "label=com.supabase.cli.project=$project_id" --format '{{.Name}}'); do
+		note "deleting the CLI's volume $name"
+		docker volume rm -f "$name" >/dev/null || die "cannot delete the CLI's volume $name"
+	done
+	for name in $(docker network ls --filter "label=com.supabase.cli.project=$project_id" --format '{{.Name}}'); do
+		note "deleting the CLI's network $name"
+		docker network rm "$name" >/dev/null || die "cannot delete the CLI's network $name"
+	done
+}
+
 # --- usage -----------------------------------------------------------------------
+
+# cmd_mcp starts the pinned MCP server against the local environment, for a
+# person to try with an MCP client of their own.
+cmd_mcp() {
+	require_tools
+	download_k3d
+	cluster_exists || die "no cluster $cluster; run: make env-up"
+	write_kubeconfig
+	project_token || die "no platform token; run: make env-up"
+	local ref="${NAME:-}"
+	if [ -z "$ref" ]; then
+		# The first healthy project of the token, so a person does not have to
+		# look the ref up first. NAME=<ref> names one explicitly.
+		ref=$(api_request 200 "$(api_url)/v1/projects" |
+			python3 -c 'import json, sys; print(next((p["ref"] for p in json.load(sys.stdin) if p["status"] == "ACTIVE_HEALTHY"), ""))') || die "cannot read the projects"
+		[ -n "$ref" ] || die "the token has no healthy project; create one with make env-project-create"
+	fi
+	note "starting mcp-server-supabase $MCP_SERVER_VERSION against $(api_url), scoped to project $ref"
+	printf 'point an MCP client at stdio, or press Ctrl-C to stop\n' >&2
+	exec node "$here/e2e/node_modules/@supabase/mcp-server-supabase/dist/cli.js" \
+		--api-url "$(api_url)" --access-token "$token" --project-ref "$ref" \
+		--features "${FEATURES:-account,database,development,functions}"
+}
 
 usage() {
 	cat <<'EOF'
@@ -796,6 +867,9 @@ commands:
   bootstrap EMAIL=e       create the first user and org, set the console password
                           (PASSWORD=, generated and kept otherwise), write the
                           token and the password to the cache
+  mcp [NAME=<ref>] [FEATURES=<groups>]
+                          start the pinned MCP server on stdio against the
+                          local environment, scoped to a project
   down                    delete everything and restore the host
 EOF
 }
@@ -808,6 +882,7 @@ project-delete) shift; cmd_project_delete "$@" ;;
 api) shift; cmd_api "$@" ;;
 console) shift; cmd_console "$@" ;;
 bootstrap) shift; cmd_bootstrap "$@" ;;
+mcp) shift; cmd_mcp "$@" ;;
 down) shift; cmd_down "$@" ;;
 *) usage >&2; exit 2 ;;
 esac

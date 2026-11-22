@@ -80,7 +80,7 @@ func TestEngineAgainstTheLocalEnvironment(t *testing.T) {
 		t.Fatalf("Status before Create = %s, want NotFound", status.State)
 	}
 
-	if err := engine.Create(ctx, ref); err != nil {
+	if err := engine.Create(ctx, ref, CreateParams{SyncToken: "sbsync_integration_test_token_0000000000000000"}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -110,7 +110,7 @@ func TestEngineAgainstTheLocalEnvironment(t *testing.T) {
 	// A second Create must not touch the project: the release keeps its single
 	// revision.
 	before := lastRevision(t, engine, ref)
-	if err := engine.Create(ctx, ref); err != nil {
+	if err := engine.Create(ctx, ref, CreateParams{SyncToken: "sbsync_integration_test_token_0000000000000000"}); err != nil {
 		t.Fatalf("second Create: %v", err)
 	}
 	if after := lastRevision(t, engine, ref); after != before {

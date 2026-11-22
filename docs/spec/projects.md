@@ -28,6 +28,10 @@ Every route is behind the access token and checks that the token's user belongs 
 | `GET /v1/projects/{ref}` | `V1ProjectWithDatabaseResponse` |
 | `DELETE /v1/projects/{ref}` | 200 with `V1ProjectRefResponse`, the row in `deleting` |
 | `GET /v1/projects/{ref}/api-keys` | the four keys; 409 while the project is not healthy |
+| `GET /v1/projects/{ref}/api-keys/{id}` | one key of the list by its id; 404 for an id the project does not have |
+| `GET /v1/projects/{ref}/config/auth/signing-keys` | the SigningKeys, ES256 in use and HS256 previously used |
+| `GET /v1/projects/{ref}/config/auth/signing-keys/{id}` | one SigningKey by its id; `legacy` names the HS256 one |
+| `GET /v1/projects/{ref}/config/auth/signing-keys/legacy` | the HS256 SigningKey, previously used |
 | `GET /v1/projects/{ref}/config/storage` | the constant storage config |
 | `GET /v1/projects/{ref}/config/database/pooler` | an empty list: the stack runs no Supavisor |
 | `POST /v1/projects/{ref}/cli/login-role` | 201 with `role`, `password` and `ttl_seconds`: a temporary database role for `db push` |
@@ -62,7 +66,29 @@ Quota exceeded and not being a member are 403 with a JSON `message`.
 
 `GET /v1/projects/{ref}/api-keys` answers the legacy `anon` and `service_role` JWTs and the newer `default` `publishable` and `secret` keys, all read from the project's `<fullname>-jwt` secret. The values are null unless the request carries `reveal=true`, which is what `link` sends. The `secret` key carries `secret_jwt_template: {"role": "service_role"}`, which is how the CLI tells it apart from a publishable one.
 
-The project has to be healthy: a key read from a stack that is still coming up is not a key yet, so the route answers 409 (not healthy) or 503 (the cluster did not answer).
+Each key also answers the fields the Management API's `ApiKeyResponse` defines: an `id` that is stable for the project and the key (`anon` and `service_role` keep their role name as the id, the publishable and secret ones carry a version-8 UUID derived from a SHA-256 over a fixed label, the project ref and the key's type), the `prefix` (`sb_publishable_` or `sb_secret_`, null for the legacy pair) and `inserted_at`/`updated_at` from the `<fullname>-jwt` secret's creation time, which is when the project's keys came to exist.
+
+`GET /v1/projects/{ref}/api-keys/{id}` answers one key of that list by its id, with the same `reveal` rule. An id that is not one of the project's is 404, including a UUID that would belong to another project.
+
+The project has to be healthy: a key read from a stack that is still coming up is not a key yet, so both routes answer 409 (not healthy) or 503 (the cluster did not answer).
+
+### Signing keys
+
+The Management API's three read-only signing-key routes answer what the project signs tokens with, read from the `jwt-keys` entry of the same secret:
+
+| Route | Answer |
+|---|---|
+| `GET /v1/projects/{ref}/config/auth/signing-keys` | `{"keys": [SigningKey...]}`, the ES256 key first |
+| `GET /v1/projects/{ref}/config/auth/signing-keys/{id}` | one `SigningKey` by its id; `legacy` names the HS256 one |
+| `GET /v1/projects/{ref}/config/auth/signing-keys/legacy` | the HS256 one |
+
+The ES256 key is `in_use`: it is the key GoTrue signs with, and `public_jwk` is its public part (`kty`, `crv`, `x`, `y`, `kid`, `alg`, `use`, `key_ops: ["verify"]`). The HS256 key is `previously_used` with `public_jwk: null`: it is not the signing key any more, but tokens signed with it (the legacy `anon` and `service_role` JWTs) are still accepted, which is what `previously_used` means here. The `d` member of the private key and the `k` member of the symmetric one are never logged, answered or kept past the parser: the engine keeps only the public part of the EC key and nothing but the existence of the oct one.
+
+Each signing key has a stable id too, derived the same way from the ref and the key's own identity (the ES256 key's `kid`, the fixed word `legacy` for the HS256 one).
+
+The same project rules as the other key routes: a foreign or unknown project is 404 (so an outsider learns nothing about a ref), not healthy is 409, a cluster that does not answer is 503, an id that is not the project's own is 404.
+
+The public JWKS of a project is what its own Envoy already serves, unchanged: `GET <project URL>/auth/v1/.well-known/jwks.json` with no `apikey`, one EC key.
 
 ### Login roles
 
@@ -122,3 +148,6 @@ Every status change is audited as `store.SystemActor`, with the reason.
 - One API replica. Two replicas would each run a reconciler and could start the same install twice. The engine is idempotent per project and the second install waits for the release, but the fix is a leader election, not more replicas.
 - One login role per project: two CLI commands that mint at almost the same time race, and the second mint changes the password the first is still opening connections with, so the first fails with an authentication error and works when run again.
 - The reconciler's own deadline is the only clock: a project that would come up after 15 minutes is marked failed even though the install is still running.
+- No key rotation. The operator writes one signing key per project at creation and never adds one, and every service reads the keys from its environment at start, so the write routes of the Management API (`POST`/`PATCH`/`DELETE` on `api-keys`, `PUT api-keys/legacy`, `POST`/`PATCH`/`DELETE` on `signing-keys`, `POST signing-keys/legacy`) stay unregistered: answering them would be a lie, there is nothing behind them to change.
+- The legacy HS256 keys stay on: the operator generates them and the stack reads them, so turning them off is not ours to do.
+- Nothing refuses a secret key sent from a browser. The hosted platform rejects `sb_secret_` keys by their `User-Agent`; our Envoy does not check that, so a secret key pasted into a web client works. Doing that check would mean changing the operator's Envoy template.

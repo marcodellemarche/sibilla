@@ -27,10 +27,14 @@ import (
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 
-	// The subcommand comes before the flags flag package would want to see,
-	// so it is read from os.Args and each subcommand parses its own flags.
+	// The subcommands come before the flags flag package would want to see,
+	// so they are read from os.Args and each one parses its own flags.
 	if len(os.Args) > 2 && os.Args[1] == "admin" && os.Args[2] == "bootstrap" {
 		adminBootstrap(os.Args[3:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "functions-sync" {
+		runFunctionsSync(os.Args[2:])
 		return
 	}
 
@@ -62,6 +66,8 @@ func main() {
 		SMTPSender:              config.SMTPSender,
 		ServiceAccountName:      config.ServiceAccountName,
 		ServiceAccountNamespace: config.ServiceAccountNamespace,
+		APIImage:                config.APIImage,
+		APIURL:                  config.APIURL,
 	})
 	if err != nil {
 		log.Fatalf("%v", err)

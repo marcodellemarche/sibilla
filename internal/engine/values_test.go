@@ -25,13 +25,21 @@ func devConfig() Config {
 		SMTPHost:        "mailpit.sibilla-system.svc.cluster.local",
 		SMTPPort:        25,
 		SMTPSender:      "Sibilla dev",
+		APIImage:        "k3d-sibilla-dev-registry:12345/sibilla-api:dev",
+		APIURL:          "http://sibilla-api.sibilla-system.svc",
 	}
 }
 
 func testEngine(t *testing.T, config Config) *Engine {
 	t.Helper()
 	// The engine contacts no cluster for values, so the clients can be nil.
-	return &Engine{config: config, versions: deploy.Versions{ProjectChart: "supabase-project"}}
+	// The versions are the real pins, because the dev values file names the
+	// runtime image the way versions.env does.
+	versions, err := deploy.Load()
+	if err != nil {
+		t.Fatalf("load the pinned versions: %v", err)
+	}
+	return &Engine{config: config, versions: versions}
 }
 
 func TestValuesAreWhatTheChartExpects(t *testing.T) {
@@ -43,9 +51,14 @@ func TestValuesAreWhatTheChartExpects(t *testing.T) {
 		t.Fatalf("values: %v", err)
 	}
 
+	if err != nil {
+		t.Fatalf("values: %v", err)
+	}
+
 	// The dev values file is the same values with the ref substituted in, so
 	// the two must be equal: that is what keeps the engine and the env scripts
-	// from drifting apart.
+	// from drifting apart. testVersions is the real pin set, so a change to
+	// this test follows a change to versions.env.
 	path := filepath.Join("..", "..", "deploy", "dev", "values-project.yaml")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -285,4 +298,83 @@ func TestValuesTurnOnPostgresTls(t *testing.T) {
 	if secret["defaultMode"] != float64(0o640) && secret["defaultMode"] != 0o640 {
 		t.Errorf("defaultMode = %v, want 0640", secret["defaultMode"])
 	}
+}
+
+// TestValuesServeDeployedFunctions checks what the Edge Runtime overlay has to
+// carry: the pinned image, the flags the operator's arg list replaces, and the
+// two containers the design asks for.
+func TestValuesServeDeployedFunctions(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	values, err := testEngine(t, devConfig()).values(ref)
+	if err != nil {
+		t.Fatalf("values: %v", err)
+	}
+
+	if got := lookup(t, values, "edgeRuntime.enable"); got != true {
+		t.Errorf("edgeRuntime.enable = %v, want true", got)
+	}
+
+	versions, err := deploy.Load()
+	if err != nil {
+		t.Fatalf("load the pinned versions: %v", err)
+	}
+
+	containers := lookup(t, values, "edgeRuntime.pod.spec.containers").([]any)
+	if len(containers) != 2 {
+		t.Fatalf("edgeRuntime containers = %#v, want the runtime and the sidecar", containers)
+	}
+	runtime, _ := containers[0].(map[string]any)
+	if runtime["name"] != "edge-runtime" {
+		t.Fatalf("the first container is %#v, want edge-runtime", containers[0])
+	}
+	if runtime["image"] != versions.EdgeRuntimeImage {
+		t.Errorf("the runtime image is %v, want the pin %s", runtime["image"], versions.EdgeRuntimeImage)
+	}
+	// The args list replaces the operator's, so the flags the runtime needs
+	// are repeated with only --main-service pointing at our ConfigMap.
+	args := strings.Join(toStrings(t, runtime["args"]), " ")
+	for _, want := range []string{
+		"start",
+		"--user-worker-request-idle-timeout",
+		"150000",
+		"--main-service",
+		"/home/deno/functions/main",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the runtime args %q has no %q", args, want)
+		}
+	}
+
+	sidecar, _ := containers[1].(map[string]any)
+	if sidecar["name"] != "functions-sync" {
+		t.Fatalf("the second container is %#v, want functions-sync", containers[1])
+	}
+	if sidecar["image"] != "k3d-sibilla-dev-registry:12345/sibilla-api:dev" {
+		t.Errorf("the sidecar image is %v, want the API's own", sidecar["image"])
+	}
+
+	volumes := lookup(t, values, "edgeRuntime.pod.spec.volumes").([]any)
+	names := make([]string, 0, len(volumes))
+	for _, volume := range volumes {
+		names = append(names, volume.(map[string]any)["name"].(string))
+	}
+	for _, want := range []string{"functions-data", "functions-main"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("the volumes %v have no %q", names, want)
+		}
+	}
+}
+
+// toStrings flattens a list of scalars.
+func toStrings(t *testing.T, list any) []string {
+	t.Helper()
+	items, ok := list.([]any)
+	if !ok {
+		t.Fatalf("%v is not a list", list)
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, fmt.Sprint(item))
+	}
+	return out
 }

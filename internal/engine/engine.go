@@ -70,6 +70,12 @@ type Config struct {
 	// this account. Empty skips the RoleBinding, which suits an admin kubeconfig.
 	ServiceAccountName      string
 	ServiceAccountNamespace string
+
+	// APIImage is the image the functions-sync sidecar runs: the API's own.
+	// APIURL is where a project pod reaches the platform API from inside the
+	// cluster.
+	APIImage string
+	APIURL   string
 }
 
 // Engine creates, reads and deletes projects. It is safe for concurrent use.
@@ -172,7 +178,15 @@ func NewRef() (string, error) {
 // A project whose release is deployed is left as it is. A release that never
 // finished installing is ErrInstallInProgress, one that failed is
 // ErrInstallFailed: an install that died must not pass for a created project.
-func (e *Engine) Create(ctx context.Context, ref string) error {
+// CreateParams is what Create takes besides the ref. SyncToken is the
+// plaintext sidecar token: the API draws it once per project, remembers only
+// its hash, and hands it to every Create so the Secret in the project's
+// namespace always carries the token the hash belongs to.
+type CreateParams struct {
+	SyncToken string
+}
+
+func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) error {
 	if err := ValidateRef(ref); err != nil {
 		return err
 	}
@@ -186,6 +200,12 @@ func (e *Engine) Create(ctx context.Context, ref string) error {
 	// The chart mounts the certificate, so it has to be there before the
 	// install, and it must be the same one on every later reconcile.
 	if err := e.ensureTLSCertificate(ctx, ref); err != nil {
+		return err
+	}
+	if err := e.ensureSyncSecret(ctx, ref, params.SyncToken); err != nil {
+		return err
+	}
+	if err := e.ensureFunctionsMainConfigMap(ctx, ref); err != nil {
 		return err
 	}
 

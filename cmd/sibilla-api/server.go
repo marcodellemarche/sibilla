@@ -33,6 +33,15 @@ type backend interface {
 	SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error)
 	MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
 	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
+	FunctionsForProject(ctx context.Context, projectRef string) ([]store.Function, error)
+	FunctionBySlug(ctx context.Context, projectRef, slug string) (store.Function, error)
+	FunctionBody(ctx context.Context, projectRef, slug string) ([]byte, error)
+	FunctionFiles(ctx context.Context, projectRef, slug string) (map[string][]byte, error)
+	CreateFunctionBundle(ctx context.Context, actor store.Actor, projectRef string, bundle store.FunctionBundle) (store.Function, error)
+	UpdateFunctionBundle(ctx context.Context, actor store.Actor, projectRef, slug string, bundle store.FunctionBundle) (store.Function, error)
+	DeployFunctionSources(ctx context.Context, actor store.Actor, projectRef string, sources store.FunctionSources) (store.Function, error)
+	UpdateFunctionMetadata(ctx context.Context, actor store.Actor, projectRef string, items []store.FunctionMetadata) ([]store.Function, error)
+	DeleteFunction(ctx context.Context, actor store.Actor, projectRef, slug string) (store.Function, error)
 	RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error
 	PasswordHash(ctx context.Context, email string) (store.User, string, error)
 	SetPassword(ctx context.Context, actor store.Actor, userID uuid.UUID, hash string) error
@@ -41,6 +50,8 @@ type backend interface {
 	TokensForUser(ctx context.Context, userID uuid.UUID) ([]store.AccessToken, error)
 	IssueToken(ctx context.Context, actor store.Actor, params store.IssueTokenParams) (store.AccessToken, string, error)
 	RevokeToken(ctx context.Context, actor store.Actor, tokenID uuid.UUID) error
+	SyncTokenProject(ctx context.Context, token, projectRef string) (store.Project, error)
+	EnsureSyncToken(ctx context.Context, projectRef, digest string) (string, error)
 }
 
 // publicURL is how a project's host is addressed from outside: the scheme, the
@@ -98,6 +109,7 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("GET /v1/projects/{ref}", a.withToken(a.handleProjectGet))
 	mux.Handle("DELETE /v1/projects/{ref}", a.withToken(a.handleProjectDelete))
 	mux.Handle("GET /v1/projects/{ref}/api-keys", a.withToken(a.handleProjectAPIKeys))
+	mux.Handle("GET /v1/projects/{ref}/api-keys/{id}", a.withToken(a.handleProjectAPIKey))
 	mux.Handle("GET /v1/projects/{ref}/config/storage", a.withToken(a.handleStorageConfig))
 	mux.Handle("GET /v1/projects/{ref}/config/database/pooler", a.withToken(a.handlePoolerConfig))
 	mux.Handle("POST /v1/projects/{ref}/cli/login-role", a.withToken(a.handleLoginRole))
@@ -105,12 +117,35 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("POST /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsSet))
 	mux.Handle("DELETE /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsDelete))
 	mux.Handle("GET /v1/projects/{ref}/types/typescript", a.withToken(a.handleTypes))
+
+	// The routes the official MCP server's tools call.
+	mux.Handle("POST /v1/projects/{ref}/database/query", a.withToken(a.handleQuery))
+	mux.Handle("GET /v1/projects/{ref}/database/migrations", a.withToken(a.handleMigrationsList))
+	mux.Handle("POST /v1/projects/{ref}/database/migrations", a.withToken(a.handleMigrationsApply))
+	mux.Handle("GET /v1/projects/{ref}/api-keys/legacy", a.withToken(a.handleLegacyAPIKeys))
+	mux.Handle("GET /v1/projects/{ref}/config/auth/signing-keys", a.withToken(a.handleSigningKeys))
+	mux.Handle("GET /v1/projects/{ref}/config/auth/signing-keys/{id}", a.withToken(a.handleSigningKey))
+	mux.Handle("GET /v1/projects/{ref}/functions/{slug}/body", a.withToken(a.handleFunctionBody))
+	mux.Handle("GET /v1/organizations/{slug}", a.withToken(a.handleOrganizationBySlug))
+	mux.Handle("GET /v1/profile", a.withToken(a.handleProfile))
+	mux.Handle("GET /v1/projects/{ref}/functions", a.withToken(a.handleFunctionsList))
+	mux.Handle("POST /v1/projects/{ref}/functions", a.withToken(a.handleFunctionCreate))
+	mux.Handle("PUT /v1/projects/{ref}/functions", a.withToken(a.handleFunctionsBulkUpdate))
+	mux.Handle("POST /v1/projects/{ref}/functions/deploy", a.withToken(a.handleFunctionDeploy))
+	mux.Handle("GET /v1/projects/{ref}/functions/{slug}", a.withToken(a.handleFunctionGet))
+	mux.Handle("PATCH /v1/projects/{ref}/functions/{slug}", a.withToken(a.handleFunctionUpdate))
+	mux.Handle("DELETE /v1/projects/{ref}/functions/{slug}", a.withToken(a.handleFunctionDelete))
 	mux.HandleFunc("POST /platform/sign-in", a.handleSignIn)
 	mux.Handle("POST /platform/sign-out", a.withTokenAndToken(a.handleSignOut))
 	mux.Handle("GET /platform/access-tokens", a.withToken(a.handleAccessTokensList))
 	mux.Handle("POST /platform/access-tokens", a.withToken(a.handleAccessTokenCreate))
 	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
 	mux.Handle("POST /platform/projects/{ref}/studio-ticket", a.withToken(a.handleStudioTicket))
+	// The sidecar is infrastructure, not a user: these take the project's sync
+	// token, which the user routes refuse by shape and these refuse everything
+	// else for.
+	mux.Handle("GET /internal/functions-sync", http.HandlerFunc(a.handleFunctionsSync))
+	mux.Handle("GET /internal/functions-sync/{slug}/body", http.HandlerFunc(a.handleFunctionsSyncBody))
 	return a, a.logRequests(a.byHost(mux))
 }
 

@@ -1,6 +1,9 @@
 package deploy
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -104,4 +107,26 @@ func TestProjectPostgresVersionMatchesThePreloadedImage(t *testing.T) {
 		}
 	}
 	t.Errorf("no %s among the preloaded images %v", want, versions.PreloadImages)
+}
+
+// TestMcpServerVersionMatchesTheE2ePin keeps the version the suite spawns and
+// the one versions.env names the same, so a bump lands in both or neither.
+func TestMcpServerVersionMatchesTheE2ePin(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	contents, err := os.ReadFile(filepath.Join("..", "e2e", "package.json"))
+	if err != nil {
+		t.Fatalf("read e2e/package.json: %v", err)
+	}
+	pinned := regexp.MustCompile(`"@supabase/mcp-server-supabase": "([^"]+)"`).FindSubmatch(contents)
+	if pinned == nil {
+		t.Fatal("e2e/package.json pins no @supabase/mcp-server-supabase")
+	}
+	if versions.McpServerVersion != string(pinned[1]) {
+		t.Fatalf("MCP_SERVER_VERSION is %q, e2e/package.json pins %q: bump the pin in deploy/versions.env",
+			versions.McpServerVersion, pinned[1])
+	}
 }
