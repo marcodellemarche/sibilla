@@ -1,6 +1,30 @@
 # Handoff
 
-Written 2026-11-22, at the end of the review of milestone 2 and of task 033 (HTTPS). Milestones 1 and 2 are closed and on `main`, and every public host is HTTPS.
+Written 2026-11-23, after the product discussion with Marco and the hosting experiments. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) starts now.
+
+## Product direction (2026-11-23)
+
+Marco wanted one product covering Supabase and what Vercel and Netlify do. We compared three ways to host his app Notes (React PWA, 21 migrations with row-level security, three Edge Functions, push through `pg_cron`, `pg_net` and Vault), guides and results in `spikes/product-experiments/`:
+
+- A, Coolify 4.7.6 with its Supabase template: good frontend hosting (Railpack, static output, domains); a poor Supabase (no CLI, functions copied by hand, Postgres behind an SSH tunnel without TLS, variables saved in part with no feedback, every secret in every container).
+- B, Sibilla for the backend: Notes's own CLI workflow ran unchanged with a profile. No frontend.
+- C, Appwrite: Model B ported Notes on the branch `exp/appwrite` of the Notes repository (`PORT.md` there), the planner reran its checks. Row-level security becomes permissions written on every row, cron has a one-minute floor.
+
+Marco's decisions: Sibilla wins and stays Supabase-compatible on the backend; it adds a minimal frontend deploy and grows it step by step; our own `sibilla` CLI wraps the official one instead of forking it (decision 0019), with a polished terminal look from a design system themed on the Sibillini mountains (distinct from Supabase, with nods to it). The UI question (one interface for the whole project, maybe with Supabase's Platform Kit) stays open for a spike later (decision 0003, update). `docs/vision.md` and `docs/roadmap.md` are rewritten; a database branch per preview is under Later on Marco's request.
+
+Two bugs found during the experiments, fixed on `main` by the planner: `install.sh` died at random because `kubectl wait` fails at once on Traefik's TLSStore CRD before it has a status (now polled), and `make vm-up` after a host power loss kept the lost VM's SSH host key.
+
+## Do next
+
+Milestone 3 in `docs/roadmap.md`, one task each, briefs from 034 upward:
+
+1. Auth URL settings: `GET` and `PATCH /v1/projects/{ref}/config/auth` with at least `site_url` and `uri_allow_list`, applied to the project's auth (how GoTrue gets them is the brief's question: operator values, a Secret, a restart). Without it a frontend on another domain cannot finish a magic link sign-in: auth falls back to the project URL. Check what the official CLI's `config push` and the dashboard send.
+2. The design system: `docs/design/system.md`, a proposal themed on the Sibillini mountains (palette with light and dark values, type, spacing, terminal styles for the CLI: colors, symbols, spinners, tables), close enough to Supabase's look that its users feel at home but never its name or logo. Write it, use it, and list in the handoff what Marco should look at; he approves or corrects it later, so do not block on him.
+3. The `sibilla` CLI (decision 0019): Go, `cmd/sibilla`; `login` (asks the platform address and a token, or takes them as flags, writes the profile and keeps the token with private file modes), `logout`, `whoami`, `projects`, `link`; every other command passed to the pinned official CLI with `--profile`, the token and the platform CA when the install uses a private one; `--json` and `NO_COLOR`; the pinned official CLI version in `deploy/versions.env`. Ship it in the install bundle for amd64 and arm64. The e2e suite runs its backend steps through it.
+4. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
+5. The console's deploys page.
+
+Rules Marco set for this run: the planner is Claude, implementation goes to Model B through pi (decision 0007); Claude subagents only if Marco asks. The oracle server is arm64 with no KVM, so `make vm-e2e` cannot run there: when a task needs the VM, say so in the handoff and the status, and the planner on Marco's amd64 machine runs it. Marco's containers `app-server-1`, `app-postgres-1`, `app-caddy-1` and the GitHub Actions runner on that server are never touched.
 
 ## HTTPS on every public host (task 033, 2026-11-22)
 
@@ -73,13 +97,6 @@ Things learned in this run:
 - Task 011: `make env-up`, `env-status`, `env-project-create NAME=`, `env-project-delete NAME=`, `env-smoke`, `env-down`. k3d with the operator 0.8.4 and Mailpit; each project on `http://<name>.sibilla.localhost:18000`; keys in `.cache/local-env/project-<name>.env`. Every pin is in `deploy/versions.env`.
 - Task 012: `make e2e` (about 6 minutes from nothing with cached images) creates a project, pushes `e2e/supabase/migrations/` with the CLI, and tests magic link sign-in, REST with row-level security, storage and Realtime with supabase-js.
 - All work is merged on `main`. No worktree, no task branch, no cluster is left.
-
-## Do next
-
-1. The product discussion with Marco (2026-11-21): he wants one complete, unified, easy product that covers what Supabase does and also what Vercel and Netlify do (static hosting, functions, and whatever else they offer), used as one app rather than a set of separate products. Review `docs/vision.md`, `docs/roadmap.md` and decision 0003 (our console plus the stock Studio per project, which look different) against that goal, research what Vercel and Netlify offer with sources, and propose how the vision, the roadmap and the user experience change. Marco decides; then update the docs.
-2. A first real install with `--acme-email` on a public domain (Marco's server and DNS): the one part of decision 0018 the suite cannot prove.
-3. Small follow-ups: a `.dockerignore` (each API build adds about a gigabyte of build cache), quieter logs for the sync polls, a reinstall path for projects created before task 030.
-4. Open product questions Marco raised: a rate limit on sign-in, password reset, inviting members, deploying web apps like Vercel or Netlify (not in the roadmap).
 
 ## Things to know
 

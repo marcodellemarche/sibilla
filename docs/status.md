@@ -1,10 +1,10 @@
 # Status
 
-Last updated: 2026-11-22.
+Last updated: 2026-11-23.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done: `make check` (with a self-test that proves deliberate breaks fail), a local environment, `make e2e` with the CLI, supabase-js and Mailpit, and CI on GitHub Actions running the same two commands. Milestone 1 has started.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done: `make check` (with a self-test that proves deliberate breaks fail), a local environment, `make e2e` with the CLI, supabase-js and Mailpit, and CI on GitHub Actions running the same two commands. Milestones 1 and 2 and HTTPS are done. On 2026-11-23, after the hosting experiments (`../spikes/product-experiments/`), Marco set the product direction: Sibilla stays Supabase-compatible on the backend and adds a minimal frontend deploy and its own CLI (vision, roadmap milestone 3, decision 0019). Milestone 3 has started.
 
 | Item | State |
 |---|---|
@@ -48,14 +48,18 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 2, task 031: the official MCP server | done: the pinned `@supabase/mcp-server-supabase` 0.19.0 in stdio mode with `--api-url` against our API (`make mcp`); new routes `database/query`, `database/migrations` (list and apply), `api-keys/legacy`, `functions/{slug}/body`, `organizations/{slug}`, `profile` (spec `docs/spec/database.md`, research `docs/research/mcp-server.md`); the SQL logs in as `postgres`, never as the platform's superuser, `read_only` is a read-only transaction the server enforces, audit rows carry no SQL; groups `account`, `database`, `development`, `functions`; 38 e2e tests through an MCP client. Known limits: `get_project_url` answers a `supabase.red` address (upstream code), `database/query` takes one statement per call |
 | Milestone 2, task 032: publishable and secret keys with asymmetric signing | done: proved end to end that the operator 0.8.4's keys already work (GoTrue signs with ES256, the public `/auth/v1/.well-known/jwks.json` holds one EC key and no `d` or `k`, `sb_secret_` acts as `service_role`, `sb_publishable_` does not, a token forged with the real `kid` is refused by PostgREST, GoTrue (403 `bad_jwt`) and a `verify_jwt` function); new read-only routes `api-keys/{id}`, `config/auth/signing-keys`, `{id}` and `legacy`; stable version-8 UUID ids; 44 e2e tests. No rotation: the operator never adds a key, so every write route stays unregistered (spec `docs/spec/projects.md`, Limits) |
 | Task 033: HTTPS on every public host | done: decision 0018. Every host answers on 443 through k3s's Traefik and port 80 only redirects; `install.sh` takes `--tls-cert`/`--tls-key` (a wildcard for `*.<domain>` and `*.studio.<domain>`, checked, becomes the default certificate) or `--acme-email` (pinned cert-manager v1.21.3, Let's Encrypt with HTTP-01, a certificate for the platform hosts and one per project through the project's Ingress); the console cookie is `Secure`. The local environment runs the cert-manager path with a local CA issuer on 18443, the VM the bring-your-own path; the suite trusts the CA through `NODE_EXTRA_CA_CERTS` and checks every host's certificate, the redirect and the cookie (47 e2e tests). The Let's Encrypt exchange itself is not verified: it needs a public domain |
+| Hosting experiments (2026-11-22/23) | done: Notes on Coolify with its Supabase template (A) and on Sibilla (B), plus a port of Notes to Appwrite by Model B (C, branch `exp/appwrite` of the Notes repository, verified by the planner). Sibilla won on the backend (the unchanged CLI workflow, per-function JWT, project secrets, TLS to Postgres), Coolify on the frontend; Appwrite loses row-level security and cron under a minute. Results in `../spikes/product-experiments/results/`. Two real bugs found and fixed on `main`: a race in `install.sh` on Traefik's TLSStore CRD, and `vm-up` keeping a lost VM's SSH host key |
 
 ## Next
 
-Milestones 1 and 2 are closed. Milestone 2 was merged into `main` from pull request 2 on 2026-11-22, after the planner reran `make check` and `make e2e` from scratch on both architectures and reviewed the diff (see the last row of the implementer table).
+Milestone 3 (`roadmap.md`), one task each, in this order:
 
-1. The product discussion with Marco (Supabase plus Vercel and Netlify), then the vision and roadmap rewrite.
-2. A first real install with Let's Encrypt on a public domain, to prove the ACME exchange the suite cannot reach (Marco's domain and server).
-3. A CI job for the VM, if a runner has KVM.
+1. Auth URL settings: `GET` and `PATCH /v1/projects/{ref}/config/auth` for `site_url` and `uri_allow_list` at least.
+2. The design system proposal (Sibillini theme), for Marco to approve.
+3. The `sibilla` CLI: `login` and the pass-through to the pinned official CLI (decision 0019).
+4. Static site deploys with rollback, then the console's deploys page.
+
+Also open: a first real install with Let's Encrypt on a public domain (Marco's domain and server); a CI job for the VM, if a runner has KVM; a `.dockerignore` so builds stop adding about a gigabyte of cache each.
 
 ## Open questions
 

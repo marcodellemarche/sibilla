@@ -20,3 +20,7 @@ About fifteen projects already offer "a console that starts Supabase stacks". No
 
 - We pin a tested CLI version range and run the real CLI in the end-to-end suite.
 - If spike 1 fails (see `../roadmap.md`), this decision falls and so does the project.
+
+## Update, 2026-11-23
+
+Compatibility stays the core, but no longer the whole product: projects also serve their app's frontend (`../roadmap.md`, milestone 3), and our own `sibilla` CLI wraps the official one without forking it (decision 0019). The hosting experiments that led here are in `../../spikes/product-experiments/`.

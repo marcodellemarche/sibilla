@@ -7,7 +7,7 @@ Date: 2026-11-19. Status: accepted by the planner.
 The console is a Go binary, `cmd/sibilla-console`, that renders HTML on the server with `html/template` and plain forms, served at `console.<domain>`. It holds no state of its own and never touches the platform database, the cluster or the engine: everything goes through the platform API with the signed-in user's access token, the same routes and checks the CLI goes through.
 
 - Sign-in is email and password. The API stores a slow hash of the password (argon2id), sets it in `admin bootstrap`, and answers a sign-in with a new access token named for the console, with an expiry. Sign-up is closed; new users come from the admin command for now.
-- The console keeps that token server side, in memory, behind a random session id in a host-only, `HttpOnly`, `Secure` (when served over HTTPS), `SameSite=Lax` cookie. Sign-out revokes the token. A console restart signs everyone out, which is acceptable with one replica.
+- The console keeps that token server side, in memory, behind a random session id in a host-only, `HttpOnly`, `Secure`, `SameSite=Lax` cookie. Sign-out revokes the token. A console restart signs everyone out, which is acceptable with one replica.
 - Every state-changing form carries a per-session token against cross-site request forgery.
 - Routes the console needs and the CLI does not (sign-in, sign-out, the user's own access tokens) live on the API under `/platform/`, outside `/v1/`, so the Management API surface stays what the CLI expects.
 
@@ -22,3 +22,7 @@ The console is a Go binary, `cmd/sibilla-console`, that renders HTML on the serv
 - The console is as fast as the API; a project's status updates on page reload, not live.
 - Studio (decision 0003, spike 3) sits on its own host per project with its own host-only cookie, handed over from the console with a one-time token. Task 025 put the proxy in the API process rather than in the console: the API already reads project secrets and calls project Services (decision 0012), so it can add the Envoy basic auth credential without a new permission, and the console keeps its rule of holding no state and touching nothing but the API.
 - One console replica, like the API, until sessions move out of memory.
+
+## Update, 2026-11-23
+
+Every host is HTTPS since decision 0018, so the console cookie is always `Secure`. Milestone 3 adds live deploy status to the console; if plain page reloads are not enough, a small amount of JavaScript (server-sent events) is allowed, still with no build step.

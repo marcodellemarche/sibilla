@@ -1,6 +1,6 @@
 # Sibilla
 
-Sibilla is a self-hosted platform that runs many isolated Supabase projects on your own servers. You run one command, open a console, and create projects. The official `supabase` command-line tool (CLI) works against it unchanged. We build only the control plane; every Supabase service runs from its unmodified upstream image.
+Sibilla is a self-hosted platform that runs many isolated Supabase projects on your own servers, each one an app's backend that can also serve the app's web frontend. You run one command, open a console, and create projects. The official `supabase` command-line tool (CLI) works against it unchanged, and our own `sibilla` CLI wraps it and deploys sites. We build only the control plane; every Supabase service runs from its unmodified upstream image.
 
 ## Read first
 

@@ -4,7 +4,7 @@ A phase starts only when the one before it met its exit criteria.
 
 ```mermaid
 flowchart LR
-  s1[Spike 1<br/>CLI] --> s2[Spike 2<br/>engine] --> s3[Spike 3<br/>Studio] --> h[Harness] --> m1[Milestone 1] --> m2[Milestone 2] --> later[Later]
+  s1[Spike 1<br/>CLI] --> s2[Spike 2<br/>engine] --> s3[Spike 3<br/>Studio] --> h[Harness] --> m1[Milestone 1] --> m2[Milestone 2] --> m3[Milestone 3<br/>apps] --> later[Later]
   s1 -. fails .-> stop[Stop]
 ```
 
@@ -26,7 +26,9 @@ Before any feature: `make check` (format, lint, typecheck, unit and fast integra
 
 Exit: a deliberately broken change fails `make check` with output that names the cause.
 
-## Milestone 1: projects and the database workflow
+Done: the spikes, the harness, milestones 1 and 2, and HTTPS on every public host (task 033, decision 0018). The hosting experiments of November 2026 (`../spikes/product-experiments/`) set the direction of milestone 3.
+
+## Milestone 1: projects and the database workflow (done)
 
 - Create, list and delete projects from the console and the API.
 - `supabase link`, `db push`, `db pull`, `gen types`, `secrets set`.
@@ -35,13 +37,31 @@ Exit: a deliberately broken change fails `make check` with output that names the
 
 Exit: the end-to-end suite passes on a fresh server from one install command.
 
-## Milestone 2: functions and keys
+## Milestone 2: functions and keys (done)
 
 - Functions deploy service; `functions deploy` in both modes.
 - The official Model Context Protocol (MCP) server against our API.
 - `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
 
+## Milestone 3: apps
+
+A project serves its app's frontend, and our own CLI makes the whole workflow one tool. Minimal first; each step is a task.
+
+- Auth URL settings through the Management API (`GET` and `PATCH /v1/projects/{ref}/config/auth`, at least `site_url` and `uri_allow_list`), so a frontend on any domain can complete a magic link sign-in.
+- A design system themed on the Sibillini mountains (palette, type, terminal styles), proposed by the planner and approved by Marco, used by the CLI first and the console after.
+- The `sibilla` CLI (Go, decision 0019): `login` writes the profile and keeps the token, every Supabase command is passed through to the pinned official CLI with `--profile`, `--json` and `NO_COLOR` respected.
+- Static site deploys: `sibilla deploy <dir>` uploads a built folder, the platform serves it on the project's site host with HTTPS, every deploy is kept and `sibilla rollback` makes an earlier one live at once; single-page app fallback; the site's default auth `site_url` is its own address.
+- The console shows a project's deploys (history, the live one, rollback).
+
+Exit: on a fresh server from one install command, the end-to-end suite deploys a built single-page app with `sibilla deploy`, signs in from it with a magic link against the same project, rolls back to the previous deploy, and the whole backend workflow runs through `sibilla`.
+
 ## Later
+
+- One user interface for the whole project: our console with Supabase's Platform Kit components (React, talks only to the Management API) instead of, or next to, the stock Studio. Needs a spike first (decision 0003).
+- Custom domains for sites, with Let's Encrypt per domain (the per-project issuer of decision 0018 is the mechanism).
+- Deploys from git with previews per pull request; a database branch per preview (Marco asked to keep this in view: each preview with its own database costs as much as a project, about 1 GB idle).
+- Server-rendered apps as containers, only if a real app needs it.
+- A first real install with Let's Encrypt on a public domain.
 
 - Backups and restore, tested.
 - Tested upgrades between upstream self-hosted releases.

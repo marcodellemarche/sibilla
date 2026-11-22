@@ -21,3 +21,7 @@ We do not run Studio in platform mode (`NEXT_PUBLIC_IS_PLATFORM=true`).
 - Users get our console for the project list and upstream's Studio inside a project. The two do not look alike.
 - We must put authentication in front of each Studio and hand the console session over to it. Spike 3 checks this.
 - One Studio container per project costs memory. Starting it on demand is an option if that matters.
+
+## Update, 2026-11-23
+
+Marco wants the project to feel like one app, and finds Studio inside an iframe a workaround. The candidate is Supabase's Platform Kit: React components for the database, auth, storage, secrets and logs that talk only to the Management API, which we implement. It needs a spike before it can replace or sit next to the stock Studio (`../roadmap.md`, Later). Until then this decision holds.
