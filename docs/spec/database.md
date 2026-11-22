@@ -38,3 +38,4 @@ Every apply is audited as `database.migration_applied` with `read_only: false` a
 
 - `get_project_url` builds `https://<ref>.<domain>` where the domain is `supabase.red` for any API URL that is not the hosted platform's (the tool's own code). Against our API it returns an address nothing answers. Fixing it means modifying the upstream package, which the platform never does, so the limit is documented here and the suite does not test the tool.
 - The `docs`, `debugging`, `branching`, `storage`, `notebooks` and `feedback` MCP groups are not served: their routes either call supabase.com or need services the stack does not run.
+- `database/query` runs one statement per call: the driver prepares the text, and Postgres refuses several commands in one prepared statement ("cannot insert multiple commands into a prepared statement"). The hosted route takes a script, so an `execute_sql` with two statements fails here. `database/migrations` takes several statements.
