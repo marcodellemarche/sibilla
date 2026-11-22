@@ -338,9 +338,11 @@ install_operator() {
 ensure_local_ca() {
 	[ -s "$ca_cert" ] && [ -s "$ca_key" ] && return 0
 	note "creating the local CA $ca_cert"
+	# A config of its own: OpenSSL 1.1's default one already adds
+	# basicConstraints, and -addext would add it a second time.
 	(umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 		-keyout "$ca_key" -out "$ca_cert" -days 3650 -subj "/CN=Sibilla local CA" \
-		-addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
+		-config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n') \
 		>/dev/null 2>&1) || die "cannot create the local CA"
 }
 

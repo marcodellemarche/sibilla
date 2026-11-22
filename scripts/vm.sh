@@ -212,7 +212,7 @@ make_certificate() {
 	(umask 077 &&
 		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 			-keyout "$vm_dir/ca.key" -out "$vm_dir/ca.crt" -days 30 -subj "/CN=Sibilla VM CA" \
-			-addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign &&
+			-config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n') &&
 		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 			-keyout "$vm_dir/tls.key" -out "$vm_dir/tls.csr" -subj "/CN=*.$domain" &&
 		openssl x509 -req -in "$vm_dir/tls.csr" -CA "$vm_dir/ca.crt" -CAkey "$vm_dir/ca.key" \
