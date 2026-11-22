@@ -10,6 +10,15 @@ ingress:
   enable: true
   className: "{{.IngressClass}}"
   host: "{{.Host}}"
+{{- if .TLSIssuer}}
+  annotations:
+    cert-manager.io/cluster-issuer: "{{.TLSIssuer}}"
+  tls:
+    - secretName: "{{.IngressTLS}}"
+      hosts:
+        - "{{.Host}}"
+        - "{{.StudioHost}}"
+{{- end}}
 
 # Postgres serves TLS so the 5432 router can route by the server name. The
 # overlay is a strategic merge: containers merge by name, but args has no merge

@@ -15,9 +15,12 @@ type Config struct {
 	PublicURLScheme string
 	PublicURLPort   int
 	IngressClass    string
-	SMTPHost        string
-	SMTPPort        int
-	SMTPSender      string
+	// TLSIssuer is the cert-manager ClusterIssuer each project's certificate
+	// comes from; empty when the ingress's default certificate covers them.
+	TLSIssuer  string
+	SMTPHost   string
+	SMTPPort   int
+	SMTPSender string
 	// The account the engine acts as inside the cluster; each project
 	// namespace gets a RoleBinding for it.
 	ServiceAccountName      string
@@ -40,6 +43,7 @@ func FromEnv() (Config, error) {
 	config.ProjectDomain = strings.TrimSpace(os.Getenv("SIBILLA_PROJECT_DOMAIN"))
 	config.PublicURLScheme = strings.TrimSpace(os.Getenv("SIBILLA_PUBLIC_URL_SCHEME"))
 	config.IngressClass = strings.TrimSpace(os.Getenv("SIBILLA_INGRESS_CLASS"))
+	config.TLSIssuer = strings.TrimSpace(os.Getenv("SIBILLA_TLS_ISSUER"))
 	config.SMTPHost = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_HOST"))
 	config.SMTPSender = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_SENDER"))
 	config.ServiceAccountName = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAME"))

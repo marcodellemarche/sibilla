@@ -7,6 +7,8 @@ package engine
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -25,7 +27,9 @@ import (
 // port Traefik answers on.
 const (
 	localKubeconfig = "../../.cache/local-env/kubeconfig"
-	localReadyBy    = 10 * time.Minute
+	// localCA signs every HTTPS host of the local environment.
+	localCA      = "../../.cache/local-env/ca.crt"
+	localReadyBy = 10 * time.Minute
 	// localRouterPort is where scripts/env.sh maps the platform's 5432 router.
 	localRouterPort = 5432
 )
@@ -40,9 +44,10 @@ func localEngine(t *testing.T) *Engine {
 	engine, err := New(Config{
 		Kubeconfig:      localKubeconfig,
 		ProjectDomain:   "sibilla.localhost",
-		PublicURLScheme: "http",
-		PublicURLPort:   18000,
+		PublicURLScheme: "https",
+		PublicURLPort:   18443,
 		IngressClass:    "traefik",
+		TLSIssuer:       "sibilla-local-ca",
 		SMTPHost:        "mailpit.sibilla-system.svc.cluster.local",
 		SMTPPort:        25,
 		SMTPSender:      "Sibilla dev",
@@ -172,7 +177,18 @@ func checkHealth(t *testing.T, url, publishableKey string) {
 	t.Helper()
 
 	healthURL := url + "/auth/v1/health"
-	client := &http.Client{Timeout: 30 * time.Second}
+	caPEM, err := os.ReadFile(localCA)
+	if err != nil {
+		t.Fatalf("read the local CA: %v", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		t.Fatalf("no certificate in %s", localCA)
+	}
+	client := &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}},
+	}
 
 	deadline := time.Now().Add(2 * time.Minute)
 	var lastErr error

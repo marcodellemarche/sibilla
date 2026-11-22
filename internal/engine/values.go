@@ -17,7 +17,10 @@ type valuesData struct {
 	PublicURL      string
 	TLSSecretName  string
 	Host           string
+	StudioHost     string
 	IngressClass   string
+	TLSIssuer      string
+	IngressTLS     string
 	SMTPAdminEmail string
 	SMTPHost       string
 	SMTPPort       int
@@ -51,7 +54,10 @@ func (e *Engine) values(ref string) (map[string]any, error) {
 		APIURL:                 e.config.APIURL,
 		TLSSecretName:          e.TLSSecretName(ref),
 		Host:                   e.Host(ref),
+		StudioHost:             e.StudioHost(ref),
 		IngressClass:           e.config.IngressClass,
+		TLSIssuer:              e.config.TLSIssuer,
+		IngressTLS:             e.IngressTLSSecretName(ref),
 		SMTPAdminEmail:         "admin@" + e.config.ProjectDomain,
 		SMTPHost:               e.config.SMTPHost,
 		SMTPPort:               e.config.SMTPPort,

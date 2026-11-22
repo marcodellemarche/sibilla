@@ -19,9 +19,10 @@ import (
 func devConfig() Config {
 	return Config{
 		ProjectDomain:   "sibilla.localhost",
-		PublicURLScheme: "http",
-		PublicURLPort:   18000,
+		PublicURLScheme: "https",
+		PublicURLPort:   18443,
 		IngressClass:    "traefik",
+		TLSIssuer:       "sibilla-local-ca",
 		SMTPHost:        "mailpit.sibilla-system.svc.cluster.local",
 		SMTPPort:        25,
 		SMTPSender:      "Sibilla dev",
@@ -103,6 +104,14 @@ func TestValuesFollowTheRefAndTheConfig(t *testing.T) {
 			t.Errorf("%s = %v, want %v", check.path, got, check.want)
 		}
 	}
+	// No issuer: the ingress's default certificate serves the project, so the
+	// Ingress asks cert-manager for nothing.
+	ingress := values["ingress"].(map[string]any)
+	for _, key := range []string{"annotations", "tls"} {
+		if _, ok := ingress[key]; ok {
+			t.Errorf("ingress.%s is set without a TLS issuer: %v", key, ingress[key])
+		}
+	}
 
 	auth := authConfig(t, values)
 	for name, want := range map[string]string{
@@ -140,7 +149,7 @@ func TestNamesFollowThePinnedChart(t *testing.T) {
 func TestPublicURLLeavesThePortOutWhenItIsZero(t *testing.T) {
 	config := devConfig()
 	config.PublicURLPort = 0
-	if got := testEngine(t, config).PublicURL("abcdefghijklmnopqrst"); got != "http://abcdefghijklmnopqrst.sibilla.localhost" {
+	if got := testEngine(t, config).PublicURL("abcdefghijklmnopqrst"); got != "https://abcdefghijklmnopqrst.sibilla.localhost" {
 		t.Errorf("PublicURL = %q", got)
 	}
 }

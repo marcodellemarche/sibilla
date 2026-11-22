@@ -61,6 +61,10 @@ type Config struct {
 	PublicURLPort   int
 	// IngressClass is the ingress class the project's Ingress is created for.
 	IngressClass string
+	// TLSIssuer is the cert-manager ClusterIssuer a project's Ingress asks for
+	// its certificate. Empty means the ingress's default certificate covers
+	// every project (decision 0018).
+	TLSIssuer string
 	// SMTPHost, SMTPPort and SMTPSender are how a project's auth sends mail.
 	SMTPHost   string
 	SMTPPort   int
@@ -135,6 +139,14 @@ func New(config Config) (*Engine, error) {
 
 // Host is the host name a project answers on.
 func (e *Engine) Host(ref string) string { return ref + "." + e.config.ProjectDomain }
+
+// StudioHost is where the API serves the project's Studio. The project's
+// certificate covers it, so one certificate per project serves both hosts.
+func (e *Engine) StudioHost(ref string) string { return ref + ".studio." + e.config.ProjectDomain }
+
+// IngressTLSSecretName is the Secret cert-manager writes the project's HTTPS
+// certificate into when TLSIssuer is set.
+func (e *Engine) IngressTLSSecretName(ref string) string { return e.fullname(ref) + "-https" }
 
 // PublicURL is the URL a project's clients use.
 func (e *Engine) PublicURL(ref string) string {

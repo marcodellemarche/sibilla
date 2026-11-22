@@ -61,6 +61,7 @@ func main() {
 		PublicURLScheme:         config.PublicURLScheme,
 		PublicURLPort:           config.PublicURLPort,
 		IngressClass:            config.IngressClass,
+		TLSIssuer:               config.TLSIssuer,
 		SMTPHost:                config.SMTPHost,
 		SMTPPort:                config.SMTPPort,
 		SMTPSender:              config.SMTPSender,
