@@ -91,6 +91,7 @@ The sidecar polls the API every 2 seconds. Nothing changed is a cheap answer (a 
 - **API down**: a failed poll changes nothing: the sidecar keeps serving and retrying with the copy it has, and the first successful poll brings it current.
 - **Empty volume**: from an empty `emptyDir` every request answers 404 until the sidecar's first sync completes, seconds after the pod starts.
 - **Envoy translates the publishable key**: the operator's Envoy turns a valid `apikey: sb_publishable_...` into the internal asymmetric JWT and injects it as `sb-api-key`, the way the hosted platform's gateway does. A request with no credentials at all is what the per-function `verify_jwt` check rejects with 401.
+- **A well-formed but forged token is refused too**: a `Bearer` ES256 JWT whose `kid` the project knows but whose signature no key of the project matches is 401 `UNAUTHORIZED_ASYMMETRIC_JWT` from the main service, the same as a garbage token: `verify_jwt` checks the signature, not the shape.
 
 ## What is not done yet
 
