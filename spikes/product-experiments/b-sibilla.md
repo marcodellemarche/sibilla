@@ -1,6 +1,6 @@
 # Experiment B: Notes's backend on Sibilla, frontend on Coolify
 
-The backend runs on Sibilla's own test VM; the frontend is a second application on experiment A's Coolify. Do it after A, with A's VM still up, and after the HTTPS work has landed on `main` (pull first: the addresses below may have changed, `docs/install.md` and `docs/testing.md` are the reference).
+The backend runs on Sibilla's own test VM; the frontend is a second application on experiment A's Coolify. Do it after A, with A's VM still up, on `main` with HTTPS (task 033; `docs/install.md` and `docs/testing.md` are the reference if an address below is off).
 
 ## 1. Sibilla on its VM
 
@@ -11,7 +11,9 @@ make vm-up
 make vm-install   # installs with --domain vm.sibilla.localhost and Mailpit
 ```
 
-The install prints the console address, the admin email and where the password is. With the plain HTTP install: console `http://console.vm.sibilla.localhost:18080`, API `http://api.vm.sibilla.localhost:18080`, Mailpit `http://mail.vm.sibilla.localhost:18080`, a project at `http://<ref>.vm.sibilla.localhost:18080`, its database at `db.<ref>.vm.sibilla.localhost:5432`.
+The install prints the console address, the admin email and where the password is. Every host is HTTPS (decision 0018) on the VM's 443, forwarded to 18443: console `https://console.vm.sibilla.localhost:18443`, API `https://api.vm.sibilla.localhost:18443`, Mailpit `https://mail.vm.sibilla.localhost:18443`, a project at `https://<ref>.vm.sibilla.localhost:18443`, its database at `db.<ref>.vm.sibilla.localhost:5432`.
+
+The certificate comes from a test CA that `make vm-install` writes to `~/sibilla/.cache/vm/ca.crt`. Import it in the browser profile you test with (Chrome: Settings, Privacy and security, Security, Manage certificates, Authorities), and give it to the CLI with `export NODE_EXTRA_CA_CERTS=~/sibilla/.cache/vm/ca.crt`. On a real server Let's Encrypt replaces both steps; note how much this one cost you.
 
 ## 2. Project and CLI
 
@@ -19,8 +21,8 @@ In the console: create a project `notes`, then an access token. In `~/notes`, wr
 
 ```yaml
 name: sibilla-vm
-api_url: http://api.vm.sibilla.localhost:18080
-dashboard_url: http://console.vm.sibilla.localhost:18080
+api_url: https://api.vm.sibilla.localhost:18443
+dashboard_url: https://console.vm.sibilla.localhost:18443
 project_host: vm.sibilla.localhost
 ```
 
@@ -44,7 +46,7 @@ Known gaps to check, not to work around: the auth settings (site URL and redirec
 
 On A's Coolify add a second application from the same repository, like in A, with:
 
-- `VITE_SUPABASE_URL=http://<ref>.vm.sibilla.localhost:18080`
+- `VITE_SUPABASE_URL=https://<ref>.vm.sibilla.localhost:18443`
 - `VITE_SUPABASE_PUBLISHABLE_KEY=<publishable key from the console>`
 - `VITE_VAPID_PUBLIC_KEY=<public VAPID key>`
 - domain `http://notes-b.exp-a.localhost`, opened at `http://notes-b.exp-a.localhost:28080`
