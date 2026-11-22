@@ -6,6 +6,7 @@ import test from 'node:test'
 import { McpServer, refusedToken } from '../src/mcp.ts'
 import { suiteContext } from '../src/env.ts'
 import { cli, lastJsonLine } from '../src/cli.ts'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, cpSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -113,6 +114,10 @@ test('the scoped server answers the database, development and functions tools', 
 	const migrations = await server.callJson<MigrationsAnswer>('list_migrations')
 	const applied = (migrations.migrations ?? []).find((entry) => entry.name === migrationTable)
 	assert.ok(applied !== undefined, `list_migrations has no ${migrationTable}: ${JSON.stringify(migrations)}`)
+	assert.ok(
+		applied.version !== undefined && versions.has(applied.version),
+		`the CLI's remote history has no ${applied.version}:\n${listed.output}`,
+	)
 
 	// ...execute_sql reads a row back...
 	await server.call('execute_sql', { query: `insert into public.${migrationTable} (id, body) values (1, 'via mcp')` })
@@ -124,6 +129,12 @@ test('the scoped server answers the database, development and functions tools', 
 	const who = await server.call('execute_sql', { query: 'select session_user as login, current_user as runs_as' })
 	assert.match(String(who), /login\W+postgres/, `execute_sql logs in as another role: ${String(who)}`)
 	assert.match(String(who), /runs_as\W+postgres/, `execute_sql runs as another role: ${String(who)}`)
+
+	// A uuid comes back as Postgres prints it, not as the driver's 16 bytes.
+	const digest = createHash('md5').update('sibilla').digest('hex')
+	const uuid = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20)}`
+	const typed = await server.call('execute_sql', { query: `select md5('sibilla')::uuid as some_id` })
+	assert.ok(String(typed).includes(uuid), `execute_sql answered the uuid as ${String(typed)}, want ${uuid}`)
 
 	// ...and a read-only server refuses the insert.
 	const readOnly = await McpServer.start({
@@ -138,6 +149,10 @@ test('the scoped server answers the database, development and functions tools', 
 		/read-only|read only/i,
 		'a read-only server accepted an insert',
 	)
+	const absent = await server.call('execute_sql', {
+		query: `select count(*)::int as refused_rows from public.${migrationTable} where id = 2`,
+	})
+	assert.match(String(absent), /refused_rows\W+0\b/, `the refused insert left a row: ${String(absent)}`)
 
 	// The publishable keys and the generated types answer.
 	const keys = await server.callJson<KeysAnswer>('get_publishable_keys')
