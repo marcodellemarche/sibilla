@@ -7,7 +7,7 @@
 // switches atomically under FUNCTIONS_ROOT (current/manifest.json), which
 // names the copy of each function's code and its secrets.
 
-import * as jose from 'jsr:@panva/jose@6'
+import * as jose from 'jsr:@panva/jose@6.2.15'
 
 const FUNCTIONS_ROOT = Deno.env.get('SIBILLA_FUNCTIONS_ROOT') ?? '/var/lib/sibilla/functions'
 const MANIFEST_PATH = `${FUNCTIONS_ROOT}/current/manifest.json`
