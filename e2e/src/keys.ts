@@ -8,9 +8,8 @@ import { cli } from './cli.ts'
 import { e2eRoot, suiteContext } from './env.ts'
 import { target } from './target.ts'
 
-// deployWithShared deploys the suite's functions from a throwaway copy of
-// e2e/supabase linked to the suite's project, and returns the CLI options for
-// a later redeploy. withshared keeps verify_jwt true, the default.
+// deployVerifyJwtFunction deploys withshared, which keeps verify_jwt true, from
+// a throwaway copy of e2e/supabase linked to the suite's project.
 export async function deployVerifyJwtFunction(tag: string) {
 	const { projectRef, platformToken, cliProfile } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), `sibilla-cli-${tag}-`))
@@ -27,12 +26,10 @@ export async function deployVerifyJwtFunction(tag: string) {
 	const env = Object.fromEntries(
 		Object.entries(process.env).filter(([name]) => !name.startsWith('SUPABASE_DB_')),
 	)
-	const options = { workdir, profile: cliProfile, token: platformToken, env }
-	const deployed = cli(['functions', 'deploy', 'withshared', '--yes'], options)
+	const deployed = cli(['functions', 'deploy', 'withshared', '--yes'], { workdir, profile: cliProfile, token: platformToken, env })
 	if (deployed.status !== 0) {
 		throw new Error(`functions deploy exited ${deployed.status}:\n${deployed.output}`)
 	}
-	return options
 }
 
 // apiRequest calls the platform API with the suite's token.

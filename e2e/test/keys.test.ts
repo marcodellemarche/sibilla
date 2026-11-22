@@ -115,32 +115,13 @@ test('the signing-keys routes answer the ES256 key in use and the HS256 one prev
 	}
 })
 
-// signES256 signs a JWT with an ECDSA P-256 key, the same claims GoTrue puts
-// in its tokens, in the same shape: base64url members joined by dots, and the
-// signature as the raw R||S pair the ES256 JWS format wants.
+// signES256 signs a JWT the way GoTrue does: the signature is the raw R||S
+// pair the JWS format wants, not the DER that node:crypto answers by default.
 function signES256(privateKey: KeyObject, claims: Record<string, unknown>, kid: string): string {
-	const header = { alg: 'ES256', typ: 'JWT', kid }
-	const encode = (value: unknown): string =>
-		Buffer.from(JSON.stringify(value)).toString('base64url')
-	const unsigned = `${encode(header)}.${encode(claims)}`
-	// createSign answers the ASN.1 DER wrapping (a SEQUENCE of two INTEGERs);
-	// the JWS signature is the two 32-byte halves, each left-padded.
-	const der = createSign('SHA256').update(unsigned).sign(privateKey)
-	const raw = Buffer.alloc(64)
-	let at = 2 // past the SEQUENCE tag and length
-	for (const half of [0, 1]) {
-		at += 1 // the INTEGER tag
-		let length = der[at] ?? 0
-		at += 1
-		if (length > 32) {
-			// a leading zero byte kept the integer positive
-			at += 1
-			length -= 1
-		}
-		der.copy(raw, half * 32 + (32 - length), at, at + length)
-		at += length
-	}
-	return `${unsigned}.${raw.toString('base64url')}`
+	const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
+	const unsigned = `${encode({ alg: 'ES256', typ: 'JWT', kid })}.${encode(claims)}`
+	const signature = createSign('SHA256').update(unsigned).sign({ key: privateKey, dsaEncoding: 'ieee-p1363' })
+	return `${unsigned}.${signature.toString('base64url')}`
 }
 
 // verifyWithJwks proves a token with the project's own JWKS key, the way any
@@ -308,7 +289,7 @@ test('api-keys/{id} answers the list entry, and an unknown id is 404', async () 
 	assert.equal(unknown.status, 404, `an unknown api-key id answered ${unknown.status}`)
 
 	// The ids and prefixes that make the list answer by id.
-	assert.match(publishable.id, /^[0-9a-f-]{36}$/, `the publishable id ${publishable.id} is not a UUID`)
+	assert.match(publishable.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, `the publishable id ${publishable.id} is not a UUID`)
 	assert.equal(publishable.prefix, 'sb_publishable_')
 	assert.equal(secret.prefix, 'sb_secret_')
 	assert.equal(publishable.secret_jwt_template, undefined)
