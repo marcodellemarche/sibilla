@@ -68,8 +68,8 @@ up() {
 	printf 'instance-id: exp-%s\nlocal-hostname: exp-%s\n' "$name" "$name" >"$vm_dir/seed/meta-data"
 	xorriso -as mkisofs -quiet -output "$seed" -volid cidata -joliet -rock \
 		"$vm_dir/seed/user-data" "$vm_dir/seed/meta-data"
-	rm -f "$disk"
-	"$(dirname "$qemu")/qemu-img" create -q -f qcow2 -F qcow2 -b "$base_image" "$disk" 60G
+	# A VM lost to a host reboot keeps its disk: boot it again instead of starting over.
+	[ -f "$disk" ] || "$(dirname "$qemu")/qemu-img" create -q -f qcow2 -F qcow2 -b "$base_image" "$disk" 60G
 	"$qemu" -name "exp-$name" -machine q35,accel=kvm -cpu host -smp 4 -m "$memory" \
 		-drive "file=$disk,if=virtio,format=qcow2" \
 		-drive "file=$seed,if=virtio,format=raw,readonly=on" \
