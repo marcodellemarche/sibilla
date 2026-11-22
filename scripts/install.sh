@@ -363,14 +363,16 @@ install_https() {
 	step "setting up HTTPS"
 	mkdir -p "$state_dir/manifests"
 	k3s kubectl create namespace "$namespace" >/dev/null 2>&1 || true
-	# k3s installs Traefik's CRDs a little after the node is ready.
-	local _
-	for _ in $(seq 60); do
-		k3s kubectl get crd tlsstores.traefik.io >/dev/null 2>&1 && break
+	# k3s installs Traefik's CRDs a little after the node is ready. kubectl wait
+	# fails at once on a CRD with no status yet, so poll the condition instead.
+	local _ established=""
+	for _ in $(seq 120); do
+		established=$(k3s kubectl get crd tlsstores.traefik.io \
+			-o jsonpath='{.status.conditions[?(@.type=="Established")].status}' 2>/dev/null || true)
+		[ "$established" = True ] && break
 		sleep 5
 	done
-	k3s kubectl wait --for=condition=Established crd/tlsstores.traefik.io --timeout=300s >/dev/null ||
-		die "Traefik's TLSStore CRD did not appear"
+	[ "$established" = True ] || die "Traefik's TLSStore CRD did not appear"
 	if [ -n "$acme_email" ]; then
 		install_cert_manager
 		render_manifest "$bundle/deploy/letsencrypt.yaml" "$state_dir/manifests/letsencrypt.yaml" \
