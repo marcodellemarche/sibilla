@@ -75,8 +75,43 @@ func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	secrets, err := a.engine.Secrets(r.Context(), project.Ref)
+	if err != nil {
+		a.logger.Printf("sync: read the secrets of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project's secrets")
+		return
+	}
 	answer := syncAnswer{Functions: []syncFunctionEntry{}, Secrets: map[string]string{}}
+	for _, secret := range secrets {
+		answer.Secrets[secret.Name] = secret.Value
+	}
+
+	// The revision and the secrets revision both carry a digest of every
+	// secret, so a changed value moves them and the sidecar fetches the whole
+	// answer again; the values never appear in either.
+	names := make([]string, 0, len(answer.Secrets))
+	for name := range answer.Secrets {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	secretsRevision := ""
+	for _, name := range names {
+		secretsRevision += name + ":" + sha256Hex([]byte(answer.Secrets[name])) + ";"
+	}
+	answer.SecretsRevision = sha256Hex([]byte(secretsRevision))
+
 	revision := "functions:"
+	for _, fn := range functions {
+		revision += fn.Slug + ":" + fn.EzbrSha256 + ":" + strconv.Itoa(fn.Version) + ";"
+	}
+	answer.Revision = sha256Hex([]byte(revision + secretsRevision))
+	// Every project polls every two seconds, so an unchanged answer is decided
+	// before any function's files are read.
+	if r.Header.Get(syncRevisionHeader) == answer.Revision {
+		writeJSON(w, http.StatusOK, syncAnswer{Revision: answer.Revision, Unchanged: true})
+		return
+	}
+
 	for _, fn := range functions {
 		entry := syncFunctionEntry{
 			Slug:       fn.Slug,
@@ -107,38 +142,6 @@ func (a *api) handleFunctionsSync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		answer.Functions = append(answer.Functions, entry)
-		revision += fn.Slug + ":" + fn.EzbrSha256 + ":" + strconv.Itoa(fn.Version) + ";"
-	}
-
-	secrets, err := a.engine.Secrets(r.Context(), project.Ref)
-	if err != nil {
-		a.logger.Printf("sync: read the secrets of %s: %v", project.Ref, err)
-		writeError(w, http.StatusInternalServerError, "cannot read the project's secrets")
-		return
-	}
-	for _, secret := range secrets {
-		answer.Secrets[secret.Name] = secret.Value
-	}
-
-	// The revision and the secrets revision both carry a digest of every
-	// secret, so a changed value moves them and the sidecar fetches the whole
-	// answer again; the values never appear in either.
-	names := make([]string, 0, len(answer.Secrets))
-	for name := range answer.Secrets {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	secretsRevision := ""
-	for _, name := range names {
-		secretsRevision += name + ":" + sha256Hex([]byte(answer.Secrets[name])) + ";"
-		revision += name + ":" + sha256Hex([]byte(answer.Secrets[name])) + ";"
-	}
-	answer.SecretsRevision = sha256Hex([]byte(secretsRevision))
-
-	answer.Revision = sha256Hex([]byte(revision))
-	if r.Header.Get(syncRevisionHeader) == answer.Revision {
-		writeJSON(w, http.StatusOK, syncAnswer{Revision: answer.Revision, Unchanged: true})
-		return
 	}
 	writeJSON(w, http.StatusOK, answer)
 }
