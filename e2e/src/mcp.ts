@@ -4,7 +4,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { e2eRoot } from './env.ts'
 import { target } from './target.ts'
 
@@ -22,7 +22,7 @@ function mcpEnv(): Record<string, string> {
 		SUPABASE_TELEMETRY_DISABLED: '1',
 		DO_NOT_TRACK: '1',
 	}
-	const ca = join(dirname(target().kubeconfigPath()), 'ca.crt')
+	const ca = target().caCertPath()
 	if (existsSync(ca)) env.NODE_EXTRA_CA_CERTS = ca
 	return env
 }

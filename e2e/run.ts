@@ -2,7 +2,7 @@
 // through the platform API, then the tests, then the project goes away again.
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createProject, deleteProject } from './src/project.ts'
@@ -12,6 +12,7 @@ import { target } from './src/target.ts'
 const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
 const testFiles = [
+	'test/https.test.ts',
 	'test/console.test.ts',
 	'test/studio.test.ts',
 	'test/cli.test.ts',
@@ -144,7 +145,28 @@ async function main(): Promise<number> {
 	return status
 }
 
-main().then(
+// Node reads NODE_EXTRA_CA_CERTS only when it starts, so a run that does not
+// trust the target's CA yet starts itself again with it; the test runner, the
+// CLI and the MCP server inherit it from there.
+function rerunTrustingTheCA(): Promise<number> | null {
+	const ca = target().caCertPath()
+	if (process.env.NODE_EXTRA_CA_CERTS === ca) return null
+	if (!existsSync(ca)) throw new Error(`no CA at ${ca}: is the ${target().name} platform up?`)
+	return new Promise((resolve) => {
+		const child = spawn(process.execPath, process.argv.slice(1), {
+			env: { ...process.env, NODE_EXTRA_CA_CERTS: ca },
+			stdio: 'inherit',
+		})
+		const forward = (signal: NodeJS.Signals): void => {
+			child.kill(signal)
+		}
+		process.on('SIGINT', forward)
+		process.on('SIGTERM', forward)
+		child.once('exit', (code) => resolve(code ?? 1))
+	})
+}
+
+;(rerunTrustingTheCA() ?? main()).then(
 	(status) => process.exit(status),
 	(error: unknown) => {
 		console.error(`\nFAIL e2e: ${error instanceof Error ? error.message : String(error)}`)

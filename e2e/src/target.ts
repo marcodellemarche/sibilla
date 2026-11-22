@@ -19,18 +19,22 @@ export type Target = {
 	readonly name: TargetName
 	// domain is what projects, the API, the console and Studio live under.
 	readonly domain: string
-	// httpPort is the port the suite reaches those hosts on from this machine.
-	readonly httpPort: number
-	// publicHttpPort is the port the platform itself puts in its URLs, which is
-	// not the one the suite reaches it on when the platform sits behind a
+	// httpsPort is the port the suite reaches those hosts on from this machine.
+	readonly httpsPort: number
+	// publicHttpsPort is the port the platform itself puts in its URLs, which
+	// is not the one the suite reaches it on when the platform sits behind a
 	// forwarded port. null means the URLs carry no port.
-	readonly publicHttpPort: number | null
+	readonly publicHttpsPort: number | null
+	// httpPort answers only with a redirect to HTTPS.
+	readonly httpPort: number
 	readonly databasePort: number
 	readonly apiUrl: string
 	readonly consoleUrl: string
 	readonly mailpitApi: string
 	// kubeconfigPath is the kubeconfig of the cluster the platform runs in.
 	kubeconfigPath(): string
+	// caCertPath is the CA that signs every HTTPS host of this target.
+	caCertPath(): string
 	// cliProfile writes the CLI profile of this platform and returns its path.
 	cliProfile(directory: string): string
 	projectUrl(ref: string): string
@@ -86,9 +90,11 @@ abstract class BaseTarget implements Target {
 
 	abstract readonly domain: string
 
-	abstract readonly httpPort: number
+	abstract readonly httpsPort: number
 
-	abstract readonly publicHttpPort: number | null
+	abstract readonly publicHttpsPort: number | null
+
+	abstract readonly httpPort: number
 
 	abstract readonly databasePort: number
 
@@ -97,19 +103,23 @@ abstract class BaseTarget implements Target {
 
 	abstract kubeconfigPath(): string
 
+	caCertPath(): string {
+		return join(this.cacheDir, 'ca.crt')
+	}
+
 	// runBootstrap does the work of one bootstrap and returns its token.
 	protected abstract runBootstrap(request: BootstrapRequest): BootstrapResult
 
 	get apiUrl(): string {
-		return `http://api.${this.domain}:${this.httpPort}`
+		return `https://api.${this.domain}:${this.httpsPort}`
 	}
 
 	get consoleUrl(): string {
-		return `http://console.${this.domain}:${this.httpPort}`
+		return `https://console.${this.domain}:${this.httpsPort}`
 	}
 
 	get mailpitApi(): string {
-		return `http://mail.${this.domain}:${this.httpPort}/api/v1`
+		return `https://mail.${this.domain}:${this.httpsPort}/api/v1`
 	}
 
 	private get tokenFile(): string {
@@ -145,7 +155,7 @@ abstract class BaseTarget implements Target {
 	}
 
 	projectUrl(ref: string): string {
-		return `http://${ref}.${this.domain}:${this.httpPort}`
+		return `https://${ref}.${this.domain}:${this.httpsPort}`
 	}
 
 	databaseHost(ref: string): string {
@@ -153,18 +163,18 @@ abstract class BaseTarget implements Target {
 	}
 
 	studioOrigin(ref: string): string {
-		return `http://${ref}.studio.${this.domain}:${this.httpPort}`
+		return `https://${ref}.studio.${this.domain}:${this.httpsPort}`
 	}
 
 	studioPublicOrigin(ref: string): string {
-		return `http://${ref}.studio.${this.domain}${this.publicHttpPort === null ? '' : `:${this.publicHttpPort}`}`
+		return `https://${ref}.studio.${this.domain}${this.publicHttpsPort === null ? '' : `:${this.publicHttpsPort}`}`
 	}
 
 	hostUrl(url: string): string {
 		const parsed = new URL(url)
 		const underDomain = parsed.hostname === this.domain || parsed.hostname.endsWith(`.${this.domain}`)
 		if (!underDomain || parsed.port !== '') return url
-		parsed.port = String(this.httpPort)
+		parsed.port = String(this.httpsPort)
 		return parsed.toString()
 	}
 
@@ -223,7 +233,7 @@ abstract class BaseTarget implements Target {
 	private accepts(token: string): boolean {
 		const result = spawnSync(
 			'curl',
-			['-fsS', '-o', '/dev/null', '-m', '10', '-H', `Authorization: Bearer ${token}`, `${this.apiUrl}/v1/organizations`],
+			['-fsS', '--cacert', this.caCertPath(), '-o', '/dev/null', '-m', '10', '-H', `Authorization: Bearer ${token}`, `${this.apiUrl}/v1/organizations`],
 			{ encoding: 'utf8', timeout: 20000 },
 		)
 		return result.status === 0
@@ -236,11 +246,13 @@ class LocalTarget extends BaseTarget {
 
 	readonly domain = 'sibilla.localhost'
 
-	readonly httpPort = 18000
+	readonly httpsPort = 18443
 
 	// scripts/env.sh renders the platform with this port in its URLs, so they
 	// already carry the one the suite reaches it on.
-	readonly publicHttpPort = 18000
+	readonly publicHttpsPort = 18443
+
+	readonly httpPort = 18000
 
 	readonly databasePort = Number(process.env.SIBILLA_E2E_ROUTER_PORT ?? 5432)
 
@@ -271,17 +283,20 @@ class LocalTarget extends BaseTarget {
 }
 
 // vmTarget is the platform `make vm-install` installs on the throwaway VM. The
-// suite reaches it through the VM's forwarded ports: HTTP on 18080 for the VM's
-// 80, the router on 5432 and the Kubernetes API on 6443.
+// suite reaches it through the VM's forwarded ports: HTTPS on 18443 for the
+// VM's 443, HTTP on 18080 for its 80, the router on 5432 and the Kubernetes API
+// on 6443.
 class VmTarget extends BaseTarget {
 	readonly name = 'vm'
 
 	readonly domain = 'vm.sibilla.localhost'
 
-	readonly httpPort = 18080
+	readonly httpsPort = 18443
 
-	// The install is on port 80, so the platform's own URLs carry no port.
-	readonly publicHttpPort = null
+	// The install is on port 443, so the platform's own URLs carry no port.
+	readonly publicHttpsPort = null
+
+	readonly httpPort = 18080
 
 	readonly databasePort = 5432
 
