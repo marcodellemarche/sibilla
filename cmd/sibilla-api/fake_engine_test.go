@@ -2,11 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"sync"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"sibilla/deploy"
 	"sibilla/internal/engine"
@@ -25,6 +32,21 @@ func mustVersions() deploy.Versions {
 }
 
 const testProjectDomain = "sibilla.localhost"
+
+// testPublicJWK is the public JWK the fake signing keys answer, built the way
+// the engine builds one out of the operator's jwt-keys.
+func testPublicJWK() (kid, ecPublic string) {
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	kid = "0123456789abcdef"
+	ecPublic = fmt.Sprintf(`{"kty":"EC","crv":"P-256","x":%q,"y":%q,"kid":%q,"alg":"ES256","use":"sig","key_ops":["verify"]}`,
+		base64.RawURLEncoding.EncodeToString(private.X.FillBytes(make([]byte, 32))),
+		base64.RawURLEncoding.EncodeToString(private.Y.FillBytes(make([]byte, 32))),
+		kid)
+	return kid, ecPublic
+}
 
 // fakeEngine is the engine the route and reconciler tests run against. Every
 // call is recorded, so a test can say what the reconciler did, and each ref's
@@ -79,6 +101,7 @@ type fakeEngine struct {
 }
 
 func newFakeEngine() *fakeEngine {
+	kid, ecPublic := testPublicJWK()
 	return &fakeEngine{
 		statuses:     map[string]engine.Status{},
 		createErrors: map[string]error{},
@@ -101,6 +124,11 @@ func newFakeEngine() *fakeEngine {
 			ServiceKey:     "service-jwt-test",
 			JWTSecret:      "jwt-secret-test",
 			DBPassword:     "db-password-test",
+			CreatedAt:      metav1.Now(),
+			SigningKeys: []engine.SigningKey{
+				{KeyID: kid, Algorithm: "ES256", PublicJWK: json.RawMessage(ecPublic)},
+				{KeyID: "legacy", Algorithm: "HS256"},
+			},
 		},
 	}
 }
@@ -148,6 +176,14 @@ func (f *fakeEngine) Keys(ctx context.Context, ref string) (engine.Keys, error) 
 		return engine.Keys{}, f.keysError
 	}
 	return f.keys, nil
+}
+
+// setKeysError makes every key read fail, for the routes that answer 503 on
+// a cluster that does not answer.
+func (f *fakeEngine) setKeysError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keysError = err
 }
 
 func (f *fakeEngine) Delete(ctx context.Context, ref string) error {

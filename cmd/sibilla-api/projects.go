@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -91,8 +92,22 @@ type deletedProjectResponse struct {
 type apiKeyResponse struct {
 	Name              string         `json:"name"`
 	APIKey            *string        `json:"api_key"`
+	ID                string         `json:"id"`
 	Type              string         `json:"type"`
+	Prefix            *string        `json:"prefix"`
 	SecretJWTTemplate map[string]any `json:"secret_jwt_template,omitempty"`
+	InsertedAt        string         `json:"inserted_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+// signingKeyResponse is SigningKey: the Management API requires every field.
+type signingKeyResponse struct {
+	ID        string          `json:"id"`
+	Algorithm string          `json:"algorithm"`
+	Status    string          `json:"status"`
+	PublicJWK json.RawMessage `json:"public_jwk"`
+	CreatedAt string          `json:"created_at"`
+	UpdatedAt string          `json:"updated_at"`
 }
 
 // render builds the response for a project. The organization is read once per
@@ -266,48 +281,97 @@ func (a *api) handleProjectDelete(w http.ResponseWriter, r *http.Request, user s
 	writeJSON(w, http.StatusOK, deletedProjectResponse{Ref: project.Ref, Name: project.Name})
 }
 
-// handleProjectAPIKeys answers the keys `link` reads. The values come from the
-// project's secrets in the cluster, so the project has to be healthy first.
-func (a *api) handleProjectAPIKeys(w http.ResponseWriter, r *http.Request, user store.User) {
+// revealQuery reads the reveal parameter, which hides the values unless the
+// caller asks for them the way `link` does.
+func revealQuery(r *http.Request) bool {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("reveal"))) {
+	case "true", "1", "yes", "on", "y", "enabled":
+		return true
+	}
+	return false
+}
+
+// apiKeysOf answers the key list of a healthy project: first the legacy
+// HS256 JWTs, then the newer pair. The values come from the project's secrets
+// in the cluster, so a project that is not healthy answers 409 beforehand.
+func (a *api) apiKeysOf(ctx context.Context, project store.Project, reveal bool) ([]apiKeyResponse, error) {
+	keys, err := a.engine.Keys(ctx, project.Ref)
+	if err != nil {
+		return nil, err
+	}
+	at := keys.CreatedAt.UTC().Format(time.RFC3339)
+	publishablePrefix := "sb_publishable_"
+	secretPrefix := "sb_secret_"
+	// The legacy keys are named by role and answer by name; of the newer pair
+	// only the id is stable, which is what the {id} route answers by.
+	return []apiKeyResponse{
+		{Name: "anon", Type: "legacy", ID: "anon", APIKey: maybeSecret(keys.AnonKey, reveal), InsertedAt: at, UpdatedAt: at},
+		{Name: "service_role", Type: "legacy", ID: "service_role", APIKey: maybeSecret(keys.ServiceKey, reveal), InsertedAt: at, UpdatedAt: at},
+		{
+			Name: "default", Type: "publishable", ID: apiKeyID(project.Ref, "publishable").String(),
+			APIKey: maybeSecret(keys.PublishableKey, reveal), Prefix: &publishablePrefix, InsertedAt: at, UpdatedAt: at,
+		},
+		{
+			Name: "default", Type: "secret", ID: apiKeyID(project.Ref, "secret").String(),
+			APIKey: maybeSecret(keys.SecretKey, reveal), Prefix: &secretPrefix,
+			SecretJWTTemplate: map[string]any{"role": "service_role"}, InsertedAt: at, UpdatedAt: at,
+		},
+	}, nil
+}
+
+// healthyKeysProject is the project check every key route starts with: a
+// member of another organization and an unknown ref get 404, a project that
+// is not healthy gets 409.
+func (a *api) healthyKeysProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
 	project, ok := a.projectForUser(w, r, user)
 	if !ok {
-		return
+		return store.Project{}, false
 	}
 	if project.Status != store.ProjectHealthy {
 		writeError(w, http.StatusConflict,
 			"project "+project.Ref+" is "+managementStatus(project.Status)+", its keys are not ready")
+		return store.Project{}, false
+	}
+	return project, true
+}
+
+// handleProjectAPIKeys answers the keys `link` reads.
+func (a *api) handleProjectAPIKeys(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.healthyKeysProject(w, r, user)
+	if !ok {
 		return
 	}
-
-	keys, err := a.engine.Keys(r.Context(), project.Ref)
+	response, err := a.apiKeysOf(r.Context(), project, revealQuery(r))
 	if err != nil {
 		a.logger.Printf("read the keys of %s: %v", project.Ref, err)
 		writeError(w, http.StatusServiceUnavailable, "cannot read the project's keys right now")
 		return
 	}
-
-	reveal := false
-	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("reveal"))) {
-	case "true", "1", "yes", "on", "y", "enabled":
-		reveal = true
-	}
-
-	// The legacy HS256 JWTs come first: an older client sends either as the
-	// apikey header. The publishable and secret keys are the newer pair, and
-	// the secret one carries the JWT template that tells a client it acts as
-	// service_role.
-	response := []apiKeyResponse{
-		{Name: "anon", Type: "legacy", APIKey: maybeSecret(keys.AnonKey, reveal)},
-		{Name: "service_role", Type: "legacy", APIKey: maybeSecret(keys.ServiceKey, reveal)},
-		{Name: "default", Type: "publishable", APIKey: maybeSecret(keys.PublishableKey, reveal)},
-		{
-			Name:              "default",
-			Type:              "secret",
-			APIKey:            maybeSecret(keys.SecretKey, reveal),
-			SecretJWTTemplate: map[string]any{"role": "service_role"},
-		},
-	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// handleProjectAPIKey answers one key of the list by its id. The legacy keys
+// answer by their name; the publishable and secret ones by their id, and any
+// other id is a key the project does not have.
+func (a *api) handleProjectAPIKey(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.healthyKeysProject(w, r, user)
+	if !ok {
+		return
+	}
+	keys, err := a.apiKeysOf(r.Context(), project, revealQuery(r))
+	if err != nil {
+		a.logger.Printf("read the keys of %s: %v", project.Ref, err)
+		writeError(w, http.StatusServiceUnavailable, "cannot read the project's keys right now")
+		return
+	}
+	wanted := r.PathValue("id")
+	for _, key := range keys {
+		if key.ID == wanted {
+			writeJSON(w, http.StatusOK, key)
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "api key not found")
 }
 
 // maybeSecret hides a key value unless the caller asked to reveal it.
@@ -316,6 +380,92 @@ func maybeSecret(value string, reveal bool) *string {
 		return nil
 	}
 	return &value
+}
+
+// signingKeysOf reads a healthy project's signing keys and answers them in
+// the Management API's shape: the ES256 key in use, then the HS256 one that
+// tokens are still accepted from.
+func (a *api) signingKeysOf(ctx context.Context, project store.Project) ([]signingKeyResponse, error) {
+	keys, err := a.engine.Keys(ctx, project.Ref)
+	if err != nil {
+		return nil, err
+	}
+	at := keys.CreatedAt.UTC().Format(time.RFC3339)
+	var response []signingKeyResponse
+	for _, key := range keys.SigningKeys {
+		if key.Algorithm != "ES256" && key.Algorithm != "HS256" {
+			return nil, fmt.Errorf("unexpected signing key algorithm %q", key.Algorithm)
+		}
+		entry := signingKeyResponse{
+			ID:        signingKeyID(project.Ref, keyIdentityOf(key)).String(),
+			Algorithm: key.Algorithm,
+			CreatedAt: at,
+			UpdatedAt: at,
+		}
+		if key.Algorithm == "ES256" {
+			entry.Status = "in_use"
+			entry.PublicJWK = key.PublicJWK
+		} else {
+			// Tokens signed with it are still accepted, which is what
+			// previously_used means; the secret itself is never answered.
+			entry.Status = "previously_used"
+		}
+		response = append(response, entry)
+	}
+	return response, nil
+}
+
+// keyIdentityOf is what the signing key's stable id is derived from: the
+// kid of the ES256 one, the fixed word for the HS256 one.
+func keyIdentityOf(key engine.SigningKey) string {
+	if key.Algorithm != "ES256" {
+		return "legacy"
+	}
+	return key.KeyID
+}
+
+// handleSigningKeys answers the project's signing keys, read only.
+func (a *api) handleSigningKeys(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.healthyKeysProject(w, r, user)
+	if !ok {
+		return
+	}
+	keys, err := a.signingKeysOf(r.Context(), project)
+	if err != nil {
+		a.logger.Printf("read the signing keys of %s: %v", project.Ref, err)
+		writeError(w, http.StatusServiceUnavailable, "cannot read the project's signing keys right now")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+}
+
+// handleSigningKey answers one signing key by its id, the legacy HS256 one by
+// the word legacy.
+func (a *api) handleSigningKey(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.healthyKeysProject(w, r, user)
+	if !ok {
+		return
+	}
+	keys, err := a.signingKeysOf(r.Context(), project)
+	if err != nil {
+		a.logger.Printf("read the signing keys of %s: %v", project.Ref, err)
+		writeError(w, http.StatusServiceUnavailable, "cannot read the project's signing keys right now")
+		return
+	}
+	wanted := r.PathValue("id")
+	for _, key := range keys {
+		found := key.ID == wanted
+		// "legacy" names the HS256 key, the one tokens are still
+		// accepted from: its own id is the derived UUID.
+		if wanted == "legacy" && key.Algorithm == "HS256" {
+			found = true
+		}
+		if found {
+			writeJSON(w, http.StatusOK, key)
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "signing key not found")
 }
 
 // handleStorageConfig is the constant answer `link` reads. Every feature listed
