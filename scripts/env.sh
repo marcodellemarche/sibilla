@@ -177,14 +177,19 @@ import_images() {
 
 # --- the inotify limit ----------------------------------------------------------
 
-# Per-user, host-wide and not namespaced: the privileged node container
-# can write it. The original is saved only when first raised (a reboot
+# Per-user, host-wide and not namespaced: a privileged container can write
+# it. It is raised before the cluster exists, because k3s itself needs a free
+# instance to start. The original is saved only when first raised (a reboot
 # resets the host but must not overwrite the record).
+write_inotify_limit() { # value
+	docker run --rm --privileged --entrypoint /bin/sh "$K3S_IMAGE" -c "echo $1 > $inotify_limit" >/dev/null 2>&1
+}
+
 raise_inotify_limit() {
 	local original
 	original=$(cat "$inotify_limit")
 	[ "$original" -ge "$INOTIFY_WANTED" ] && return 0
-	docker exec "$node_name" sh -c "echo $INOTIFY_WANTED > $inotify_limit" 2>/dev/null ||
+	write_inotify_limit "$INOTIFY_WANTED" ||
 		die "cannot raise fs.inotify.max_user_instances from $original; Envoy aborts without a free inotify instance"
 	[ -f "$cache/inotify-original" ] || printf '%s\n' "$original" >"$cache/inotify-original"
 	note "HOST CHANGE: fs.inotify.max_user_instances raised from $original to $(cat "$inotify_limit")"
@@ -195,7 +200,7 @@ restore_inotify_limit() {
 	[ -f "$cache/inotify-original" ] || return 0
 	original=$(cat "$cache/inotify-original")
 	if [ -n "$original" ] && [ "$(cat "$inotify_limit")" != "$original" ]; then
-		if docker exec "$node_name" sh -c "echo $original > $inotify_limit" 2>/dev/null; then
+		if write_inotify_limit "$original"; then
 			note "HOST CHANGE undone: fs.inotify.max_user_instances back to $(cat "$inotify_limit")"
 		else
 			# The record stays so the value can still be restored by hand.
@@ -417,8 +422,8 @@ cmd_up() {
 		fi
 		die "cluster $cluster exists but is not healthy; run: make env-down"
 	fi
-	create_cluster
 	raise_inotify_limit
+	create_cluster
 	pull_images
 	import_images
 	ensure_shadow_postgres
