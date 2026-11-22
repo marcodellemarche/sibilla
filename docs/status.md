@@ -48,7 +48,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-On the branch `milestone-2`: milestone 2, task by task (plan in `handoff.md`). Tasks 029 and 030 are closed. Next is task 031, the official MCP server against our API (brief `docs/tasks/031-mcp-server.md`).
+On the branch `milestone-2`: milestone 2, task by task (plan in `handoff.md`). Tasks 029 and 030 are closed. Task 031 (the official MCP server) is implemented and reviewed on `task/031-mcp-server`, waiting for a final verification run before the merge (see `handoff.md`).
 
 1. Milestone 1 is closed: the end-to-end suite passes on a fresh server from one install command (task 027).
 2. HTTPS, before milestone 2 (agreed with Marco).
