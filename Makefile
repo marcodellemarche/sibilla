@@ -40,7 +40,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap platform-smoke env-down e2e e2e-deps engine-test dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -117,6 +117,12 @@ env-console:
 
 env-bootstrap:
 	@scripts/env.sh bootstrap EMAIL=$(EMAIL) ORG_SLUG=$(ORG_SLUG) ORG_NAME=$(ORG_NAME) PASSWORD=$(PASSWORD)
+
+# The pinned MCP server on stdio against the local environment, for a person to
+# try with an MCP client of their own. NAME=<ref> scopes it to a project, and
+# FEATURES=<groups> picks its tool groups.
+mcp:
+	@scripts/env.sh mcp NAME=$(NAME) FEATURES=$(FEATURES)
 
 platform-smoke:
 	@scripts/platform-smoke.sh

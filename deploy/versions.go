@@ -34,6 +34,7 @@ type Versions struct {
 	CliShadowPostgresImage string
 	EdgeRuntimeImage       string
 	CliBundlerImage        string
+	McpServerVersion       string
 	InotifyWanted          int
 	PreloadImages          []string
 	UbuntuImageURL         string
@@ -65,6 +66,7 @@ var required = []string{
 	"CLI_SHADOW_POSTGRES_IMAGE",
 	"EDGE_RUNTIME_IMAGE",
 	"CLI_BUNDLER_IMAGE",
+	"MCP_SERVER_VERSION",
 	"INOTIFY_WANTED",
 	"PRELOAD_IMAGES",
 	"UBUNTU_IMAGE_URL",
@@ -117,6 +119,7 @@ func Load() (Versions, error) {
 		CliShadowPostgresImage: values["CLI_SHADOW_POSTGRES_IMAGE"],
 		EdgeRuntimeImage:       values["EDGE_RUNTIME_IMAGE"],
 		CliBundlerImage:        values["CLI_BUNDLER_IMAGE"],
+		McpServerVersion:       values["MCP_SERVER_VERSION"],
 		InotifyWanted:          wanted,
 		PreloadImages:          strings.Fields(values["PRELOAD_IMAGES"]),
 		UbuntuImageURL:         values["UBUNTU_IMAGE_URL"],

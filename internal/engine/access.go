@@ -176,7 +176,18 @@ func dropExpiredLoginRoles(ctx context.Context, conn *pgx.Conn) error {
 // The connection is made as supabase_admin: postgres has no admin option on
 // itself, so it cannot grant postgres to a new role. Both share the password.
 func (e *Engine) databaseURL(ref, password string) string {
-	user := url.UserPassword("supabase_admin", password)
+	return e.databaseURLAs("supabase_admin", ref, password)
+}
+
+// ownerURL connects as postgres, the role a project owner gets. A login as
+// postgres, not a set role on a superuser connection, so the SQL cannot reset
+// its way back to supabase_admin.
+func (e *Engine) ownerURL(ref, password string) string {
+	return e.databaseURLAs("postgres", ref, password)
+}
+
+func (e *Engine) databaseURLAs(role, ref, password string) string {
+	user := url.UserPassword(role, password)
 	return fmt.Sprintf("postgres://%s@%s-postgres.%s.svc.cluster.local:5432/postgres?sslmode=prefer",
 		user.String(), e.fullname(ref), ref)
 }

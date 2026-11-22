@@ -59,6 +59,16 @@ type fakeEngine struct {
 	typesError     error
 	typesSchemas   [][]string
 
+	// The SQL side: the rows, the history and the errors a test asked for.
+	queryCalls      []string
+	queryReadOnly   []bool
+	queryRows       map[string]fakeRow
+	queryError      error
+	migrations      []engine.Migration
+	migrationsError error
+	applyCalls      []struct{ name, query string }
+	applyError      error
+
 	// The Envoy side: where Studio is proxied to and the credential added.
 	envoyAuth      engine.EnvoyAuth
 	envoyAuthError error
@@ -76,6 +86,7 @@ func newFakeEngine() *fakeEngine {
 		deleteErrors: map[string]error{},
 		createBlock:  map[string]chan struct{}{},
 		secrets:      map[string]engine.Secret{},
+		queryRows:    map[string]fakeRow{},
 		loginRole: engine.LoginRole{
 			Role:     "cli_login_test",
 			Password: "login-role-password",
@@ -304,6 +315,54 @@ func (f *fakeEngine) setTypesError(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.typesError = err
+}
+
+// The SQL side: one fake database per fake engine, so the SQL routes can be
+// tested through the HTTP layer against something that really answers.
+
+type fakeRow struct {
+	columns []string
+	values  [][]any
+}
+
+// Query answers with the rows a test set, or the error it asked for. The
+// fake interprets no SQL: the tests use it for the routes' behaviour, not for
+// the database's.
+func (f *fakeEngine) Query(ctx context.Context, ref string, query string, parameters []any, readOnly bool) (engine.QueryResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queryCalls = append(f.queryCalls, query)
+	f.queryReadOnly = append(f.queryReadOnly, readOnly)
+	if f.queryError != nil {
+		return engine.QueryResult{}, f.queryError
+	}
+	if row, ok := f.queryRows[ref]; ok {
+		return engine.QueryResult{Columns: row.columns, Rows: row.values}, nil
+	}
+	return engine.QueryResult{}, nil
+}
+
+// Migrations answers the history a test set.
+func (f *fakeEngine) Migrations(ctx context.Context, ref string) ([]engine.Migration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.migrationsError != nil {
+		return nil, f.migrationsError
+	}
+	return append([]engine.Migration(nil), f.migrations...), nil
+}
+
+// ApplyMigration records the call and appends to the history.
+func (f *fakeEngine) ApplyMigration(ctx context.Context, ref, name, query string) (engine.Migration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.applyCalls = append(f.applyCalls, struct{ name, query string }{name, query})
+	if f.applyError != nil {
+		return engine.Migration{}, f.applyError
+	}
+	migration := engine.Migration{Version: fmt.Sprintf("%06d", len(f.applyCalls)), Name: name}
+	f.migrations = append(f.migrations, migration)
+	return migration, nil
 }
 
 // SyncToken answers with the sync token the reconciler passed to the previous

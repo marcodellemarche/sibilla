@@ -116,6 +116,15 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("POST /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsSet))
 	mux.Handle("DELETE /v1/projects/{ref}/secrets", a.withToken(a.handleSecretsDelete))
 	mux.Handle("GET /v1/projects/{ref}/types/typescript", a.withToken(a.handleTypes))
+
+	// The routes the official MCP server's tools call.
+	mux.Handle("POST /v1/projects/{ref}/database/query", a.withToken(a.handleQuery))
+	mux.Handle("GET /v1/projects/{ref}/database/migrations", a.withToken(a.handleMigrationsList))
+	mux.Handle("POST /v1/projects/{ref}/database/migrations", a.withToken(a.handleMigrationsApply))
+	mux.Handle("GET /v1/projects/{ref}/api-keys/legacy", a.withToken(a.handleLegacyAPIKeys))
+	mux.Handle("GET /v1/projects/{ref}/functions/{slug}/body", a.withToken(a.handleFunctionBody))
+	mux.Handle("GET /v1/organizations/{slug}", a.withToken(a.handleOrganizationBySlug))
+	mux.Handle("GET /v1/profile", a.withToken(a.handleProfile))
 	mux.Handle("GET /v1/projects/{ref}/functions", a.withToken(a.handleFunctionsList))
 	mux.Handle("POST /v1/projects/{ref}/functions", a.withToken(a.handleFunctionCreate))
 	mux.Handle("PUT /v1/projects/{ref}/functions", a.withToken(a.handleFunctionsBulkUpdate))
