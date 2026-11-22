@@ -44,7 +44,7 @@ func (e *Engine) Query(ctx context.Context, ref string, query string, parameters
 	if err != nil {
 		return QueryResult{}, err
 	}
-	conn, err := pgx.Connect(ctx, e.databaseURL(ref, password))
+	conn, err := pgx.Connect(ctx, e.ownerURL(ref, password))
 	if err != nil {
 		return QueryResult{}, fmt.Errorf("engine: connect to the database of %s: %w", ref, describeSecretError(err))
 	}
@@ -65,11 +65,6 @@ func (e *Engine) Query(ctx context.Context, ref string, query string, parameters
 		if _, err := tx.Exec(ctx, "set transaction read only"); err != nil {
 			return QueryResult{}, fmt.Errorf("engine: make the transaction of %s read only: %w", ref, err)
 		}
-	}
-	// The statements run as postgres, the role a project owner gets on the
-	// hosted platform, not as the superuser the connection opens with.
-	if _, err := tx.Exec(ctx, "set local role postgres"); err != nil {
-		return QueryResult{}, fmt.Errorf("engine: run as postgres in %s: %w", ref, err)
 	}
 
 	rows, err := tx.Query(ctx, query, parameters...)
@@ -173,7 +168,7 @@ func (e *Engine) ApplyMigration(ctx context.Context, ref, name, query string) (M
 	if err != nil {
 		return Migration{}, err
 	}
-	conn, err := pgx.Connect(ctx, e.databaseURL(ref, password))
+	conn, err := pgx.Connect(ctx, e.ownerURL(ref, password))
 	if err != nil {
 		return Migration{}, fmt.Errorf("engine: connect to the database of %s: %w", ref, describeSecretError(err))
 	}
@@ -187,12 +182,6 @@ func (e *Engine) ApplyMigration(ctx context.Context, ref, name, query string) (M
 		return Migration{}, fmt.Errorf("engine: begin a transaction in %s: %w", ref, err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-
-	// The migration's statements run as postgres, the role a project owner
-	// gets on the hosted platform, not the superuser the connection opens with.
-	if _, err := tx.Exec(ctx, "set local role postgres"); err != nil {
-		return Migration{}, fmt.Errorf("engine: run as postgres in %s: %w", ref, err)
-	}
 
 	// The version is the timestamp the hosted platform's apply_migration uses,
 	// which is also what a CLI migration file starts with.

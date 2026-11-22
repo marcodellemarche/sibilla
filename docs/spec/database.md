@@ -4,7 +4,7 @@ What the platform API does with a project's database over the MCP routes, as of 
 
 ## The role the SQL runs as
 
-Both routes connect the way `cli/login-role` does: the engine reaches the project's Postgres inside the cluster as `supabase_admin` with the operator-generated password, and then every statement runs as `postgres`. `postgres` is the role a project owner gets on the hosted platform: the hosted `execute_sql` and `apply_migration` run with the owner's privileges, not with the hosting platform's own superuser. Running as `supabase_admin` would give a model the platform's privileges inside a project database (roles, replication, files), which no project owner has; running as a lesser role would refuse what a project owner may do. Neither route ever returns the connection string or the password: the password stays between the API and Postgres.
+Both routes log in to the project's Postgres inside the cluster as `postgres`, with the operator-generated password it shares with `supabase_admin`. They log in as `postgres` rather than switching to it with `set role` on a `supabase_admin` connection, because the SQL could then `reset role` back to the superuser. `postgres` is the role a project owner gets on the hosted platform: the hosted `execute_sql` and `apply_migration` run with the owner's privileges, not with the hosting platform's own superuser. Running as `supabase_admin` would give a model the platform's privileges inside a project database (roles, replication, files), which no project owner has; running as a lesser role would refuse what a project owner may do. Neither route ever returns the connection string or the password: the password stays between the API and Postgres.
 
 ## Route: `POST /v1/projects/{ref}/database/query`
 

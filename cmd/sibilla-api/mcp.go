@@ -204,7 +204,7 @@ func (a *api) handleOrganizationBySlug(w http.ResponseWriter, r *http.Request, u
 	org, err := a.backend.OrganizationBySlugOrID(r.Context(), named)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "organization "+named+" does not exist")
+			writeError(w, http.StatusNotFound, "organization not found")
 			return
 		}
 		a.logger.Printf("read organization %s: %v", named, err)
