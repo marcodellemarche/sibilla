@@ -29,6 +29,13 @@ func (c *cli) login(args []string) int {
 		return c.fail(usagef("--token and --token-stdin answer the same question: pass one of them"))
 	}
 
+	// The ridge is a picture, so it goes on a terminal only, on stderr, where
+	// the prompts are.
+	if c.t.Err.Terminal() && !c.json() {
+		_ = terminal.Banner(c.t.Err.Writer(), c.t.Err)
+		fmt.Fprintln(c.t.Err.Writer())
+	}
+
 	address, err := c.loginAddress(parsed.value("--address"))
 	if err != nil {
 		return c.fail(err)
@@ -81,10 +88,6 @@ func (c *cli) loginAddress(given string) (config.Address, error) {
 		if !c.stdinTerminal() {
 			return config.Address{}, usagef("the platform address is missing: pass --address <url>")
 		}
-		if c.t.Err.Terminal() && !c.json() {
-			_ = terminal.Banner(c.t.Err.Writer(), c.t.Err)
-			fmt.Fprintln(c.t.Err.Writer())
-		}
 		answer, err := c.ask("platform address")
 		if err != nil {
 			return config.Address{}, err
@@ -102,11 +105,11 @@ func (c *cli) loginToken(parsed parsedArgs) (string, error) {
 	case parsed.has("--token"):
 		token = strings.TrimSpace(parsed.value("--token"))
 	case parsed.given("--token-stdin"):
-		contents, err := io.ReadAll(io.LimitReader(c.stdin, 1<<16))
+		contents, err := c.readTokenFromStdin()
 		if err != nil {
-			return "", fmt.Errorf("cannot read the access token from stdin: %w", err)
+			return "", err
 		}
-		token = strings.TrimSpace(string(contents))
+		token = contents
 	default:
 		if !c.stdinTerminal() {
 			return "", usagef("the access token is missing: pass --token <token>, or --token-stdin")
@@ -121,6 +124,23 @@ func (c *cli) loginToken(parsed parsedArgs) (string, error) {
 		return "", usagef("the access token is empty")
 	}
 	return token, nil
+}
+
+// readTokenFromStdin reads the whole of a pipe, and one line from a terminal,
+// which never sends an end of file.
+func (c *cli) readTokenFromStdin() (string, error) {
+	if c.stdinTerminal() {
+		line, err := bufio.NewReader(c.stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("cannot read the access token from stdin: %w", err)
+		}
+		return strings.TrimSpace(line), nil
+	}
+	contents, err := io.ReadAll(io.LimitReader(c.stdin, 1<<16))
+	if err != nil {
+		return "", fmt.Errorf("cannot read the access token from stdin: %w", err)
+	}
+	return strings.TrimSpace(string(contents)), nil
 }
 
 // loginCA reads the certificate authority --ca names, so the copy we keep is the

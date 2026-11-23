@@ -6,7 +6,7 @@ import { cpSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { cleanupSignIns, cli, login, sibilla, signedInFor } from '../src/cli.ts'
+import { cleanupSignIns, cli, login, officialCli, sibilla, signedInFor } from '../src/cli.ts'
 import { e2eRoot, suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
@@ -162,7 +162,8 @@ test('sibilla whoami and the official whoami both succeed', () => {
 	assert.ok(ours.stdout.includes(target().suiteEmail), `sibilla whoami answers:\n${ours.stdout}`)
 
 	// The official whoami decodes V1ProfileResponse_Output, so this proves the
-	// shape of GET /v1/profile.
-	const official = cli(['whoami'], { signedIn })
+	// shape of GET /v1/profile. It runs on its own: `whoami` is a command of
+	// ours, so sibilla never passes it through.
+	const official = officialCli(['whoami'], { token: platformToken })
 	assert.equal(official.status, 0, `the official whoami exited ${official.status}:\n${official.output}`)
 })
