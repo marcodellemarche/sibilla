@@ -5,22 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
 
-// authSettingsOf reads a project's settings and fills in what it never had: a
-// project created without them gets its own URL for both, which is what the
-// values template renders.
+// authSettingsOf reads a project's settings, its own URL for both when its
+// owner never set any.
 func (a *api) authSettingsOf(ctx context.Context, project store.Project) (authSettings, error) {
 	stored, err := a.backend.ProjectAuthSettings(ctx, project.Ref)
 	if err != nil {
 		return authSettings{}, err
 	}
-	own := projectPublicURL(a.publicURL, project.Ref)
+	return withDefaults(stored, a.engine.PublicURL(project.Ref)), nil
+}
+
+// withDefaults fills in what a project never had: a project created without
+// settings gets its own URL for both, which is what the values template renders.
+func withDefaults(stored store.ProjectAuthSettings, own string) authSettings {
 	settings := authSettings{SiteURL: own, URIAllowList: own}
 	if stored.SiteURL != nil {
 		settings.SiteURL = *stored.SiteURL
@@ -28,16 +31,7 @@ func (a *api) authSettingsOf(ctx context.Context, project store.Project) (authSe
 	if stored.URIAllowList != nil {
 		settings.URIAllowList = *stored.URIAllowList
 	}
-	return settings, nil
-}
-
-// projectPublicURL is a project's address, from the API's own public settings.
-func projectPublicURL(u publicURL, ref string) string {
-	host := ref + "." + u.Domain
-	if u.Port == 0 {
-		return u.Scheme + "://" + host
-	}
-	return u.Scheme + "://" + host + ":" + strconv.Itoa(u.Port)
+	return settings
 }
 
 // authConfigOf builds the answer both routes give: the settings, then the ones
@@ -183,19 +177,11 @@ func (a *api) writeAuthConfig(w http.ResponseWriter, project store.Project, sett
 // engineAuthSettings is what a project's install gets: its own settings, or its
 // own URL for both when its owner never set any.
 func (r *reconciler) engineAuthSettings(ctx context.Context, ref string) (engine.AuthSettings, error) {
-	own := r.engine.PublicURL(ref)
-	auth := engine.AuthSettings{SiteURL: own, URIAllowList: own}
 	stored, err := r.backend.ProjectAuthSettings(ctx, ref)
 	if err != nil {
 		return engine.AuthSettings{}, err
 	}
-	if stored.SiteURL != nil {
-		auth.SiteURL = *stored.SiteURL
-	}
-	if stored.URIAllowList != nil {
-		auth.URIAllowList = *stored.URIAllowList
-	}
-	return auth, nil
+	return engine.AuthSettings(withDefaults(stored, r.engine.PublicURL(ref))), nil
 }
 
 // applyAuthSettings hands a healthy project's new settings to the engine and
@@ -211,12 +197,9 @@ func (r *reconciler) applyAuthSettings(ctx context.Context, project store.Projec
 		return
 	}
 
-	auth, err := r.engineAuthSettings(ctx, project.Ref)
-	if err != nil {
-		r.logger.Printf("reconciler: auth settings of %s: %v", project.Ref, err)
-		return
-	}
-
+	// The values and the revision come from one read, so a change that lands
+	// meanwhile stays pending instead of being marked applied.
+	auth := engine.AuthSettings(withDefaults(stored, r.engine.PublicURL(project.Ref)))
 	if err := r.engine.ApplyAuthSettings(ctx, project.Ref, auth); err != nil {
 		r.logger.Printf("reconciler: apply the auth settings of %s: %v", project.Ref, err)
 		return

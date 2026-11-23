@@ -35,7 +35,7 @@ func TestAuthConfigGetAnswersTheProjectURLBeforeAnyChange(t *testing.T) {
 	}
 	body := decodeJSON[map[string]any](t, rec)
 
-	own := "http://" + created.Ref + "." + testProjectDomain
+	own := "https://" + created.Ref + "." + testProjectDomain // the engine's PublicURL, which the install renders
 	if body["site_url"] != own {
 		t.Errorf("site_url = %v, want the project URL %q", body["site_url"], own)
 	}
@@ -269,8 +269,8 @@ func TestAuthConfigPatchNoOpDoesNotMoveTheRevision(t *testing.T) {
 	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
 	path := "/v1/projects/" + created.Ref + "/config/auth"
 
-	own := "http://" + created.Ref + "." + testProjectDomain
-	body, _ := json.Marshal(map[string]any{"site_url": own, "uri_allow_list": own})
+	current := decodeJSON[map[string]any](t, do(t, handler, http.MethodGet, path, token, ""))
+	body, _ := json.Marshal(map[string]any{"site_url": current["site_url"], "uri_allow_list": current["uri_allow_list"]})
 	if rec := do(t, handler, http.MethodPatch, path, token, string(body)); rec.Code != http.StatusOK {
 		t.Fatalf("PATCH with what GET reports = %d: %s", rec.Code, rec.Body.String())
 	}

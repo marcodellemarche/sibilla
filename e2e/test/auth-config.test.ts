@@ -184,7 +184,7 @@ test('PATCH changes the settings and GET agrees', async () => {
 	assert.deepEqual(config, answer, `GET answers ${JSON.stringify(config)}, the PATCH answered ${JSON.stringify(answer)}`)
 })
 
-test('the settings reach the project auth within a minute', async () => {
+test('the settings reach the project auth within two minutes', async () => {
 	await waitForAuthEnv(appOrigin, `${appOrigin}/**`)
 })
 
