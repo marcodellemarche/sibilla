@@ -14,7 +14,7 @@ Choices made alone (reversible): `projects` is ours only bare or with `--json`, 
 
 Design: Marco answered the four questions (blue main action, dark by default, 16 ANSI colors, the mark as it is); `tokens.css`, `system.md` and the preview follow. The check now measures `success` and `info` too (the text said it did, it did not) and keeps `success` away from Supabase's hue as well. A design pass on the console is under Later in the roadmap: no milestone 3 time on it beyond `tokens.css`.
 
-Disk: the first run failed because `env-up`'s image import took `/` from 19 GB free down to 2.9 GB, the kubelet reported disk pressure and evicted pods (the API answered nothing, then "exists but is not healthy"). The planner removed old build cache entries by id, only those whose description or only child names `cmd/sibilla-*` or `/out/sibilla`, in several passes because a parent goes only after its children. Check `df -h /` before `env-up`: at least 25 GB free, then it is fine. The `.dockerignore` task would stop the growth.
+Disk: the first run failed because `env-up`'s image import took `/` from 19 GB free down to 2.9 GB, the kubelet reported disk pressure and evicted pods (the API answered nothing, then "exists but is not healthy"). The planner removed old build cache entries by id, only those whose description or only child names `cmd/sibilla-*` or `/out/sibilla`, in several passes because a parent goes only after its children. Check `df -h /` before `env-up`: at least 25 GB free, then it is fine. A `.dockerignore` and a check in `env-up` are in `docs/backlog.md`.
 
 ## Task 035, the design system (closed 2026-11-23)
 

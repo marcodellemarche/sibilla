@@ -61,7 +61,7 @@ Milestone 3 (`roadmap.md`), one task each, in this order:
 2. The console's deploys page, and the console on `tokens.css`.
 3. On Marco's amd64 machine: `make vm-e2e`, the first run with the CLI in the bundle (the arm64 server has no KVM).
 
-Also open: `supabase config push` (it needs `GET /v1/projects/{ref}/billing/addons` and `GET /v2/projects/{ref}/config` before it sends the auth `PATCH`); a first real install with Let's Encrypt on a public domain (Marco's domain and server); a CI job for the VM, if a runner has KVM; a `.dockerignore` so builds stop adding about a gigabyte of cache each; the console's project URL and CLI hint are hard-coded to the local environment (`http://<ref>.sibilla.localhost:18000`, `--profile sibilla-local`), wrong on a real install; `env-up` needs about 20 GB free on `/` (task 036's first run hit the kubelet's disk pressure at 19 GB) and should check it first.
+Also open: `supabase config push` (it needs `GET /v1/projects/{ref}/billing/addons` and `GET /v2/projects/{ref}/config` before it sends the auth `PATCH`); a first real install with Let's Encrypt on a public domain (Marco's domain and server); a CI job for the VM, if a runner has KVM; a `.dockerignore` so builds stop adding about a gigabyte of cache each; the console's project URL and CLI hint are hard-coded to the local environment (`http://<ref>.sibilla.localhost:18000`, `--profile sibilla-local`), wrong on a real install. The full list of gaps is `backlog.md`.
 
 ## Pushed without CI
 
@@ -71,8 +71,8 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 |---|---|
 | `2f7fcc7`, the merge of task 034 | arm64 server, from scratch: `make check`, `env-up`, `env-smoke`, `make e2e` 54 of 54 twice, `platform-smoke`, `check-selftest` |
 | `ff13b33`, the merge of task 035 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 54 of 54 twice |
-| `MERGE`, the merge of task 036 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 65 of 65 twice |
-| `BLUE`, the blue as the main action | `make check` |
+| `29c9d88`, the merge of task 036 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 65 of 65 twice |
+| `66ff886`, the blue as the main action | `make check` |
 
 ## Open questions
 
