@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sibilla design system</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* Only tokens.css holds a color. Everything here reads its tokens. */
+  html { background: var(--sib-bg); }
+  body {
+    margin: 0;
+    padding: var(--sib-space-6);
+    font-family: var(--sib-font-sans);
+    font-size: var(--sib-text-base);
+    line-height: var(--sib-leading);
+    color: var(--sib-text);
+  }
+  h1 { font-size: var(--sib-text-xl); line-height: var(--sib-leading-tight); font-weight: var(--sib-weight-bold); margin: 0 0 var(--sib-space-2); }
+  h2 { font-size: var(--sib-text-lg); line-height: var(--sib-leading-tight); font-weight: var(--sib-weight-bold); margin: var(--sib-space-8) 0 var(--sib-space-3); }
+  h3 { font-size: var(--sib-text-base); font-weight: var(--sib-weight-bold); margin: var(--sib-space-4) 0 var(--sib-space-2); }
+  p { margin: 0 0 var(--sib-space-3); max-width: 46rem; }
+  a { color: var(--sib-link); }
+  code { font-family: var(--sib-font-mono); font-size: var(--sib-text-sm); background: var(--sib-raised); padding: 1px var(--sib-space-1); border-radius: var(--sib-radius-sm); }
+  .lede { color: var(--sib-muted); }
+  .themes { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sib-space-4); align-items: start; }
+  .theme { background: var(--sib-bg); color: var(--sib-text); padding: var(--sib-space-5); border: 1px solid var(--sib-border); border-radius: var(--sib-radius); }
+  .theme > .label { font-size: var(--sib-text-xs); color: var(--sib-muted); text-transform: none; margin-bottom: var(--sib-space-4); }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: var(--sib-space-2); }
+  .swatch { border: 1px solid var(--sib-border); border-radius: var(--sib-radius-sm); overflow: hidden; }
+  .swatch .chip { height: 40px; }
+  .swatch .name { padding: var(--sib-space-2); font-size: var(--sib-text-xs); font-family: var(--sib-font-mono); color: var(--sib-muted); }
+  .swatch .name b { display: block; color: var(--sib-text); font-weight: var(--sib-weight-bold); }
+  .row { display: flex; gap: var(--sib-space-3); align-items: center; flex-wrap: wrap; margin-bottom: var(--sib-space-4); }
+  .scale { display: grid; gap: var(--sib-space-2); }
+  .scale div { display: flex; align-items: baseline; gap: var(--sib-space-3); }
+  .scale .token { font-family: var(--sib-font-mono); font-size: var(--sib-text-xs); color: var(--sib-muted); width: 9rem; }
+  .bars { display: grid; gap: var(--sib-space-2); }
+  .bars div { display: flex; align-items: center; gap: var(--sib-space-3); font-family: var(--sib-font-mono); font-size: var(--sib-text-xs); color: var(--sib-muted); }
+  .bars i { display: block; height: var(--sib-space-2); background: var(--sib-primary); border-radius: var(--sib-radius-sm); }
+
+  /* Page header */
+  .page-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--sib-border); padding-bottom: var(--sib-space-2); margin-bottom: var(--sib-space-4); }
+  .page-header h1 { font-size: var(--sib-text-xl); margin: 0; }
+  .page-header .actions { display: flex; gap: var(--sib-space-3); align-items: center; }
+
+  /* Buttons */
+  .button { font-family: inherit; font-size: var(--sib-text-sm); height: 32px; padding: 0 var(--sib-space-3); border-radius: var(--sib-radius-sm); border: 1px solid transparent; cursor: pointer; }
+  .button-primary { background: var(--sib-primary); color: var(--sib-on-primary); border-color: var(--sib-primary); font-weight: var(--sib-weight-bold); }
+  .button-secondary { background: var(--sib-surface); color: var(--sib-text); border-color: var(--sib-control); }
+  .button-danger { background: var(--sib-surface); color: var(--sib-danger); border-color: var(--sib-danger); }
+  .button:focus-visible, a:focus-visible, input:focus-visible { outline: var(--sib-focus-width) solid var(--sib-link); outline-offset: var(--sib-focus-offset); }
+
+  /* Input */
+  .field { margin-bottom: var(--sib-space-3); }
+  .field label { display: block; font-size: var(--sib-text-sm); margin-bottom: var(--sib-space-1); }
+  .field input { font-family: inherit; font-size: var(--sib-text-sm); height: 32px; padding: 0 var(--sib-space-2); width: 20rem; max-width: 100%; background: var(--sib-surface); color: var(--sib-text); border: 1px solid var(--sib-control); border-radius: var(--sib-radius-sm); }
+  .field input::placeholder { color: var(--sib-muted); }
+
+  /* Table */
+  table { border-collapse: collapse; width: 100%; background: var(--sib-surface); border-radius: var(--sib-radius); }
+  th, td { text-align: left; font-size: var(--sib-text-sm); padding: var(--sib-space-2) var(--sib-space-3); border-bottom: 1px solid var(--sib-border); vertical-align: top; }
+  th { font-weight: var(--sib-weight-bold); }
+  tbody tr:hover { background: var(--sib-raised); }
+  td.ref, td.key { font-family: var(--sib-font-mono); white-space: nowrap; }
+
+  /* Notice */
+  .notice { border: 1px solid var(--sib-border); border-left-width: 3px; background: var(--sib-raised); border-radius: var(--sib-radius-sm); padding: var(--sib-space-3); font-size: var(--sib-text-sm); margin-bottom: var(--sib-space-2); }
+  .notice-info { border-left-color: var(--sib-info); }
+  .notice-success { border-left-color: var(--sib-success); }
+  .notice-warning { border-left-color: var(--sib-warning); }
+  .notice-danger { border-left-color: var(--sib-danger); }
+  .notice b { font-weight: var(--sib-weight-bold); }
+
+  /* Status */
+  .status { display: inline-flex; align-items: center; gap: var(--sib-space-2); font-size: var(--sib-text-sm); }
+  .status i { width: 8px; height: 8px; border-radius: var(--sib-radius-pill); display: block; }
+  .status-ready i { background: var(--sib-success); }
+  .status-building i { background: var(--sib-warning); }
+  .status-failed i { background: var(--sib-danger); }
+  .status-paused i { background: var(--sib-muted); }
+
+  /* Code block */
+  pre.code { font-family: var(--sib-font-mono); font-size: var(--sib-text-sm); background: var(--sib-raised); border-radius: var(--sib-radius); padding: var(--sib-space-4); overflow-x: auto; margin: 0 0 var(--sib-space-3); }
+  pre.code code { background: none; padding: 0; font-size: inherit; }
+
+  .mark-row { display: flex; gap: var(--sib-space-6); align-items: flex-end; }
+  .mark-row figure { margin: 0; text-align: center; }
+  .mark-row figcaption { font-size: var(--sib-text-xs); color: var(--sib-muted); margin-top: var(--sib-space-2); }
+
+  /* The terminal samples. The 16 ANSI colors and the two backgrounds are the
+     only colors written here: a terminal is not ours to theme. */
+  .terminal {
+    font-family: var(--sib-font-mono);
+    font-size: var(--sib-text-sm);
+    line-height: 1.35;
+    padding: var(--sib-space-4);
+    border-radius: var(--sib-radius);
+    border: 1px solid var(--sib-border);
+    overflow-x: auto;
+    margin: 0 0 var(--sib-space-4);
+    white-space: pre;
+  }
+  /* allow-colors: the two terminal backgrounds and the 16 ANSI colors */
+  .terminal-dark { background: #101418; color: #e4e0d8; }
+  .terminal-light { background: #fbfbfb; color: #3a4048; }
+  .terminal .t-red { color: #c4554a; }
+  .terminal .t-green { color: #5f9b4a; }
+  .terminal .t-yellow { color: #a8863a; }
+  .terminal .t-cyan { color: #3f8f96; }
+  .terminal .t-bold { font-weight: var(--sib-weight-bold); }
+  .terminal .t-dim { color: #6b7680; }
+  /* end-allow-colors */
+  .terminal .t-ridge { color: var(--sib-ridge-green); }
+  .terminal .t-ridge-blue { color: var(--sib-ridge-blue); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sib-space-4); align-items: start; }
+  @media (max-width: 60rem) { .themes, .grid2 { grid-template-columns: 1fr; } }
+  footer { margin-top: var(--sib-space-10); padding-top: var(--sib-space-4); border-top: 1px solid var(--sib-border); font-size: var(--sib-text-xs); color: var(--sib-muted); }
+</style>
+</head>
+<body>
+
+<h1>Sibilla design system</h1>
+<p class="lede">Every value on this page comes from <code>tokens.css</code>. <code>system.md</code> says what each one is for, <code>check.mjs</code> fails when a pair of them stops being readable. Nothing here is loaded from outside this folder.</p>
+
+<h2>The mark</h2>
+<div class="mark-row">
+  <figure><img src="mark.svg" alt="Sibilla" width="16" height="16"><figcaption>16 px</figcaption></figure>
+  <figure><img src="mark.svg" alt="Sibilla" width="32" height="32"><figcaption>32 px</figcaption></figure>
+  <figure><img src="mark.svg" alt="Sibilla" width="128" height="128"><figcaption>128 px</figcaption></figure>
+  <p class="lede">The ridge with the cave's opening under Monte Sibilla, one flat colour, taken from Lago di Pilato's two joined basins. It reads at 16 px, so it has one shape and one detail.</p>
+</div>
+
+<h2>The palette, in both themes</h2>
+<div class="themes">
+  <div class="theme" data-theme="dark">
+    <div class="label">dark, the default</div>
+    <div class="swatches">
+      <div class="swatch"><div class="chip" style="background: var(--sib-bg)"></div><div class="name"><b>bg</b>cave / limestone</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-surface)"></div><div class="name"><b>surface</b>cards, tables</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-raised)"></div><div class="name"><b>raised</b>code, hover</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-border)"></div><div class="name"><b>border</b>separators</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-control)"></div><div class="name"><b>control</b>input borders</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-text)"></div><div class="name"><b>text</b>text</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-muted)"></div><div class="name"><b>muted</b>secondary text</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-primary)"></div><div class="name"><b>primary</b>pasture</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-on-primary)"></div><div class="name"><b>on-primary</b>text on primary</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-link)"></div><div class="name"><b>link</b>blue mountains</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-success)"></div><div class="name"><b>success</b>pasture</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-info)"></div><div class="name"><b>info</b>blue mountains</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-warning)"></div><div class="name"><b>warning</b>lentil</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-danger)"></div><div class="name"><b>danger</b>poppy</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-ridge-green)"></div><div class="name"><b>ridge-green</b>banner</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-ridge-blue)"></div><div class="name"><b>ridge-blue</b>banner</div></div>
+    </div>
+  </div>
+  <div class="theme" data-theme="light">
+    <div class="label">light</div>
+    <div class="swatches">
+      <div class="swatch"><div class="chip" style="background: var(--sib-bg)"></div><div class="name"><b>bg</b>cave / limestone</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-surface)"></div><div class="name"><b>surface</b>cards, tables</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-raised)"></div><div class="name"><b>raised</b>code, hover</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-border)"></div><div class="name"><b>border</b>separators</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-control)"></div><div class="name"><b>control</b>input borders</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-text)"></div><div class="name"><b>text</b>text</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-muted)"></div><div class="name"><b>muted</b>secondary text</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-primary)"></div><div class="name"><b>primary</b>pasture</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-on-primary)"></div><div class="name"><b>on-primary</b>text on primary</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-link)"></div><div class="name"><b>link</b>blue mountains</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-success)"></div><div class="name"><b>success</b>pasture</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-info)"></div><div class="name"><b>info</b>blue mountains</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-warning)"></div><div class="name"><b>warning</b>lentil</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-danger)"></div><div class="name"><b>danger</b>poppy</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-ridge-green)"></div><div class="name"><b>ridge-green</b>banner</div></div>
+      <div class="swatch"><div class="chip" style="background: var(--sib-ridge-blue)"></div><div class="name"><b>ridge-blue</b>banner</div></div>
+    </div>
+  </div>
+</div>
+
+<h2>The scales</h2>
+<h3>Type, five sizes</h3>
+<div class="scale">
+  <div><span class="token">--sib-text-xs 12</span><span style="font-size: var(--sib-text-xs)">The plain of Castelluccio, from the ridge</span></div>
+  <div><span class="token">--sib-text-sm 14</span><span style="font-size: var(--sib-text-sm)">The plain of Castelluccio, from the ridge</span></div>
+  <div><span class="token">--sib-text-base 16</span><span style="font-size: var(--sib-text-base)">The plain of Castelluccio, from the ridge</span></div>
+  <div><span class="token">--sib-text-lg 20</span><span style="font-size: var(--sib-text-lg)">The plain of Castelluccio</span></div>
+  <div><span class="token">--sib-text-xl 28</span><span style="font-size: var(--sib-text-xl); font-weight: var(--sib-weight-bold)">Castelluccio</span></div>
+</div>
+<h3>Spacing, a 4 px base</h3>
+<div class="bars">
+  <div><i style="width: var(--sib-space-1)"></i>--sib-space-1, 4 px</div>
+  <div><i style="width: var(--sib-space-2)"></i>--sib-space-2, 8 px</div>
+  <div><i style="width: var(--sib-space-3)"></i>--sib-space-3, 12 px</div>
+  <div><i style="width: var(--sib-space-4)"></i>--sib-space-4, 16 px</div>
+  <div><i style="width: var(--sib-space-5)"></i>--sib-space-5, 20 px</div>
+  <div><i style="width: var(--sib-space-6)"></i>--sib-space-6, 24 px</div>
+  <div><i style="width: var(--sib-space-8)"></i>--sib-space-8, 32 px</div>
+  <div><i style="width: var(--sib-space-10)"></i>--sib-space-10, 40 px</div>
+  <div><i style="width: var(--sib-space-12)"></i>--sib-space-12, 48 px</div>
+</div>
+<h3>Radii</h3>
+<div class="row">
+  <span style="display: inline-block; width: 4rem; height: 2rem; background: var(--sib-raised); border: 1px solid var(--sib-border); border-radius: var(--sib-radius-sm)"></span>
+  <span class="lede">--sib-radius-sm, 3 px: inputs, buttons, notices</span>
+</div>
+<div class="row">
+  <span style="display: inline-block; width: 4rem; height: 2rem; background: var(--sib-raised); border: 1px solid var(--sib-border); border-radius: var(--sib-radius)"></span>
+  <span class="lede">--sib-radius, 6 px: cards, code blocks</span>
+</div>
+
+<h2>The components, in both themes</h2>
+<div class="themes">
+  <div class="theme" data-theme="dark">
+    <div class="label">dark</div>
+    <div class="page-header">
+      <h1>Projects</h1>
+      <div class="actions"><a href="#components">Access tokens</a></div>
+    </div>
+    <div class="row">
+      <button class="button button-primary">Create project</button>
+      <button class="button button-secondary">Cancel</button>
+      <button class="button button-danger">Delete project</button>
+    </div>
+    <div class="field">
+      <label for="dark-name">Name</label>
+      <input id="dark-name" type="text" placeholder="notes">
+    </div>
+    <div class="notice notice-info"><b>Info.</b> The project's database is reachable at <code>db.kxwqnbrmtzvphlgdacfe.sibilla.example</code>.</div>
+    <div class="notice notice-success"><b>Success.</b> The project is healthy and serving.</div>
+    <div class="notice notice-warning"><b>Warning.</b> The first deploy is still running.</div>
+    <div class="notice notice-danger"><b>Error.</b> The publishable key could not be read, reload the page.</div>
+    <div class="row">
+      <span class="status status-ready"><i></i>ready</span>
+      <span class="status status-building"><i></i>building</span>
+      <span class="status status-failed"><i></i>failed</span>
+      <span class="status status-paused"><i></i>paused</span>
+    </div>
+    <pre class="code"><code>supabase --profile sibilla projects list
+supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
+  </div>
+  <div class="theme" data-theme="light">
+    <div class="label">light</div>
+    <div class="page-header">
+      <h1>Projects</h1>
+      <div class="actions"><a href="#components">Access tokens</a></div>
+    </div>
+    <div class="row">
+      <button class="button button-primary">Create project</button>
+      <button class="button button-secondary">Cancel</button>
+      <button class="button button-danger">Delete project</button>
+    </div>
+    <div class="field">
+      <label for="light-name">Name</label>
+      <input id="light-name" type="text" placeholder="notes">
+    </div>
+    <div class="notice notice-info"><b>Info.</b> The project's database is reachable at <code>db.kxwqnbrmtzvphlgdacfe.sibilla.example</code>.</div>
+    <div class="notice notice-success"><b>Success.</b> The project is healthy and serving.</div>
+    <div class="notice notice-warning"><b>Warning.</b> The first deploy is still running.</div>
+    <div class="notice notice-danger"><b>Error.</b> The publishable key could not be read, reload the page.</div>
+    <div class="row">
+      <span class="status status-ready"><i></i>ready</span>
+      <span class="status status-building"><i></i>building</span>
+      <span class="status status-failed"><i></i>failed</span>
+      <span class="status status-paused"><i></i>paused</span>
+    </div>
+    <pre class="code"><code>supabase --profile sibilla projects list
+supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
+  </div>
+</div>
+
+<h2>The console's project list, as it would look</h2>
+<div class="themes">
+  <div class="theme" data-theme="dark">
+    <div class="label">dark</div>
+    <div class="page-header"><h1>Projects in <code>personal</code></h1></div>
+    <table>
+      <thead><tr><th>Name</th><th>Ref</th><th>Status</th><th>URL</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="#components">notes</a></td>
+          <td class="ref">kxwqnbrmtzvphlgdacfe</td>
+          <td><span class="status status-ready"><i></i>ready</span></td>
+          <td><a href="#components">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td>
+          <td><a href="#components">Delete</a></td>
+        </tr>
+        <tr>
+          <td><a href="#components">notes</a></td>
+          <td class="ref">pmvbcrkztlqshdawgxfe</td>
+          <td><span class="status status-building"><i></i>building</span></td>
+          <td><a href="#components">https://pmvbcrkztlqshdawgxfe.sibilla.example</a></td>
+          <td><a href="#components">Delete</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>Create a project</h3>
+    <div class="field">
+      <label for="dark-create">Name</label>
+      <input id="dark-create" type="text" placeholder="notes">
+    </div>
+    <button class="button button-primary">Create</button>
+  </div>
+  <div class="theme" data-theme="light">
+    <div class="label">light</div>
+    <div class="page-header"><h1>Projects in <code>personal</code></h1></div>
+    <table>
+      <thead><tr><th>Name</th><th>Ref</th><th>Status</th><th>URL</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="#components">notes</a></td>
+          <td class="ref">kxwqnbrmtzvphlgdacfe</td>
+          <td><span class="status status-ready"><i></i>ready</span></td>
+          <td><a href="#components">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td>
+          <td><a href="#components">Delete</a></td>
+        </tr>
+        <tr>
+          <td><a href="#components">notes</a></td>
+          <td class="ref">pmvbcrkztlqshdawgxfe</td>
+          <td><span class="status status-building"><i></i>building</span></td>
+          <td><a href="#components">https://pmvbcrkztlqshdawgxfe.sibilla.example</a></td>
+          <td><a href="#components">Delete</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>Create a project</h3>
+    <div class="field">
+      <label for="light-create">Name</label>
+      <input id="light-create" type="text" placeholder="notes">
+    </div>
+    <button class="button button-primary">Create</button>
+  </div>
+</div>
+
+<h2>The console's project page, as it would look</h2>
+<div class="themes">
+  <div class="theme" data-theme="dark">
+    <div class="label">dark</div>
+    <div class="page-header">
+      <h1>notes</h1>
+      <div class="actions"><a href="#components">Access tokens</a> <a href="#components">Sign out</a></div>
+    </div>
+    <table>
+      <tbody>
+        <tr><th>Ref</th><td class="ref">kxwqnbrmtzvphlgdacfe</td></tr>
+        <tr><th>Status</th><td><span class="status status-ready"><i></i>ready</span></td></tr>
+        <tr><th>URL</th><td><a href="#components">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td></tr>
+        <tr><th>Organization</th><td><code>personal</code></td></tr>
+      </tbody>
+    </table>
+    <h3>Studio</h3>
+    <p><a href="#components">Open Studio</a></p>
+    <h3>Publishable key</h3>
+    <p class="ref" style="word-break: break-all"><code>sb_publishable_kxwqnbrmtzvphlgdacfe_example</code></p>
+    <h3>Use it with the CLI</h3>
+    <pre class="code"><code>supabase --profile sibilla projects list
+supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
+    <p class="lede">The profile points the CLI at the platform API. The access token it authenticates with comes from the access tokens page.</p>
+    <h3>Delete</h3>
+    <p><a href="#components">Delete this project</a></p>
+  </div>
+  <div class="theme" data-theme="light">
+    <div class="label">light</div>
+    <div class="page-header">
+      <h1>notes</h1>
+      <div class="actions"><a href="#components">Access tokens</a> <a href="#components">Sign out</a></div>
+    </div>
+    <table>
+      <tbody>
+        <tr><th>Ref</th><td class="ref">kxwqnbrmtzvphlgdacfe</td></tr>
+        <tr><th>Status</th><td><span class="status status-ready"><i></i>ready</span></td></tr>
+        <tr><th>URL</th><td><a href="#components">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td></tr>
+        <tr><th>Organization</th><td><code>personal</code></td></tr>
+      </tbody>
+    </table>
+    <h3>Studio</h3>
+    <p><a href="#components">Open Studio</a></p>
+    <h3>Publishable key</h3>
+    <p class="ref" style="word-break: break-all"><code>sb_publishable_kxwqnbrmtzvphlgdacfe_example</code></p>
+    <h3>Use it with the CLI</h3>
+    <pre class="code"><code>supabase --profile sibilla projects list
+supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
+    <p class="lede">The profile points the CLI at the platform API. The access token it authenticates with comes from the access tokens page.</p>
+    <h3>Delete</h3>
+    <p><a href="#components">Delete this project</a></p>
+  </div>
+</div>
+
+<h2>The terminal</h2>
+<p class="lede">The samples of <code>system.md</code>, drawn on a dark and on a light terminal. A terminal's 16 ANSI colors are the user's, so the same 16 stand in for both here, chosen to be readable on either background. Run <code>docs/design/terminal-preview.sh</code> to see them in your own.</p>
+
+<h3>The banner</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-ridge">        /\                     /\</span>
+<span class="t-ridge">       /  \        /\         /  \</span>
+<span class="t-ridge">      /    \      /  \       /    \</span>
+<span class="t-ridge">     /      \____/    \_____/      \</span>
+<span class="t-ridge">    /_______________________________\</span>
+             ( <span class="t-bold t-ridge-blue">sibilla</span> )</pre>
+  <pre class="terminal terminal-light"><span class="t-ridge">        /\                     /\</span>
+<span class="t-ridge">       /  \        /\         /  \</span>
+<span class="t-ridge">      /    \      /  \       /    \</span>
+<span class="t-ridge">     /      \____/    \_____/      \</span>
+<span class="t-ridge">    /_______________________________\</span>
+             ( <span class="t-bold t-ridge-blue">sibilla</span> )</pre>
+</div>
+
+<h3>sibilla login</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla login
+<span class="t-ridge">        /\                     /\</span>
+<span class="t-ridge">       /  \        /\         /  \</span>
+<span class="t-ridge">      /    \      /  \       /    \</span>
+<span class="t-ridge">     /      \____/    \_____/      \</span>
+<span class="t-ridge">    /_______________________________\</span>
+             ( <span class="t-bold t-ridge-blue">sibilla</span> )
+
+platform address  <span class="t-dim">https://sibilla.example.com</span>
+access token
+<span class="t-green">✔</span> signed in as marco@example.com, organization personal</pre>
+  <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla login
+<span class="t-ridge">        /\                     /\</span>
+<span class="t-ridge">       /  \        /\         /  \</span>
+<span class="t-ridge">      /    \      /  \       /    \</span>
+<span class="t-ridge">     /      \____/    \_____/      \</span>
+<span class="t-ridge">    /_______________________________\</span>
+             ( <span class="t-bold t-ridge-blue">sibilla</span> )
+
+platform address  <span class="t-dim">https://sibilla.example.com</span>
+access token
+<span class="t-green">✔</span> signed in as marco@example.com, organization personal</pre>
+</div>
+
+<h3>sibilla projects</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla projects
+<span class="t-bold">NAME   REF                   STATUS  URL</span>
+notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">ready</span>   https://kxwqnbrmtzvphlgdacfe.sibilla.example
+notes  pmvbcrkztlqshdawgxfe  <span class="t-yellow">build</span>   https://pmvbcrkztlqshdawgxfe.sibilla.example</pre>
+  <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla projects
+<span class="t-bold">NAME   REF                   STATUS  URL</span>
+notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">ready</span>   https://kxwqnbrmtzvphlgdacfe.sibilla.example
+notes  pmvbcrkztlqshdawgxfe  <span class="t-yellow">build</span>   https://pmvbcrkztlqshdawgxfe.sibilla.example</pre>
+</div>
+
+<h3>A step, running and finished</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla deploy .
+<span class="t-green">▂▄▁▁▁▁</span> deploying notes
+<span class="t-green">✔</span> notes is live at https://notes.sibilla.example</pre>
+  <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla deploy .
+<span class="t-green">▂▄▁▁▁▁</span> deploying notes
+<span class="t-green">✔</span> notes is live at https://notes.sibilla.example</pre>
+</div>
+<p class="lede">Off a terminal the same step is two plain lines, which is what a CI log holds:</p>
+<div class="grid2">
+  <pre class="terminal terminal-dark">deploying notes
+notes is live at https://notes.sibilla.example</pre>
+  <pre class="terminal terminal-light">deploying notes
+notes is live at https://notes.sibilla.example</pre>
+</div>
+
+<h3>An error</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla deploy .
+<span class="t-red">error:</span> the project notes is not ready yet, its first deploy is still running
+       <span class="t-dim">run sibilla projects to watch it, or wait a minute and try again</span></pre>
+  <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla deploy .
+<span class="t-red">error:</span> the project notes is not ready yet, its first deploy is still running
+       <span class="t-dim">run sibilla projects to watch it, or wait a minute and try again</span></pre>
+</div>
+
+<h3>The same error under --json</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla deploy . --json
+{"error":{"message":"the project notes is not ready yet, its first deploy is still running","hint":"run sibilla projects to watch it, or wait a minute and try again"}}</pre>
+  <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla deploy . --json
+{"error":{"message":"the project notes is not ready yet, its first deploy is still running","hint":"run sibilla projects to watch it, or wait a minute and try again"}}</pre>
+</div>
+
+<h3>The symbols</h3>
+<div class="grid2">
+  <pre class="terminal terminal-dark"><span class="t-bold">state    ASCII  UTF-8</span>
+success  +      <span class="t-green">✔</span>
+failure  x      <span class="t-red">✖</span>
+warning  !      <span class="t-yellow">⚠</span>
+live     *      <span class="t-cyan">●</span>
+bullet   -      <span class="t-dim">•</span></pre>
+  <pre class="terminal terminal-light"><span class="t-bold">state    ASCII  UTF-8</span>
+success  +      <span class="t-green">✔</span>
+failure  x      <span class="t-red">✖</span>
+warning  !      <span class="t-yellow">⚠</span>
+live     *      <span class="t-cyan">●</span>
+bullet   -      <span class="t-dim">•</span></pre>
+</div>
+
+<footer>docs/design/preview.html. The colors are in tokens.css, the rules in system.md, the check in check.mjs.</footer>
+
+</body>
+</html>

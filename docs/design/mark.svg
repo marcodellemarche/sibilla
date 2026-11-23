@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-labelledby="mark-title">
+  <title id="mark-title">Sibilla</title>
+  <!-- The ridge of the Sibillini with the cave's opening at its foot, one flat
+       colour: #4f83b8, ridge-blue, legible on a dark and on a light surface. -->
+  <path fill="#4f83b8" fill-rule="evenodd" d="M0.8 14.2 L4.3 3.8 L8 8.8 L11.2 2.8 L15.2 14.2 Z M6.4 14.2 L6.4 12.6 A1.6 1.6 0 0 1 9.6 12.6 L9.6 14.2 Z"/>
+</svg>

@@ -87,6 +87,8 @@ check:
 		(cd "$(E2E_DIR)" && node_modules/.bin/tsc --noEmit) || e2e_rc=1; \
 	fi; \
 	record 'e2e typecheck' $$e2e_rc; \
+	printf '\n==> design tokens\n'; \
+	node docs/design/check.mjs; record 'design tokens' $$?; \
 	printf '\n==> summary\n'; \
 	cat "$$results"; \
 	[ "$$failed" -eq 0 ]

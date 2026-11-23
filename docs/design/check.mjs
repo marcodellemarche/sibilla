@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+// Checks the design system: the contrast of every pair the rules name, the hue
+// distance from Supabase's brand green, the agreement of tokens.css' blocks, the
+// palette table of system.md, and that preview.html holds no color of its own.
+// No dependency: it reads the files and exits 1 with what failed.
+import { readFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const designDir = dirname(fileURLToPath(import.meta.url))
+const repoRoot = dirname(dirname(designDir))
+const file = (name) => join(designDir, name)
+const shown = (name) => relative(repoRoot, file(name))
+
+const PALETTE = [
+	'bg',
+	'surface',
+	'raised',
+	'border',
+	'control',
+	'text',
+	'muted',
+	'primary',
+	'on-primary',
+	'link',
+	'success',
+	'info',
+	'warning',
+	'danger',
+]
+const RIDGE = ['ridge-green', 'ridge-blue']
+const SURFACES = ['bg', 'surface', 'raised']
+const TEXT_ON_SURFACES = ['text', 'muted', 'link', 'primary', 'warning', 'danger']
+const TEXT_MIN = 4.5
+const CONTROL_MIN = 3
+const RIDGE_MIN = 3
+const SUPABASE_GREEN_HUE = 153
+const MIN_HUE_DISTANCE = 40
+
+const failures = []
+const fail = (message) => failures.push(message)
+
+// --- colors ---------------------------------------------------------------
+
+function parseHex(value) {
+	const match = /^#([0-9a-f]{6})$/i.exec(value.trim())
+	if (!match) return null
+	const hex = match[1]
+	return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16))
+}
+
+function luminance([r, g, b]) {
+	const channel = (c) => {
+		const s = c / 255
+		return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+	}
+	return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+function contrast(a, b) {
+	const [la, lb] = [luminance(a), luminance(b)]
+	const [hi, lo] = la > lb ? [la, lb] : [lb, la]
+	return (hi + 0.05) / (lo + 0.05)
+}
+
+function hue([r, g, b]) {
+	const [rn, gn, bn] = [r / 255, g / 255, b / 255]
+	const max = Math.max(rn, gn, bn)
+	const min = Math.min(rn, gn, bn)
+	const delta = max - min
+	if (delta === 0) return 0
+	let h
+	if (max === rn) h = ((gn - bn) / delta) % 6
+	else if (max === gn) h = (bn - rn) / delta + 2
+	else h = (rn - gn) / delta + 4
+	return (h * 60 + 360) % 360
+}
+
+function hueDistance(a, b) {
+	const d = Math.abs(a - b) % 360
+	return d > 180 ? 360 - d : d
+}
+
+// --- tokens.css -----------------------------------------------------------
+
+const css = readFileSync(file('tokens.css'), 'utf8')
+
+// The declarations of the block that starts at openIndex, one level deep.
+function declarations(block) {
+	const found = {}
+	const re = /--sib-([a-z-]+)\s*:\s*([^;]+);/g
+	let match
+	while ((match = re.exec(block))) found[match[1]] = match[2].trim()
+	return found
+}
+
+function blockAfter(selector, from = 0) {
+	const start = css.indexOf(selector, from)
+	if (start < 0) return null
+	const open = css.indexOf('{', start)
+	if (open < 0) return null
+	let depth = 0
+	for (let i = open; i < css.length; i++) {
+		if (css[i] === '{') depth++
+		else if (css[i] === '}') {
+			depth--
+			if (depth === 0) return css.slice(open + 1, i)
+		}
+	}
+	return null
+}
+
+const themes = {}
+for (const [name, selector] of [
+	['dark', ':root'],
+	['light-preference', '@media (prefers-color-scheme: light)'],
+	['light', '[data-theme="light"]'],
+	['dark-attribute', '[data-theme="dark"]'],
+]) {
+	const outer = blockAfter(selector)
+	if (outer === null) {
+		fail(`${shown('tokens.css')}: there is no ${selector} block`)
+		continue
+	}
+	const inner = name === 'light-preference' ? blockAfter(':root', css.indexOf(selector)) : outer
+	if (inner === null) {
+		fail(`${shown('tokens.css')}: the ${selector} block has no :root inside it`)
+		continue
+	}
+	themes[name] = declarations(inner)
+}
+
+// Every block carries the whole palette, and the two blocks of a theme agree.
+for (const [block, values] of Object.entries(themes)) {
+	for (const token of PALETTE) {
+		if (!values[token]) fail(`${shown('tokens.css')}: the ${block} block has no ${token}`)
+	}
+}
+
+function compareBlocks(a, b) {
+	if (!themes[a] || !themes[b]) return
+	for (const token of PALETTE) {
+		const [x, y] = [themes[a][token], themes[b][token]]
+		if (x && y && x.toLowerCase() !== y.toLowerCase()) {
+			fail(`${shown('tokens.css')}: ${token} is ${x} in the ${a} block and ${y} in the ${b} one`)
+		}
+	}
+}
+compareBlocks('dark', 'dark-attribute')
+compareBlocks('light', 'light-preference')
+
+for (const token of RIDGE) {
+	if (!themes.dark || !themes.dark[token]) {
+		fail(`${shown('tokens.css')}: the :root block has no ${token}`)
+		continue
+	}
+	for (const block of ['light', 'light-preference', 'dark-attribute']) {
+		const value = themes[block] && themes[block][token]
+		if (value && value.toLowerCase() !== themes.dark[token].toLowerCase()) {
+			fail(`${shown('tokens.css')}: ${token} is ${value} in the ${block} block and ${themes.dark[token]} in :root`)
+		}
+	}
+}
+
+// --- the rules ------------------------------------------------------------
+
+function checkTheme(theme) {
+	const values = themes[theme]
+	if (!values) return
+	const rgb = (token) => {
+		const value = values[token]
+		if (!value) return null
+		const parsed = parseHex(value)
+		if (!parsed) {
+			fail(`${shown('tokens.css')}: ${token} in ${theme} is not a #rrggbb color`)
+			return null
+		}
+		return parsed
+	}
+	for (const token of PALETTE) rgb(token)
+
+	const pair = (fg, bg, min) => {
+		const [f, b] = [rgb(fg), rgb(bg)]
+		if (!f || !b) return
+		const ratio = contrast(f, b)
+		if (ratio < min) {
+			fail(
+				`${shown('tokens.css')}: ${fg} ${values[fg]} on ${bg} ${values[bg]} in ${theme} is ${ratio.toFixed(2)}:1, the limit is ${min}:1`,
+			)
+		}
+	}
+
+	for (const fg of TEXT_ON_SURFACES) for (const bg of SURFACES) pair(fg, bg, TEXT_MIN)
+	pair('on-primary', 'primary', TEXT_MIN)
+	for (const bg of SURFACES) pair('control', bg, CONTROL_MIN)
+
+	const primary = rgb('primary')
+	if (primary) {
+		const distance = hueDistance(hue(primary), SUPABASE_GREEN_HUE)
+		if (distance < MIN_HUE_DISTANCE) {
+			fail(
+				`${shown('tokens.css')}: primary ${values.primary} in ${theme} is hue ${hue(primary).toFixed(1)}, ${distance.toFixed(1)} degrees from Supabase's ${SUPABASE_GREEN_HUE}, the minimum is ${MIN_HUE_DISTANCE}`,
+			)
+		}
+	}
+}
+
+checkTheme('dark')
+checkTheme('light')
+
+// The ridge tones are the same in both themes, so they are checked once, on the
+// two backgrounds a terminal may have.
+for (const ridge of RIDGE) {
+	const value = themes.dark && themes.dark[ridge]
+	const rgb = value && parseHex(value)
+	if (!rgb) continue
+	for (const [name, background] of [
+		['black', [0, 0, 0]],
+		['white', [255, 255, 255]],
+	]) {
+		const ratio = contrast(rgb, background)
+		if (ratio < RIDGE_MIN) {
+			fail(`${shown('tokens.css')}: ${ridge} ${value} on ${name} is ${ratio.toFixed(2)}:1, the limit is ${RIDGE_MIN}:1`)
+		}
+	}
+}
+
+// --- system.md ------------------------------------------------------------
+
+const md = readFileSync(file('system.md'), 'utf8')
+const tableRow = /^\|\s*`([a-z-]+)`\s*\|[^|]*\|\s*`(#[0-9a-fA-F]{6})`\s*\|\s*`(#[0-9a-fA-F]{6})`\s*\|/gm
+const inTable = new Set()
+let row
+while ((row = tableRow.exec(md))) {
+	const [, token, dark, light] = row
+	inTable.add(token)
+	for (const [theme, value] of [
+		['dark', dark],
+		['light', light],
+	]) {
+		const token_ = themes[theme] && themes[theme][token]
+		if (!token_) {
+			fail(`${shown('system.md')}: the palette table has ${token}, which tokens.css does not define`)
+			continue
+		}
+		if (token_.toLowerCase() !== value.toLowerCase()) {
+			fail(
+				`${shown('system.md')}: the palette table says ${token} is ${value} in ${theme}, tokens.css says ${token_}`,
+			)
+		}
+	}
+}
+for (const token of PALETTE) {
+	if (!inTable.has(token)) fail(`${shown('system.md')}: the palette table has no ${token} row`)
+}
+
+// --- preview.html ---------------------------------------------------------
+
+const html = readFileSync(file('preview.html'), 'utf8')
+// The two terminal backgrounds and the 16 ANSI colors of the samples are the
+// only colors preview.html may hold: a terminal's colors are the user's.
+const ALLOWED = /\/\* allow-colors[\s\S]*?\/\* end-allow-colors \*\//g
+
+// Blanked, not removed, so a reported line number is the file's own.
+function outsideAllowed(text) {
+	return text.replace(ALLOWED, (block) => block.replace(/[^\n]/g, ''))
+}
+
+const literal = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g
+const stray = outsideAllowed(html)
+let literalMatch
+while ((literalMatch = literal.exec(stray))) {
+	const line = stray.slice(0, literalMatch.index).split('\n').length
+	fail(`${shown('preview.html')}: line ${line} has the color ${literalMatch[0]}, only tokens.css may hold one`)
+}
+if (/<script/i.test(html)) fail(`${shown('preview.html')}: it has a <script>`)
+if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
+	fail(`${shown('preview.html')}: it loads an asset from outside the repository`)
+}
+
+// --- result ---------------------------------------------------------------
+
+if (failures.length > 0) {
+	for (const message of failures) console.error(message)
+	console.error(`\n${failures.length} problem(s) in the design system`)
+	process.exit(1)
+}
+console.log(`the design system holds: ${PALETTE.length} colors in 2 themes, every rule and every file`)

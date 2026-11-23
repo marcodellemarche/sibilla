@@ -76,6 +76,7 @@ The engine's permissions are two ClusterRoles plus an admission policy (decision
 | `shellcheck` | every tracked `*.sh` outside `spikes/`, pinned | shell scripts |
 | `go test` | `go test ./...` | unit tests |
 | `e2e typecheck` | `tsc --noEmit` over `e2e/` | the types of the end-to-end suite |
+| `design tokens` | `node docs/design/check.mjs` | the design system's contrast rules, its hue distance from Supabase's green, and that `tokens.css`, `system.md` and `preview.html` agree |
 
 `spikes/` and `.worktrees/` are not checked: the spikes are throwaway and have their own modules.
 
@@ -126,7 +127,7 @@ The local environment and the VM both use host port 5432: never run both at once
 
 To add a step, add a block to the `check` recipe in the `Makefile`: print a header, run the tool so its own output reaches the terminal, then call `record <step name> <exit code>`. The summary line and the exit code follow from that. A tool that has to be downloaded goes in `.cache/` with its version at the top of the `Makefile`.
 
-`make check-selftest` proves the checks can fail. It copies the repository into a temporary directory, checks that `make check` passes on the unchanged copy, then applies one break at a time to a fresh copy: wrong formatting, a wrong `Printf` verb, an unused function, a failing test, an unquoted variable in a shell script, a file that does not compile, and a test file in `e2e/` with a type error. For each it asserts that `make check` exits non-zero, that the summary marks the expected step `FAIL`, and that the output names the broken file. It prints one `PASS` or `FAIL` line per case, prints the whole `make check` output of a failing case, removes its temporary directories on exit, and exits non-zero if any case failed. Each copy links the real `e2e/node_modules`, so the self-test typechecks without the network.
+`make check-selftest` proves the checks can fail. It copies the repository into a temporary directory, checks that `make check` passes on the unchanged copy, then applies one break at a time to a fresh copy: wrong formatting, a wrong `Printf` verb, an unused function, a failing test, an unquoted variable in a shell script, a file that does not compile, a test file in `e2e/` with a type error, and a design token that stops being readable. For each it asserts that `make check` exits non-zero, that the summary marks the expected step `FAIL`, and that the output names the broken file. It prints one `PASS` or `FAIL` line per case, prints the whole `make check` output of a failing case, removes its temporary directories on exit, and exits non-zero if any case failed. Each copy links the real `e2e/node_modules`, so the self-test typechecks without the network.
 
 Spikes verify themselves with one script each, `spikes/<name>/verify.sh`, which exits 0 only when every pass criterion holds and prints which criterion failed otherwise. They are not part of `make check`.
 
