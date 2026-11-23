@@ -30,7 +30,7 @@ const PALETTE = [
 ]
 const RIDGE = ['ridge-green', 'ridge-blue']
 const SURFACES = ['bg', 'surface', 'raised']
-const TEXT_ON_SURFACES = ['text', 'muted', 'link', 'primary', 'warning', 'danger']
+const TEXT_ON_SURFACES = ['text', 'muted', 'link', 'primary', 'success', 'info', 'warning', 'danger']
 const TEXT_MIN = 4.5
 const CONTROL_MIN = 3
 const RIDGE_MIN = 3
@@ -194,12 +194,13 @@ function checkTheme(theme) {
 	pair('on-primary', 'primary', TEXT_MIN)
 	for (const bg of SURFACES) pair('control', bg, CONTROL_MIN)
 
-	const primary = rgb('primary')
-	if (primary) {
-		const distance = hueDistance(hue(primary), SUPABASE_GREEN_HUE)
+	for (const token of ['primary', 'success']) {
+		const color = rgb(token)
+		if (!color) continue
+		const distance = hueDistance(hue(color), SUPABASE_GREEN_HUE)
 		if (distance < MIN_HUE_DISTANCE) {
 			fail(
-				`${shown('tokens.css')}: primary ${values.primary} in ${theme} is hue ${hue(primary).toFixed(1)}, ${distance.toFixed(1)} degrees from Supabase's ${SUPABASE_GREEN_HUE}, the minimum is ${MIN_HUE_DISTANCE}`,
+				`${shown('tokens.css')}: ${token} ${values[token]} in ${theme} is hue ${hue(color).toFixed(1)}, ${distance.toFixed(1)} degrees from Supabase's ${SUPABASE_GREEN_HUE}, the minimum is ${MIN_HUE_DISTANCE}`,
 			)
 		}
 	}

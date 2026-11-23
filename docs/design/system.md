@@ -1,18 +1,18 @@
 # The design system
 
-A proposal for Marco to approve. The values live in `tokens.css`, this page says what they are for; `check.mjs` fails when the two disagree or a pair of colors stops being readable. `preview.html` shows all of it in a browser, `terminal-preview.sh` shows the terminal part in a terminal.
+The values live in `tokens.css`, this page says what they are for; `check.mjs` fails when the two disagree or a pair of colors stops being readable. `preview.html` shows all of it in a browser, `terminal-preview.sh` shows the terminal part in a terminal.
 
 ## The idea
 
-Sibilla looks like the Sibillini: limestone and cave dark for the surfaces, pasture green for the main action, the blue of the far mountains for links, lentil and poppy for what went wrong. It is dark first and compact, because people come from Supabase and should find their way around without learning a new console: a green for the one action that matters, gray surfaces, small radii, monospace for refs and keys. What we refuse is Supabase's identity: never its name, never its logo, and a green at least 40 degrees of hue away from its brand green (hue 153). The palette's own colors are `--sib-` custom properties, and they appear in one other place only: the terminal banner.
+Sibilla looks like the Sibillini: limestone and cave dark for the surfaces, the blue of the far mountains for the main action and the links, pasture green for what worked, lentil and poppy for what went wrong. It is dark first and compact, because people come from Supabase and should find their way around without learning a new console: one color for the one action that matters, gray surfaces, small radii, monospace for refs and keys. What we refuse is Supabase's identity: never its name, never its logo, and a main action and a green at least 40 degrees of hue away from its brand green (hue 153). The palette's own colors are `--sib-` custom properties, and they appear in one other place only: the terminal banner.
 
 Where the names come from, all of it from the pages linked here:
 
-- The Sibillini are mostly limestone, and their highest peak is Monte Vettore at 2476 m. The chain is named after Monte Sibilla, 2173 m, whose cave the legend makes the home of the Apennine Sibyl. Beech woods below, pastures above: [it.wikipedia.org/wiki/Monti_Sibillini](https://it.wikipedia.org/wiki/Monti_Sibillini). Hence `bg` is the cave, `primary` the pasture.
-- Leopardi calls them "quei monti azzurri" in *Le ricordanze* ([it.wikisource.org](<https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze>)), so `link` is the blue mountains.
+- The Sibillini are mostly limestone, and their highest peak is Monte Vettore at 2476 m. The chain is named after Monte Sibilla, 2173 m, whose cave the legend makes the home of the Apennine Sibyl. Beech woods below, pastures above: [it.wikipedia.org/wiki/Monti_Sibillini](https://it.wikipedia.org/wiki/Monti_Sibillini). Hence `bg` is the cave, `success` the pasture.
+- Leopardi calls them "quei monti azzurri" in *Le ricordanze* ([it.wikisource.org](<https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze>)), so `primary` and `link` are the blue mountains.
 - The plain of Castelluccio flowers between the end of May and the beginning of July, mostly poppies, cornflowers and daisies, and grows lentils ([it.wikipedia.org/wiki/Castelluccio_di_Norcia](https://it.wikipedia.org/wiki/Castelluccio_di_Norcia)). Hence `danger` is the poppy and `warning` the lentil.
 
-Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark theme and `152.9deg 60% 52.9%` in its light one, so hue 153 ([dark.css](https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css), `light.css` next to it). Ours is hue 85.3 in the dark theme and 88.3 in the light one.
+Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark theme and `152.9deg 60% 52.9%` in its light one, so hue 153 ([dark.css](https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css), `light.css` next to it). Our main action is hue 210 in both themes, our green hue 85.3 in the dark theme and 88.3 in the light one.
 
 ## The palette
 
@@ -25,22 +25,22 @@ Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark th
 | `control` | | `#6b7680` | `#82807a` | the border of inputs and secondary buttons |
 | `text` | | `#eceae4` | `#1c2024` | text |
 | `muted` | | `#a3abb2` | `#5a6169` | secondary text |
-| `primary` | pasture | `#9ccc5a` | `#426b14` | the main action, the live thing |
+| `primary` | blue mountains | `#7fb2e5` | `#215f9e` | the main action |
 | `on-primary` | | `#14171a` | `#ffffff` | text on `primary` |
 | `link` | blue mountains | `#7fb2e5` | `#215f9e` | links and the focus ring |
-| `success` | pasture | `#9ccc5a` | `#426b14` | what worked |
+| `success` | pasture | `#9ccc5a` | `#426b14` | what worked, the live thing |
 | `info` | blue mountains | `#7fb2e5` | `#215f9e` | what to know |
 | `warning` | lentil | `#e8b83a` | `#855800` | what needs attention |
 | `danger` | poppy | `#f0705c` | `#b5311f` | errors, destructive actions |
 
 The rules, which are the Web Content Accessibility Guidelines' limits for text (4.5:1) and for the boundary of a control (3:1):
 
-- `text`, `muted`, `link`, `primary`, `warning` and `danger` are at least 4.5:1 on `bg`, `surface` and `raised`.
+- `text`, `muted`, `link`, `primary`, `success`, `info`, `warning` and `danger` are at least 4.5:1 on `bg`, `surface` and `raised`.
 - `on-primary` is at least 4.5:1 on `primary`.
 - `control` is at least 3:1 on `bg`, `surface` and `raised`.
 - `border` has no rule: it only ever draws a separator next to a `surface`, never the only thing that carries meaning.
 
-`success` and `info` hold the same values as `primary` and `link`, so they follow the same rule, and `check.mjs` measures them as themselves.
+`primary`, `link` and `info` hold the same values: a button is told from a link by its shape, never by its color.
 
 ## Type
 
@@ -199,9 +199,11 @@ On stderr, one document, and the exit code is still 1.
 
 A message says what happened and what to do, in that order, in plain words. It names the project by its name and its ref, spelled out, because a person copies them into another command: `the project notes (pmvbcrkztlqshdawgxfe) is not ready yet`. It never says "oops", never jokes about a failure, never explains what a status code means, and never carries the theme: the mountains are in the colors and the banner, not in a sentence. A success line is one line, an error is two, and a hint points at a command the person can run.
 
-## For Marco
+## What Marco decided (2026-11-23)
 
-1. **The main action.** We chose pasture green, as Supabase does, because that is what its users expect a primary button to be, and it is our own hue. The alternative is the blue mountains: distinct, but then green means nothing in particular.
-2. **Dark when the browser states no preference.** `tokens.css` already follows the system preference both ways, and the question is what happens when there is none: we chose dark, because the dark palette is the one we designed first and the one a person coming from Supabase expects. The alternative is always dark, whatever the system says, which loses the light theme for people who ask for it.
-3. **The 16 ANSI colors in the CLI.** We chose them over our own colors because the CLI cannot know the terminal's background. The alternative is 24-bit everywhere, which is beautiful on the terminal we tested and unreadable on someone else's.
-4. **The mark.** We chose Monte Sibilla's ridge with the cave's arch at its foot: one summit, a lower shoulder, the arch off center, one flat `ridge-blue`. At 16 px the arch is almost gone and the two summits carry it. The alternative is the arch alone, bigger, which says cave but not mountain.
+1. The main action is the blue mountains, not the pasture green: it sets us apart from Supabase.
+2. Dark when the browser states no preference; `tokens.css` follows the system preference both ways.
+3. The CLI uses the 16 ANSI colors, because it cannot know the terminal's background.
+4. The mark stays Monte Sibilla's ridge with the cave's arch at its foot, one flat `ridge-blue`.
+
+The console and the preview page still look poor and need a real design pass later (`../roadmap.md`, Later).
