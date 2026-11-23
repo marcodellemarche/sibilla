@@ -67,7 +67,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 
 | Commit on `main` | Verified locally |
 |---|---|
-| the merge of task 034 (`task/034-auth-url-settings`, head `ea8416f` plus the close commit) | arm64 server, from scratch: `make check`, `env-up`, `env-smoke`, `make e2e` 54 of 54 twice, `platform-smoke`, `check-selftest` |
+| `2f7fcc7`, the merge of task 034 | arm64 server, from scratch: `make check`, `env-up`, `env-smoke`, `make e2e` 54 of 54 twice, `platform-smoke`, `check-selftest` |
 
 ## Open questions
 
