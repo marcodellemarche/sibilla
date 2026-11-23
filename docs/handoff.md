@@ -1,6 +1,27 @@
 # Handoff
 
-Written 2026-11-23, after the product discussion with Marco and the hosting experiments. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) starts now.
+Written 2026-11-23 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 034. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 is done, 035 is next.
+
+## Task 034, auth URL settings (closed 2026-11-23)
+
+Brief `docs/tasks/done/034-auth-url-settings.md`, built by `model-b` through pi (session `sibilla-034`), reviewed and finished by the planner, merged into `main`. `GET` and `PATCH /v1/projects/{ref}/config/auth` for `site_url` and `uri_allow_list`, stored with a revision in the platform database, applied by the reconciler through a Helm upgrade (`engine.ApplyAuthSettings`). The operator 0.8.4 turns the `Auth` resource's `config` into GoTrue's environment and rolls the Deployment, so GoTrue restarts once per change. Spec in `docs/spec/projects.md`.
+
+Verified by the planner on the arm64 server, from scratch: `make check`, `env-up`, `env-smoke`, `make e2e` 54 of 54 twice, `platform-smoke`, `check-selftest`, `env-down`. Deliberate break (the reconciler skips the engine call): "the settings reach the project auth within two minutes" fails after 120 s with the old URLs last seen, and the two redirect tests fail with a `Location` on the project URL. Logs in `~/.local/state/longrun/m3/runs/034-*.log`.
+
+Review fix by the planner: an upgrade the API started and never finished (process killed) leaves the release `pending-upgrade`, and Helm refuses every later upgrade, so the settings would never apply again. `upgradeDecision` in `internal/engine/engine.go` now rolls such a release back to its last good revision once it is older than the 10 minute install timeout, then upgrades; a younger one is `ErrUpgradeInProgress` and retried. Proved on the cluster with a forged abandoned revision (rolled back as revision 4, applied as 5) and a forged one minute old (left alone, logged every pass). Also documented: two concurrent PATCHes that each set a different field are last writer wins on the pair.
+
+Choices made alone (reversible): the recovery waits for the install timeout instead of acting at once, because during a rolling update of the API an old pod may still be running the upgrade; `config push` is left failing (it calls `GET /v1/projects/{ref}/billing/addons` and `GET /v2/projects/{ref}/config` first, out of the brief's scope), listed under "Also open" in the status.
+
+CI: GitHub Actions does not start (billing). Marco answered to push `main` on the planner's local verification alone and to list such commits in `docs/status.md`, "Pushed without CI". Keep doing that until a run starts again; check with `gh run list --limit 3`.
+
+## Do next
+
+Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 035:
+
+1. The design system (035): `docs/design/system.md`, a proposal themed on the Sibillini mountains (palette with light and dark values, type, spacing, terminal styles for the CLI: colors, symbols, spinners, tables), close enough to Supabase's look that its users feel at home but never its name or logo. Write it, use it, and list in the handoff what Marco should look at; he approves or corrects it later, so do not block on him. It is a document task: a brief for pi with the facts it needs (the console's current styles in `cmd/sibilla-console/templates/layout.html`, what a terminal can show with and without color, `NO_COLOR`), and the planner reviews it for taste and consistency.
+2. The `sibilla` CLI (decision 0019): Go, `cmd/sibilla`; `login` (asks the platform address and a token, or takes them as flags, writes the profile and keeps the token with private file modes), `logout`, `whoami`, `projects`, `link`; every other command passed to the pinned official CLI with `--profile`, the token and the platform CA when the install uses a private one; `--json` and `NO_COLOR`; the pinned official CLI version in `deploy/versions.env`. Ship it in the install bundle for amd64 and arm64. The e2e suite runs its backend steps through it. Uses the design system's terminal styles.
+3. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default, now that task 034 stores `site_url`), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
+4. The console's deploys page.
 
 ## Product direction (2026-11-23)
 
@@ -14,15 +35,7 @@ Marco's decisions: Sibilla wins and stays Supabase-compatible on the backend; it
 
 Two bugs found during the experiments, fixed on `main` by the planner: `install.sh` died at random because `kubectl wait` fails at once on Traefik's TLSStore CRD before it has a status (now polled), and `make vm-up` after a host power loss kept the lost VM's SSH host key.
 
-## Do next
-
-Milestone 3 in `docs/roadmap.md`, one task each, briefs from 034 upward:
-
-1. Auth URL settings: `GET` and `PATCH /v1/projects/{ref}/config/auth` with at least `site_url` and `uri_allow_list`, applied to the project's auth (how GoTrue gets them is the brief's question: operator values, a Secret, a restart). Without it a frontend on another domain cannot finish a magic link sign-in: auth falls back to the project URL. Check what the official CLI's `config push` and the dashboard send.
-2. The design system: `docs/design/system.md`, a proposal themed on the Sibillini mountains (palette with light and dark values, type, spacing, terminal styles for the CLI: colors, symbols, spinners, tables), close enough to Supabase's look that its users feel at home but never its name or logo. Write it, use it, and list in the handoff what Marco should look at; he approves or corrects it later, so do not block on him.
-3. The `sibilla` CLI (decision 0019): Go, `cmd/sibilla`; `login` (asks the platform address and a token, or takes them as flags, writes the profile and keeps the token with private file modes), `logout`, `whoami`, `projects`, `link`; every other command passed to the pinned official CLI with `--profile`, the token and the platform CA when the install uses a private one; `--json` and `NO_COLOR`; the pinned official CLI version in `deploy/versions.env`. Ship it in the install bundle for amd64 and arm64. The e2e suite runs its backend steps through it.
-4. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
-5. The console's deploys page.
+### Rules for this run
 
 Rules Marco set for this run: the planner is Claude, implementation goes to Model B through pi (decision 0007); Claude subagents only if Marco asks. The oracle server is arm64 with no KVM, so `make vm-e2e` cannot run there: when a task needs the VM, say so in the handoff and the status, and the planner on Marco's amd64 machine runs it. Marco's containers `app-server-1`, `app-postgres-1`, `app-caddy-1` and the GitHub Actions runner on that server are never touched.
 
