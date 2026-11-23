@@ -33,8 +33,8 @@ colors_of() {
 		yellow=$'\e[33m'
 		cyan=$'\e[36m'
 		if has_truecolor; then
-			green=$'\e[38;2;111;154;60m'
-			blue=$'\e[38;2;79;131;184m'
+			green=$'\e[38;2;99;144;54m'
+			blue=$'\e[38;2;74;127;181m'
 		else
 			green=$'\e[32m'
 			blue=$'\e[36m'

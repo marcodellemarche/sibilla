@@ -102,15 +102,52 @@
     white-space: pre;
   }
   /* allow-colors: the two terminal backgrounds and the 16 ANSI colors */
-  .terminal-dark { background: #101418; color: #e4e0d8; }
-  .terminal-light { background: #fbfbfb; color: #3a4048; }
-  .terminal .t-red { color: #c4554a; }
-  .terminal .t-green { color: #5f9b4a; }
-  .terminal .t-yellow { color: #a8863a; }
-  .terminal .t-cyan { color: #3f8f96; }
-  .terminal .t-bold { font-weight: var(--sib-weight-bold); }
-  .terminal .t-dim { color: #6b7680; }
+  .terminal-dark {
+    --term-bg: #101418;
+    --term-black: #6b7680;
+    --term-red: #f0705c;
+    --term-green: #9ccc5a;
+    --term-yellow: #e8b83a;
+    --term-blue: #7fb2e5;
+    --term-magenta: #c792ea;
+    --term-cyan: #56c9c0;
+    --term-white: #eceae4;
+    --term-bright-black: #8b959e;
+    --term-bright-red: #ff9b8a;
+    --term-bright-green: #b8dc84;
+    --term-bright-yellow: #f2d072;
+    --term-bright-blue: #a6cbef;
+    --term-bright-magenta: #dcb4f0;
+    --term-bright-cyan: #8adbd3;
+    --term-bright-white: #ffffff;
+  }
+  .terminal-light {
+    --term-bg: #fbfbfb;
+    --term-black: #3a4048;
+    --term-red: #b5311f;
+    --term-green: #426b14;
+    --term-yellow: #855800;
+    --term-blue: #215f9e;
+    --term-magenta: #7b2f86;
+    --term-cyan: #166b6b;
+    --term-white: #6b7680;
+    --term-bright-black: #5a6169;
+    --term-bright-red: #8f2415;
+    --term-bright-green: #31530c;
+    --term-bright-yellow: #6b4600;
+    --term-bright-blue: #17497c;
+    --term-bright-magenta: #5f2069;
+    --term-bright-cyan: #0d5353;
+    --term-bright-white: #1c2024;
+  }
   /* end-allow-colors */
+  .terminal { background: var(--term-bg); color: var(--term-white); }
+  .terminal .t-bold { font-weight: var(--sib-weight-bold); }
+  .terminal .t-dim { color: var(--term-bright-black); }
+  .terminal .t-red { color: var(--term-red); }
+  .terminal .t-green { color: var(--term-green); }
+  .terminal .t-yellow { color: var(--term-yellow); }
+  .terminal .t-cyan { color: var(--term-cyan); }
   .terminal .t-ridge { color: var(--sib-ridge-green); }
   .terminal .t-ridge-blue { color: var(--sib-ridge-blue); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sib-space-4); align-items: start; }
@@ -385,7 +422,7 @@ supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
 </div>
 
 <h2>The terminal</h2>
-<p class="lede">The samples of <code>system.md</code>, drawn on a dark and on a light terminal. A terminal's 16 ANSI colors are the user's, so the same 16 stand in for both here, chosen to be readable on either background. Run <code>docs/design/terminal-preview.sh</code> to see them in your own.</p>
+<p class="lede">The samples of <code>system.md</code>, drawn on a dark and on a light terminal. The 16 ANSI colors are the user's theme, so these are one dark theme's and one light theme's, each readable on its own background. Run <code>docs/design/terminal-preview.sh</code> to see them in your own.</p>
 
 <h3>The banner</h3>
 <div class="grid2">

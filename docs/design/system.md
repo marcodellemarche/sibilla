@@ -13,7 +13,7 @@ Where the names come from, all of it from the mountains' own pages:
 - The plain of Castelluccio flowers between the end of May and the beginning of July, mostly poppies, cornflowers and daisies, and grows lentils ([it.wikipedia.org/wiki/Castelluccio_di_Norcia](https://it.wikipedia.org/wiki/Castelluccio_di_Norcia)). Hence `danger` is the poppy and `warning` the lentil.
 - Lago di Pilato is called the lake with glasses for its two joined basins ([it.wikipedia.org/wiki/Lago_di_Pilato](https://it.wikipedia.org/wiki/Lago_di_Pilato)). It is the shape of the mark.
 
-Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark theme and `152.9deg 60% 52.9%` in its light one, so hue 153 ([dark.css](https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css), `light.css` next to it). Ours is hue 85 in the dark theme and 88 in the light one.
+Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark theme and `152.9deg 60% 52.9%` in its light one, so hue 153 ([dark.css](https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css), `light.css` next to it). Ours is hue 85.3 in the dark theme and 88.3 in the light one.
 
 ## The palette
 
@@ -28,7 +28,7 @@ Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark th
 | `muted` | | `#a3abb2` | `#5a6169` | secondary text |
 | `primary` | pasture | `#9ccc5a` | `#426b14` | the main action, the live thing |
 | `on-primary` | | `#14171a` | `#ffffff` | text on `primary` |
-| `link` | blue mountains | `#7fb2e5` | `#215f9e` | links, the focus ring, the mark |
+| `link` | blue mountains | `#7fb2e5` | `#215f9e` | links and the focus ring |
 | `success` | pasture | `#9ccc5a` | `#426b14` | what worked |
 | `info` | blue mountains | `#7fb2e5` | `#215f9e` | what to know |
 | `warning` | lentil | `#e8b83a` | `#855800` | what needs attention |
@@ -47,7 +47,7 @@ Two stacks, no web font and no download, because the console loads nothing from 
 
 ## Spacing, radii, focus
 
-A 4 px base, in steps `--sib-space-1` to `--sib-space-12`: 4, 8, 12, 16, 20, 24, 32, 40, 48. Nothing in between. Page padding is 24, the gap inside a card 16, the gap between a label and its input 4, the gap between rows 8. Radii are `--sib-radius-sm` 3 for inputs, buttons and notices, `--sib-radius` 6 for cards and code blocks, and `--sib-radius-pill` for a status dot only.
+A 4 px base, and the token's number is the multiple: `--sib-space-1` is 4 px, `--sib-space-3` is 12, `--sib-space-12` is 48. The steps are 4, 8, 12, 16, 20, 24, 32, 40 and 48, and nothing in between. Page padding is 24, the gap inside a card 16, the gap between a label and its input 4, the gap between rows 8. Radii are `--sib-radius-sm` 3 for inputs, buttons and notices, `--sib-radius` 6 for cards and code blocks, and `--sib-radius-pill` for a status dot only.
 
 The focus ring is `--sib-link` at 2 px, offset 2 px, on `:focus-visible` and nowhere else, so a mouse click does not draw it. It is never removed: an element that takes focus draws it.
 
@@ -69,7 +69,7 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 
 **Code block.** `raised` background, `--sib-font-mono`, `--sib-text-sm`, `--sib-radius`, `--sib-space-4` of padding, no syntax colors: a block holds a command to copy. The rule: one command per line, and a command that needs the project's ref has the real ref in it.
 
-**Mark.** One flat color, `ridge-blue` (`#4f83b8`), because an `<img>` cannot read a custom property and that tone is the one that reads on a dark and on a light page. No gradient, no outline, no second tone. The rule: it reads at 16 px, so it is one shape and at most one detail.
+**Mark.** One flat color, `ridge-blue` (`#4a7fb5`), because an `<img>` cannot read a custom property and that tone is the one that reads on a dark and on a light page. No gradient, no outline, no second tone. The rule: it reads at 16 px, so it is one shape and at most one detail.
 
 ## The terminal
 
@@ -77,7 +77,7 @@ The `sibilla` CLI is written next (decision 0019). These are the decisions it fo
 
 **The 16 ANSI colors carry the meaning, never our own.** The CLI cannot know the background of the terminal it runs in, and the user's theme has already solved that problem for the 16 colors it defines: they are readable in that theme by construction. So success is green (SGR 32), warning yellow (33), error red (31), links and information cyan (36, because 34 is hard to read on many dark themes), a heading is bold (1), secondary text is dim (2, because 90 vanishes in some themes). Nothing else: no 256-color codes, no italics, no underline.
 
-**The palette appears in the banner only.** `sibilla login` and `sibilla` with no arguments print the ridge and the word `sibilla`, the one place where our exact colors are worth the risk of a background we cannot see: 24-bit color when `COLORTERM` is `truecolor` or `24bit`, the ANSI colors above otherwise. Its two mid tones are `--sib-ridge-green` `#6f9a3c` and `--sib-ridge-blue` `#4f83b8`, both at least 3:1 on black and on white, so the banner is legible on either terminal.
+**The palette appears in the banner only.** `sibilla login` and `sibilla` with no arguments print the ridge and the word `sibilla`, the one place where our exact colors are worth the risk of a background we cannot see: 24-bit color when `COLORTERM` is `truecolor` or `24bit`, the ANSI colors above otherwise. Its two mid tones are `--sib-ridge-green` `#639036` and `--sib-ridge-blue` `#4a7fb5`, both at least 3:1 on black and on white, so the banner is legible on either terminal.
 
 **Color never carries meaning alone.** Every state has a symbol and a word, so the output survives a pipe, a color-blind reader and a screenshot in a ticket. The symbols fall back to ASCII when the locale is not UTF-8, taking the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set. Text glyphs only, no emoji: an emoji is two columns wide in one terminal and one in another.
 

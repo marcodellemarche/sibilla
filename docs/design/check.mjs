@@ -257,9 +257,59 @@ for (const token of PALETTE) {
 // --- preview.html ---------------------------------------------------------
 
 const html = readFileSync(file('preview.html'), 'utf8')
+
 // The two terminal backgrounds and the 16 ANSI colors of the samples are the
-// only colors preview.html may hold: a terminal's colors are the user's.
+// only colors preview.html may hold: a terminal's colors are the user's. The
+// block may not grow: each of the two terminals declares exactly these.
+const TERMINAL_COLORS = [
+	'bg',
+	'black',
+	'red',
+	'green',
+	'yellow',
+	'blue',
+	'magenta',
+	'cyan',
+	'white',
+	'bright-black',
+	'bright-red',
+	'bright-green',
+	'bright-yellow',
+	'bright-blue',
+	'bright-magenta',
+	'bright-cyan',
+	'bright-white',
+]
 const ALLOWED = /\/\* allow-colors[\s\S]*?\/\* end-allow-colors \*\//g
+
+const allowedBlocks = html.match(ALLOWED) || []
+if (allowedBlocks.length === 0) {
+	fail(`${shown('preview.html')}: it has no allow-colors block, so the terminal samples cannot be checked`)
+}
+// One rule per terminal, each declaring the whole set.
+for (const block of allowedBlocks) {
+	for (const terminal of ['.terminal-dark', '.terminal-light']) {
+		const at = block.indexOf(terminal)
+		if (at < 0) {
+			fail(`${shown('preview.html')}: the allow-colors block has no ${terminal} rule`)
+			continue
+		}
+		const open = block.indexOf('{', at)
+		const close = block.indexOf('}', open)
+		const declared = {}
+		const re = /--term-([a-z-]+)\s*:\s*(#[0-9a-fA-F]{6});/g
+		let match
+		while ((match = re.exec(block.slice(open, close)))) declared[match[1]] = match[2]
+		for (const name of TERMINAL_COLORS) {
+			if (!declared[name]) fail(`${shown('preview.html')}: ${terminal} has no --term-${name}`)
+		}
+		for (const name of Object.keys(declared)) {
+			if (!TERMINAL_COLORS.includes(name)) {
+				fail(`${shown('preview.html')}: ${terminal} has --term-${name}, which is not one of the terminal's colors`)
+			}
+		}
+	}
+}
 
 // Blanked, not removed, so a reported line number is the file's own.
 function outsideAllowed(text) {

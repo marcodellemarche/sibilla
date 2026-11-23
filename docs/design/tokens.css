@@ -29,8 +29,8 @@
 	/* The banner's two mid tones. They are the same in both themes because a
 	   terminal has no theme of ours: they have to be readable on a black and on
 	   a white background. */
-	--sib-ridge-green: #6f9a3c;
-	--sib-ridge-blue: #4f83b8;
+	--sib-ridge-green: #639036;
+	--sib-ridge-blue: #4a7fb5;
 
 	--sib-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	--sib-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
