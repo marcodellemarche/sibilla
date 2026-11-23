@@ -51,6 +51,10 @@ func localEngine(t *testing.T) *Engine {
 		SMTPHost:        "mailpit.sibilla-system.svc.cluster.local",
 		SMTPPort:        25,
 		SMTPSender:      "Sibilla dev",
+		// The functions-sync sidecar runs the API's own image, which the
+		// local environment's registry holds, and reaches the API by Service.
+		APIImage: "k3d-sibilla-dev-registry:12345/sibilla-api:dev",
+		APIURL:   "http://sibilla-api.sibilla-system.svc",
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

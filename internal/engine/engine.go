@@ -46,6 +46,9 @@ var (
 	// ErrInstallFailed is a project whose last release revision failed. The
 	// caller deletes and recreates it.
 	ErrInstallFailed = errors.New("engine: the install failed")
+	// ErrNotDeployed is a project whose release is not deployed, so there is
+	// nothing to change its settings on.
+	ErrNotDeployed = errors.New("engine: the project is not deployed")
 )
 
 // Config is what the engine needs to know about its surroundings.
@@ -196,6 +199,8 @@ func NewRef() (string, error) {
 // namespace always carries the token the hash belongs to.
 type CreateParams struct {
 	SyncToken string
+	// Auth is the project's auth URL settings.
+	Auth AuthSettings
 }
 
 func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) error {
@@ -233,7 +238,7 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 		return nil
 	}
 
-	values, err := e.values(ref)
+	values, err := e.values(ref, params.Auth)
 	if err != nil {
 		return err
 	}
@@ -256,6 +261,47 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 	install.Description = "sibilla engine create"
 	if _, err := install.RunWithContext(ctx, loaded, values); err != nil {
 		return fmt.Errorf("engine: install project %s: %w", ref, err)
+	}
+	return nil
+}
+
+// ApplyAuthSettings puts new auth URL settings on a deployed project through a
+// Helm upgrade, which makes the operator roll the auth Deployment. A project
+// whose release is not deployed is ErrNotDeployed: nothing here creates one.
+func (e *Engine) ApplyAuthSettings(ctx context.Context, ref string, auth AuthSettings) error {
+	if err := ValidateRef(ref); err != nil {
+		return err
+	}
+
+	last, err := e.lastReleaseStatus(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if last != statusDeployed {
+		return fmt.Errorf("%w: %s is %q", ErrNotDeployed, ref, last)
+	}
+
+	values, err := e.values(ref, auth)
+	if err != nil {
+		return err
+	}
+	loaded, err := e.loadChart()
+	if err != nil {
+		return err
+	}
+	actions, err := e.actionConfig(ref)
+	if err != nil {
+		return err
+	}
+
+	upgrade := action.NewUpgrade(actions)
+	upgrade.Namespace = ref
+	upgrade.WaitStrategy = kube.StatusWatcherStrategy
+	upgrade.Timeout = e.installTTL
+	upgrade.RollbackOnFailure = true
+	upgrade.Description = "sibilla engine auth settings"
+	if _, err := upgrade.RunWithContext(ctx, ref, loaded, values); err != nil {
+		return fmt.Errorf("engine: apply the auth settings of %s: %w", ref, err)
 	}
 	return nil
 }

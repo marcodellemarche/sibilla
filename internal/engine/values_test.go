@@ -43,15 +43,26 @@ func testEngine(t *testing.T, config Config) *Engine {
 	return &Engine{config: config, versions: versions}
 }
 
+// testAuthSettings are the settings a project created without any gets: its
+// own URL for both.
+func testAuthSettings(ref string) AuthSettings {
+	url := "https://" + ref + ".sibilla.localhost:18443"
+	return AuthSettings{SiteURL: url, URIAllowList: url}
+}
+
+// ownURLSettings are the settings of a project whose owner set nothing: its
+// public URL, which is what a project created today gets.
+func ownURLSettings(t *testing.T, config Config, ref string) AuthSettings {
+	t.Helper()
+	url := testEngine(t, config).PublicURL(ref)
+	return AuthSettings{SiteURL: url, URIAllowList: url}
+}
+
 func TestValuesAreWhatTheChartExpects(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
 	engine := testEngine(t, devConfig())
 
-	got, err := engine.values(ref)
-	if err != nil {
-		t.Fatalf("values: %v", err)
-	}
-
+	got, err := engine.values(ref, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -86,7 +97,7 @@ func TestValuesFollowTheRefAndTheConfig(t *testing.T) {
 		SMTPSender:      "Example",
 	}
 
-	values, err := testEngine(t, config).values(ref)
+	values, err := testEngine(t, config).values(ref, ownURLSettings(t, config, ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -126,6 +137,63 @@ func TestValuesFollowTheRefAndTheConfig(t *testing.T) {
 		if got := auth[name]; got != want {
 			t.Errorf("auth %s = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// The auth URL settings come from a project's owner, so a quote, a newline, a
+// template's own braces or a YAML tag in one must not change the document.
+func TestValuesSurviveHostileAuthSettings(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	hostile := []string{
+		`https://app.example.test/"quoted"`,
+		"https://app.example.test/\n  injected: true",
+		"{{ .PublicURL }}",
+		"https://app.example.test/{{- if .TLSIssuer}}x{{- end}}",
+		"!!python/object:os.system",
+		"https://app.example.test/\ttab",
+		"https://app.example.test/\\backslash",
+		"https://app.example.test/#fragment,https://other.example.test/**",
+		"line one\nline two",
+	}
+	for _, value := range hostile {
+		t.Run(value, func(t *testing.T) {
+			engine := testEngine(t, devConfig())
+			values, err := engine.values(ref, AuthSettings{SiteURL: value, URIAllowList: value})
+			if err != nil {
+				t.Fatalf("values of %q: %v", value, err)
+			}
+
+			// The value arrives whole and the document keeps its shape.
+			auth := authConfig(t, values)
+			if got := auth["GOTRUE_SITE_URL"]; got != value {
+				t.Errorf("GOTRUE_SITE_URL = %q, want %q", got, value)
+			}
+			if got := auth["GOTRUE_URI_ALLOW_LIST"]; got != value {
+				t.Errorf("GOTRUE_URI_ALLOW_LIST = %q, want %q", got, value)
+			}
+			if got := lookup(t, values, "project.publicUrl"); got != engine.PublicURL(ref) {
+				t.Errorf("project.publicUrl = %v, want %q: a setting changed another value", got, engine.PublicURL(ref))
+			}
+			if got := lookup(t, values, "ingress.host"); got != ref+".sibilla.localhost" {
+				t.Errorf("ingress.host = %v: a setting changed another value", got)
+			}
+			if _, ok := values["injected"]; ok {
+				t.Errorf("a setting added a top-level key: %#v", values["injected"])
+			}
+		})
+	}
+}
+
+// An empty value renders as one, rather than a panic: the API is what refuses
+// an empty site_url.
+func TestValuesRenderAnEmptySiteURL(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	values, err := testEngine(t, devConfig()).values(ref, AuthSettings{SiteURL: "", URIAllowList: ""})
+	if err != nil {
+		t.Fatalf("values: %v", err)
+	}
+	if got := authConfig(t, values)["GOTRUE_SITE_URL"]; got != "" {
+		t.Errorf("GOTRUE_SITE_URL = %q, want the empty value the caller passed", got)
 	}
 }
 
@@ -238,7 +306,7 @@ func authConfig(t *testing.T, values map[string]any) map[string]string {
 // nothing to route by, so the keys it relies on are checked by name.
 func TestValuesTurnOnPostgresTls(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, devConfig()).values(ref)
+	values, err := testEngine(t, devConfig()).values(ref, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -314,7 +382,7 @@ func TestValuesTurnOnPostgresTls(t *testing.T) {
 // two containers the design asks for.
 func TestValuesServeDeployedFunctions(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, devConfig()).values(ref)
+	values, err := testEngine(t, devConfig()).values(ref, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}

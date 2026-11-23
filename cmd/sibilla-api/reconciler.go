@@ -83,6 +83,33 @@ func (r *reconciler) dispatch(ctx context.Context) {
 		}
 		r.start(ctx, project)
 	}
+
+	pending, err := r.backend.ProjectsWithPendingAuthSettings(ctx)
+	if err != nil {
+		r.logger.Printf("reconciler: list the projects whose auth settings are pending: %v", err)
+		return
+	}
+	for _, project := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		r.startAuthSettings(ctx, project)
+	}
+}
+
+// startAuthSettings hands one project's pending auth settings to a goroutine of
+// its own, under the same claim create and delete take, so two passes never run
+// Helm on the same release at once.
+func (r *reconciler) startAuthSettings(ctx context.Context, project store.Project) {
+	if !r.claim(project.Ref) {
+		return
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer r.release(project.Ref)
+		r.applyAuthSettings(ctx, project)
+	}()
 }
 
 // start hands one project to its own goroutine, unless one is already on it.
@@ -130,7 +157,14 @@ func (r *reconciler) create(ctx context.Context, project store.Project) {
 		return
 	}
 
-	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token})
+	auth, err := r.engineAuthSettings(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: auth settings of %s: %v", project.Ref, err)
+		r.failIfOverdue(ctx, project, "the auth settings could not be read")
+		return
+	}
+
+	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token, Auth: auth})
 	switch {
 	case err == nil:
 		// The hash lands only after the install that wrote the Secret with

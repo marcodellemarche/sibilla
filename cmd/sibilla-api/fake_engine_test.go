@@ -66,6 +66,8 @@ type fakeEngine struct {
 	createBlock map[string]chan struct{}
 	// syncTokens holds the sync token of each Create, in the order they ran.
 	syncTokens []string
+	// createParams holds each Create's whole parameters, in the order they ran.
+	createParams []createCall
 
 	// The database side: the login role and the secrets a test asked for, and
 	// the errors it wants back.
@@ -98,6 +100,14 @@ type fakeEngine struct {
 
 	created []string
 	deleted []string
+
+	// The auth settings side: every ApplyAuthSettings call and the error a
+	// test wants back.
+	authApplied    []authApplied
+	authApplyError error
+	onApply        func()
+	// publicDomain is what PublicURL builds a project's address from.
+	publicDomain string
 }
 
 func newFakeEngine() *fakeEngine {
@@ -115,8 +125,9 @@ func newFakeEngine() *fakeEngine {
 			Password: "login-role-password",
 			TTL:      loginRoleTTL,
 		},
-		types:     "export type Database = { public: { Tables: {} } }\n",
-		envoyAuth: engine.EnvoyAuth{Username: "supabase", Password: "envoy-password-test"},
+		types:        "export type Database = { public: { Tables: {} } }\n",
+		envoyAuth:    engine.EnvoyAuth{Username: "supabase", Password: "envoy-password-test"},
+		publicDomain: testProjectDomain,
 		keys: engine.Keys{
 			PublishableKey: "sb_publishable_test",
 			SecretKey:      "sb_secret_test",
@@ -137,6 +148,7 @@ func (f *fakeEngine) Create(ctx context.Context, ref string, params engine.Creat
 	f.mu.Lock()
 	f.created = append(f.created, ref)
 	f.syncTokens = append(f.syncTokens, params.SyncToken)
+	f.createParams = append(f.createParams, createCall{ref: ref, params: params})
 	block := f.createBlock[ref]
 	err := f.createErrors[ref]
 	f.mu.Unlock()
@@ -237,6 +249,25 @@ func (f *fakeEngine) deletedRefs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.deleted...)
+}
+
+// createCall is one Create call: the ref and what it was given.
+type createCall struct {
+	ref    string
+	params engine.CreateParams
+}
+
+// createParamsFor is what Create was given for one ref, in order.
+func (f *fakeEngine) createParamsFor(ref string) []createCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []createCall
+	for _, call := range f.createParams {
+		if call.ref == ref {
+			out = append(out, call)
+		}
+	}
+	return out
 }
 
 // errEngineUnavailable is the engine failing for a reason the reconciler can
@@ -416,4 +447,60 @@ func (f *fakeEngine) SyncToken(ctx context.Context, ref string) (string, error) 
 
 func (f *fakeEngine) EnsureSyncToken(ctx context.Context, projectRef, digest string) (string, error) {
 	return digest, nil // tests use a real store for this, so the fake here is unreachable
+}
+
+// authApplied is one ApplyAuthSettings call: the ref and what it was given.
+type authApplied struct {
+	ref  string
+	auth engine.AuthSettings
+}
+
+// ApplyAuthSettings records the call and fails when the test asked for it.
+func (f *fakeEngine) ApplyAuthSettings(ctx context.Context, ref string, auth engine.AuthSettings) error {
+	f.mu.Lock()
+	f.authApplied = append(f.authApplied, authApplied{ref: ref, auth: auth})
+	err := f.authApplyError
+	onApply := f.onApply
+	f.mu.Unlock()
+
+	// A change landing while the engine is working is what a second PATCH is.
+	if onApply != nil {
+		onApply()
+	}
+	return err
+}
+
+// setOnApply runs fn during every ApplyAuthSettings call, which is how a test
+// puts a change in flight.
+func (f *fakeEngine) setOnApply(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onApply = fn
+}
+
+// PublicURL is a project's address as the fake's domain builds it.
+func (f *fakeEngine) PublicURL(ref string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return "https://" + ref + "." + f.publicDomain
+}
+
+// setAuthApplyError makes ApplyAuthSettings fail for every ref.
+func (f *fakeEngine) setAuthApplyError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.authApplyError = err
+}
+
+// authAppliedFor is what ApplyAuthSettings was given for one ref, in order.
+func (f *fakeEngine) authAppliedFor(ref string) []engine.AuthSettings {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []engine.AuthSettings
+	for _, call := range f.authApplied {
+		if call.ref == ref {
+			out = append(out, call.auth)
+		}
+	}
+	return out
 }
