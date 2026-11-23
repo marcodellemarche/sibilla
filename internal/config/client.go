@@ -84,12 +84,15 @@ type Profile struct {
 	Username     string `json:"username"`
 }
 
-// Profile asks the platform who the token belongs to. It is what a login checks
-// before it writes anything, and what whoami reads live.
+// Profile asks the platform who the token belongs to, which is what a login
+// checks before it writes anything. An answer with no address is not a profile.
 func (c *Client) Profile() (Profile, error) {
 	var profile Profile
 	if err := c.get("/v1/profile", &profile); err != nil {
 		return Profile{}, err
+	}
+	if strings.TrimSpace(profile.PrimaryEmail) == "" {
+		return Profile{}, c.notAPlatform("the profile it answered has no primary_email")
 	}
 	return profile, nil
 }
@@ -138,44 +141,67 @@ func (c *Client) get(path string, into any) error {
 			Message: "the platform refused the access token",
 			Hint:    "make a new one in the console at " + c.address.AccessTokens() + " and run sibilla login again",
 		}
+	case response.StatusCode >= 300 && response.StatusCode < 400:
+		return c.notAPlatform(fmt.Sprintf("it answered the redirect %s", response.Status))
 	case response.StatusCode != http.StatusOK:
-		return &Error{
-			Message: fmt.Sprintf("%s answered %s for %s", c.BaseURL, response.Status, path),
-			Hint:    "check the address with sibilla whoami, or ask whoever runs the platform",
-		}
+		return c.notAPlatform(fmt.Sprintf("it answered %s", response.Status))
 	}
 
 	if err := json.Unmarshal(body, into); err != nil {
-		return &Error{
-			Message: fmt.Sprintf("%s did not answer as a Sibilla platform: %s", c.BaseURL, firstLine(body)),
-			Hint:    "check the address: the API answers at api.<domain>, which is what sibilla login builds from the platform's own address",
-		}
+		return c.notAPlatform("its answer is not JSON: " + firstLine(body))
 	}
 	return nil
+}
+
+// notAPlatform is the answer of a server that is not this platform's API, which
+// is what a wrong address reaches. It names the host that was asked and the host
+// the answer should have come from.
+func (c *Client) notAPlatform(why string) error {
+	return &Error{
+		Message: fmt.Sprintf("%s did not answer as a Sibilla platform: %s", c.BaseURL, why),
+		Hint:    "check the address: the API answers at " + c.address.APIHost() + ", which is what sibilla login builds from the platform's own address",
+	}
 }
 
 // transportError turns a failed connection into the two lines the design system
 // asks for: a certificate the system does not trust points at --ca, and an
 // address that answers nothing names the host it asked.
 func (c *Client) transportError(err error) error {
+	host := c.address.APIHost()
 	var unknownAuthority x509.UnknownAuthorityError
 	var certificateInvalid x509.CertificateInvalidError
 	var hostnameError x509.HostnameError
-	if errors.As(err, &unknownAuthority) || errors.As(err, &certificateInvalid) || errors.As(err, &hostnameError) {
+	switch {
+	case errors.As(err, &unknownAuthority):
 		return &Error{
-			Message: fmt.Sprintf("the certificate of %s is not one this machine trusts", c.address.Host()),
+			Message: fmt.Sprintf("the certificate of %s is not one this machine trusts", host),
 			Hint:    "run sibilla login again with --ca <file>, the certificate authority that signs the platform's certificate",
+		}
+	case errors.As(err, &hostnameError):
+		return &Error{
+			Message: fmt.Sprintf("the certificate of %s is not for %s", host, hostnameError.Host),
+			Hint:    "check the address: the platform's certificate has to name the host this machine asked for",
+		}
+	case errors.As(err, &certificateInvalid) && certificateInvalid.Reason == x509.Expired:
+		return &Error{
+			Message: fmt.Sprintf("the certificate of %s has expired", host),
+			Hint:    "ask whoever runs the platform to renew it, then run sibilla login again",
+		}
+	case errors.As(err, &certificateInvalid):
+		return &Error{
+			Message: fmt.Sprintf("the certificate of %s is not valid", host),
+			Hint:    "ask whoever runs the platform for a certificate this machine can check",
 		}
 	}
 	var dnsError *net.DNSError
 	if errors.As(err, &dnsError) {
 		return &Error{
-			Message: fmt.Sprintf("%s does not answer: %s", c.address.Host(), dnsError.Err),
+			Message: fmt.Sprintf("%s does not answer: %s", host, dnsError.Err),
 			Hint:    "check the address, and that this machine resolves the platform's names",
 		}
 	}
 	return &Error{
-		Message: fmt.Sprintf("%s does not answer as a platform: %v", c.address.Host(), unwrapNetwork(err)),
+		Message: fmt.Sprintf("%s does not answer as a platform: %v", host, unwrapNetwork(err)),
 		Hint:    "check the address and that the platform is up",
 	}
 }

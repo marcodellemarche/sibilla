@@ -30,25 +30,32 @@ export type CliOptions = {
 // signedIn is one private configuration directory of the suite.
 export type SignedIn = { dir: string; token: string }
 
+// made holds every directory this process created, so they go away when it
+// exits: the test runner is another process, so a cleanup called there would
+// remove nothing.
+const made = new Set<string>()
+
+process.on('exit', () => {
+	for (const dir of made) rmSync(dir, { recursive: true, force: true })
+	made.clear()
+})
+
+// aPrivateDirectory makes one of mode 0700 and remembers it.
+function aPrivateDirectory(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix))
+	chmodSync(dir, 0o700)
+	made.add(dir)
+	return dir
+}
+
 const signedInByToken = new Map<string, SignedIn>()
 
-// signedInFor signs in once per token. The configuration directories go away
-// with cleanupSignIns, which run.ts calls at the end.
+// signedInFor signs in once per token.
 export function signedInFor(token: string): SignedIn {
 	const kept = signedInByToken.get(token)
 	if (kept !== undefined) return kept
 
-	const dir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-config-'))
-	chmodSync(dir, 0o700)
-	const result = sibilla(['login', '--address', target().platformAddress, '--token-stdin', '--ca', target().caCertPath()], {
-		signedIn: { dir, token },
-		stdin: `${token}\n`,
-	})
-	if (result.status !== 0) {
-		rmSync(dir, { recursive: true, force: true })
-		throw new Error(`sibilla login exited ${result.status}:\n${result.output}`)
-	}
-	const signedIn = { dir, token }
+	const signedIn = signIn(token, aPrivateDirectory('sibilla-e2e-config-'))
 	signedInByToken.set(token, signedIn)
 	return signedIn
 }
@@ -56,26 +63,20 @@ export function signedInFor(token: string): SignedIn {
 // login signs in into a directory of its own, which is what a test of the
 // configuration's files needs.
 export function login(token: string): SignedIn {
-	const dir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-own-config-'))
-	chmodSync(dir, 0o700)
+	return signIn(token, aPrivateDirectory('sibilla-e2e-own-config-'))
+}
+
+function signIn(token: string, dir: string): SignedIn {
 	const result = sibilla(['login', '--address', target().platformAddress, '--token-stdin', '--ca', target().caCertPath()], {
 		signedIn: { dir, token },
 		stdin: `${token}\n`,
 	})
 	if (result.status !== 0) {
 		rmSync(dir, { recursive: true, force: true })
+		made.delete(dir)
 		throw new Error(`sibilla login exited ${result.status}:\n${result.output}`)
 	}
-	const signedIn = { dir, token }
-	signedInByToken.set(dir, signedIn)
-	return signedIn
-}
-
-export function cleanupSignIns(): void {
-	for (const signedIn of signedInByToken.values()) {
-		rmSync(signedIn.dir, { recursive: true, force: true })
-	}
-	signedInByToken.clear()
+	return { dir, token }
 }
 
 // cliEnv is the environment the CLI runs with: the suite's own, with the pinned

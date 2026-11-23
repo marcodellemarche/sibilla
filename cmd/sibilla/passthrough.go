@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -30,16 +29,12 @@ func (c *cli) passThrough(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, err = config.ReadPlatform(dir)
-	signedIn := err == nil
-	if err != nil && !errors.Is(err, config.ErrNotSignedIn) {
+	signedIn, err := signedIn(dir)
+	if err != nil {
 		return c.fail(err)
 	}
 	if !signedIn && !asksForHelp(args) {
-		return c.fail(&config.Error{
-			Message: "not signed in",
-			Hint:    "run sibilla login --address <url> --token <token>",
-		})
+		return c.fail(notSignedIn())
 	}
 
 	binary, err := c.supabaseCLI()
@@ -95,15 +90,26 @@ func asksForHelp(args []string) bool {
 	return false
 }
 
-// childEnv is our environment without the caller's token and profile, with ours
-// in their place, and with the telemetry and the upgrade notice off.
+// ours are the variables this CLI decides, so the caller's copy of each one goes
+// before ours is added: syscall.Exec does not dedupe, and the first copy is the
+// one a program reads.
+var ours = []string{
+	"SUPABASE_ACCESS_TOKEN",
+	"SUPABASE_PROFILE",
+	"NODE_EXTRA_CA_CERTS",
+	"SUPABASE_TELEMETRY_DISABLED",
+	"DO_NOT_TRACK",
+	"SUPABASE_NO_UPDATE_NOTIFIER",
+}
+
+// childEnv is our environment without the caller's copy of anything we decide,
+// with ours in their place, and with the telemetry and the upgrade notice off.
 func (c *cli) childEnv(dir string, signedIn bool) ([]string, error) {
 	env := make([]string, 0, len(c.environ)+4)
 	callerCA := ""
 	for _, entry := range c.environ {
 		name, value, _ := strings.Cut(entry, "=")
-		switch name {
-		case "SUPABASE_ACCESS_TOKEN", "SUPABASE_PROFILE", "NODE_EXTRA_CA_CERTS":
+		if isOurs(name) {
 			if name == "NODE_EXTRA_CA_CERTS" {
 				callerCA = value
 			}
@@ -131,16 +137,15 @@ func (c *cli) childEnv(dir string, signedIn bool) ([]string, error) {
 
 	switch {
 	case caPath == "":
-		// Nothing of ours to trust, so the caller's own file is left out too:
-		// a token for one platform must not be sent to another, and neither
-		// must a certificate change who is trusted.
+		// We have no authority of our own, so the caller's own file is the only
+		// one to trust: nothing of ours is there to join it with.
 		if callerCA != "" {
 			env = append(env, "NODE_EXTRA_CA_CERTS="+callerCA)
 		}
 	case callerCA == "" || callerCA == caPath:
 		env = append(env, "NODE_EXTRA_CA_CERTS="+caPath)
 	default:
-		joined, err := joinCertificates(dir, caPath, callerCA)
+		joined, err := config.SaveCombined(dir, caPath, callerCA)
 		if err != nil {
 			return nil, err
 		}
@@ -149,23 +154,46 @@ func (c *cli) childEnv(dir string, signedIn bool) ([]string, error) {
 	return env, nil
 }
 
-// joinCertificates writes our authority and the caller's into one private file,
-// because Node reads a single path.
-func joinCertificates(dir, ours, theirs string) (string, error) {
-	first, err := os.ReadFile(ours)
-	if err != nil {
-		return "", fmt.Errorf("cannot read %s: %w", ours, err)
+func isOurs(name string) bool {
+	for _, one := range ours {
+		if one == name {
+			return true
+		}
 	}
-	second, err := os.ReadFile(theirs)
-	if err != nil {
-		return "", fmt.Errorf("cannot read NODE_EXTRA_CA_CERTS=%s: %w", theirs, err)
+	return false
+}
+
+// signedIn says whether the configuration holds a platform, a profile and a
+// token: anything less is not signed in, because the official CLI would fall back
+// to supabase.com with a token of a platform it does not know.
+func signedIn(dir string) (bool, error) {
+	if _, err := config.ReadPlatform(dir); err != nil {
+		if errors.Is(err, config.ErrNotSignedIn) {
+			return false, nil
+		}
+		return false, err
 	}
-	joined := append(append(append([]byte{}, first...), '\n'), second...)
-	path := filepath.Join(dir, "ca-combined.crt")
-	if err := writePrivate(path, joined); err != nil {
-		return "", err
+	if _, err := os.Stat(config.PathsFor(dir).Profile); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot read %s: %w", config.PathsFor(dir).Profile, err)
 	}
-	return path, nil
+	if _, err := config.ReadToken(dir); err != nil {
+		if errors.Is(err, config.ErrNotSignedIn) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// notSignedIn is the error of a command that needs a platform and has none.
+func notSignedIn() error {
+	return &config.Error{
+		Message: "not signed in",
+		Hint:    "run sibilla login",
+	}
 }
 
 // supabaseCLI is the official CLI of this run: the pinned one, from the path the
@@ -178,7 +206,9 @@ func (c *cli) supabaseCLI() (string, error) {
 	finder := supabasecli.New(supabasecli.Pins{
 		Version:   pins.SupabaseCliVersion,
 		Checksums: pins.SupabaseCliSHA256,
-	}, c.t.Err.Writer())
+	}, func(message string) supabasecli.Stepper {
+		return c.t.Start(message)
+	})
 	finder.Getenv = func(name string) string { return lookup(c.environ, name) }
 	path, err := finder.Path()
 	if err != nil {
@@ -205,8 +235,10 @@ func withCLIHint(err error) error {
 	var noPin supabasecli.ErrNoPin
 	var checksum supabasecli.ErrChecksum
 	var download supabasecli.ErrDownload
+	var extract supabasecli.ErrExtract
 	var wrongVersion supabasecli.ErrVersion
-	if errors.As(err, &noPin) || errors.As(err, &checksum) || errors.As(err, &download) || errors.As(err, &wrongVersion) {
+	if errors.As(err, &noPin) || errors.As(err, &checksum) || errors.As(err, &download) ||
+		errors.As(err, &extract) || errors.As(err, &wrongVersion) {
 		return &config.Error{
 			Message: err.Error(),
 			Hint:    "set " + supabasecli.Env + " to the path of the official Supabase CLI this build runs",
@@ -222,31 +254,6 @@ func lookup(environ []string, name string) string {
 		}
 	}
 	return ""
-}
-
-// writePrivate writes a file only its owner reads.
-func writePrivate(path string, content []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
-	name := temporary.Name()
-	defer os.Remove(name)
-	if err := temporary.Chmod(0o600); err != nil {
-		temporary.Close()
-		return fmt.Errorf("cannot make %s private: %w", path, err)
-	}
-	if _, err := temporary.Write(content); err != nil {
-		temporary.Close()
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
-	if err := os.Rename(name, path); err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
-	return nil
 }
 
 // link finds a project by exact ref, else by exact name, and runs the official

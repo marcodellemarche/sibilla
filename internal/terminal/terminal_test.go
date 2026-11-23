@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestColorIsDecidedPerStream(t *testing.T) {
@@ -280,3 +281,83 @@ func parseHex(value string) int {
 }
 
 func itoa(value int) string { return strconv.Itoa(value) }
+
+func TestControlCharactersNeverReachTheTerminal(t *testing.T) {
+	hostile := "\x1b]0;x\x07 a name"
+	cases := map[string]func() string{
+		"an error": func() string {
+			var out, errOut bytes.Buffer
+			New(&out, &errOut, Env{}, false).Error(hostile, hostile)
+			return errOut.String()
+		},
+		"a success": func() string {
+			var out, errOut bytes.Buffer
+			New(&out, &errOut, Env{}, false).Success(hostile)
+			return out.String()
+		},
+		"a table cell": func() string {
+			var out bytes.Buffer
+			table := Table{Header: []string{"NAME"}, Rows: [][]string{{hostile}}}
+			if err := table.WriteTo(NewStream(&out, Env{}, false, false)); err != nil {
+				t.Fatalf("WriteTo: %v", err)
+			}
+			return out.String()
+		},
+		"a step": func() string {
+			var out, errOut bytes.Buffer
+			step := New(&out, &errOut, Env{}, false).Start(hostile)
+			step.Done(hostile)
+			return errOut.String()
+		},
+	}
+	for name, render := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := render()
+			if strings.Contains(got, "\x1b") || strings.Contains(got, "\x07") {
+				t.Fatalf("%s carries a control character: %q", name, got)
+			}
+			if !strings.Contains(got, "a name") {
+				t.Fatalf("%s lost the text: %q", name, got)
+			}
+		})
+	}
+}
+
+func TestTwoStepsEndedQuicklyDoNotHang(t *testing.T) {
+	var out, errOut bytes.Buffer
+	terminal := New(&out, &errOut, Env{Term: "xterm"}, false)
+	// A fake terminal: NewStream's own terminal flag, which is what the spinner
+	// asks for.
+	terminal.Err = NewStream(&errOut, Env{Term: "xterm"}, true, false)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			step := terminal.Start("working on it")
+			step.Done("done")
+			second := terminal.Start("another one")
+			second.Failed("it failed")
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("two steps ended quickly hung")
+	}
+}
+
+func TestAFinishedStepErasesWhatTheSpinnerLeft(t *testing.T) {
+	var out, errOut bytes.Buffer
+	terminal := New(&out, &errOut, Env{Term: "xterm"}, false)
+	terminal.Err = NewStream(&errOut, Env{Term: "xterm"}, true, false)
+	step := terminal.Start("deploying a project with a long name")
+	step.Done("live")
+	got := errOut.String()
+	if !strings.Contains(got, "\r\x1b[K") {
+		t.Fatalf("the finished line does not erase the spinner's: %q", got)
+	}
+	last := got[strings.LastIndex(got, "\r"):]
+	if !strings.HasPrefix(last, "\r\x1b[K") {
+		t.Fatalf("the last line is %q", last)
+	}
+}

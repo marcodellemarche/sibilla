@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"sibilla/internal/config"
 	"sibilla/internal/terminal"
 )
 
@@ -18,7 +17,7 @@ Usage:
   sibilla logout
   sibilla whoami [--json]
   sibilla projects [--json]
-  sibilla link <name-or-ref> [-- <arguments for the official CLI>]
+  sibilla link <name-or-ref> [arguments for the official link]
   sibilla version
   sibilla <command of the official Supabase CLI> [arguments...]
 
@@ -27,6 +26,7 @@ with your token: sibilla db push, sibilla functions deploy, and the rest.
 
 Flags:
   --json          one JSON document on stdout, for a script
+  -h, --help      this help, also on a command of ours
   --address <u>   the platform, for example https://sibilla.example.com
   --token <t>     the access token, made in the console
   --token-stdin   read the access token from stdin
@@ -38,7 +38,10 @@ Flags:
 // wrong.
 func (c *cli) help(args []string) int {
 	if len(args) > 1 {
-		return c.fail(usagef("%s takes no arguments", args[0]))
+		return c.fail(&usageError{
+			message: fmt.Sprintf("%q is not an argument of the help", args[1]),
+			hint:    "run sibilla help",
+		})
 	}
 	if c.t.Out.Terminal() && !c.json() {
 		_ = terminal.Banner(c.t.Out.Writer(), c.t.Out)
@@ -61,26 +64,11 @@ func (c *cli) version(args []string) int {
 		return c.writeJSON(struct {
 			Version     string `json:"version"`
 			SupabaseCLI string `json:"supabase_cli"`
-			Platform    string `json:"platform,omitempty"`
-		}{Version: version, SupabaseCLI: pins.SupabaseCliVersion, Platform: c.signedInAddress()})
+		}{Version: version, SupabaseCLI: pins.SupabaseCliVersion})
 	}
 	fmt.Fprintf(c.t.Out.Writer(), "sibilla %s\n", version)
 	fmt.Fprintf(c.t.Out.Writer(), "official Supabase CLI %s\n", pins.SupabaseCliVersion)
 	return exitOK
-}
-
-// signedInAddress is the platform of the configuration, or "" when there is
-// none: a version is not worth failing over a missing login.
-func (c *cli) signedInAddress() string {
-	dir, err := c.configDir()
-	if err != nil {
-		return ""
-	}
-	platform, err := config.ReadPlatform(dir)
-	if err != nil {
-		return ""
-	}
-	return platform.Address
 }
 
 // flags is the set of flags one of our commands takes.
@@ -91,7 +79,6 @@ type parsedArgs struct {
 	values      map[string]string
 	bools       map[string]bool
 	positionals []string
-	rest        []string
 }
 
 func (p parsedArgs) value(name string) string { return p.values[name] }
@@ -103,16 +90,21 @@ func (p parsedArgs) has(name string) bool {
 	return ok
 }
 
-// parse reads the flags a command takes. --json is a boolean, a flag that takes
-// a value needs one, and an unknown flag is wrong usage. Everything after -- is
-// kept as it is, for the official CLI.
+// parse reads the flags a command takes. A flag that takes a value needs one,
+// and an unknown flag is wrong usage. A -- is refused with what follows it: a
+// command of ours takes no argument the official CLI could have meant.
 func parse(args []string, known flags) (parsedArgs, error) {
 	result := parsedArgs{values: map[string]string{}, bools: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			result.rest = append(result.rest, args[i+1:]...)
-			return result, nil
+			if i+1 < len(args) {
+				return parsedArgs{}, &usageError{
+					message: fmt.Sprintf("this command takes no argument, and %q is one", args[i+1]),
+					hint:    "run sibilla --help for the commands of this CLI",
+				}
+			}
+			return parsedArgs{}, nil
 		}
 		if !strings.HasPrefix(arg, "-") {
 			result.positionals = append(result.positionals, arg)
@@ -121,11 +113,17 @@ func parse(args []string, known flags) (parsedArgs, error) {
 		name, value, hasValue := strings.Cut(arg, "=")
 		takesValue, ok := known[name]
 		if !ok {
-			return parsedArgs{}, usagef("%s is not a flag of this command", name)
+			return parsedArgs{}, &usageError{
+				message: fmt.Sprintf("%s is not a flag of this command", name),
+				hint:    "run sibilla --help for the flags of this CLI",
+			}
 		}
 		if !takesValue {
 			if hasValue {
-				return parsedArgs{}, usagef("%s takes no value", name)
+				return parsedArgs{}, &usageError{
+					message: fmt.Sprintf("%s takes no value", name),
+					hint:    "run sibilla --help for the flags of this CLI",
+				}
 			}
 			result.bools[name] = true
 			continue
@@ -133,7 +131,10 @@ func parse(args []string, known flags) (parsedArgs, error) {
 		if !hasValue {
 			i++
 			if i >= len(args) {
-				return parsedArgs{}, usagef("%s needs a value", name)
+				return parsedArgs{}, &usageError{
+					message: fmt.Sprintf("%s needs a value", name),
+					hint:    "run sibilla --help for the flags of this CLI",
+				}
 			}
 			value = args[i]
 		}

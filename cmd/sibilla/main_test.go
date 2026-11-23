@@ -516,11 +516,11 @@ func TestWhoamiSignedOut(t *testing.T) {
 func TestAnUnknownFlagOfOursIsWrongUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"whoami", "--nope"},
-		{"projects", "--nope"},
 		{"logout", "--nope"},
 		{"version", "--nope"},
 		{"login", "--nope", "x"},
 		{"whoami", "extra"},
+		{"whoami", "--", "extra"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			h := newHarness(t)
@@ -732,5 +732,228 @@ func TestTheErrorOfAnUnknownFlagNamesIt(t *testing.T) {
 	}
 	if !strings.Contains(h.stderr(), "--verbose") {
 		t.Fatalf("the error is %q", h.stderr())
+	}
+}
+
+func TestTheCallersCopiesOfTheVariablesWeSetNeverReachTheChild(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	h.withEnvironment("SUPABASE_TELEMETRY_DISABLED", "0")
+	h.withEnvironment("DO_NOT_TRACK", "0")
+	h.withEnvironment("SUPABASE_NO_UPDATE_NOTIFIER", "1")
+
+	if code := h.run("db", "push"); code != exitOK {
+		t.Fatalf("exit = %d: %s", code, h.stderr())
+	}
+	counts := map[string]int{}
+	for _, entry := range h.execEnv {
+		name, _, _ := strings.Cut(entry, "=")
+		counts[name]++
+	}
+	for _, name := range []string{"SUPABASE_TELEMETRY_DISABLED", "DO_NOT_TRACK", "SUPABASE_NO_UPDATE_NOTIFIER", "SUPABASE_ACCESS_TOKEN"} {
+		if counts[name] != 1 {
+			t.Errorf("%s is in the child's environment %d times, want once", name, counts[name])
+		}
+	}
+	for name, want := range map[string]string{
+		"SUPABASE_TELEMETRY_DISABLED": "1",
+		"DO_NOT_TRACK":                "1",
+		"SUPABASE_NO_UPDATE_NOTIFIER": "1",
+	} {
+		if got, _ := h.envValue(name); got != want {
+			t.Errorf("%s = %q, want ours", name, got)
+		}
+	}
+}
+
+func TestASignedInConfigurationNeedsTheProfileAndTheToken(t *testing.T) {
+	cases := []struct {
+		name   string
+		remove string
+	}{
+		{"no token", "token"},
+		{"no profile", "profile.yaml"},
+		{"no platform", "platform.json"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.signIn()
+			if err := os.Remove(filepath.Join(h.dir, "config", test.remove)); err != nil {
+				t.Fatal(err)
+			}
+			if code := h.run("db", "push"); code != exitFailure {
+				t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+			}
+			if h.execCalls != 0 {
+				t.Fatal("the official CLI ran on a configuration that is not signed in")
+			}
+			if !strings.Contains(h.stderr(), "run sibilla login") {
+				t.Fatalf("the error is %q", h.stderr())
+			}
+		})
+	}
+}
+
+func TestRoutingOfProjectsAndOurCommands(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		ours  bool
+		calls int
+	}{
+		{"projects alone is ours", []string{"projects"}, true, 0},
+		{"projects --json is ours", []string{"projects", "--json"}, true, 0},
+		{"projects list is the official CLI's", []string{"projects", "list"}, false, 1},
+		{"projects --help is the official CLI's", []string{"projects", "--help"}, false, 1},
+		{"projects -o=json is the official CLI's", []string{"projects", "-o=json"}, false, 1},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.signIn()
+			h.usePlatform(fakePlatform(t, map[string]string{
+				"/v1/profile":  `{"gotrue_id":"a-uuid","primary_email":"marco@example.com","username":"marco@example.com"}`,
+				"/v1/projects": `[]`,
+			}))
+			if code := h.run(test.args...); code != exitOK {
+				t.Fatalf("exit = %d: %s", code, h.stderr())
+			}
+			if h.execCalls != test.calls {
+				t.Fatalf("the official CLI ran %d times, want %d", h.execCalls, test.calls)
+			}
+		})
+	}
+}
+
+func TestTheHelpOfOurCommandsIsOurs(t *testing.T) {
+	for _, args := range [][]string{
+		{"login", "--help"},
+		{"login", "-h"},
+		{"logout", "--help"},
+		{"whoami", "-h"},
+		{"version", "--help"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			h := newHarness(t)
+			if code := h.run(args...); code != exitOK {
+				t.Fatalf("exit = %d, want 0: %s", code, h.stderr())
+			}
+			if !strings.Contains(h.stdout(), "sibilla login") {
+				t.Fatalf("stdout is not our help: %q", h.stdout())
+			}
+			if h.execCalls != 0 {
+				t.Fatal("the official CLI ran for the help of a command of ours")
+			}
+		})
+	}
+}
+
+func TestArgumentsAfterADoubleDashAreRefused(t *testing.T) {
+	for _, args := range [][]string{
+		{"whoami", "--", "extra"},
+		{"version", "--", "extra"},
+		{"logout", "--", "extra"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			h := newHarness(t)
+			h.signIn()
+			if code := h.run(args...); code != exitUsage {
+				t.Fatalf("exit = %d, want 2: %s", code, h.stderr())
+			}
+			if h.execCalls != 0 {
+				t.Fatal("the official CLI ran")
+			}
+		})
+	}
+}
+
+func TestLinkPassesItsArgumentsAsTheyAre(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	h.usePlatform(fakePlatform(t, map[string]string{
+		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"notes","status":"ACTIVE_HEALTHY"}]`,
+	}))
+	if code := h.run("link", "notes", "--workdir", "/tmp/x"); code != exitOK {
+		t.Fatalf("exit = %d: %s", code, h.stderr())
+	}
+	got := strings.Join(h.execArgv, " ")
+	if !strings.HasSuffix(got, "link --project-ref kxwqnbrmtzvphlgdacfe --workdir /tmp/x") {
+		t.Fatalf("the official CLI got %q", got)
+	}
+}
+
+func TestVersionJSONHasNoUndocumentedField(t *testing.T) {
+	h := newHarness(t)
+	if code := h.run("version", "--json"); code != exitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	var answer map[string]any
+	if err := json.Unmarshal([]byte(h.stdout()), &answer); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"platform"} {
+		if _, ok := answer[name]; ok {
+			t.Fatalf("version --json carries %q, which nothing documents: %s", name, h.stdout())
+		}
+	}
+	if len(answer) != 2 {
+		t.Fatalf("version --json has %d fields: %s", len(answer), h.stdout())
+	}
+}
+
+func TestAStatusOutsideTheDesignSystemIsShownAsItCame(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	h.usePlatform(fakePlatform(t, map[string]string{
+		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"notes","status":"PAUSED"}]`,
+	}))
+	if code := h.run("projects", "--json"); code != exitOK {
+		t.Fatalf("exit = %d: %s", code, h.stderr())
+	}
+	var rows []projectRow
+	if err := json.Unmarshal([]byte(h.stdout()), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Status != "PAUSED" {
+		t.Fatalf("the status is %q, want it as it came", rows[0].Status)
+	}
+}
+
+func TestEveryErrorHasItsHint(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"a refused address", []string{"login", "--address", "http://sibilla.example.com", "--token", "sbp_x"}},
+		{"a missing address", []string{"login", "--token", "sbp_x"}},
+		{"a missing token", []string{"login", "--address", "sibilla.example.com"}},
+		{"both token flags", []string{"login", "--address", "sibilla.example.com", "--token", "a", "--token-stdin"}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.run(test.args...)
+			lines := strings.Split(strings.TrimRight(h.stderr(), "\n"), "\n")
+			if len(lines) < 2 {
+				t.Fatalf("the error is one line, with no hint: %q", h.stderr())
+			}
+			if !strings.HasPrefix(strings.TrimSpace(lines[1]), "") {
+				t.Fatalf("the second line is not a hint: %q", h.stderr())
+			}
+		})
+	}
+}
+
+func TestACertificateAuthorityThatIsNotThereHasAHint(t *testing.T) {
+	h := newHarness(t)
+	if code := h.run("login", "--address", "sibilla.example.com", "--token", "sbp_x", "--ca", filepath.Join(h.dir, "nothing.crt")); code != exitFailure {
+		t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+	}
+	if !strings.Contains(h.stderr(), "--ca") {
+		t.Fatalf("the error is %q", h.stderr())
+	}
+	if len(strings.Split(strings.TrimRight(h.stderr(), "\n"), "\n")) < 2 {
+		t.Fatalf("the error has no hint: %q", h.stderr())
 	}
 }

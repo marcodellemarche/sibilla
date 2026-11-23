@@ -69,7 +69,6 @@ func finder(t *testing.T, archive []byte, handler http.HandlerFunc) (*Finder, st
 		},
 		GOOS:   "linux",
 		Arch:   "amd64",
-		Notify: &bytes.Buffer{},
 		Getenv: os.Getenv,
 		Client: server.Client(),
 	}
@@ -355,5 +354,73 @@ func TestTwoFirstRunsAtOnceDoNotBreakEachOther(t *testing.T) {
 		if strings.HasPrefix(entry.Name(), ".") {
 			t.Errorf("a temporary file was left behind: %s", entry.Name())
 		}
+	}
+}
+
+func TestTheChosenBinaryIsLookedAtBeforeThePin(t *testing.T) {
+	// A platform this build has no archive for: the way out is the variable, so
+	// it has to work there.
+	dir := t.TempDir()
+	chosen := fakeBinary(t, dir, "3.2.0")
+	f := &Finder{
+		Pins:   Pins{Version: "3.2.0", Checksums: map[string]string{}},
+		GOOS:   "plan9",
+		Arch:   "mips",
+		Getenv: func(string) string { return chosen },
+	}
+	path, err := f.Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	if path != chosen {
+		t.Fatalf("Path = %q, want %q", path, chosen)
+	}
+}
+
+func TestABareNameIsMadeAbsoluteAndNeverLookedUpInPATH(t *testing.T) {
+	dir := t.TempDir()
+	fakeBinary(t, dir, "3.2.0")
+	// The binary is in the working directory only, and PATH is not what finds
+	// it: the name is made absolute against the working directory.
+	working, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(working) })
+
+	f := &Finder{
+		Pins: Pins{Version: "3.2.0", Checksums: map[string]string{"linux/amd64": strings.Repeat("a", 64)}},
+		GOOS: "linux",
+		Arch: "amd64",
+		Getenv: func(name string) string {
+			if name == Env {
+				return "supabase"
+			}
+			return ""
+		},
+	}
+	path, err := f.Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	if !filepath.IsAbs(path) {
+		t.Fatalf("Path = %q, which is not absolute", path)
+	}
+	if path != filepath.Join(dir, "supabase") {
+		t.Fatalf("Path = %q, want the working directory's own", path)
+	}
+
+	// A name that is not in the working directory is not found through PATH.
+	f.Getenv = func(name string) string {
+		if name == Env {
+			return "definitely-not-here"
+		}
+		return ""
+	}
+	if _, err := f.Path(); err == nil {
+		t.Fatal("a bare name was found through PATH")
 	}
 }

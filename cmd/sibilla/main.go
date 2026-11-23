@@ -79,16 +79,26 @@ func (c *cli) route(args []string) int {
 	switch command {
 	case "", "help", "--help", "-h":
 		return c.help(args)
-	case "version", "--version":
-		return c.version(rest)
-	case "login":
-		return c.login(rest)
-	case "logout":
-		return c.logout(rest)
-	case "whoami":
-		return c.whoami(rest)
+	case "login", "logout", "whoami", "version", "--version":
+		// The help of a command of ours is ours: the official CLI has no login
+		// and no logout to explain.
+		if asksForHelp(rest) {
+			return c.help(nil)
+		}
+		switch command {
+		case "login":
+			return c.login(rest)
+		case "logout":
+			return c.logout(rest)
+		case "whoami":
+			return c.whoami(rest)
+		default:
+			return c.version(rest)
+		}
 	case "projects":
-		if onlyFlags(rest) {
+		// Ours only when it is exactly ours: projects list, projects --help and
+		// projects -o=json are the official CLI's.
+		if len(rest) == 0 || len(rest) == 1 && rest[0] == "--json" {
 			return c.projects(rest)
 		}
 		return c.passThrough(args)
@@ -122,17 +132,6 @@ func hasFlag(args []string, name string) bool {
 	return false
 }
 
-// onlyFlags says whether the arguments are all flags, which is how `projects`
-// tells its own table from the official CLI's subcommands.
-func onlyFlags(args []string) bool {
-	for _, arg := range args {
-		if !strings.HasPrefix(arg, "-") {
-			return false
-		}
-	}
-	return true
-}
-
 // fail prints an error the way the design system asks and returns its code.
 func (c *cli) fail(err error) int {
 	var usage *usageError
@@ -143,6 +142,11 @@ func (c *cli) fail(err error) int {
 	var platform *config.Error
 	if errors.As(err, &platform) {
 		c.t.Error(platform.Message, platform.Hint)
+		return exitFailure
+	}
+	var refused *config.AddressError
+	if errors.As(err, &refused) {
+		c.t.Error(refused.Message, refused.Hint)
 		return exitFailure
 	}
 	c.t.Error(err.Error(), "")

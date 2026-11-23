@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // The files of the configuration directory.
@@ -21,6 +22,9 @@ const (
 	profileFile  = "profile.yaml"
 	tokenFile    = "token"
 	caFile       = "ca.crt"
+	// combinedFile is our authority and the caller's in one file, which is what
+	// NODE_EXTRA_CA_CERTS can name: it reads a single path.
+	combinedFile = "ca-combined.crt"
 )
 
 // profileName is the profile's name in the official CLI's file. It is ours, so a
@@ -70,6 +74,7 @@ type Paths struct {
 	Profile  string
 	Token    string
 	CA       string
+	Combined string
 }
 
 // PathsFor is the file set of one directory.
@@ -80,7 +85,13 @@ func PathsFor(dir string) Paths {
 		Profile:  filepath.Join(dir, profileFile),
 		Token:    filepath.Join(dir, tokenFile),
 		CA:       filepath.Join(dir, caFile),
+		Combined: filepath.Join(dir, combinedFile),
 	}
+}
+
+// ours are the files we write, which is what logout removes and nothing else.
+func (p Paths) ours() []string {
+	return []string{p.Platform, p.Profile, p.Token, p.CA, p.Combined}
 }
 
 // ReadPlatform reads platform.json. A directory with none is ErrNotSignedIn.
@@ -131,9 +142,9 @@ func ReadCA(dir string) (string, error) {
 	return path, nil
 }
 
-// Save writes a signed-in configuration: every file private, each through a
-// temporary name and a rename. A login without a certificate authority removes
-// the one an earlier login wrote.
+// Save writes a signed-in configuration, every file private and renamed into
+// place at the end with the token last, so a run that dies halfway leaves no
+// address with another platform's token.
 func Save(dir string, platform Platform, profile CLIProfile, token string, ca []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("cannot create %s: %w", dir, err)
@@ -148,64 +159,176 @@ func Save(dir string, platform Platform, profile CLIProfile, token string, ca []
 	if err != nil {
 		return fmt.Errorf("cannot encode the platform: %w", err)
 	}
-	writes := []struct {
+
+	// Every file is written under a temporary name first, so a run that dies
+	// while it prepares them changes nothing.
+	type pending struct {
+		path      string
+		temporary string
+	}
+	var prepared []pending
+	defer func() {
+		for _, one := range prepared {
+			os.Remove(one.temporary)
+		}
+	}()
+	for _, write := range []struct {
 		path    string
 		content []byte
 	}{
 		{paths.Platform, append(encodedPlatform, '\n')},
 		{paths.Profile, profile.Bytes()},
+		{paths.CA, ca},
 		{paths.Token, []byte(token + "\n")},
+	} {
+		if write.path == paths.CA && len(ca) == 0 {
+			continue
+		}
+		temporary, err := prepare(write.path, write.content)
+		if err != nil {
+			return err
+		}
+		prepared = append(prepared, pending{path: write.path, temporary: temporary})
 	}
-	for _, write := range writes {
-		if err := writeFile(write.path, write.content); err != nil {
+
+	// The old token goes before the new files land, so the platform, the
+	// profile and the token are never a mix of two logins, and the token is the
+	// last one in.
+	if err := remove(paths.Token); err != nil {
+		return err
+	}
+	// The joined file is of the login that made it, never of this one.
+	if err := remove(paths.Combined); err != nil {
+		return err
+	}
+	if len(ca) == 0 {
+		if err := remove(paths.CA); err != nil {
 			return err
 		}
 	}
 
-	if len(ca) == 0 {
-		if err := os.Remove(paths.CA); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("cannot remove %s: %w", paths.CA, err)
+	for _, one := range prepared {
+		if err := os.Rename(one.temporary, one.path); err != nil {
+			return fmt.Errorf("cannot write %s: %w", one.path, err)
 		}
-		return nil
 	}
-	return writeFile(paths.CA, ca)
+	return nil
 }
 
-// Clear removes the configuration, so `sibilla logout` leaves nothing of a
-// platform behind. A directory that is not there is not an error.
+// Clear removes what a login wrote, and the directory only when that leaves it
+// empty: a file somebody else put there stays, and so does a directory with one
+// in it.
 func Clear(dir string) error {
-	if err := os.RemoveAll(dir); err != nil {
+	paths := PathsFor(dir)
+	for _, path := range paths.ours() {
+		if err := remove(path); err != nil {
+			return err
+		}
+	}
+	// The temporary files of a run that died mid-write.
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot read %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if isOurs(entry.Name()) && strings.HasPrefix(entry.Name(), ".") {
+			if err := remove(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) && !isNotEmpty(err) {
 		return fmt.Errorf("cannot remove %s: %w", dir, err)
 	}
 	return nil
 }
 
+// isOurs says whether a file name is one a login writes, with or without the
+// leading dot of a temporary name.
+func isOurs(name string) bool {
+	trimmed := strings.TrimPrefix(name, ".")
+	for _, file := range []string{platformFile, profileFile, tokenFile, caFile, combinedFile} {
+		if trimmed == file || strings.HasPrefix(trimmed, file+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func isNotEmpty(err error) bool {
+	return errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST)
+}
+
+// remove deletes one file, and a file that is not there is not an error.
+func remove(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot remove %s: %w", path, err)
+	}
+	return nil
+}
+
+// SaveCombined writes our certificate authority and the caller's into the one
+// file NODE_EXTRA_CA_CERTS can name, and returns its path.
+func SaveCombined(dir, ours, theirs string) (string, error) {
+	first, err := os.ReadFile(ours)
+	if err != nil {
+		return "", fmt.Errorf("cannot read %s: %w", ours, err)
+	}
+	second, err := os.ReadFile(theirs)
+	if err != nil {
+		return "", fmt.Errorf("cannot read NODE_EXTRA_CA_CERTS=%s: %w", theirs, err)
+	}
+	path := PathsFor(dir).Combined
+	joined := append(append(append([]byte{}, first...), '\n'), second...)
+	if err := WriteFile(path, joined); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// WriteFile writes one private file through a temporary name and a rename, which
+// is how every file of the configuration lands.
+func WriteFile(path string, content []byte) error {
+	return writeFile(path, content)
+}
+
 // writeFile writes one private file through a temporary name in the same
 // directory and a rename, so a reader never sees half of it.
 func writeFile(path string, content []byte) error {
-	dir := filepath.Dir(path)
-	file, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
+	temporary, err := prepare(path, content)
 	if err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
+		return err
 	}
-	temporary := file.Name()
 	defer os.Remove(temporary)
-
-	if err := file.Chmod(0o600); err != nil {
-		file.Close()
-		return fmt.Errorf("cannot make %s private: %w", path, err)
-	}
-	if _, err := file.Write(content); err != nil {
-		file.Close()
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("cannot write %s: %w", path, err)
-	}
 	if err := os.Rename(temporary, path); err != nil {
 		return fmt.Errorf("cannot write %s: %w", path, err)
 	}
 	return nil
+}
+
+// prepare writes the content beside the file it is for and hands back the
+// temporary name, ready to be renamed into place.
+func prepare(path string, content []byte) (string, error) {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return "", fmt.Errorf("cannot write %s: %w", path, err)
+	}
+	temporary := file.Name()
+	if err := file.Chmod(0o600); err != nil {
+		file.Close()
+		os.Remove(temporary)
+		return "", fmt.Errorf("cannot make %s private: %w", path, err)
+	}
+	if _, err := file.Write(content); err != nil {
+		file.Close()
+		os.Remove(temporary)
+		return "", fmt.Errorf("cannot write %s: %w", path, err)
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(temporary)
+		return "", fmt.Errorf("cannot write %s: %w", path, err)
+	}
+	return temporary, nil
 }
 
 // Bytes is the profile file the official CLI reads: four keys, no quoting

@@ -64,21 +64,28 @@ type Finder struct {
 	GOOS string
 	// Arch is the architecture in the release's own names.
 	Arch string
-	// Notify is where the download step is written, which is stderr.
-	Notify io.Writer
+	// Step is the download's step, which the CLI prints on stderr. It is a
+	// function so this package knows nothing of the terminal.
+	Step func(message string) Stepper
 	// Getenv reads the environment, so a test can set SIBILLA_SUPABASE_CLI.
 	Getenv func(string) string
 	// Client fetches the archive; nil means the default one.
 	Client *http.Client
 }
 
+// Stepper is one step of the CLI: it ends with the message of what happened.
+type Stepper interface {
+	Done(message string)
+	Failed(message string)
+}
+
 // New is the finder of this build, for the platform it runs on.
-func New(pins Pins, notify io.Writer) *Finder {
+func New(pins Pins, step func(string) Stepper) *Finder {
 	return &Finder{
 		Pins:   pins,
 		GOOS:   runtime.GOOS,
 		Arch:   runtime.GOARCH,
-		Notify: notify,
+		Step:   step,
 		Getenv: os.Getenv,
 	}
 }
@@ -142,22 +149,25 @@ func (e ErrExtract) Error() string {
 func (e ErrExtract) Unwrap() error { return e.Err }
 
 // Path is the binary to run: SIBILLA_SUPABASE_CLI when it is set, the copy in
-// the cache, or a fresh download of the pinned release.
+// the cache, or a fresh download of the pinned release. The variable comes
+// first, because it is the way out of every other failure here, a platform with
+// no pin included.
 func (f *Finder) Path() (string, error) {
-	checksum, pinned := f.Pins.Checksums[f.GOOS+"/"+f.Arch]
-	if !pinned {
-		return "", ErrNoPin{GOOS: f.GOOS, GOARCH: f.Arch}
-	}
-	if f.Pins.Version == "" {
-		return "", ErrNoPin{GOOS: f.GOOS, GOARCH: f.Arch}
-	}
-
 	if chosen := strings.TrimSpace(f.Getenv(Env)); chosen != "" {
-		if err := f.checkVersion(chosen); err != nil {
+		absolute, err := filepath.Abs(chosen)
+		if err != nil {
+			return "", fmt.Errorf("cannot make %s=%s absolute: %w", Env, chosen, err)
+		}
+		if err := f.checkVersion(absolute); err != nil {
 			return "", err
 		}
-		return chosen, nil
+		return absolute, nil
 	}
+
+	if _, pinned := f.Pins.Checksums[f.GOOS+"/"+f.Arch]; !pinned || f.Pins.Version == "" {
+		return "", ErrNoPin{GOOS: f.GOOS, GOARCH: f.Arch}
+	}
+	checksum := f.Pins.Checksums[f.GOOS+"/"+f.Arch]
 
 	dir, err := CacheDir(f.Pins.Version, f.GOOS, f.Arch)
 	if err != nil {
@@ -169,17 +179,23 @@ func (f *Finder) Path() (string, error) {
 	}
 
 	url := ReleaseURL(f.Pins.Version, f.GOOS, f.Arch)
-	if f.Notify != nil {
-		fmt.Fprintf(f.Notify, "downloading the official Supabase CLI %s\n", f.Pins.Version)
+	step := Stepper(noStep{})
+	if f.Step != nil {
+		step = f.Step("downloading the official Supabase CLI " + f.Pins.Version)
 	}
 	if err := f.download(url, checksum, dir, binary); err != nil {
+		step.Failed("cannot download the official Supabase CLI " + f.Pins.Version)
 		return "", err
 	}
-	if f.Notify != nil {
-		fmt.Fprintf(f.Notify, "the official Supabase CLI %s is in %s\n", f.Pins.Version, binary)
-	}
+	step.Done("the official Supabase CLI " + f.Pins.Version + " is in " + binary)
 	return binary, nil
 }
+
+// noStep is the step of a finder with nothing to print to.
+type noStep struct{}
+
+func (noStep) Done(string)   {}
+func (noStep) Failed(string) {}
 
 // checkVersion runs the binary's own --version, which is the only thing that
 // says a copy at a path is the one this build is pinned to.

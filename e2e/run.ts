@@ -5,7 +5,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cleanupSignIns, sibillaPath } from './src/cli.ts'
+import { sibillaPath } from './src/cli.ts'
 import { createProject, deleteProject } from './src/project.ts'
 import { e2eRoot, repoRoot } from './src/env.ts'
 import { target } from './src/target.ts'
@@ -151,7 +151,6 @@ async function main(): Promise<number> {
 	} finally {
 		process.off('SIGINT', onSignal)
 		process.off('SIGTERM', onSignal)
-		cleanupSignIns()
 		if (!stopping && !cleaning) {
 			cleaning = true
 			if (!(await cleanup())) status = 1

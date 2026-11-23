@@ -209,3 +209,96 @@ func TestNewClientRefusesAFileWithoutACertificate(t *testing.T) {
 		t.Fatal("a CA file without a certificate was accepted")
 	}
 }
+
+func TestAnAnswerThatIsNotAProfileIsNotAPlatform(t *testing.T) {
+	for _, answer := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"an empty object", http.StatusOK, `{}`},
+		{"a profile with no address", http.StatusOK, `{"gotrue_id":"a-uuid","username":"marco@example.com"}`},
+		{"a redirect", http.StatusFound, ``},
+		{"a 404", http.StatusNotFound, `not here`},
+	} {
+		t.Run(answer.name, func(t *testing.T) {
+			server, ca := platformServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(answer.status)
+				_, _ = w.Write([]byte(answer.body))
+			})
+			client := clientOf(t, server, "sbp_token", ca)
+			_, err := client.Profile()
+			if err == nil {
+				t.Fatal("an answer that is not a profile was read as one")
+			}
+			var platform *Error
+			if !asError(err, &platform) {
+				t.Fatalf("the error is %T, want a platform error", err)
+			}
+			if !strings.Contains(platform.Message, "did not answer as a Sibilla platform") {
+				t.Fatalf("the message is %q", platform.Message)
+			}
+			if !strings.Contains(platform.Message, strings.TrimPrefix(server.URL, "http://")) {
+				t.Fatalf("the message %q does not name the host that was asked", platform.Message)
+			}
+			// The hint names the host the answer should have come from, and it
+			// does not send the reader to whoami, which would fail the same way.
+			if strings.Contains(platform.Hint, "whoami") {
+				t.Fatalf("the hint is circular: %q", platform.Hint)
+			}
+			if !strings.Contains(platform.Hint, "api.sibilla.example.com") {
+				t.Fatalf("the hint %q does not name the API host", platform.Hint)
+			}
+		})
+	}
+}
+
+func TestACertificateForAnotherNameIsNotTheCAProblem(t *testing.T) {
+	server, _ := platformServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	// The test server's certificate names 127.0.0.1 and example.com, and the
+	// client asks for a host it does not name.
+	address, err := ParseAddress("https://sibilla.example.com")
+	if err != nil {
+		t.Fatalf("ParseAddress: %v", err)
+	}
+	client, err := NewClient(address, "sbp_token", "")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	client.BaseURL = strings.Replace(server.URL, "http://", "https://", 1)
+
+	_, err = client.Profile()
+	if err == nil {
+		t.Fatal("an untrusted certificate was accepted")
+	}
+	var platform *Error
+	if !asError(err, &platform) {
+		t.Fatalf("the error is %T, want a platform error", err)
+	}
+	if !strings.Contains(platform.Message, "api.sibilla.example.com") {
+		t.Fatalf("the message %q does not name the host that was asked", platform.Message)
+	}
+	if !strings.Contains(platform.Hint, "--ca") {
+		t.Fatalf("the unknown authority does not point at --ca: %q", platform.Hint)
+	}
+}
+
+func TestAnExpiredCertificateSaysSoWithoutTheCAHint(t *testing.T) {
+	expired := x509.CertificateInvalidError{Reason: x509.Expired}
+	address, _ := ParseAddress("https://sibilla.example.com")
+	client, err := NewClient(address, "sbp_token", "")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	platformError := client.transportError(expired)
+	var platform *Error
+	if !asError(platformError, &platform) {
+		t.Fatalf("the error is %T", platformError)
+	}
+	if !strings.Contains(platform.Message, "expired") {
+		t.Fatalf("the message is %q", platform.Message)
+	}
+	if strings.Contains(platform.Hint, "--ca") {
+		t.Fatalf("an expired certificate points at --ca: %q", platform.Hint)
+	}
+}

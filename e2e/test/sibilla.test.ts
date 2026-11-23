@@ -2,23 +2,32 @@
 // pass-through to the official CLI and the rules around it.
 
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
+import { chmodSync, cpSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { cleanupSignIns, cli, login, officialCli, sibilla, signedInFor } from '../src/cli.ts'
+import { cli, login, officialCli, sibilla, signedInFor } from '../src/cli.ts'
 import { e2eRoot, suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
 const { projectName, projectRef, platformToken } = suiteContext()
-
-test.after(() => cleanupSignIns())
 
 type ProjectsJson = { name: string; ref: string; status: string; url: string }[]
 
 // aConfiguration is a private configuration directory of the test's own.
 function aConfiguration(): string {
 	return mkdtempSync(join(tmpdir(), 'sibilla-e2e-own-config-'))
+}
+
+// signInWith signs in with the right token into a directory the test made.
+function signInWith(token: string, dir: string): { dir: string; token: string } {
+	const signedIn = { dir, token }
+	const result = sibilla(['login', '--address', target().platformAddress, '--token-stdin', '--ca', target().caCertPath()], {
+		signedIn,
+		stdin: `${token}\n`,
+	})
+	assert.equal(result.status, 0, `login exited ${result.status}:\n${result.output}`)
+	return signedIn
 }
 
 test('login with a wrong token exits 1, writes nothing and prints nothing on stdout', () => {
@@ -35,15 +44,22 @@ test('login with a wrong token exits 1, writes nothing and prints nothing on std
 	assert.deepEqual(readdirSync(dir), [], `a failed login wrote ${readdirSync(dir).join(', ')}`)
 })
 
-test('login with the right token writes a private configuration and whoami reads it back', () => {
-	const signedIn = login(platformToken)
+test('login with the right token writes a private configuration and whoami reads it back', (t) => {
+	// A directory somebody widened and a token file of mode 0644: login puts
+	// both right, so the modes are what login makes and not what the test did.
+	const dir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-own-config-'))
+	chmodSync(dir, 0o755)
+	writeFileSync(join(dir, 'token'), 'not a token\n', { mode: 0o644 })
+	chmodSync(join(dir, 'token'), 0o644)
+	t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+	const signedIn = signInWith(platformToken, dir)
 	const result = sibilla(['whoami', '--json'], { signedIn })
 	assert.equal(result.status, 0, `whoami exited ${result.status}:\n${result.output}`)
 	const answer = JSON.parse(result.stdout) as { address: string; email: string }
 	assert.equal(answer.email, target().suiteEmail, `whoami answers ${answer.email}`)
 	assert.equal(answer.address, target().platformAddress, `whoami answers the address ${answer.address}`)
 
-	// The directory and every file in it are private.
 	const files = readdirSync(signedIn.dir)
 	assert.ok(files.length > 0, 'the configuration directory is empty')
 	assert.equal(statSync(signedIn.dir).mode & 0o777, 0o700, `the directory is ${(statSync(signedIn.dir).mode & 0o777).toString(8)}`)
@@ -54,6 +70,23 @@ test('login with the right token writes a private configuration and whoami reads
 	for (const name of ['platform.json', 'profile.yaml', 'token', 'ca.crt']) {
 		assert.ok(files.includes(name), `the configuration holds no ${name}: ${files.join(', ')}`)
 	}
+})
+
+test('a second login without --ca fails on the local authority and leaves the first sign-in working', () => {
+	const signedIn = login(platformToken)
+	const before = sibilla(['whoami', '--json'], { signedIn })
+	assert.equal(before.status, 0, `whoami before the second login exited ${before.status}:\n${before.output}`)
+
+	const second = sibilla(['login', '--address', target().platformAddress, '--token-stdin'], {
+		signedIn,
+		stdin: `${platformToken}\n`,
+	})
+	assert.equal(second.status, 1, `a login without --ca exited ${second.status}:\n${second.output}`)
+	assert.match(second.stderr, /--ca/, `the failure does not point at --ca:\n${second.stderr}`)
+
+	const after = sibilla(['whoami', '--json'], { signedIn })
+	assert.equal(after.status, 0, `the earlier sign-in stopped working: ${after.status}\n${after.output}`)
+	assert.equal(after.stdout, before.stdout, 'the earlier sign-in answers something else now')
 })
 
 test('projects --json lists the suite\'s project with its ref, its status and a URL that answers', async () => {
@@ -67,8 +100,10 @@ test('projects --json lists the suite\'s project with its ref, its status and a 
 	assert.equal(row.status, 'healthy', `the row says ${row.status}`)
 	assert.equal(row.url, target().projectUrl(projectRef), `the row has the URL ${row.url}`)
 
-	const answer = await fetch(row.url, { signal: AbortSignal.timeout(30000) })
-	assert.ok(answer.status < 500, `GET ${row.url} answered ${answer.status}`)
+	// A 404 of the ingress is not "the project answers": the JWKS of the
+	// project's own auth is what a working stack serves.
+	const answer = await fetch(`${row.url}/auth/v1/.well-known/jwks.json`, { signal: AbortSignal.timeout(30000) })
+	assert.equal(answer.status, 200, `GET ${row.url}/auth/v1/.well-known/jwks.json answered ${answer.status}`)
 })
 
 test('projects piped has no escape sequence', () => {

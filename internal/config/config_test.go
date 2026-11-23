@@ -54,8 +54,16 @@ func TestParseAddressAppliesTheRules(t *testing.T) {
 			if err == nil {
 				t.Fatalf("ParseAddress(%q) was accepted", test.given)
 			}
-			if !strings.Contains(err.Error(), test.names) {
-				t.Fatalf("ParseAddress(%q) says %q, which does not mention %q", test.given, err, test.names)
+			var refused *AddressError
+			if !errors.As(err, &refused) {
+				t.Fatalf("ParseAddress(%q) = %T, want an AddressError", test.given, err)
+			}
+			if refused.Hint == "" {
+				t.Fatalf("ParseAddress(%q) gives no hint", test.given)
+			}
+			both := refused.Message + " " + refused.Hint
+			if !strings.Contains(both, test.names) {
+				t.Fatalf("ParseAddress(%q) says %q, which does not mention %q", test.given, both, test.names)
 			}
 		})
 	}
@@ -267,4 +275,160 @@ func TestCertificatesIn(t *testing.T) {
 // asError is errors.As for the error type the commands print.
 func asError(err error, into **Error) bool {
 	return errors.As(err, into)
+}
+
+func TestClearLeavesAForeignFileAndItsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	address, _ := ParseAddress("https://sibilla.example.com")
+	if err := Save(dir, Platform{Address: address.String(), Email: "a@b.c"}, ProfileFor(address), "sbp_x", nil); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	foreign := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(foreign, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A temporary file of a run that died mid-write.
+	leftover := filepath.Join(dir, ".token.123")
+	if err := os.WriteFile(leftover, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Clear(dir); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("Clear removed a directory that still holds a foreign file: %v", err)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Fatalf("Clear removed a file of somebody else: %v", err)
+	}
+	for _, name := range []string{platformFile, profileFile, tokenFile, caFile} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("Clear left %s behind", name)
+		}
+	}
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Error("Clear left our own temporary file behind")
+	}
+
+	// A directory only we wrote goes, the way logout wants.
+	empty := t.TempDir()
+	if err := Save(empty, Platform{Address: address.String(), Email: "a@b.c"}, ProfileFor(address), "sbp_x", nil); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := Clear(empty); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+	if _, err := os.Stat(empty); !os.IsNotExist(err) {
+		t.Fatal("Clear left a directory that only held our files")
+	}
+}
+
+func TestSaveRemovesTheJoinedCertificateOfAnEarlierLogin(t *testing.T) {
+	dir := t.TempDir()
+	address, _ := ParseAddress("https://sibilla.example.com")
+	platform := Platform{Address: address.String(), Email: "a@b.c"}
+	if err := Save(dir, platform, ProfileFor(address), "sbp_x", testCA(t)); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	combined, err := SaveCombined(dir, filepath.Join(dir, caFile), filepath.Join(dir, caFile))
+	if err != nil {
+		t.Fatalf("SaveCombined: %v", err)
+	}
+	if _, err := os.Stat(combined); err != nil {
+		t.Fatalf("SaveCombined wrote no file: %v", err)
+	}
+	if err := Save(dir, platform, ProfileFor(address), "sbp_x", testCA(t)); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if _, err := os.Stat(combined); !os.IsNotExist(err) {
+		t.Fatal("a login left the joined certificate of the login before it")
+	}
+}
+
+func TestSaveLeavesNoTokenWhenItDiesHalfway(t *testing.T) {
+	dir := t.TempDir()
+	address, _ := ParseAddress("https://sibilla.example.com")
+	platform := Platform{Address: address.String(), Email: "a@b.c"}
+	if err := Save(dir, platform, ProfileFor(address), "sbp_old", nil); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	// A directory where the profile belongs makes the rename fail, after the
+	// token of the earlier login is already gone.
+	if err := os.Remove(filepath.Join(dir, profileFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, profileFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Save(dir, Platform{Address: "https://other.example.com", Email: "b@c.d"}, ProfileFor(address), "sbp_new", nil); err == nil {
+		t.Fatal("Save wrote where the profile cannot go")
+	}
+	if _, err := os.Stat(filepath.Join(dir, tokenFile)); !os.IsNotExist(err) {
+		t.Fatal("a login that failed left the token of the login before it")
+	}
+}
+
+func TestParseAddressRefusesAnythingButADNSName(t *testing.T) {
+	bad := []struct {
+		given string
+		names string
+	}{
+		{"https://*x", "letters, digits and hyphens"},
+		{"https://'x", "letters, digits and hyphens"},
+		{"https://%41b", "not a valid address"},
+		{"https://[::1]", "IP address"},
+		{"https://127.0.0.1", "IP address"},
+		{"https://10.0.0.1:8443", "IP address"},
+		{"https://si_billa.example.com", "letters, digits and hyphens"},
+		{"https://sibilla..example.com", "empty label"},
+		{"https://-sibilla.example.com", "starts or ends with a hyphen"},
+		{"https://sibilla-.example.com", "starts or ends with a hyphen"},
+		{"https://sibilla.example.com:0", "port between 1 and 65535"},
+		{"https://sibilla.example.com:70000", "port between 1 and 65535"},
+		{"https://" + strings.Repeat("a", 64) + ".example.com", "63 characters"},
+		{"https://" + strings.Repeat(strings.Repeat("a", 63)+".", 5) + "com", "253 characters"},
+	}
+	for _, test := range bad {
+		t.Run("refused "+test.given, func(t *testing.T) {
+			_, err := ParseAddress(test.given)
+			if err == nil {
+				t.Fatalf("ParseAddress(%q) was accepted", test.given)
+			}
+			var refused *AddressError
+			if !errors.As(err, &refused) {
+				t.Fatalf("ParseAddress(%q) = %T, want an AddressError", test.given, err)
+			}
+			if refused.Hint == "" {
+				t.Fatalf("ParseAddress(%q) gives no hint", test.given)
+			}
+			both := refused.Message + " " + refused.Hint
+			if !strings.Contains(both, test.names) {
+				t.Fatalf("ParseAddress(%q) says %q, which does not mention %q", test.given, both, test.names)
+			}
+		})
+	}
+
+	good := []string{
+		"https://sibilla.example.com",
+		"https://api.sibilla.example.com",
+		"https://sibilla-2.example.com",
+		"https://sibilla.localhost:18443",
+		"https://sibilla.example.com:1",
+		"https://sibilla.example.com:65535",
+		"https://x.y",
+	}
+	for _, given := range good {
+		if _, err := ParseAddress(given); err != nil {
+			t.Errorf("ParseAddress(%q): %v", given, err)
+		}
+	}
+}
+
+func TestErrorsNameTheHostThatWasAsked(t *testing.T) {
+	address, _ := ParseAddress("https://sibilla.localhost:18443")
+	if got := address.APIHost(); got != "api.sibilla.localhost:18443" {
+		t.Fatalf("APIHost = %q", got)
+	}
 }

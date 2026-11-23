@@ -23,10 +23,16 @@ func (c *cli) login(args []string) int {
 		return c.fail(err)
 	}
 	if len(parsed.positionals) > 0 {
-		return c.fail(usagef("login takes no argument, only --address, --token, --token-stdin and --ca"))
+		return c.fail(&usageError{
+			message: fmt.Sprintf("login takes no argument, and %q is one", parsed.positionals[0]),
+			hint:    "run sibilla login --address <url> --token-stdin, and type the token on stdin",
+		})
 	}
 	if parsed.has("--token") && parsed.given("--token-stdin") {
-		return c.fail(usagef("--token and --token-stdin answer the same question: pass one of them"))
+		return c.fail(&usageError{
+			message: "--token and --token-stdin answer the same question",
+			hint:    "pass one of them: --token-stdin keeps the token off the command line",
+		})
 	}
 
 	// The ridge is a picture, so it goes on a terminal only, on stderr, where
@@ -86,7 +92,10 @@ func (c *cli) login(args []string) int {
 func (c *cli) loginAddress(given string) (config.Address, error) {
 	if given == "" {
 		if !c.stdinTerminal() {
-			return config.Address{}, usagef("the platform address is missing: pass --address <url>")
+			return config.Address{}, &usageError{
+				message: "the platform address is missing",
+				hint:    "pass --address <url>, the platform's own, for example https://sibilla.example.com",
+			}
 		}
 		answer, err := c.ask("platform address")
 		if err != nil {
@@ -112,7 +121,10 @@ func (c *cli) loginToken(parsed parsedArgs) (string, error) {
 		token = contents
 	default:
 		if !c.stdinTerminal() {
-			return "", usagef("the access token is missing: pass --token <token>, or --token-stdin")
+			return "", &usageError{
+				message: "the access token is missing",
+				hint:    "pass --token-stdin and type the token on stdin, or --token <token>",
+			}
 		}
 		typed, err := c.askSecret("access token")
 		if err != nil {
@@ -121,7 +133,10 @@ func (c *cli) loginToken(parsed parsedArgs) (string, error) {
 		token = typed
 	}
 	if token == "" {
-		return "", usagef("the access token is empty")
+		return "", &usageError{
+			message: "the access token is empty",
+			hint:    "pass the token the console's access-token page shows, which starts with sbp_",
+		}
 	}
 	return token, nil
 }
@@ -151,10 +166,16 @@ func (c *cli) loginCA(path string) (contents []byte, kept string, err error) {
 	}
 	contents, err = os.ReadFile(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("cannot read %s: %w", path, err)
+		return nil, "", &config.Error{
+			Message: fmt.Sprintf("cannot read the certificate authority %s", path),
+			Hint:    "pass --ca <file>, the PEM file of the authority that signs the platform's certificate",
+		}
 	}
 	if !config.CertificatesIn(contents) {
-		return nil, "", fmt.Errorf("%s holds no certificate: --ca takes the PEM file of the authority that signs the platform's certificate", path)
+		return nil, "", &config.Error{
+			Message: fmt.Sprintf("%s holds no certificate", path),
+			Hint:    "pass --ca <file>, the PEM file of the authority that signs the platform's certificate",
+		}
 	}
 	return contents, path, nil
 }
@@ -251,10 +272,7 @@ func (c *cli) session() (session, error) {
 	}
 	platform, err := config.ReadPlatform(dir)
 	if errors.Is(err, config.ErrNotSignedIn) {
-		return session{}, &config.Error{
-			Message: "not signed in",
-			Hint:    "run sibilla login --address <url> --token <token>",
-		}
+		return session{}, notSignedIn()
 	}
 	if err != nil {
 		return session{}, err
@@ -270,7 +288,7 @@ func (c *cli) session() (session, error) {
 	if errors.Is(err, config.ErrNotSignedIn) {
 		return session{}, &config.Error{
 			Message: "the configuration holds no access token",
-			Hint:    "run sibilla login --address <url> --token <token>",
+			Hint:    "run sibilla login",
 		}
 	}
 	if err != nil {
@@ -377,10 +395,6 @@ func statusWord(status string) string {
 		return "failed"
 	case "REMOVED":
 		return "removed"
-	case "PAUSED":
-		return "paused"
-	case "INACTIVE":
-		return "inactive"
 	default:
 		return status
 	}
@@ -393,7 +407,7 @@ func paintStatus(s terminal.Stream, word string) string {
 	switch word {
 	case "healthy":
 		return s.Green(word)
-	case "coming up", "upgrading", "going down", "paused", "inactive":
+	case "coming up", "upgrading", "going down":
 		return s.Cyan(word)
 	case "failed":
 		return s.Red(word)

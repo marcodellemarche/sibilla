@@ -231,7 +231,7 @@ func (t Table) line(cells []string, widths []int, row int, s Stream) string {
 	for i := range widths {
 		cell := ""
 		if i < len(cells) {
-			cell = cells[i]
+			cell = clean(cells[i])
 		}
 		text := cell
 		switch {
@@ -251,6 +251,22 @@ func (t Table) line(cells []string, widths []int, row int, s Stream) string {
 }
 
 func width(text string) int { return utf8.RuneCountInString(text) }
+
+// clean strips the control characters out of text that came from outside, where
+// C0, DEL and C1 are what a terminal reads as a command.
+func clean(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r < 0x20 && r != '\t':
+			return -1
+		case r == 0x7f:
+			return -1
+		case r >= 0x80 && r <= 0x9f:
+			return -1
+		}
+		return r
+	}, text)
+}
 
 // Terminal is the pair of streams a command writes to.
 type Terminal struct {
@@ -288,6 +304,7 @@ type ErrorJSON struct {
 // to do next, in two lines; one JSON document on stderr with --json. The hint is
 // left out when there is none to give.
 func (t Terminal) Error(message, hint string) {
+	message, hint = clean(message), clean(hint)
 	if t.JSON {
 		var document ErrorJSON
 		document.Error.Message = message
@@ -315,7 +332,7 @@ func WriteJSON(w io.Writer, document any) {
 // where the result of a command goes.
 func (t Terminal) Success(message string) {
 	symbols := SymbolsFor(t.Out.UTF8())
-	fmt.Fprintf(t.Out.w, "%s %s\n", t.Out.Green(symbols.Success), message)
+	fmt.Fprintf(t.Out.w, "%s %s\n", t.Out.Green(symbols.Success), clean(message))
 }
 
 // Step is a step in progress: a small ridge moving sideways on stderr, one line,
@@ -327,12 +344,19 @@ type Step struct {
 	stop    chan struct{}
 	done    sync.WaitGroup
 	spinner bool
-	mu      sync.Mutex
-	ended   bool
+	// ended is guarded by its own lock, never held while the spinner stops: the
+	// spinner takes the write lock, and waiting for it under that lock would
+	// wait forever.
+	mu    sync.Mutex
+	ended bool
+	// write keeps one line of the spinner and the finished line from
+	// interleaving.
+	write sync.Mutex
 }
 
 // Start begins a step. The message is what the step is doing.
 func (t Terminal) Start(message string) *Step {
+	message = clean(message)
 	step := &Step{t: t, message: message}
 	step.spinner = t.Err.Spinner() && !t.JSON
 	if !step.spinner {
@@ -354,9 +378,9 @@ func (s *Step) spin() {
 			return
 		default:
 		}
-		s.mu.Lock()
-		fmt.Fprintf(s.t.Err.w, "\r%s %s", s.t.Err.RidgeGreen(frames[i%len(frames)]), s.message)
-		s.mu.Unlock()
+		s.write.Lock()
+		fmt.Fprintf(s.t.Err.w, "\r\x1b[K%s %s", s.t.Err.RidgeGreen(frames[i%len(frames)]), s.message)
+		s.write.Unlock()
 		select {
 		case <-s.stop:
 			return
@@ -373,19 +397,30 @@ func framesFor(utf8 bool) []string {
 }
 
 func (s *Step) end(symbol string, paint func(string) string, message string) {
+	message = clean(message)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.ended {
+		s.mu.Unlock()
 		return
 	}
 	s.ended = true
+	s.mu.Unlock()
+
 	if s.spinner {
+		// Stops the goroutine first, with no lock held, so it can take its own
+		// and return.
 		close(s.stop)
 		s.done.Wait()
-		fmt.Fprintf(s.t.Err.w, "\r%s %s\n", paint(symbol), message)
+		s.write.Lock()
+		// The erase clears what the spinner left, which is longer than this
+		// line whenever the message is shorter.
+		fmt.Fprintf(s.t.Err.w, "\r\x1b[K%s %s\n", paint(symbol), message)
+		s.write.Unlock()
 		return
 	}
+	s.write.Lock()
 	fmt.Fprintln(s.t.Err.w, message)
+	s.write.Unlock()
 }
 
 // Done ends a step that finished, with the success symbol.
