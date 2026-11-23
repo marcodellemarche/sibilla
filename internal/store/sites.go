@@ -1,0 +1,414 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// SiteDeploy is one deploy of a project's site: who made it, when, how much it
+// holds. The files are read on their own, so listing deploys never carries a
+// site.
+type SiteDeploy struct {
+	ProjectRef string
+	Number     int
+	CreatedAt  time.Time
+	// CreatedBy is the user who uploaded it; nil when nobody was behind it.
+	CreatedBy *uuid.UUID
+	// CreatedByEmail is the email of CreatedBy, empty when there is none.
+	CreatedByEmail string
+	Files          int
+	Bytes          int64
+}
+
+// SiteFile is one file of a deploy: its path under the site's root, the SHA-256
+// of its content and its size. The content itself is a body, shared by every
+// deploy of the project that ships the same bytes.
+type SiteFile struct {
+	Path   string
+	SHA256 string
+	Size   int64
+}
+
+// SiteDeployInput is what an upload stores: the files, and a way to read one
+// file's content when the project does not hold it yet. Open is called only for
+// a content the project is missing.
+type SiteDeployInput struct {
+	Files []SiteFile
+	Open  func(sha string) (io.Reader, error)
+}
+
+// ProjectSite is where a project's site is: its latest deploys, newest first,
+// and which one is live.
+type ProjectSite struct {
+	LiveDeploy *int
+	Deploys    []SiteDeploy
+}
+
+// SiteDeployLimit is how many deploys a project's site answer carries.
+const SiteDeployLimit = 100
+
+// ProjectSite reads a project's site: the live deploy and its latest deploys,
+// newest first, from the same moment.
+func (s *Store) ProjectSite(ctx context.Context, projectRef string) (ProjectSite, error) {
+	var site ProjectSite
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		site, err = siteIn(ctx, tx, projectRef)
+		return err
+	})
+	if err != nil {
+		return ProjectSite{}, err
+	}
+	return site, nil
+}
+
+// siteIn reads the live deploy and the latest deploys of a project.
+func siteIn(ctx context.Context, tx pgx.Tx, projectRef string) (ProjectSite, error) {
+	var site ProjectSite
+	err := tx.QueryRow(ctx,
+		"select live_deploy from project_sites where project_ref = $1", projectRef).Scan(&site.LiveDeploy)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return ProjectSite{}, fmt.Errorf("read the site of %s: %w", projectRef, err)
+	}
+
+	rows, err := tx.Query(ctx,
+		`select d.project_ref, d.number, d.created_at, d.created_by, coalesce(u.email, ''), d.files, d.bytes
+		 from site_deploys d left join users u on u.id = d.created_by
+		 where d.project_ref = $1
+		 order by d.number desc
+		 limit $2`, projectRef, SiteDeployLimit)
+	if err != nil {
+		return ProjectSite{}, fmt.Errorf("list the deploys of %s: %w", projectRef, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var d SiteDeploy
+		if err := rows.Scan(&d.ProjectRef, &d.Number, &d.CreatedAt, &d.CreatedBy, &d.CreatedByEmail,
+			&d.Files, &d.Bytes); err != nil {
+			return ProjectSite{}, fmt.Errorf("list the deploys of %s: %w", projectRef, err)
+		}
+		site.Deploys = append(site.Deploys, d)
+	}
+	if err := rows.Err(); err != nil {
+		return ProjectSite{}, fmt.Errorf("list the deploys of %s: %w", projectRef, err)
+	}
+	return site, nil
+}
+
+// DeploySite stores a deploy and makes it live, in one transaction: a visitor
+// sees all of one deploy or all of the other, and an upload that fails halfway
+// leaves nothing. Numbers start at 1 and never repeat.
+func (s *Store) DeploySite(ctx context.Context, actor Actor, projectRef string, input SiteDeployInput) (SiteDeploy, error) {
+	if err := actor.validate(); err != nil {
+		return SiteDeploy{}, err
+	}
+	if err := checkSiteFiles(input.Files); err != nil {
+		return SiteDeploy{}, err
+	}
+
+	var deploy SiteDeploy
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		// The project's row is held for the whole deploy, so two uploads queue
+		// and take one number each.
+		var project Project
+		if err := lockProject(ctx, tx, projectRef, &project); err != nil {
+			return err
+		}
+		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
+			return err
+		}
+
+		var number int
+		if err := tx.QueryRow(ctx,
+			"select coalesce(max(number), 0) + 1 from site_deploys where project_ref = $1",
+			projectRef).Scan(&number); err != nil {
+			return fmt.Errorf("draw the number of the next deploy of %s: %w", projectRef, err)
+		}
+
+		if err := writeSiteBodies(ctx, tx, projectRef, input); err != nil {
+			return err
+		}
+
+		var files, total int64
+		for _, file := range input.Files {
+			files++
+			total += file.Size
+		}
+
+		var err error
+		deploy, err = scanSiteDeploy(tx.QueryRow(ctx,
+			`insert into site_deploys (project_ref, number, created_by, files, bytes)
+			 values ($1, $2, $3, $4, $5)
+			 returning project_ref, number, created_at, created_by, '', files, bytes`,
+			projectRef, number, actor.userID(), files, total))
+		if err != nil {
+			return describe(err)
+		}
+
+		for _, file := range input.Files {
+			if _, err := tx.Exec(ctx,
+				`insert into site_files (project_ref, deploy_number, path, sha256, size)
+				 values ($1, $2, $3, $4, $5)`,
+				projectRef, number, file.Path, file.SHA256, file.Size); err != nil {
+				return describe(err)
+			}
+		}
+
+		// The pointer moves inside the same transaction and after the files: a
+		// reader never finds a live deploy without its content.
+		if _, err := tx.Exec(ctx,
+			`insert into project_sites (project_ref, live_deploy) values ($1, $2)
+			 on conflict (project_ref) do update set live_deploy = excluded.live_deploy`,
+			projectRef, number); err != nil {
+			return describe(err)
+		}
+
+		return writeAudit(ctx, tx, auditEvent{
+			actor:        actor,
+			organization: &project.OrganizationID,
+			projectRef:   &projectRef,
+			action:       "site.deployed",
+			details:      map[string]any{"number": number, "files": files, "bytes": total},
+		})
+	})
+	if err != nil {
+		return SiteDeploy{}, err
+	}
+	return deploy, nil
+}
+
+// checkSiteFiles refuses a deploy the store cannot hold, before it writes
+// anything: a path that appears twice would make the deploy ambiguous.
+func checkSiteFiles(files []SiteFile) error {
+	if len(files) == 0 {
+		return fmt.Errorf("%w: a deploy needs at least one file", ErrInvalidInput)
+	}
+	seen := make(map[string]bool, len(files))
+	for _, file := range files {
+		if seen[file.Path] {
+			return fmt.Errorf("%w: the path %q appears twice in the deploy", ErrInvalidInput, file.Path)
+		}
+		seen[file.Path] = true
+	}
+	return nil
+}
+
+// writeSiteBodies stores the content of every file the project does not hold
+// yet, once each. A body already there is left as it is: two deploys shipping
+// the same file keep one copy.
+func writeSiteBodies(ctx context.Context, tx pgx.Tx, projectRef string, input SiteDeployInput) error {
+	seen := make(map[string]bool, len(input.Files))
+	for _, file := range input.Files {
+		if seen[file.SHA256] {
+			continue
+		}
+		seen[file.SHA256] = true
+
+		var exists bool
+		if err := tx.QueryRow(ctx,
+			"select exists (select 1 from site_bodies where project_ref = $1 and sha256 = $2)",
+			projectRef, file.SHA256).Scan(&exists); err != nil {
+			return fmt.Errorf("look for the body %s of %s: %w", file.SHA256, projectRef, err)
+		}
+		if exists {
+			continue
+		}
+		if input.Open == nil {
+			return fmt.Errorf("%w: the body %s of %s is missing", ErrInvalidInput, file.SHA256, projectRef)
+		}
+		reader, err := input.Open(file.SHA256)
+		if err != nil {
+			return err
+		}
+		// One file at a time: the largest one a deploy may hold is 25 MiB.
+		body, err := io.ReadAll(io.LimitReader(reader, file.Size+1))
+		if err != nil {
+			return fmt.Errorf("read the body %s of %s: %w", file.SHA256, projectRef, err)
+		}
+		if int64(len(body)) != file.Size {
+			return fmt.Errorf("%w: the body %s of %s holds %d bytes, not %d",
+				ErrInvalidInput, file.SHA256, projectRef, len(body), file.Size)
+		}
+		if _, err := tx.Exec(ctx,
+			"insert into site_bodies (project_ref, sha256, size, body) values ($1, $2, $3, $4)",
+			projectRef, file.SHA256, file.Size, body); err != nil {
+			return describe(err)
+		}
+	}
+	return nil
+}
+
+// RollbackSite moves the live pointer to an earlier deploy, in one row: nothing
+// is copied and nothing is rebuilt. A number of zero is the highest deploy below
+// the live one. The deploy it answers is the one live afterwards.
+func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string, number int) (SiteDeploy, error) {
+	if err := actor.validate(); err != nil {
+		return SiteDeploy{}, err
+	}
+	if number < 0 {
+		return SiteDeploy{}, fmt.Errorf("%w: a deploy number is at least 1", ErrInvalidInput)
+	}
+
+	var deploy SiteDeploy
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var project Project
+		if err := lockProject(ctx, tx, projectRef, &project); err != nil {
+			return err
+		}
+		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
+			return err
+		}
+
+		var live *int
+		err := tx.QueryRow(ctx,
+			"select live_deploy from project_sites where project_ref = $1 for update", projectRef).Scan(&live)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read the site of %s: %w", projectRef, err)
+		}
+		if live == nil {
+			return fmt.Errorf("%w: %s has no live deploy to go back from", ErrInvalidTransition, projectRef)
+		}
+
+		target := number
+		if target == 0 {
+			if err := tx.QueryRow(ctx,
+				`select coalesce(max(number), 0) from site_deploys
+				 where project_ref = $1 and number < $2`, projectRef, *live).Scan(&target); err != nil {
+				return fmt.Errorf("find the deploy before %d of %s: %w", *live, projectRef, err)
+			}
+			if target == 0 {
+				return fmt.Errorf("%w: %s has no deploy before %d", ErrNotFound, projectRef, *live)
+			}
+		} else if target == *live {
+			return fmt.Errorf("%w: deploy %d of %s is live already", ErrInvalidTransition, target, projectRef)
+		}
+
+		deploy, err = scanSiteDeploy(tx.QueryRow(ctx,
+			`select project_ref, number, created_at, created_by, '', files, bytes
+			 from site_deploys where project_ref = $1 and number = $2`, projectRef, target))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: %s has no deploy %d", ErrNotFound, projectRef, target)
+		}
+		if err != nil {
+			return fmt.Errorf("read deploy %d of %s: %w", target, projectRef, err)
+		}
+
+		if _, err := tx.Exec(ctx,
+			"update project_sites set live_deploy = $2 where project_ref = $1",
+			projectRef, target); err != nil {
+			return describe(err)
+		}
+
+		return writeAudit(ctx, tx, auditEvent{
+			actor:        actor,
+			organization: &project.OrganizationID,
+			projectRef:   &projectRef,
+			action:       "site.rolled_back",
+			details:      map[string]any{"from": *live, "to": target},
+		})
+	})
+	if err != nil {
+		return SiteDeploy{}, err
+	}
+	return deploy, nil
+}
+
+// LiveSite is what serving a site needs: the project it belongs to and the
+// deploy to serve.
+type LiveSite struct {
+	ProjectRef string
+	Deploy     int
+}
+
+// LiveSiteFor reads the deploy a host serves, in one read: one request reads one
+// deploy, so a deploy that goes live halfway through it does not mix with it.
+// A project that is not healthy, and one with no live deploy, is ErrNotFound.
+func (s *Store) LiveSiteFor(ctx context.Context, projectRef string) (LiveSite, error) {
+	var site LiveSite
+	var status ProjectStatus
+	var deploy *int
+	err := s.pool.QueryRow(ctx,
+		`select p.ref, p.status, s.live_deploy
+		 from projects p join project_sites s on s.project_ref = p.ref
+		 where p.ref = $1`, projectRef).Scan(&site.ProjectRef, &status, &deploy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LiveSite{}, fmt.Errorf("%w: %s has no live site", ErrNotFound, projectRef)
+	}
+	if err != nil {
+		return LiveSite{}, fmt.Errorf("read the live site of %s: %w", projectRef, err)
+	}
+	if status != ProjectHealthy || deploy == nil {
+		return LiveSite{}, fmt.Errorf("%w: %s has no live site", ErrNotFound, projectRef)
+	}
+	site.Deploy = *deploy
+	return site, nil
+}
+
+// SiteFileAt reads one file of one deploy: its digest and its size. A path the
+// deploy does not hold is ErrNotFound.
+func (s *Store) SiteFileAt(ctx context.Context, projectRef string, deploy int, path string) (SiteFile, error) {
+	file := SiteFile{Path: path}
+	err := s.pool.QueryRow(ctx,
+		`select sha256, size from site_files
+		 where project_ref = $1 and deploy_number = $2 and path = $3`,
+		projectRef, deploy, path).Scan(&file.SHA256, &file.Size)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SiteFile{}, fmt.Errorf("%w: %q in deploy %d of %s", ErrNotFound, path, deploy, projectRef)
+	}
+	if err != nil {
+		return SiteFile{}, fmt.Errorf("read %q in deploy %d of %s: %w", path, deploy, projectRef, err)
+	}
+	return file, nil
+}
+
+// SiteBodyAt reads a part of a body, at most length bytes from offset. The body
+// is stored out of line, so Postgres reads only the part asked for.
+func (s *Store) SiteBodyAt(ctx context.Context, projectRef, sha string, offset, length int64) ([]byte, error) {
+	if offset < 0 || length <= 0 {
+		return nil, fmt.Errorf("%w: offset %d and length %d name no range", ErrInvalidInput, offset, length)
+	}
+	var body []byte
+	err := s.pool.QueryRow(ctx,
+		"select substring(body from $3 for $4) from site_bodies where project_ref = $1 and sha256 = $2",
+		projectRef, sha, offset+1, length).Scan(&body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: the body %s of %s", ErrNotFound, sha, projectRef)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the body %s of %s: %w", sha, projectRef, err)
+	}
+	return body, nil
+}
+
+// SiteServes says whether the sites tables can be read at all: the sites server
+// is ready only once the API has migrated.
+func (s *Store) SiteServes(ctx context.Context) error {
+	var one int
+	err := s.pool.QueryRow(ctx, "select 1 from project_sites limit 1").Scan(&one)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read the sites table: %w", err)
+	}
+	return nil
+}
+
+func scanSiteDeploy(row rowScanner) (SiteDeploy, error) {
+	var d SiteDeploy
+	err := row.Scan(&d.ProjectRef, &d.Number, &d.CreatedAt, &d.CreatedBy, &d.CreatedByEmail, &d.Files, &d.Bytes)
+	return d, err
+}
+
+// SiteDigest is the hex SHA-256 of a file's content, which is how a body is
+// named within a project.
+func SiteDigest(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
