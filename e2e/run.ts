@@ -1,17 +1,19 @@
 // The end-to-end run: one project for the whole suite, created and deleted
 // through the platform API, then the tests, then the project goes away again.
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { cleanupSignIns, sibillaPath } from './src/cli.ts'
 import { createProject, deleteProject } from './src/project.ts'
-import { e2eRoot } from './src/env.ts'
+import { e2eRoot, repoRoot } from './src/env.ts'
 import { target } from './src/target.ts'
 
 const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
 const testFiles = [
+	'test/sibilla.test.ts',
 	'test/https.test.ts',
 	'test/console.test.ts',
 	'test/studio.test.ts',
@@ -31,6 +33,16 @@ const testFiles = [
 
 function note(message: string): void {
 	console.log(`   > ${message}`)
+}
+
+// buildCLI builds the sibilla CLI of this host, which every test drives. The
+// official CLI it runs is the npm copy, so nothing is downloaded here.
+function buildCLI(): void {
+	const built = spawnSync('make', ['--no-print-directory', 'cli'], { cwd: repoRoot, encoding: 'utf8' })
+	if (built.status !== 0) {
+		throw new Error(`make cli exited ${built.status}:\n${built.stdout ?? ''}${built.stderr ?? ''}`)
+	}
+	if (!existsSync(sibillaPath)) throw new Error(`make cli wrote no binary at ${sibillaPath}`)
 }
 
 function projectName(): string {
@@ -110,6 +122,7 @@ async function main(): Promise<number> {
 	const profileDir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-profile-'))
 	let status = 1
 	try {
+		buildCLI()
 		console.log(`target: ${platform.name} (${platform.apiUrl})`)
 		console.log(`creating project ${name} through the platform API`)
 		const keys = await createProject(name)
@@ -138,6 +151,7 @@ async function main(): Promise<number> {
 	} finally {
 		process.off('SIGINT', onSignal)
 		process.off('SIGTERM', onSignal)
+		cleanupSignIns()
 		if (!stopping && !cleaning) {
 			cleaning = true
 			if (!(await cleanup())) status = 1

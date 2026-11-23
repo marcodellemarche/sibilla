@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { e2eRoot } from '../src/env.ts'
 
-const { projectName, projectRef, platformToken, cliProfile } = suiteContext()
+const { projectName, projectRef, platformToken } = suiteContext()
 
 type TableRow = { name?: string }
 type TablesAnswer = { tables?: (TableRow & { [key: string]: unknown })[] }
@@ -94,7 +94,7 @@ test('the scoped server answers the database, development and functions tools', 
 	// ...the CLI sees it in its own history...
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-mcp-'))
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
-	const options = { workdir, profile: cliProfile, token: platformToken, env: dbEnv() }
+	const options = { workdir, token: platformToken, env: dbEnv() }
 	const linked = cli(['link', '--project-ref', projectRef], options)
 	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
 	const listed = cli(['migration', 'list', '--remote'], options)
@@ -172,7 +172,7 @@ test('the scoped server answers the database, development and functions tools', 
 	// route answers files: the platform holds no text sources of a bundle.
 	const workdirFunctions = mkdtempSync(join(tmpdir(), 'sibilla-mcp-functions-'))
 	cpSync(join(e2eRoot, 'supabase'), join(workdirFunctions, 'supabase'), { recursive: true })
-	const functionsOptions = { workdir: workdirFunctions, profile: cliProfile, token: platformToken, env: dbEnv() }
+	const functionsOptions = { workdir: workdirFunctions, token: platformToken, env: dbEnv() }
 	const functionsLinked = cli(['link', '--project-ref', projectRef], functionsOptions)
 	assert.equal(functionsLinked.status, 0, `link exited ${functionsLinked.status}:\n${functionsLinked.output}`)
 	const functionsDeployed = cli(['functions', 'deploy', '--use-api', '--yes'], functionsOptions)

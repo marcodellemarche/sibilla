@@ -29,6 +29,9 @@ export type Target = {
 	readonly httpPort: number
 	readonly databasePort: number
 	readonly apiUrl: string
+	// platformAddress is what a person types at `sibilla login`: the domain and
+	// the port the platform answers on.
+	readonly platformAddress: string
 	readonly consoleUrl: string
 	readonly mailpitApi: string
 	// kubeconfigPath is the kubeconfig of the cluster the platform runs in.
@@ -45,6 +48,8 @@ export type Target = {
 	studioPublicOrigin(ref: string): string
 	// hostUrl turns a URL the platform printed into one the suite can reach.
 	hostUrl(url: string): string
+	// suiteEmail is the address of the user the rest of the suite signs in as.
+	readonly suiteEmail: string
 	// platformToken is the token of the suite's own user, bootstrapped when the
 	// cache has none.
 	platformToken(): string
@@ -114,6 +119,10 @@ abstract class BaseTarget implements Target {
 		return `https://api.${this.domain}:${this.httpsPort}`
 	}
 
+	get platformAddress(): string {
+		return `https://${this.domain}:${this.httpsPort}`
+	}
+
 	get consoleUrl(): string {
 		return `https://console.${this.domain}:${this.httpsPort}`
 	}
@@ -135,7 +144,7 @@ abstract class BaseTarget implements Target {
 	}
 
 	// suiteEmail is the address of the user the rest of the suite signs in as.
-	protected get suiteEmail(): string {
+	get suiteEmail(): string {
 		return `sibilla-e2e@${this.domain}`
 	}
 

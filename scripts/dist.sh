@@ -66,6 +66,9 @@ mv -f "$cache/linux-amd64/helm" "$cache/helm-$HELM_VERSION"
 	die "the helm binary is not the pinned one (sha256 $HELM_SHA256_AMD64)"
 rmdir "$cache/linux-amd64" 2>/dev/null || true
 
+note "building the sibilla CLI for the four platforms"
+"$here/scripts/cli.sh" --bundle "$work"
+
 mkdir -p "$work/charts" "$work/deploy"
 install -m 0755 "$here/scripts/install.sh" "$work/install.sh"
 install -m 0644 "$here/scripts/manifests.sh" "$work/manifests.sh"
@@ -90,7 +93,7 @@ EOF
 
 # The archive's own checksum, so a copy that went wrong on the way is caught
 # before anything runs as root.
-(cd "$work" && sha256sum install.sh k3s helm images.tar charts/*.tgz deploy/*.yaml versions.env bundle.env >SHA256SUMS)
+(cd "$work" && sha256sum install.sh k3s helm images.tar charts/*.tgz deploy/*.yaml versions.env bundle.env cli/* >SHA256SUMS)
 
 archive="$here/dist/$name.tar.gz"
 rm -f "$archive"
