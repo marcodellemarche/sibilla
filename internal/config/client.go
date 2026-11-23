@@ -143,8 +143,13 @@ func (c *Client) get(path string, into any) error {
 		}
 	case response.StatusCode >= 300 && response.StatusCode < 400:
 		return c.notAPlatform(fmt.Sprintf("it answered the redirect %s", response.Status))
-	case response.StatusCode != http.StatusOK:
+	case response.StatusCode == http.StatusNotFound:
 		return c.notAPlatform(fmt.Sprintf("it answered %s", response.Status))
+	case response.StatusCode != http.StatusOK:
+		return &Error{
+			Message: fmt.Sprintf("%s answered %s for %s", c.BaseURL, response.Status, path),
+			Hint:    "try again in a minute, or ask whoever runs the platform",
+		}
 	}
 
 	if err := json.Unmarshal(body, into); err != nil {
@@ -154,8 +159,7 @@ func (c *Client) get(path string, into any) error {
 }
 
 // notAPlatform is the answer of a server that is not this platform's API, which
-// is what a wrong address reaches. It names the host that was asked and the host
-// the answer should have come from.
+// is what a wrong address reaches.
 func (c *Client) notAPlatform(why string) error {
 	return &Error{
 		Message: fmt.Sprintf("%s did not answer as a Sibilla platform: %s", c.BaseURL, why),

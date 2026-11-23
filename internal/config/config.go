@@ -280,16 +280,10 @@ func SaveCombined(dir, ours, theirs string) (string, error) {
 	}
 	path := PathsFor(dir).Combined
 	joined := append(append(append([]byte{}, first...), '\n'), second...)
-	if err := WriteFile(path, joined); err != nil {
+	if err := writeFile(path, joined); err != nil {
 		return "", err
 	}
 	return path, nil
-}
-
-// WriteFile writes one private file through a temporary name and a rename, which
-// is how every file of the configuration lands.
-func WriteFile(path string, content []byte) error {
-	return writeFile(path, content)
 }
 
 // writeFile writes one private file through a temporary name in the same

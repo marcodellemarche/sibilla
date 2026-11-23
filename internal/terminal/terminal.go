@@ -209,8 +209,8 @@ func (t Table) WriteTo(s Stream) error {
 	}
 	for _, row := range t.Rows {
 		for i, cell := range row {
-			if i < len(widths) && width(cell) > widths[i] {
-				widths[i] = width(cell)
+			if i < len(widths) {
+				widths[i] = max(widths[i], width(Clean(cell)))
 			}
 		}
 	}
@@ -231,7 +231,7 @@ func (t Table) line(cells []string, widths []int, row int, s Stream) string {
 	for i := range widths {
 		cell := ""
 		if i < len(cells) {
-			cell = clean(cells[i])
+			cell = Clean(cells[i])
 		}
 		text := cell
 		switch {
@@ -252,12 +252,12 @@ func (t Table) line(cells []string, widths []int, row int, s Stream) string {
 
 func width(text string) int { return utf8.RuneCountInString(text) }
 
-// clean strips the control characters out of text that came from outside, where
+// Clean strips the control characters out of text that came from outside, where
 // C0, DEL and C1 are what a terminal reads as a command.
-func clean(text string) string {
+func Clean(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r < 0x20 && r != '\t':
+		case r < 0x20:
 			return -1
 		case r == 0x7f:
 			return -1
@@ -304,7 +304,7 @@ type ErrorJSON struct {
 // to do next, in two lines; one JSON document on stderr with --json. The hint is
 // left out when there is none to give.
 func (t Terminal) Error(message, hint string) {
-	message, hint = clean(message), clean(hint)
+	message, hint = Clean(message), Clean(hint)
 	if t.JSON {
 		var document ErrorJSON
 		document.Error.Message = message
@@ -332,7 +332,7 @@ func WriteJSON(w io.Writer, document any) {
 // where the result of a command goes.
 func (t Terminal) Success(message string) {
 	symbols := SymbolsFor(t.Out.UTF8())
-	fmt.Fprintf(t.Out.w, "%s %s\n", t.Out.Green(symbols.Success), clean(message))
+	fmt.Fprintf(t.Out.w, "%s %s\n", t.Out.Green(symbols.Success), Clean(message))
 }
 
 // Step is a step in progress: a small ridge moving sideways on stderr, one line,
@@ -356,7 +356,7 @@ type Step struct {
 
 // Start begins a step. The message is what the step is doing.
 func (t Terminal) Start(message string) *Step {
-	message = clean(message)
+	message = Clean(message)
 	step := &Step{t: t, message: message}
 	step.spinner = t.Err.Spinner() && !t.JSON
 	if !step.spinner {
@@ -401,7 +401,7 @@ func framesFor(utf8 bool) []string {
 }
 
 func (s *Step) end(symbol string, paint func(string) string, message string) {
-	message = clean(message)
+	message = Clean(message)
 	s.mu.Lock()
 	if s.ended {
 		s.mu.Unlock()

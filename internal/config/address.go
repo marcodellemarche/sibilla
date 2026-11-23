@@ -63,7 +63,7 @@ func ParseAddress(raw string) (Address, error) {
 	}
 	if parsed.User != nil {
 		return Address{}, &AddressError{
-			Message: fmt.Sprintf("%q carries credentials", raw),
+			Message: "the platform address carries credentials",
 			Hint:    "type the platform's own address, without a user or a password",
 		}
 	}

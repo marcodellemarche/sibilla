@@ -251,8 +251,8 @@ func (c *cli) whoami(args []string) int {
 			Email   string `json:"email"`
 		}{Address: signedIn.platform.Address, Email: profile.PrimaryEmail})
 	}
-	fmt.Fprintf(c.t.Out.Writer(), "%s\n", profile.PrimaryEmail)
-	fmt.Fprintf(c.t.Out.Writer(), "%s\n", signedIn.platform.Address)
+	fmt.Fprintln(c.t.Out.Writer(), terminal.Clean(profile.PrimaryEmail))
+	fmt.Fprintln(c.t.Out.Writer(), signedIn.platform.Address)
 	return exitOK
 }
 
@@ -367,7 +367,7 @@ func (c *cli) projects(args []string) int {
 			if col != 2 {
 				return value
 			}
-			return paintStatus(c.t.Out, rows[row].Status)
+			return paintStatus(c.t.Out, value)
 		},
 	}
 	for _, row := range rows {

@@ -302,3 +302,17 @@ func TestAnExpiredCertificateSaysSoWithoutTheCAHint(t *testing.T) {
 		t.Fatalf("an expired certificate points at --ca: %q", platform.Hint)
 	}
 }
+
+func TestAServerErrorIsNotAWrongAddress(t *testing.T) {
+	server, ca := platformServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	_, err := clientOf(t, server, "sbp_token", ca).Projects()
+	var platform *Error
+	if !asError(err, &platform) {
+		t.Fatalf("the error is %T, want a platform error", err)
+	}
+	if !strings.Contains(platform.Message, "503") || !strings.Contains(platform.Hint, "try again") {
+		t.Fatalf("a 503 reads as %q, %q", platform.Message, platform.Hint)
+	}
+}

@@ -957,3 +957,31 @@ func TestACertificateAuthorityThatIsNotThereHasAHint(t *testing.T) {
 		t.Fatalf("the error has no hint: %q", h.stderr())
 	}
 }
+
+func TestAnEmptyDoubleDashKeepsTheFlags(t *testing.T) {
+	parsed, err := parse([]string{"--json", "--address", "sibilla.example.com", "--"},
+		merge(boolFlags("--json"), valueFlags("--address")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.given("--json") || parsed.value("--address") != "sibilla.example.com" {
+		t.Fatalf("the flags before -- are lost: %+v", parsed)
+	}
+}
+
+func TestAHostileAnswerReachesTheTerminalWithoutControlCharacters(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	h.usePlatform(fakePlatform(t, map[string]string{
+		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"gh\u001b[2Jisa","status":"NEW\u001b]0;x\u0007"}]`,
+		"/v1/profile":  `{"gotrue_id":"1","primary_email":"a\u001b[2J@example.com","username":"a"}`,
+	}))
+	for _, command := range []string{"projects", "whoami"} {
+		if code := h.run(command); code != exitOK {
+			t.Fatalf("%s: exit = %d: %s", command, code, h.stderr())
+		}
+		if strings.ContainsAny(h.stdout(), "\x1b\x07") {
+			t.Fatalf("%s wrote control characters: %q", command, h.stdout())
+		}
+	}
+}

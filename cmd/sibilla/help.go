@@ -104,7 +104,7 @@ func parse(args []string, known flags) (parsedArgs, error) {
 					hint:    "run sibilla --help for the commands of this CLI",
 				}
 			}
-			return parsedArgs{}, nil
+			return result, nil
 		}
 		if !strings.HasPrefix(arg, "-") {
 			result.positionals = append(result.positionals, arg)
