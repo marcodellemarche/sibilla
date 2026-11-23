@@ -40,8 +40,9 @@ process.on('exit', () => {
 	made.clear()
 })
 
-// aPrivateDirectory makes one of mode 0700 and remembers it.
-function aPrivateDirectory(prefix: string): string {
+// privateDirectory makes one of mode 0700 and remembers it, so a test's own
+// directories go away with this process too.
+export function privateDirectory(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix))
 	chmodSync(dir, 0o700)
 	made.add(dir)
@@ -55,7 +56,7 @@ export function signedInFor(token: string): SignedIn {
 	const kept = signedInByToken.get(token)
 	if (kept !== undefined) return kept
 
-	const signedIn = signIn(token, aPrivateDirectory('sibilla-e2e-config-'))
+	const signedIn = signIn(token, privateDirectory('sibilla-e2e-config-'))
 	signedInByToken.set(token, signedIn)
 	return signedIn
 }
@@ -63,7 +64,7 @@ export function signedInFor(token: string): SignedIn {
 // login signs in into a directory of its own, which is what a test of the
 // configuration's files needs.
 export function login(token: string): SignedIn {
-	return signIn(token, aPrivateDirectory('sibilla-e2e-own-config-'))
+	return signIn(token, privateDirectory('sibilla-e2e-own-config-'))
 }
 
 function signIn(token: string, dir: string): SignedIn {

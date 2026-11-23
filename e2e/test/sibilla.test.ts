@@ -2,11 +2,11 @@
 // pass-through to the official CLI and the rules around it.
 
 import assert from 'node:assert/strict'
-import { chmodSync, cpSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { cli, login, officialCli, sibilla, signedInFor } from '../src/cli.ts'
+import { cli, login, officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { e2eRoot, suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
@@ -14,9 +14,10 @@ const { projectName, projectRef, platformToken } = suiteContext()
 
 type ProjectsJson = { name: string; ref: string; status: string; url: string }[]
 
-// aConfiguration is a private configuration directory of the test's own.
+// aConfiguration is a private configuration directory of the test's own, which
+// goes away when this process exits.
 function aConfiguration(): string {
-	return mkdtempSync(join(tmpdir(), 'sibilla-e2e-own-config-'))
+	return privateDirectory('sibilla-e2e-own-config-')
 }
 
 // signInWith signs in with the right token into a directory the test made.
@@ -47,11 +48,10 @@ test('login with a wrong token exits 1, writes nothing and prints nothing on std
 test('login with the right token writes a private configuration and whoami reads it back', (t) => {
 	// A directory somebody widened and a token file of mode 0644: login puts
 	// both right, so the modes are what login makes and not what the test did.
-	const dir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-own-config-'))
+	const dir = aConfiguration()
 	chmodSync(dir, 0o755)
 	writeFileSync(join(dir, 'token'), 'not a token\n', { mode: 0o644 })
 	chmodSync(join(dir, 'token'), 0o644)
-	t.after(() => rmSync(dir, { recursive: true, force: true }))
 
 	const signedIn = signInWith(platformToken, dir)
 	const result = sibilla(['whoami', '--json'], { signedIn })
@@ -117,7 +117,7 @@ test('projects piped has no escape sequence', () => {
 })
 
 test('link by project name links it, and an unknown name exits 1', () => {
-	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-link-'))
+	const workdir = privateDirectory('sibilla-e2e-link-')
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 	const signedIn = signedInFor(platformToken)
 
@@ -135,7 +135,7 @@ test('link by project name links it, and an unknown name exits 1', () => {
 
 test('a passed-through command exits and prints what the official CLI does', () => {
 	const signedIn = signedInFor(platformToken)
-	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-passthrough-'))
+	const workdir = privateDirectory('sibilla-e2e-passthrough-')
 
 	const good = cli(['projects', 'list', '--output-format', 'json'], { signedIn, workdir })
 	assert.equal(good.status, 0, `projects list exited ${good.status}:\n${good.output}`)
@@ -160,7 +160,7 @@ test('--profile is refused with 2', () => {
 
 test('signed out, db push exits 1 and runs nothing', () => {
 	const dir = aConfiguration()
-	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-signedout-'))
+	const workdir = privateDirectory('sibilla-e2e-signedout-')
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 
 	const result = sibilla(['db', 'push', '--remote', '--yes', '--workdir', workdir], {
@@ -176,7 +176,7 @@ test('signed out, db push exits 1 and runs nothing', () => {
 
 test('the caller\'s token and profile pointing elsewhere change nothing', () => {
 	const signedIn = signedInFor(platformToken)
-	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-e2e-callerenv-'))
+	const workdir = privateDirectory('sibilla-e2e-callerenv-')
 	const otherProfile = join(workdir, 'other.yaml')
 	// A profile of another platform: if it reached the official CLI, the
 	// projects would come from there and not from ours.
