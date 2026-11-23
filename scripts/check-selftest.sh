@@ -108,6 +108,11 @@ test('a test with a type error', () => {
 EOF
 }
 
+# The token keeps its shape, so only the contrast rule can catch it.
+break_designtokens() {
+	sed -i '0,/--sib-muted: #a3abb2;/s//--sib-muted: #4a5058;/' "$1/docs/design/tokens.css"
+}
+
 case_check() {
 	local name=$1 expected_step=$2 apply=$3
 	shift 3
@@ -165,6 +170,8 @@ case_check gotest "go test" break_gotest badtest_test.go sibilla/cmd/sibilla-api
 case_check compile "go vet" break_compile cmd/sibilla-api/badcompile.go
 # tsc prints the path relative to e2e/, which is where the check runs it.
 case_check e2etypecheck "e2e typecheck" break_e2etypecheck test/badtype.test.ts
+# The design check prints the file, the token, the theme and the ratio.
+case_check designtokens "design tokens" break_designtokens docs/design/tokens.css "muted #4a5058 on bg #14171a in dark is 2.21:1"
 
 if [ "$failures" -ne 0 ]; then
 	printf '\n%d self-test case(s) failed\n' "$failures"

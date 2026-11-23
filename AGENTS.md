@@ -40,6 +40,7 @@ Sibilla is a self-hosted platform that runs many isolated Supabase projects on y
 | Decisions, one per file | `docs/decisions/` |
 | Phases and exit criteria | `docs/roadmap.md` |
 | Upstream facts we verified, with sources | `docs/research/` |
+| The look of the console and of the CLI | `docs/design/system.md` |
 | Task briefs and how to write one | `docs/tasks/` |
 | Throwaway experiments | `spikes/` |
 

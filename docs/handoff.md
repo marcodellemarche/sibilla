@@ -1,6 +1,18 @@
 # Handoff
 
-Written 2026-11-23 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 034. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 is done, 035 is next.
+Written 2026-11-23 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 035. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 and 035 are done, 036 (the `sibilla` CLI) is next.
+
+## Task 035, the design system (closed 2026-11-23)
+
+Brief `docs/tasks/done/035-design-system.md`, built by `model-b` through pi (session `sibilla-035`), one review round, finished by the planner. Everything is in `docs/design/`: `system.md` is the document, `tokens.css` the only place with color values, `check.mjs` the `design tokens` step of `make check`. It is a proposal; the next tasks use it without waiting.
+
+For Marco to look at: open `docs/design/preview.html` in a browser and run `docs/design/terminal-preview.sh` in a terminal, then the four questions under "For Marco" in `system.md` (pasture green or the blue for the main action; dark when the browser states no preference; the 16 ANSI colors in the CLI; the mark, whose arch nearly disappears at 16 px).
+
+Verified by the planner on the arm64 server: `make check` and `check-selftest` all PASS, `make e2e` 54 of 54 twice from scratch, each break of the brief fails with the token named, the terminal preview prints no escape when piped or with `TERM=dumb` and no color with `NO_COLOR`, the page at 1280 px in Chromium has no sideways scroll. The palette's contrast was recomputed with a separate script.
+
+Choices made alone (reversible): the palette itself; a green away from Supabase's hue as the main action; in progress is `info`, not `warning`; `check.mjs` guards colors and files only, never wording. The samples write `https://<site address>` for a deployed site, because the host is decided with the deploys task.
+
+Noticed, not fixed: the console's templates hard-code `http://<ref>.sibilla.localhost:18000` and `--profile sibilla-local`, wrong on a real install; fix it when the console takes the design system (the deploys page task, or a small one of its own). Marco's container `app-caddy-1` on the server has been stopped (exit 128) since about 2026-11-20; we did not touch it.
 
 ## Task 034, auth URL settings (closed 2026-11-23)
 
@@ -16,12 +28,11 @@ CI: GitHub Actions does not start (billing). Marco answered to push `main` on th
 
 ## Do next
 
-Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 035:
+Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 036:
 
-1. The design system (035): `docs/design/system.md`, a proposal themed on the Sibillini mountains (palette with light and dark values, type, spacing, terminal styles for the CLI: colors, symbols, spinners, tables), close enough to Supabase's look that its users feel at home but never its name or logo. Write it, use it, and list in the handoff what Marco should look at; he approves or corrects it later, so do not block on him. It is a document task: a brief for pi with the facts it needs (the console's current styles in `cmd/sibilla-console/templates/layout.html`, what a terminal can show with and without color, `NO_COLOR`), and the planner reviews it for taste and consistency.
-2. The `sibilla` CLI (decision 0019): Go, `cmd/sibilla`; `login` (asks the platform address and a token, or takes them as flags, writes the profile and keeps the token with private file modes), `logout`, `whoami`, `projects`, `link`; every other command passed to the pinned official CLI with `--profile`, the token and the platform CA when the install uses a private one; `--json` and `NO_COLOR`; the pinned official CLI version in `deploy/versions.env`. Ship it in the install bundle for amd64 and arm64. The e2e suite runs its backend steps through it. Uses the design system's terminal styles.
-3. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default, now that task 034 stores `site_url`), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
-4. The console's deploys page.
+1. The `sibilla` CLI (decision 0019): Go, `cmd/sibilla`; `login` (asks the platform address and a token, or takes them as flags, writes the profile and keeps the token with private file modes), `logout`, `whoami`, `projects`, `link`; every other command passed to the pinned official CLI with `--profile`, the token and the platform CA when the install uses a private one; `--json` and `NO_COLOR`; the pinned official CLI version in `deploy/versions.env`. Ship it in the install bundle for amd64 and arm64. The e2e suite runs its backend steps through it. Follows "The terminal" and "Voice" in `docs/design/system.md` to the letter (streams, symbols, spinner, exit codes, banner); `terminal-preview.sh` is the reference for how it looks.
+2. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default, now that task 034 stores `site_url`), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
+3. The console's deploys page, and the console on `tokens.css`.
 
 ## Product direction (2026-11-23)
 
@@ -83,6 +94,7 @@ Things learned in this run:
 - `docker pull repo:tag@digest` stores the image without its tag, and `docker tag` refuses a target that holds a digest. `ensure_host_image` in `scripts/env.sh` handles both: the pin is pulled, and tagged with the reference the client asks for only when that differs.
 - `functions delete` needs `--yes` under `--agent yes`.
 - An orphaned `tail -f` of the earlier `arm64` longrun's log was spinning a full core since 2026-11-20; the planner killed it. If the host feels slow, look for leftovers like that first (`ps -eo pid,etime,pcpu,args --sort=-pcpu | head`).
+- Free space during an e2e run on the arm64 server goes from about 25 GB down to 11 GB (90% used): start one with at least 20 GB free.
 - pi tends to rerun the whole verification sequence (about 45 minutes here) more than once. Tell it the planner reruns it, and give it a timeout that leaves room for its report.
 - The repository's commits carry no trailers (`AGENTS.md`), whatever a harness suggests.
 - `make env-up` on this host spends about 17 minutes importing images into the node; a whole verification sequence takes about 50 minutes.
