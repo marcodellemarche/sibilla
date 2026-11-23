@@ -126,13 +126,15 @@ vector:
 
 # auth.config is a list: it replaces the chart's whole default list.
 # Mail goes to the configured SMTP server with no autoconfirm, so a sign-up or
-# a magic link really produces an email pointing at the project URL.
+# a magic link really produces an email pointing at the project URL. The two
+# URL settings come from the caller and are quoted as YAML strings, because
+# they carry what a project's owner typed.
 auth:
   config:
     - name: GOTRUE_SITE_URL
-      value: "{{.PublicURL}}"
+      value: {{yamlString .SiteURL}}
     - name: GOTRUE_URI_ALLOW_LIST
-      value: "{{.PublicURL}}"
+      value: {{yamlString .URIAllowList}}
     - name: GOTRUE_DISABLE_SIGNUP
       value: "false"
     - name: GOTRUE_EXTERNAL_EMAIL_ENABLED

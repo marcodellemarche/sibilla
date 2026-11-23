@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"text/template"
 
@@ -11,6 +12,13 @@ import (
 
 //go:embed values-project.yaml.tmpl
 var valuesTemplate string
+
+// AuthSettings are the auth URL settings a project's owner sets: where a
+// sign-in lands by default, and which other origins may finish it.
+type AuthSettings struct {
+	SiteURL      string
+	URIAllowList string
+}
 
 // valuesData is what the values template substitutes.
 type valuesData struct {
@@ -25,6 +33,9 @@ type valuesData struct {
 	SMTPHost       string
 	SMTPPort       int
 	SMTPSender     string
+	// The two auth URL settings, rendered as YAML strings.
+	SiteURL      string
+	URIAllowList string
 	// The Edge Runtime's parts: the image of the runtime itself, the main
 	// service's ConfigMap, the image the sync sidecar runs (the API's own) and
 	// where the sidecar reaches the platform API from inside the cluster.
@@ -36,18 +47,21 @@ type valuesData struct {
 
 // values renders the chart values for a project and parses them into what the
 // Helm SDK takes.
-func (e *Engine) values(ref string) (map[string]any, error) {
+func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
 	if err := ValidateRef(ref); err != nil {
 		return nil, err
 	}
 
-	tmpl, err := template.New("values-project").Option("missingkey=error").Parse(valuesTemplate)
+	tmpl, err := template.New("values-project").Option("missingkey=error").
+		Funcs(template.FuncMap{"yamlString": yamlString}).Parse(valuesTemplate)
 	if err != nil {
 		return nil, fmt.Errorf("engine: parse the values template: %w", err)
 	}
 
 	data := valuesData{
 		PublicURL:              e.PublicURL(ref),
+		SiteURL:                auth.SiteURL,
+		URIAllowList:           auth.URIAllowList,
 		EdgeRuntimeImage:       e.versions.EdgeRuntimeImage,
 		FunctionsMainConfigMap: FunctionsMainConfigMapName,
 		APIImage:               e.config.APIImage,
@@ -73,4 +87,15 @@ func (e *Engine) values(ref string) (map[string]any, error) {
 		return nil, fmt.Errorf("engine: parse the values for %s: %w", ref, err)
 	}
 	return values, nil
+}
+
+// yamlString renders a value as one YAML double-quoted scalar, so a quote, a
+// newline or a template's own braces in it cannot change the document around
+// it. A JSON string is one: the escapes it uses are YAML's.
+func yamlString(value string) (string, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }

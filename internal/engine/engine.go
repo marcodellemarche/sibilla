@@ -46,6 +46,12 @@ var (
 	// ErrInstallFailed is a project whose last release revision failed. The
 	// caller deletes and recreates it.
 	ErrInstallFailed = errors.New("engine: the install failed")
+	// ErrNotDeployed is a project whose release is not deployed, so there is
+	// nothing to change its settings on.
+	ErrNotDeployed = errors.New("engine: the project is not deployed")
+	// ErrUpgradeInProgress is a project whose last upgrade or rollback has not
+	// finished and may still be running. The caller tries again later.
+	ErrUpgradeInProgress = errors.New("engine: an upgrade is in progress")
 )
 
 // Config is what the engine needs to know about its surroundings.
@@ -196,6 +202,8 @@ func NewRef() (string, error) {
 // namespace always carries the token the hash belongs to.
 type CreateParams struct {
 	SyncToken string
+	// Auth is the project's auth URL settings.
+	Auth AuthSettings
 }
 
 func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) error {
@@ -233,7 +241,7 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 		return nil
 	}
 
-	values, err := e.values(ref)
+	values, err := e.values(ref, params.Auth)
 	if err != nil {
 		return err
 	}
@@ -256,6 +264,62 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 	install.Description = "sibilla engine create"
 	if _, err := install.RunWithContext(ctx, loaded, values); err != nil {
 		return fmt.Errorf("engine: install project %s: %w", ref, err)
+	}
+	return nil
+}
+
+// ApplyAuthSettings puts new auth URL settings on a deployed project through a
+// Helm upgrade, which makes the operator roll the auth Deployment. An upgrade
+// a dead process left pending is rolled back first (see upgradeDecision). A
+// project with no deployed release is ErrNotDeployed: nothing here creates one.
+func (e *Engine) ApplyAuthSettings(ctx context.Context, ref string, auth AuthSettings) error {
+	if err := ValidateRef(ref); err != nil {
+		return err
+	}
+
+	actions, err := e.actionConfig(ref)
+	if err != nil {
+		return err
+	}
+	history, err := actions.Releases.History(ref)
+	if err != nil {
+		if errors.Is(err, driver.ErrReleaseNotFound) {
+			return fmt.Errorf("%w: %s has no release", ErrNotDeployed, ref)
+		}
+		return fmt.Errorf("engine: read the release history of %s: %w", ref, err)
+	}
+	rollbackTo, err := upgradeDecision(history, time.Now(), e.installTTL)
+	if err != nil {
+		return fmt.Errorf("project %s: %w", ref, err)
+	}
+	if rollbackTo > 0 {
+		rollback := action.NewRollback(actions)
+		rollback.Version = rollbackTo
+		rollback.WaitStrategy = kube.StatusWatcherStrategy
+		rollback.Timeout = e.installTTL
+		rollback.Description = "sibilla engine recover an abandoned upgrade"
+		if err := rollback.Run(ref); err != nil {
+			return fmt.Errorf("engine: roll %s back to revision %d: %w", ref, rollbackTo, err)
+		}
+	}
+
+	values, err := e.values(ref, auth)
+	if err != nil {
+		return err
+	}
+	loaded, err := e.loadChart()
+	if err != nil {
+		return err
+	}
+
+	upgrade := action.NewUpgrade(actions)
+	upgrade.Namespace = ref
+	upgrade.WaitStrategy = kube.StatusWatcherStrategy
+	upgrade.Timeout = e.installTTL
+	upgrade.RollbackOnFailure = true
+	upgrade.Description = "sibilla engine auth settings"
+	if _, err := upgrade.RunWithContext(ctx, ref, loaded, values); err != nil {
+		return fmt.Errorf("engine: apply the auth settings of %s: %w", ref, err)
 	}
 	return nil
 }
@@ -290,11 +354,14 @@ func (e *Engine) Delete(ctx context.Context, ref string) error {
 	return e.waitNamespaceGone(ctx, ref)
 }
 
-// statusDeployed is the status of a release that finished installing. The
-// other statuses come from Helm; only these two matter to Create.
+// The Helm release statuses Create and ApplyAuthSettings act on.
 const (
-	statusDeployed       = "deployed"
-	statusPendingInstall = "pending-install"
+	statusDeployed        = "deployed"
+	statusPendingInstall  = "pending-install"
+	statusSuperseded      = "superseded"
+	statusPendingUpgrade  = "pending-upgrade"
+	statusPendingRollback = "pending-rollback"
+	statusFailed          = "failed"
 )
 
 // lastReleaseStatus is the status of the project's last release revision, or
@@ -312,6 +379,43 @@ func (e *Engine) lastReleaseStatus(ctx context.Context, ref string) (string, err
 		return "", fmt.Errorf("engine: read the release history of %s: %w", ref, err)
 	}
 	return lastStatus(history), nil
+}
+
+// upgradeDecision says which revision to roll back to before upgrading (0 for
+// none). A live upgrade gives up after ttl, so one pending for longer is dead.
+func upgradeDecision(history []release.Releaser, now time.Time, ttl time.Duration) (int, error) {
+	newest, newestStatus, startedAt := 0, "", time.Time{}
+	lastGood := 0
+	for _, entry := range history {
+		accessor, err := release.NewAccessor(entry)
+		if err != nil {
+			continue
+		}
+		version, status := accessor.Version(), accessor.Status()
+		if version >= newest {
+			newest, newestStatus, startedAt = version, status, accessor.DeployedAt()
+		}
+		if (status == statusDeployed || status == statusSuperseded) && version > lastGood {
+			lastGood = version
+		}
+	}
+
+	switch newestStatus {
+	case statusDeployed:
+		return 0, nil
+	case statusPendingUpgrade, statusPendingRollback, statusFailed:
+		if newestStatus != statusFailed && now.Sub(startedAt) < ttl {
+			return 0, fmt.Errorf("%w: the release is %s since %s", ErrUpgradeInProgress, newestStatus, startedAt.UTC().Format(time.RFC3339))
+		}
+		if lastGood == 0 || lastGood == newest {
+			return 0, fmt.Errorf("%w: the release is %s with no earlier revision to go back to", ErrNotDeployed, newestStatus)
+		}
+		return lastGood, nil
+	case "":
+		return 0, fmt.Errorf("%w: there is no release", ErrNotDeployed)
+	default:
+		return 0, fmt.Errorf("%w: the release is %s", ErrNotDeployed, newestStatus)
+	}
 }
 
 // createAction is what Create does about a project that has, or has not, a

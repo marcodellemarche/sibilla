@@ -18,6 +18,7 @@ const testFiles = [
 	'test/cli.test.ts',
 	'test/functions.test.ts',
 	'test/keys.test.ts',
+	'test/auth-config.test.ts',
 	'test/mcp.test.ts',
 	'test/secrets.test.ts',
 	'test/router.test.ts',

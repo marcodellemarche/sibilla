@@ -32,6 +32,8 @@ Every route is behind the access token and checks that the token's user belongs 
 | `GET /v1/projects/{ref}/config/auth/signing-keys` | the SigningKeys, ES256 in use and HS256 previously used |
 | `GET /v1/projects/{ref}/config/auth/signing-keys/{id}` | one SigningKey by its id; `legacy` names the HS256 one |
 | `GET /v1/projects/{ref}/config/auth/signing-keys/legacy` | the HS256 SigningKey, previously used |
+| `GET /v1/projects/{ref}/config/auth` | the project's auth URL settings and the ones the platform fixes |
+| `PATCH /v1/projects/{ref}/config/auth` | 200 with the same body, the settings written for the reconciler to apply |
 | `GET /v1/projects/{ref}/config/storage` | the constant storage config |
 | `GET /v1/projects/{ref}/config/database/pooler` | an empty list: the stack runs no Supavisor |
 | `POST /v1/projects/{ref}/cli/login-role` | 201 with `role`, `password` and `ttl_seconds`: a temporary database role for `db push` |
@@ -113,6 +115,33 @@ The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the
 - The network-bans routes (`GET` and `DELETE /v1/projects/{ref}/network-bans`). The CLI asks only after three failed connection attempts as the temporary login role, best effort, and never needed them here. Serving them would mean 404 is what a CLI gets today from our API for any route we do not have.
 - `project_admin_read` routes (`GET /v1/projects/{ref}` in the CLI's permission catalog). Our `GET /v1/projects/{ref}` already answers what the pull needs.
 
+### Auth URL settings
+
+`GET` and `PATCH /v1/projects/{ref}/config/auth` are the two settings a project's owner controls, plus the ones the platform fixes for every project. Both answer the same body, so a PATCH answers what a GET would answer after it.
+
+| Field | Where it comes from |
+|---|---|
+| `site_url` | the store; a project whose owner never set it gets its own URL, `https://<ref>.<domain>[:<port>]` |
+| `uri_allow_list` | the store, as one comma-separated string |
+| `disable_signup` | `false` |
+| `external_email_enabled` | `true` |
+| `external_anonymous_users_enabled` | `false` |
+| `mailer_autoconfirm` | `false` |
+| `external_phone_enabled` | `false` |
+| `smtp_max_frequency` | `1`, the whole seconds of the template's `GOTRUE_SMTP_MAX_FREQUENCY=1s` |
+
+Those six are the `auth.config` entries of `internal/engine/values-project.yaml.tmpl` that are neither a URL nor an address, so they are the settings the platform really fixes; `fixedAuthValues` in `cmd/sibilla-api/authconfig.go` is the one list they come from, and a test keeps it equal to the template's values. Every other field of `AuthConfigResponse` is left out: `mailer_otp_exp`, `jwt_exp`, the SMTP address, the providers and the rest are not answered as values nothing behind them would honour.
+
+`PATCH` takes `UpdateAuthConfigBody`. `site_url` must be an absolute `http` or `https` URL with a host, at most 2048 bytes, and without a comma (the published schema refuses one, because the dashboard sends the pair in a form field). `uri_allow_list` is split on `,`, the entries are trimmed and the empty ones dropped; at most 100 entries, each at most 2048 bytes, each an absolute `http(s)` URL or a glob over one with `.` and `/` as separators. That is exactly what GoTrue matches a redirect against: `internal/conf/configuration.go` compiles every entry with `glob.MustCompile(uri, '.', '/')` into `URIAllowListMap`, and `internal/utilities/request.go` matches the redirect against it with the fragment cut off. `MustCompile` panics on a pattern it cannot parse, so an entry that does not compile is refused here rather than rolled into the project's auth: `https://[` is 400, `https://app.example.test/**` is not.
+
+Any other field is absent or `null` (leave it alone) or equal to what `GET` answers (the CLI sends the whole config, and refusing a no-op would refuse a legitimate push). Anything else is 400 with a message naming every such field as not supported by this platform. A body that changes nothing moves no revision and rolls nothing.
+
+A change is stored with a revision that grows on every write, and its audit row names the fields (`site_url`, `uri_allow_list`) and the revision, never their values. The reconciler applies the new revision, usually within a minute (the e2e suite allows two): it picks the project up on its next five-second pass, runs a Helm upgrade of the project's chart with the values rendered again, and records the revision it applied. The operator turns the `Auth` resource's `config` into the GoTrue Deployment's environment and the Deployment is rolled, so **GoTrue restarts on every change**, once per change. The upgrade renders every value again, so it also brings any change to the values template since the project's last install or upgrade.
+
+The same project rules as the other routes: another organization's project and an unknown ref are 404, a project that is not healthy is 409.
+
+Limits: one change at a time per project (the reconciler's per-project claim is the same one create and delete take), a change that fails to apply is logged and retried on the next pass while the project stays `healthy`, and a second PATCH that lands while the first is being applied is applied by the pass after it. Two PATCHes at the same moment that each set a different field are last writer wins on the pair: each request reads the current settings and writes both, so the later one can put back the field the earlier one changed.
+
 ### Secrets
 
 A project's secrets live in one Secret in the project's namespace, `sibilla-secrets`, one key per name. The API creates it on the first write; that Secret is where the Edge Runtime will read them as its environment. The write time of each key is kept in the `sibilla.dev/updated-at` annotation, because a Secret's own timestamp moves on every write.
@@ -129,15 +158,18 @@ The call is `GET http://<fullname>-meta.<ref>.svc.cluster.local:8080/generators/
 
 ## The reconciler
 
-A loop in the API process, started at boot, every five seconds. It keeps no state: it reads the projects in `creating` and `deleting` from the store and works on them in goroutines of their own, so a slow install does not hold up the others. One project's error is logged and does not stop the loop. A project already being worked on is not started twice.
+A loop in the API process, started at boot, every five seconds. It keeps no state: it reads the projects in `creating` and `deleting`, and the healthy ones whose auth settings revision is ahead of the applied one, from the store and works on them in goroutines of their own, so a slow install does not hold up the others. One project's error is logged and does not stop the loop. A project already being worked on is not started twice.
 
 | Status | Step |
 |---|---|
 | `creating` | `engine.Create`, then `engine.Status`: `Ready` moves it to `healthy`, `Failed` or `ErrInstallFailed` to `failed`, otherwise wait |
 | `creating`, an install that died | `engine.Status`: `Ready` moves it to `healthy`; otherwise `engine.Delete` and the next pass installs it from scratch |
 | `deleting` | `engine.Delete`, then `MarkProjectDeleted`; a failed delete stays `deleting` and is retried on the next pass |
+| `healthy`, auth revision ahead of the applied one | `engine.ApplyAuthSettings` (a Helm upgrade), then the applied revision moves up; a failure is logged, the revision stays pending and the project stays `healthy` |
 
 A release that never finished installing (`pending-install`) is what a process killed mid-install leaves behind, and nothing else will ever finish it. So the reconciler removes that project and lets the next pass install it again, which is also what makes a restart of the API mid-install safe.
+
+An upgrade that applies auth settings and dies with the API leaves the release `pending-upgrade`, and Helm refuses every later upgrade while it is. Once it is older than the engine's 10 minute install timeout, which a live upgrade never outlives, the engine rolls the release back to its last good revision and upgrades again; a younger one is left alone and retried. So after an API restart mid-upgrade, the settings land within about 10 minutes.
 
 A project in `creating` for longer than 15 minutes is moved to `failed`, with the reason in the audit event. The deadline is what catches an install that leaves no trace: the operator deletes a finished Job after 30 seconds, so a failed Job is visible only briefly.
 

@@ -54,6 +54,22 @@ func (b storeBackend) SetProjectStatusWithReason(ctx context.Context, actor stor
 	return b.s.SetProjectStatusWithReason(ctx, actor, ref, status, reason)
 }
 
+func (b storeBackend) ProjectAuthSettings(ctx context.Context, ref string) (store.ProjectAuthSettings, error) {
+	return b.s.ProjectAuthSettings(ctx, ref)
+}
+
+func (b storeBackend) SetProjectAuthSettings(ctx context.Context, actor store.Actor, ref string, params store.ProjectAuthSettingsParams) (store.ProjectAuthSettings, error) {
+	return b.s.SetProjectAuthSettings(ctx, actor, ref, params)
+}
+
+func (b storeBackend) ProjectsWithPendingAuthSettings(ctx context.Context) ([]store.Project, error) {
+	return b.s.ProjectsWithPendingAuthSettings(ctx)
+}
+
+func (b storeBackend) MarkAuthSettingsApplied(ctx context.Context, ref string, revision int) (store.ProjectAuthSettings, error) {
+	return b.s.MarkAuthSettingsApplied(ctx, ref, revision)
+}
+
 func (b storeBackend) MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error) {
 	return b.s.MarkProjectDeleted(ctx, actor, ref)
 }

@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"sibilla/internal/engine"
+	"sibilla/internal/store"
+)
+
+// authSettingsOf reads a project's settings, its own URL for both when its
+// owner never set any.
+func (a *api) authSettingsOf(ctx context.Context, project store.Project) (authSettings, error) {
+	stored, err := a.backend.ProjectAuthSettings(ctx, project.Ref)
+	if err != nil {
+		return authSettings{}, err
+	}
+	return withDefaults(stored, a.engine.PublicURL(project.Ref)), nil
+}
+
+// withDefaults fills in what a project never had: a project created without
+// settings gets its own URL for both, which is what the values template renders.
+func withDefaults(stored store.ProjectAuthSettings, own string) authSettings {
+	settings := authSettings{SiteURL: own, URIAllowList: own}
+	if stored.SiteURL != nil {
+		settings.SiteURL = *stored.SiteURL
+	}
+	if stored.URIAllowList != nil {
+		settings.URIAllowList = *stored.URIAllowList
+	}
+	return settings
+}
+
+// authConfigOf builds the answer both routes give: the settings, then the ones
+// the platform fixes for every project.
+func authConfigOf(settings authSettings) (authConfigResponse, error) {
+	response, err := fixedAuthResponse()
+	if err != nil {
+		return authConfigResponse{}, err
+	}
+	response.SiteURL = settings.SiteURL
+	response.URIAllowList = settings.URIAllowList
+	return response, nil
+}
+
+// healthyAuthProject is the project check both auth config routes start with:
+// another organization's project and an unknown ref are 404, a project that is
+// not healthy is 409.
+func (a *api) healthyAuthProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
+	project, ok := a.projectForUser(w, r, user)
+	if !ok {
+		return store.Project{}, false
+	}
+	if project.Status != store.ProjectHealthy {
+		writeError(w, http.StatusConflict,
+			"project "+project.Ref+" is "+managementStatus(project.Status)+", its auth settings are not ready")
+		return store.Project{}, false
+	}
+	return project, true
+}
+
+// handleAuthConfigGet answers the project's auth URL settings.
+func (a *api) handleAuthConfigGet(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.healthyAuthProject(w, r, user)
+	if !ok {
+		return
+	}
+	settings, err := a.authSettingsOf(r.Context(), project)
+	if err != nil {
+		a.logger.Printf("read the auth settings of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project's auth settings")
+		return
+	}
+	a.writeAuthConfig(w, project, settings)
+}
+
+// handleAuthConfigUpdate takes UpdateAuthConfigBody. A field this platform does
+// not support is refused, unless the caller sends what GET already answers.
+func (a *api) handleAuthConfigUpdate(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.healthyAuthProject(w, r, user)
+	if !ok {
+		return
+	}
+	settings, err := a.authSettingsOf(r.Context(), project)
+	if err != nil {
+		a.logger.Printf("read the auth settings of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project's auth settings")
+		return
+	}
+	current, err := authConfigOf(settings)
+	if err != nil {
+		a.logger.Printf("build the auth config of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project's auth settings")
+		return
+	}
+
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "the request body is not valid JSON")
+		return
+	}
+	unsupported, err := unsupportedAuthFields(body, current)
+	if err != nil {
+		a.logger.Printf("read the auth config body of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project's auth settings")
+		return
+	}
+	if len(unsupported) > 0 {
+		writeError(w, http.StatusBadRequest, "this platform does not support these auth settings: "+
+			strings.Join(unsupported, ", ")+"; it sets site_url and uri_allow_list only")
+		return
+	}
+
+	wanted := settings
+	if raw, ok := body["site_url"]; ok && !isNull(raw) {
+		if err := json.Unmarshal(raw, &wanted.SiteURL); err != nil {
+			writeError(w, http.StatusBadRequest, "site_url must be a string")
+			return
+		}
+	}
+	entries := authAllowListEntries(settings.URIAllowList)
+	if raw, ok := body["uri_allow_list"]; ok && !isNull(raw) {
+		var list string
+		if err := json.Unmarshal(raw, &list); err != nil {
+			writeError(w, http.StatusBadRequest, "uri_allow_list must be a string of comma-separated entries")
+			return
+		}
+		entries = authAllowListEntries(list)
+	}
+	wanted.URIAllowList = joinAuthAllowList(entries)
+
+	if err := validateSiteURL(wanted.SiteURL); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateAllowList(entries); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Nothing to write: the answer is what GET would give, and no revision
+	// moves, so the auth Deployment is not rolled for a no-op.
+	if wanted == settings {
+		writeJSON(w, http.StatusOK, current)
+		return
+	}
+
+	updated, err := a.backend.SetProjectAuthSettings(r.Context(), store.Actor{UserID: user.ID}, project.Ref,
+		store.ProjectAuthSettingsParams{SiteURL: wanted.SiteURL, URIAllowList: wanted.URIAllowList})
+	switch {
+	case errors.Is(err, store.ErrNotMember):
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	case err != nil:
+		a.logger.Printf("write the auth settings of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot write the project's auth settings")
+		return
+	}
+	a.logger.Printf("auth settings of %s at revision %d, the reconciler applies them", project.Ref, updated.Revision)
+	a.writeAuthConfig(w, project, wanted)
+}
+
+// writeAuthConfig answers with what GET would answer for these settings.
+func (a *api) writeAuthConfig(w http.ResponseWriter, project store.Project, settings authSettings) {
+	response, err := authConfigOf(settings)
+	if err != nil {
+		a.logger.Printf("build the auth config of %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project's auth settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// engineAuthSettings is what a project's install gets: its own settings, or its
+// own URL for both when its owner never set any.
+func (r *reconciler) engineAuthSettings(ctx context.Context, ref string) (engine.AuthSettings, error) {
+	stored, err := r.backend.ProjectAuthSettings(ctx, ref)
+	if err != nil {
+		return engine.AuthSettings{}, err
+	}
+	return engine.AuthSettings(withDefaults(stored, r.engine.PublicURL(ref))), nil
+}
+
+// applyAuthSettings hands a healthy project's new settings to the engine and
+// records that the cluster has that revision. A failure is logged and left
+// pending: the next pass tries again, and the project stays healthy.
+func (r *reconciler) applyAuthSettings(ctx context.Context, project store.Project) {
+	stored, err := r.backend.ProjectAuthSettings(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: auth settings of %s: %v", project.Ref, err)
+		return
+	}
+	if !stored.Pending() {
+		return
+	}
+
+	// The values and the revision come from one read, so a change that lands
+	// meanwhile stays pending instead of being marked applied.
+	auth := engine.AuthSettings(withDefaults(stored, r.engine.PublicURL(project.Ref)))
+	if err := r.engine.ApplyAuthSettings(ctx, project.Ref, auth); err != nil {
+		r.logger.Printf("reconciler: apply the auth settings of %s: %v", project.Ref, err)
+		return
+	}
+	if _, err := r.backend.MarkAuthSettingsApplied(ctx, project.Ref, stored.Revision); err != nil {
+		r.logger.Printf("reconciler: mark the auth settings of %s applied: %v", project.Ref, err)
+	}
+}
