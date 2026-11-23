@@ -74,9 +74,16 @@ function authEnv(): { siteURL: string; allowList: string; rolledOut: boolean } {
 	const running = kubectl(['-n', projectRef, 'get', 'pods', '-l', 'app.kubernetes.io/name=auth',
 		'-o', 'jsonpath={range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\\n"}{end}'])
 	const pods = running.split('\n').filter((name) => name.trim() !== '')
-	const env = pods.length === 0 ? '' : kubectl([
-		'-n', projectRef, 'exec', pods[0] as string, '--', 'printenv',
-	])
+	let env = ''
+	if (pods.length > 0) {
+		try {
+			env = kubectl(['-n', projectRef, 'exec', pods[0] as string, '--', 'printenv'])
+		} catch {
+			// During a rollout the old pod is still Running while its container
+			// stops, and exec answers "container not found": not rolled out yet.
+			return { siteURL: '', allowList: '', rolledOut: false }
+		}
+	}
 	const values = new Map<string, string>()
 	for (const line of env.split('\n')) {
 		const [name, ...rest] = line.split('=')
