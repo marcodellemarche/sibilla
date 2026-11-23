@@ -81,7 +81,7 @@ func (s *sitesServer) serveSite(w http.ResponseWriter, r *http.Request, ref stri
 func (s *sitesServer) lookup(ctx context.Context, site store.LiveSite, cleaned string, navigation bool) (store.SiteFile, int, string, error) {
 	// The platform's own folder is never served out of a deploy, and nothing
 	// under it falls back either.
-	if strings.HasPrefix(cleaned, reservedSitePath+"/") || cleaned == reservedSitePath {
+	if isReserved(cleaned) {
 		return store.SiteFile{}, 0, "", store.ErrNotFound
 	}
 

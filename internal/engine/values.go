@@ -26,6 +26,7 @@ type valuesData struct {
 	TLSSecretName  string
 	Host           string
 	StudioHost     string
+	SiteHost       string
 	IngressClass   string
 	TLSIssuer      string
 	IngressTLS     string
@@ -69,6 +70,7 @@ func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
 		TLSSecretName:          e.TLSSecretName(ref),
 		Host:                   e.Host(ref),
 		StudioHost:             e.StudioHost(ref),
+		SiteHost:               e.SiteHost(ref),
 		IngressClass:           e.config.IngressClass,
 		TLSIssuer:              e.config.TLSIssuer,
 		IngressTLS:             e.IngressTLSSecretName(ref),

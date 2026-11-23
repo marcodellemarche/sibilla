@@ -18,6 +18,7 @@ ingress:
       hosts:
         - "{{.Host}}"
         - "{{.StudioHost}}"
+        - "{{.SiteHost}}"
 {{- end}}
 
 # Postgres serves TLS so the 5432 router can route by the server name. The

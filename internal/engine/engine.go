@@ -150,6 +150,10 @@ func (e *Engine) Host(ref string) string { return ref + "." + e.config.ProjectDo
 // certificate covers it, so one certificate per project serves both hosts.
 func (e *Engine) StudioHost(ref string) string { return ref + ".studio." + e.config.ProjectDomain }
 
+// SiteHost is where a project's site answers: a label of its own next to the
+// project's host and its Studio host, so one wildcard Ingress serves them all.
+func (e *Engine) SiteHost(ref string) string { return ref + ".site." + e.config.ProjectDomain }
+
 // IngressTLSSecretName is the Secret cert-manager writes the project's HTTPS
 // certificate into when TLSIssuer is set.
 func (e *Engine) IngressTLSSecretName(ref string) string { return e.fullname(ref) + "-https" }

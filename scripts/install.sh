@@ -65,8 +65,9 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --smtp-sender <name>  the sender name that mail carries
   --acme-email <e>      get every certificate from Let's Encrypt, which
                         writes to this address about the account
-  --tls-cert <file>     a certificate (PEM, with its chain) for *.<d> and
-  --tls-key <file>      *.studio.<d>, and its key, instead of Let's Encrypt
+  --tls-cert <file>     a certificate (PEM, with its chain) for *.<d>,
+  --tls-key <file>      *.studio.<d> and *.site.<d>, and its key, instead of
+                        Let's Encrypt
   -h, --help            this text
 
 Every host answers on HTTPS (443); port 80 only redirects. Pass --acme-email,
@@ -129,9 +130,9 @@ check_certificate() {
 	[ -r "$tls_key" ] || die "cannot read --tls-key $tls_key"
 	openssl x509 -in "$tls_cert" -noout -checkend 86400 >/dev/null ||
 		die "$tls_cert is not a certificate, or it expires within a day"
-	for host in "console.$domain" "api.$domain" "any-project.$domain" "any-project.studio.$domain"; do
+	for host in "console.$domain" "api.$domain" "any-project.$domain" "any-project.studio.$domain" "any-project.site.$domain"; do
 		openssl x509 -in "$tls_cert" -noout -checkhost "$host" | grep -q ' does match ' ||
-			die "$tls_cert does not cover $host: it needs *.$domain and *.studio.$domain"
+			die "$tls_cert does not cover $host: it needs *.$domain, *.studio.$domain and *.site.$domain"
 	done
 	[ "$(openssl x509 -in "$tls_cert" -noout -pubkey)" = "$(openssl pkey -in "$tls_key" -pubout 2>/dev/null)" ] ||
 		die "$tls_key is not the key of $tls_cert"
@@ -461,7 +462,7 @@ install_platform() {
 		k3s kubectl apply -f "$state_dir/manifests/mailpit.yaml" >/dev/null ||
 			die "cannot apply the Mailpit manifest"
 	fi
-	note "waiting for the database, the API, the console and the router"
+	note "waiting for the database, the API, the console, the sites server and the router"
 	k3s kubectl wait -n "$namespace" --for=condition=Ready pod -l app=sibilla-db --timeout=600s >/dev/null ||
 		die "the platform database did not become ready"
 	k3s kubectl wait -n "$namespace" --for=condition=Available deployment/sibilla-api --timeout=600s >/dev/null ||
@@ -470,6 +471,8 @@ install_platform() {
 		die "the console did not become available"
 	k3s kubectl wait -n "$namespace" --for=condition=Available deployment/sibilla-router --timeout=600s >/dev/null ||
 		die "the router did not become available"
+	k3s kubectl wait -n "$namespace" --for=condition=Available deployment/sibilla-sites --timeout=600s >/dev/null ||
+		die "the sites server did not become available"
 	if [ "$with_test_mail" = true ]; then
 		k3s kubectl wait -n "$namespace" --for=condition=Available deployment/mailpit --timeout=300s >/dev/null ||
 			die "Mailpit did not become ready"

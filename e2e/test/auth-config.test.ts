@@ -25,6 +25,10 @@ type AuthConfig = {
 
 const { projectRef, projectUrl, publishableKey } = suiteContext()
 const configPath = `/v1/projects/${projectRef}/config/auth`
+// The default a project whose owner set nothing has (decision 0020): a sign-in
+// from its site lands back on the site, and the project URL may finish one too.
+const siteUrl = target().sitePublicOrigin(projectRef)
+const defaultAllowList = `${siteUrl}/**,${projectUrl}`
 
 // appOrigin is the other origin the tests pretend to be a frontend on. Nothing
 // serves it: what matters is the redirect GoTrue answers, which the tests read
@@ -163,13 +167,13 @@ async function redirectOf(redirectTo: string): Promise<string> {
 	return location
 }
 
-test('GET answers the project URL before any change', async () => {
+test('GET answers the site default before any change', async () => {
 	const config = await readConfig()
 	original = config
 
-	assert.equal(config.site_url, projectUrl, `site_url is ${config.site_url}, want the project URL`)
+	assert.equal(config.site_url, siteUrl, `site_url is ${config.site_url}, want the site URL`)
 	const entries = config.uri_allow_list.split(',').map((entry) => entry.trim())
-	assert.deepEqual(entries, [projectUrl], `uri_allow_list is ${config.uri_allow_list}, want the project URL alone`)
+	assert.deepEqual(entries, [siteUrl, projectUrl], `uri_allow_list is ${config.uri_allow_list}, want the site and the project URL`)
 
 	// The settings the platform fixes, with the value it really sets.
 	assert.equal(config.disable_signup, false, 'disable_signup is not false')
@@ -258,8 +262,19 @@ after(async () => {
 		throw new Error(`restoring the auth settings answered ${restored.status}: ${JSON.stringify(restored.body)}`)
 	}
 	await waitForAuthEnv(original.site_url, original.uri_allow_list)
+	if (original.site_url !== siteUrl || original.uri_allow_list !== defaultAllowList) {
+		// The project had settings of its own before this file ran: they are back
+		// and a link to the project URL goes where they say.
+		const location = await redirectOf(`${projectUrl}/welcome`)
+		if (!location.startsWith(original.site_url)) {
+			throw new Error(`the settings were restored, but a magic link still lands on ${location}`)
+		}
+		return
+	}
+	// The default is back: a sign-in that names no allowed origin lands on the
+	// site, which is what the files after this one see.
 	const location = await redirectOf(`${projectUrl}/welcome`)
-	if (!location.startsWith(projectUrl)) {
-		throw new Error(`the settings were restored, but a magic link still lands on ${location}`)
+	if (!location.startsWith(siteUrl)) {
+		throw new Error(`the default was restored, but a magic link lands on ${location}, not on ${siteUrl}`)
 	}
 })

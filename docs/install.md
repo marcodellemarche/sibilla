@@ -63,20 +63,20 @@ For a test install with a mail catcher instead of a real SMTP server, pass `--wi
 
 | Option | Meaning |
 |---|---|
-| `--domain <d>` | the domain projects live under: a project is `<ref>.<d>`, the API `api.<d>`, the console `console.<d>`, Studio `<ref>.studio.<d>`, the database `db.<ref>.<d>:5432` |
+| `--domain <d>` | the domain projects live under: a project is `<ref>.<d>`, the API `api.<d>`, the console `console.<d>`, Studio `<ref>.studio.<d>`, its site `<ref>.site.<d>`, the database `db.<ref>.<d>:5432` |
 | `--admin-email <e>` | the first user, and the address its password belongs to |
 | `--with-test-mail` | install Mailpit at `mail.<domain>` |
 | `--smtp-host <h>`, `--smtp-port <p>`, `--smtp-sender <name>` | where a project's auth sends mail, when it is not the test catcher |
 | `--acme-email <e>` | get the certificates from Let's Encrypt; it writes to this address about the account |
 | `--tls-cert <file>`, `--tls-key <file>` | a certificate you bring (PEM, chain included) and its key, instead of Let's Encrypt |
 
-Every name under the domain must resolve to the server, at the API, the console, the project hosts and the Studio hosts. A wildcard `*.<domain>` record covers the projects and Studio; the API and console are two more records, or part of the same wildcard.
+Every name under the domain must resolve to the server, at the API, the console, the project hosts, the Studio hosts and the site hosts. A wildcard `*.<domain>` record covers the projects and Studio; `*.studio.<domain>` and `*.site.<domain>` are two more records (a wildcard `*.<domain>` does not match `a.studio.<domain>`), and the API and console are two more, or part of the same wildcard.
 
 ## Certificates
 
 Pass exactly one of the two.
 
-**Let's Encrypt** (`--acme-email`). The install adds cert-manager and an issuer for the Let's Encrypt production directory with the HTTP-01 challenge. One certificate covers `api.<domain>` and `console.<domain>` (and `mail.<domain>` on a test install); every project gets its own for `<ref>.<domain>` and `<ref>.studio.<domain>` when it is created, and loses it when it is deleted. cert-manager renews them. What it needs:
+**Let's Encrypt** (`--acme-email`). The install adds cert-manager and an issuer for the Let's Encrypt production directory with the HTTP-01 challenge. One certificate covers `api.<domain>` and `console.<domain>` (and `mail.<domain>` on a test install); every project gets its own for `<ref>.<domain>`, `<ref>.studio.<domain>` and `<ref>.site.<domain>` when it is created, and loses it when it is deleted. cert-manager renews them. What it needs:
 
 - the DNS records above, public, pointing at the server;
 - ports 80 and 443 reachable from the internet: Let's Encrypt fetches the challenge on 80, follows the redirect to 443 and reads it there;
@@ -84,7 +84,7 @@ Pass exactly one of the two.
 
 A project answers with a valid certificate a few seconds to a minute after it is created; until then the server presents its fallback certificate. When the platform certificate is not issued within five minutes the install still finishes, with a warning; `k3s kubectl describe certificate -n sibilla-system sibilla-platform` says why (usually DNS or a closed port 80).
 
-**Your own certificate** (`--tls-cert`, `--tls-key`). It must cover `*.<domain>` and `*.studio.<domain>`: the install checks every name it needs and that the key belongs to the certificate, and refuses otherwise. It becomes the server's default certificate, so every project is covered with nothing issued per project. A wildcard from Let's Encrypt needs the DNS-01 challenge and your DNS provider's credentials: get it with your own tooling (certbot with your provider's plugin, for instance) and bring it. To renew, run the install again with the same arguments and the new files: it replaces the certificate and changes nothing else.
+**Your own certificate** (`--tls-cert`, `--tls-key`). It must cover `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`: the install checks every name it needs and that the key belongs to the certificate, and refuses otherwise. It becomes the server's default certificate, so every project is covered with nothing issued per project. A wildcard from Let's Encrypt needs the DNS-01 challenge and your DNS provider's credentials: get it with your own tooling (certbot with your provider's plugin, for instance) and bring it. To renew, run the install again with the same arguments and the new files: it replaces the certificate and changes nothing else.
 
 The script:
 
@@ -93,7 +93,7 @@ The script:
 3. Writes `/etc/sibilla/resolv.conf`, without the host's search domains, and points the kubelet at it.
 4. Installs k3s `v1.37.2+k3s1` as a systemd unit and waits for the node.
 5. Imports `images.tar` into k3s's containerd.
-6. Installs the operator chart, then HTTPS (the redirect on port 80, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console and the router are ready.
+6. Installs the operator chart, then HTTPS (the redirect on port 80, the read timeout an upload needs, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console, the sites server and the router are ready.
 7. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).
 8. Prints the console URL, the API URL and where the password is.
 
@@ -107,6 +107,7 @@ Run it a second time with the same arguments and it says the install is already 
 | API | `https://api.<domain>` |
 | A project | `https://<ref>.<domain>` |
 | Studio | `https://<ref>.studio.<domain>` |
+| A project's site | `https://<ref>.site.<domain>` |
 | A project's database | `db.<ref>.<domain>:5432`, TLS, the server name picks the project |
 | The first user's password | `/var/lib/sibilla/admin-password`, root only |
 | Its access token | `/var/lib/sibilla/admin-token`, root only |

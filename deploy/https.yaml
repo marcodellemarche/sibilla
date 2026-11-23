@@ -16,6 +16,14 @@ spec:
               to: websecure
               scheme: https
               permanent: true
+      # Traefik reads a whole request, body included, within the entrypoint's
+      # read timeout: 60s by default, which a slow site upload would hit. Ten
+      # minutes is what a deploy of 100 MiB from a slow line needs.
+      websecure:
+        transport:
+          respondingTimeouts:
+            readTimeout: 600s
+            idleTimeout: 180s
 ---
 apiVersion: traefik.io/v1alpha1
 kind: TLSStore

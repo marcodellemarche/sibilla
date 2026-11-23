@@ -25,6 +25,8 @@ Every host is HTTPS (decision 0018). `env-up` makes a local CA once in `.cache/l
 | `make cli` | Builds the `sibilla` CLI of this host into `.cache/bin/sibilla`, with the version written at link time. `make dist` builds the four platforms into the bundle instead. |
 | `make env-down` | Deletes the cluster and everything it created, restores the host, removes the cache entries of the environment. |
 
+The wildcard DNS records the local environment needs are `*.sibilla.localhost`, `*.studio.sibilla.localhost` and `*.site.sibilla.localhost`; systemd-resolved's handling of `*.sibilla.localhost` covers all three on this machine.
+
 The host change: the environment raises `fs.inotify.max_user_instances` to 512 through a throwaway privileged container of the k3s image, before it creates the cluster, when it is lower (Envoy aborts at the Linux default 128, k3s itself fails to start with "too many open files" when another cluster on the host holds the instances, and the limit is per user on the whole host, not namespaced). It prints `HOST CHANGE`, saves the original value under `.cache/local-env/inotify-original`, and `make env-down` restores it. After `env-down` the value is what it was before, and no container, volume or network named `sibilla-dev` is left.
 
 Projects answer at `https://<ref>.sibilla.localhost:18443`: the platform generates the ref (20 lowercase letters) at `POST /v1/projects`, and every later step addresses the project through it. A client on the host uses the publishable key as `apikey`. Mailpit's UI and query API are at `https://mail.sibilla.localhost:18443` (`/api/v1/messages`), and every project's auth sends its mail there with `GOTRUE_MAILER_AUTOCONFIRM=false`, so sign-ups and magic links really produce an email whose links point back at the project URL. The keys file `.cache/local-env/project-<ref>.env` holds `PROJECT_REF`, `PROJECT_URL`, `PUBLISHABLE_KEY` and `SECRET_KEY` for tests, all from `GET /v1/projects/{ref}/api-keys?reveal=true`. No database password is in it: a test that needs one mints a login role through `POST /v1/projects/{ref}/cli/login-role`, which is what the CLI does too.
@@ -32,6 +34,18 @@ Projects answer at `https://<ref>.sibilla.localhost:18443`: the platform generat
 A project's database is reachable from the host at `db.<ref>.sibilla.localhost:5432`, the platform's router. TLS is on in every project's Postgres, with a self-signed certificate the engine generated for that name, and the router picks the project from the server name in the handshake. A plaintext connection gets `this port needs TLS and the server name of a known project`.
 
 Each project's Studio answers at `https://<ref>.studio.sibilla.localhost:18443`: a wildcard Ingress for `*.studio.sibilla.localhost` sends those hosts to the API, which routes them by the `Host` header. The tenant hosts `<ref>.sibilla.localhost` do not match it.
+
+Each project's site answers at `https://<ref>.site.sibilla.localhost:18443`: a wildcard Ingress for `*.site.sibilla.localhost` sends those hosts to `sibilla-sites`, the `sibilla-api` image with the `serve-sites` argument. It reads the platform database with a read-only session, has no Kubernetes account, and `GET /healthz` on any other host says whether the sites tables can be read, so its line in `make env-status` is green only after the API has migrated. `make env-api` rebuilds the image and rolls both Deployments. The routes, the limits and the lookup are in `spec/sites.md`; a site is deployed with one gzipped tar:
+
+```bash
+tar -czf site.tar.gz -C dist .
+curl --cacert .cache/local-env/ca.crt -X POST -H 'Content-Type: application/gzip' \
+  -H "Authorization: Bearer $(cat .cache/local-env/platform-token)" \
+  --data-binary @site.tar.gz \
+  "https://api.sibilla.localhost:18443/platform/projects/<ref>/site/deploys"
+```
+
+Traefik reads a whole request, body included, within its entrypoint's read timeout, 60 seconds by default; `deploy/https.yaml` sets `websecure`'s to ten minutes so a slow upload is not cut. The site tests are `go test ./cmd/sibilla-api -run 'TestSite|TestCleanSitePath|TestHostRef'`: they run the routes against a real store and a fake engine, and the serving against a fake site store, covering every refusal, the lookup table, the headers, a range, a 304, the redirect that cannot leave the host and the host parsing. The store's own are `go test ./internal/store -run 'TestDeploySite|TestRollbackSite|TestSite'`.
 
 The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
 

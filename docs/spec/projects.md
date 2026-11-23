@@ -121,8 +121,8 @@ The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the
 
 | Field | Where it comes from |
 |---|---|
-| `site_url` | the store; a project whose owner never set it gets its own URL, `https://<ref>.<domain>[:<port>]` |
-| `uri_allow_list` | the store, as one comma-separated string |
+| `site_url` | the store; a project whose owner never set it gets its site address, `https://<ref>.site.<domain>[:<port>]` (decision 0020) |
+| `uri_allow_list` | the store, as one comma-separated string; a project whose owner never set it gets `<site address>/**,<project URL>`, so a sign-in from the site lands back on it and the project URL may finish one too |
 | `disable_signup` | `false` |
 | `external_email_enabled` | `true` |
 | `external_anonymous_users_enabled` | `false` |

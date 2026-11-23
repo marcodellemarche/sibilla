@@ -35,13 +35,6 @@ type siteDeployedResponse struct {
 	siteDeploySummary
 }
 
-// siteHost is where a project's site answers: a label of its own next to the
-// project's API host and its Studio host, so one wildcard Ingress covers them
-// all.
-func (a *api) siteHost(ref string) string {
-	return ref + ".site." + a.publicURL.Domain
-}
-
 // siteURL is the address a browser uses for a project's site.
 func (a *api) siteURL(ref string) string {
 	return siteURLOf(a.publicURL, ref)

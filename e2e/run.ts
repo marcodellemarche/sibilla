@@ -28,6 +28,7 @@ const testFiles = [
 	'test/auth.test.ts',
 	'test/rest.test.ts',
 	'test/storage.test.ts',
+	'test/sites.test.ts',
 	'test/realtime.test.ts',
 ]
 

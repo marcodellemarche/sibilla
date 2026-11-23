@@ -262,13 +262,3 @@ func allZero(body []byte) bool {
 func itoa(value int) string { return strconv.Itoa(value) }
 
 func itoa64(value int64) string { return strconv.FormatInt(value, 10) }
-
-// uploadBytes is the size of a body that was spooled, for the log line that
-// names a refused upload.
-func (a *siteArchive) bytes() int64 {
-	info, err := a.spool.Stat()
-	if err != nil {
-		return 0
-	}
-	return info.Size()
-}

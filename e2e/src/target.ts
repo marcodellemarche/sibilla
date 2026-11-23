@@ -44,6 +44,10 @@ export type Target = {
 	databaseHost(ref: string): string
 	// studioOrigin is the address the suite reaches a project's Studio on.
 	studioOrigin(ref: string): string
+	// siteOrigin is the address the suite reaches a project's site on.
+	siteOrigin(ref: string): string
+	// sitePublicOrigin is the same host as the platform prints it.
+	sitePublicOrigin(ref: string): string
 	// studioPublicOrigin is the same host as the platform prints it.
 	studioPublicOrigin(ref: string): string
 	// hostUrl turns a URL the platform printed into one the suite can reach.
@@ -173,6 +177,14 @@ abstract class BaseTarget implements Target {
 
 	studioOrigin(ref: string): string {
 		return `https://${ref}.studio.${this.domain}:${this.httpsPort}`
+	}
+
+	siteOrigin(ref: string): string {
+		return `https://${ref}.site.${this.domain}:${this.httpsPort}`
+	}
+
+	sitePublicOrigin(ref: string): string {
+		return `https://${ref}.site.${this.domain}${this.publicHttpsPort === null ? '' : `:${this.publicHttpsPort}`}`
 	}
 
 	studioPublicOrigin(ref: string): string {
