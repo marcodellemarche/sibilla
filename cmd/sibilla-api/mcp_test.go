@@ -356,13 +356,16 @@ func TestProfile(t *testing.T) {
 			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 		}
 		got := decodeJSON[profileResponse](t, rec)
-		if got.ID != user.ID.String() {
+		if got.GotrueID != user.ID.String() {
 			t.Fatalf("answer = %+v, want the token's own user %s", got, user.ID)
+		}
+		if got.PrimaryEmail != user.Email || got.Username != user.Email {
+			t.Fatalf("answer = %+v, want the caller's address %s in both fields", got, user.Email)
 		}
 		_, otherToken, _ := userWithOrg(t, s, "other6@example.com", "otherorg6")
 		other := decodeJSON[profileResponse](t, do(t, handler, http.MethodGet, "/v1/profile", otherToken, ""))
-		if other.ID == user.ID.String() {
-			t.Fatalf("both tokens got the same profile id %s", other.ID)
+		if other.GotrueID == user.ID.String() {
+			t.Fatalf("both tokens got the same profile id %s", other.GotrueID)
 		}
 	})
 

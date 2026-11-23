@@ -37,6 +37,8 @@ type Versions struct {
 	EdgeRuntimeImage        string
 	CliBundlerImage         string
 	McpServerVersion        string
+	SupabaseCliVersion      string
+	SupabaseCliSHA256       map[string]string
 	InotifyWanted           int
 	PreloadImages           []string
 	UbuntuImageURL          string
@@ -71,6 +73,11 @@ var required = []string{
 	"EDGE_RUNTIME_IMAGE",
 	"CLI_BUNDLER_IMAGE",
 	"MCP_SERVER_VERSION",
+	"SUPABASE_CLI_VERSION",
+	"SUPABASE_CLI_SHA256_LINUX_AMD64",
+	"SUPABASE_CLI_SHA256_LINUX_ARM64",
+	"SUPABASE_CLI_SHA256_DARWIN_AMD64",
+	"SUPABASE_CLI_SHA256_DARWIN_ARM64",
 	"INOTIFY_WANTED",
 	"PRELOAD_IMAGES",
 	"UBUNTU_IMAGE_URL",
@@ -126,12 +133,19 @@ func Load() (Versions, error) {
 		EdgeRuntimeImage:        values["EDGE_RUNTIME_IMAGE"],
 		CliBundlerImage:         values["CLI_BUNDLER_IMAGE"],
 		McpServerVersion:        values["MCP_SERVER_VERSION"],
-		InotifyWanted:           wanted,
-		PreloadImages:           strings.Fields(values["PRELOAD_IMAGES"]),
-		UbuntuImageURL:          values["UBUNTU_IMAGE_URL"],
-		UbuntuImageSHA256:       strings.ToLower(values["UBUNTU_IMAGE_SHA256"]),
-		QemuNixpkgs:             values["QEMU_NIXPKGS"],
-		QemuVersion:             values["QEMU_VERSION"],
+		SupabaseCliVersion:      values["SUPABASE_CLI_VERSION"],
+		SupabaseCliSHA256: map[string]string{
+			"linux/amd64":  strings.ToLower(values["SUPABASE_CLI_SHA256_LINUX_AMD64"]),
+			"linux/arm64":  strings.ToLower(values["SUPABASE_CLI_SHA256_LINUX_ARM64"]),
+			"darwin/amd64": strings.ToLower(values["SUPABASE_CLI_SHA256_DARWIN_AMD64"]),
+			"darwin/arm64": strings.ToLower(values["SUPABASE_CLI_SHA256_DARWIN_ARM64"]),
+		},
+		InotifyWanted:     wanted,
+		PreloadImages:     strings.Fields(values["PRELOAD_IMAGES"]),
+		UbuntuImageURL:    values["UBUNTU_IMAGE_URL"],
+		UbuntuImageSHA256: strings.ToLower(values["UBUNTU_IMAGE_SHA256"]),
+		QemuNixpkgs:       values["QEMU_NIXPKGS"],
+		QemuVersion:       values["QEMU_VERSION"],
 	}, nil
 }
 
