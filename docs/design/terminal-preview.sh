@@ -21,27 +21,29 @@ has_truecolor() {
 	[ "${COLORTERM:-}" = truecolor ] || [ "${COLORTERM:-}" = 24bit ]
 }
 
-# colors_of sets reset, bold, dim, red, yellow, cyan, ridge_green and ridge_blue
-# for the stream, each empty when that stream has no color.
+# colors_of sets reset, bold, dim, red, green, yellow, cyan, ridge_green and
+# ridge_blue for the stream, each empty when that stream has no color.
 colors_of() {
-	local fd=$1 reset='' bold='' dim='' red='' yellow='' cyan='' green='' blue=''
+	local fd=$1 reset='' bold='' dim='' red='' green='' yellow='' cyan=''
+	local ridge_green='' ridge_blue=''
 	if has_color "$fd"; then
 		reset=$'\e[0m'
 		bold=$'\e[1m'
 		dim=$'\e[2m'
 		red=$'\e[31m'
+		green=$'\e[32m'
 		yellow=$'\e[33m'
 		cyan=$'\e[36m'
 		if has_truecolor; then
-			green=$'\e[38;2;99;144;54m'
-			blue=$'\e[38;2;74;127;181m'
+			ridge_green=$'\e[38;2;99;144;54m'
+			ridge_blue=$'\e[38;2;74;127;181m'
 		else
-			green=$'\e[32m'
-			blue=$'\e[36m'
+			ridge_green=$'\e[32m'
+			ridge_blue=$'\e[36m'
 		fi
 	fi
-	RESET=$reset BOLD=$bold DIM=$dim RED=$red YELLOW=$yellow CYAN=$cyan
-	RIDGE_GREEN=$green RIDGE_BLUE=$blue
+	RESET=$reset BOLD=$bold DIM=$dim RED=$red GREEN=$green YELLOW=$yellow CYAN=$cyan
+	RIDGE_GREEN=$ridge_green RIDGE_BLUE=$ridge_blue
 }
 
 colors_of 1
@@ -50,20 +52,15 @@ caption() {
 	printf '\n%s-- %s%s\n' "$DIM" "$1" "$RESET"
 }
 
-# The banner is the only place the palette's own colors appear: 24-bit when the
-# terminal says it can, the ANSI colors otherwise.
+# Monte Sibilla's ridge: one summit, a lower shoulder, the cave's arch at the
+# foot. The base is the pasture. Only ever drawn on a terminal, because it is a
+# picture and a log wants lines of text.
 banner() {
-	local line
-	while IFS= read -r line; do
-		printf '%s%s%s\n' "$RIDGE_GREEN" "$line" "$RESET"
-	done <<'RIDGE'
-        /\                     /\
-       /  \        /\         /  \
-      /    \      /  \       /    \
-     /      \____/    \_____/      \
-    /_______________________________\
-RIDGE
-	printf '             ( %s%s%ssibilla%s%s )\n' "$RIDGE_BLUE" "$BOLD" "$RIDGE_BLUE" "$RESET" "$RESET"
+	printf '%s        /\\%s\n' "$RIDGE_BLUE" "$RESET"
+	printf '%s       /  \\  /\\%s\n' "$RIDGE_BLUE" "$RESET"
+	printf '%s      /    \\/  \\_%s      %ssibilla%s\n' "$RIDGE_BLUE" "$RESET" "$BOLD$RIDGE_BLUE" "$RESET"
+	printf '%s   __/   _       \\__%s\n' "$RIDGE_BLUE" "$RESET"
+	printf '%s  /_____/ \\_________\\%s\n' "$RIDGE_GREEN" "$RESET"
 }
 
 # Both sets are always shown, because the point of the table is the pair. The
@@ -71,39 +68,42 @@ RIDGE
 symbols() {
 	local bullet='-' live='*' ok='+' warn='!' bad='x'
 	if [ "$utf8" = 1 ]; then
-		bullet='•' live='●' ok='✔' warn='⚠' bad='✖'
+		bullet='•' live='●' ok='✓' warn='!' bad='✗'
 	fi
-	printf '%s%-8s %-6s %s%s\n' "$BOLD" 'state' 'ASCII' 'UTF-8' "$RESET"
-	printf '%-8s %-6s %s\n' 'success' '+' '✔'
-	printf '%-8s %-6s %s\n' 'failure' 'x' '✖'
-	printf '%-8s %-6s %s\n' 'warning' '!' '⚠'
-	printf '%-8s %-6s %s\n' 'live' '*' '●'
-	printf '%-8s %-6s %s\n' 'bullet' '-' '•'
+	printf '%s%-10s %-6s %s%s\n' "$BOLD" 'state' 'ASCII' 'UTF-8' "$RESET"
+	printf '%-10s %-6s %s\n' 'success' '+' '✓'
+	printf '%-10s %-6s %s\n' 'failure' 'x' '✗'
+	printf '%-10s %-6s %s\n' 'warning' '!' '!'
+	printf '%-10s %-6s %s\n' 'live' '*' '●'
+	printf '%-10s %-6s %s\n' 'bullet' '-' '•'
 	printf '\n'
-	printf '%s%s%s %sproject notes created%s\n' "$CYAN" "$ok" "$RESET" "$DIM" "$RESET"
+	printf '%s%s%s %sproject notes created%s\n' "$GREEN" "$ok" "$RESET" "$DIM" "$RESET"
 	printf '%s%s%s %sthe last deploy failed, run sibilla deploy again%s\n' "$RED" "$bad" "$RESET" "$DIM" "$RESET"
-	printf '%s%s%s %snotes is building%s\n' "$YELLOW" "$warn" "$RESET" "$DIM" "$RESET"
-	printf '%s%s%s %snotes is live%s\n' "$CYAN" "$live" "$RESET" "$DIM" "$RESET"
+	printf '%s%s%s %sthe free space on the server is down to 6%%%s\n' "$YELLOW" "$warn" "$RESET" "$DIM" "$RESET"
+	printf '%s%s%s %snotes is live%s\n' "$GREEN" "$live" "$RESET" "$DIM" "$RESET"
 	printf '%s%s%s %skxwqnbrmtzvphlgdacfe%s\n' "$DIM" "$bullet" "$RESET" "$DIM" "$RESET"
 }
 
+# In progress is information, not a warning: a project coming up or upgrading is
+# doing what it should.
 table() {
-	printf '%s%s%s\n' "$BOLD" 'NAME   REF                   STATUS  URL' "$RESET"
-	printf 'notes  kxwqnbrmtzvphlgdacfe  %sready%s   https://kxwqnbrmtzvphlgdacfe.sibilla.example\n' "$CYAN" "$RESET"
-	printf 'notes  pmvbcrkztlqshdawgxfe  %sbuild%s   https://pmvbcrkztlqshdawgxfe.sibilla.example\n' "$YELLOW" "$RESET"
+	printf '%s%s%s\n' "$BOLD" 'NAME   REF                   STATUS     URL' "$RESET"
+	printf 'notes  kxwqnbrmtzvphlgdacfe  %shealthy%s    https://<site address>\n' "$GREEN" "$RESET"
+	printf 'notes  pmvbcrkztlqshdawgxfe  %scoming up%s  https://<site address>\n' "$CYAN" "$RESET"
+	printf 'atlas  rtbqwnkzmvlsxhdaepfc  %supgrading%s  https://<site address>\n' "$CYAN" "$RESET"
 }
 
 # An error is two lines: what failed, then what to do next.
 failure() {
-	printf '%serror:%s %s\n' "$RED" "$RESET" 'the project notes is not ready yet, its first deploy is still running'
+	printf '%serror:%s %s\n' "$RED" "$RESET" 'the project notes (pmvbcrkztlqshdawgxfe) is not ready yet'
 	printf '       %srun sibilla projects to watch it, or wait a minute and try again%s\n' "$DIM" "$RESET"
 }
 
-# The spinner is a small ridge moving sideways, on one line, only on a terminal
-# that is not dumb. Otherwise each step prints one line when it starts and one
-# when it ends. NO_COLOR keeps the spinner, without color.
+# The spinner is a small ridge moving sideways, one line, 0.1 s a frame for two
+# seconds. Otherwise each step prints one line when it starts and one when it
+# ends. NO_COLOR keeps the spinner, without color.
 spinner() {
-	local utf8_frames=('▂▄▁▁▁▁' '▁▂▄▁▁▁' '▁▁▂▄▁▁' '▁▁▁▂▄▁' '▁▁▁▁▂▄' '▄▁▁▁▁▂')
+	local utf8_frames=('▂▅▂▁▁▁' '▁▂▅▂▁▁' '▁▁▂▅▂▁' '▁▁▁▂▅▂' '▂▁▁▁▂▅' '▅▂▁▁▁▂')
 	local frames=()
 	local message='deploying notes'
 	if [ "$utf8" = 1 ]; then
@@ -123,18 +123,22 @@ ASCII
 		printf '%s done\n' "$message"
 		return
 	fi
-	local frame
-	for _ in {1..17}; do
-		for frame in "${frames[@]}"; do
-			printf '\r%s%s%s %s' "$RIDGE_GREEN" "$frame" "$RESET" "$message"
-			sleep 0.02
-		done
+	# 0.1 s a frame, 20 frames: two seconds in all.
+	local i
+	for i in {1..20}; do
+		printf '\r%s%s%s %s' "$RIDGE_GREEN" "${frames[i % ${#frames[@]}]}" "$RESET" "$message"
+		sleep 0.1
 	done
-	printf '\r%s%s%s %s done\n' "$RIDGE_GREEN" "${frames[0]}" "$RESET" "$message"
+	printf '\r%s%s%s %s done\n' "$GREEN" "${frames[0]}" "$RESET" "$message"
 }
 
-caption 'the banner: sibilla login, and sibilla with no arguments'
-banner
+caption 'the banner: sibilla login prints it on stderr, sibilla with no arguments on stdout'
+if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then
+	banner
+else
+	printf '%s
+' 'not printed here: this stream is not a terminal, and a picture is for a person'
+fi
 
 caption 'the symbols, both sets, then the set this locale asks for'
 symbols

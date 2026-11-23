@@ -301,6 +301,24 @@ for (const [token, expected] of [
 		fail(`${shown('terminal-preview.sh')}: the banner never prints ${token} ${expected} as a 24-bit color`)
 	}
 }
+// The banner: five lines at most, 40 columns at most, and only its base line in
+// ridge-green. It is the mark's silhouette, which is why it has one summit, a
+// shoulder and the arch.
+const bannerLines = [...preview.matchAll(/printf '%s(.*?)%s\\n' "\$RIDGE_(GREEN|BLUE)"/g)].map((m) => [
+	m[2],
+	m[1].replace(/\\[\\/]/g, '\\').replace(/%s/g, ''),
+])
+if (bannerLines.length === 0) fail(`${shown('terminal-preview.sh')}: the banner prints no line`)
+if (bannerLines.length > 5) fail(`${shown('terminal-preview.sh')}: the banner has ${bannerLines.length} lines, the limit is 5`)
+bannerLines.forEach(([color, text], index) => {
+	if (text.length > 40) {
+		fail(`${shown('terminal-preview.sh')}: banner line ${index + 1} is ${text.length} columns, the limit is 40`)
+	}
+	const base = index === bannerLines.length - 1
+	if (base && color !== 'GREEN') fail(`${shown('terminal-preview.sh')}: the banner's last line is not ridge-green`)
+	if (!base && color !== 'BLUE') fail(`${shown('terminal-preview.sh')}: banner line ${index + 1} is not ridge-blue`)
+})
+
 for (const [r, g, b] of truecolor) {
 	const hex = '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')
 	const ridge = RIDGE.map((token) => themes.dark && themes.dark[token])
@@ -371,12 +389,71 @@ function outsideAllowed(text) {
 	return text.replace(ALLOWED, (block) => block.replace(/[^\n]/g, ''))
 }
 
-const literal = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g
+// Every way a color can be written, not only as a hex literal: a named color,
+// one of the newer color functions, a gradient in a data URL, an imported sheet.
+const COLOR_WRITINGS = [
+	['a hex color', /#[0-9a-fA-F]{3,8}\b/g],
+	['an rgb() or rgba() color', /\brgba?\(/gi],
+	['an hsl() or hsla() color', /\bhsla?\(/gi],
+	['an oklch() color', /\boklch\(/gi],
+	['a lab() or lch() color', /\b(?:lab|lch)\(/gi],
+	['a color() color', /\bcolor\(/gi],
+	['an imported sheet', /@import\b/gi],
+	['an asset from outside', /url\(\s*["']?(?:https?:)?\/\//gi],
+]
+const NAMED = [
+	'black',
+	'silver',
+	'gray',
+	'grey',
+	'white',
+	'maroon',
+	'red',
+	'purple',
+	'fuchsia',
+	'green',
+	'lime',
+	'olive',
+	'yellow',
+	'navy',
+	'blue',
+	'teal',
+	'aqua',
+	'orange',
+	'aliceblue',
+	'beige',
+	'coral',
+	'crimson',
+	'gold',
+	'indigo',
+	'ivory',
+	'khaki',
+	'lavender',
+	'linen',
+	'magenta',
+	'orchid',
+	'pink',
+	'plum',
+	'salmon',
+	'sienna',
+	'snow',
+	'tan',
+	'tomato',
+	'turquoise',
+	'violet',
+	'wheat',
+]
+// A named color only where a value is expected: after a colon inside a rule.
+const namedColor = new RegExp(
+	`:\\s*(?:${NAMED.join('|')})\\s*(?:;|})`,
+	'gi',
+)
 const stray = outsideAllowed(html)
-let literalMatch
-while ((literalMatch = literal.exec(stray))) {
-	const line = stray.slice(0, literalMatch.index).split('\n').length
-	fail(`${shown('preview.html')}: line ${line} has the color ${literalMatch[0]}, only tokens.css may hold one`)
+for (const [what, pattern] of [...COLOR_WRITINGS, ['a named color', namedColor]]) {
+	for (const match of stray.matchAll(pattern)) {
+		const line = stray.slice(0, match.index).split('\n').length
+		fail(`${shown('preview.html')}: line ${line} has ${what} ${match[0].trim()}, only tokens.css may hold one`)
+	}
 }
 if (/<script/i.test(html)) fail(`${shown('preview.html')}: it has a <script>`)
 if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
@@ -406,6 +483,37 @@ for (const size of ['16', '32', '128']) {
 	if (!new RegExp(`src="mark\\.svg"[^>]*width="${size}"`).test(html)) {
 		fail(`${shown('preview.html')}: the mark is not shown at ${size} px`)
 	}
+}
+
+// The samples in system.md and preview.html are the script's own output, so the
+// spinner frame and the table's header have to be the same in all three.
+const firstFrame = /utf8_frames=\('([^']+)'/.exec(preview)
+if (!firstFrame) {
+	fail(`${shown('terminal-preview.sh')}: it declares no UTF-8 spinner frame`)
+} else {
+	// The sample line, not the prose that names the frame.
+	const sample = new RegExp(`${firstFrame[1]}(?:</span>)? deploying`)
+	for (const [name, text] of [
+		['system.md', md],
+		['preview.html', html],
+	]) {
+		if (!sample.test(text)) {
+			fail(`${shown(name)}: the spinner sample is not the script's first frame ${firstFrame[1]}`)
+		}
+	}
+}
+const tableHeader = /'NAME   REF                   STATUS     URL'/
+if (!tableHeader.test(preview)) {
+	fail(`${shown('terminal-preview.sh')}: its table header is not the one the samples show`)
+}
+
+// Spelling: American English throughout, as everywhere in the repository.
+for (const [name, text] of [
+	['system.md', md],
+	['preview.html', html],
+	['terminal-preview.sh', preview],
+]) {
+	if (/colour/i.test(text)) fail(`${shown(name)}: it spells "colour", the repository writes "color"`)
 }
 
 // --- result ---------------------------------------------------------------
