@@ -21,22 +21,21 @@ function digest(value: string): string {
 
 // A linked project in a throwaway copy of e2e/supabase, with no database
 // password anywhere: `secrets` and `gen types` never need one.
-function linkedProject(): { workdir: string; profile: string; token: string } {
-	const { projectRef, platformToken, cliProfile } = suiteContext()
+function linkedProject(): { workdir: string; token: string } {
+	const { projectRef, platformToken } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-secrets-'))
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 	const linked = cli(['link', '--project-ref', projectRef], {
-		profile: cliProfile,
 		token: platformToken,
 		workdir,
 	})
 	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
-	return { workdir, profile: cliProfile, token: platformToken }
+	return { workdir, token: platformToken }
 }
 
 test('the CLI sets, lists and unsets secrets', () => {
-	const { workdir, profile, token } = linkedProject()
-	const options = { workdir, profile, token }
+	const { workdir, token } = linkedProject()
+	const options = { workdir, token }
 
 	// The CLI refuses a SUPABASE_ name itself and never sends it, so the value
 	// below is the one the server has to keep out of the list.
@@ -64,11 +63,11 @@ test('the CLI sets, lists and unsets secrets', () => {
 })
 
 test('the CLI generates types for the linked project', () => {
-	const { workdir, profile, token } = linkedProject()
+	const { workdir, token } = linkedProject()
 
 	// No password and no rest-version file: the CLI asks the Management API,
 	// which forwards to the project's own postgres-meta.
-	const result = cli(['gen', 'types', 'typescript', '--linked'], { workdir, profile, token })
+	const result = cli(['gen', 'types', 'typescript', '--linked'], { workdir, token })
 	assert.equal(result.status, 0, `gen types exited ${result.status}:\n${result.output}`)
 	assert.ok(
 		result.output.includes('notes'),

@@ -130,3 +130,40 @@ func TestMcpServerVersionMatchesTheE2ePin(t *testing.T) {
 			versions.McpServerVersion, pinned[1])
 	}
 }
+
+// TestSupabaseCliVersionMatchesTheE2ePin keeps the CLI sibilla runs and the one
+// the suite installs the same, so a bump lands in both or neither.
+func TestSupabaseCliVersionMatchesTheE2ePin(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	contents, err := os.ReadFile(filepath.Join("..", "e2e", "package.json"))
+	if err != nil {
+		t.Fatalf("read e2e/package.json: %v", err)
+	}
+	pinned := regexp.MustCompile(`"supabase": "([^"]+)"`).FindSubmatch(contents)
+	if pinned == nil {
+		t.Fatal("e2e/package.json pins no supabase CLI")
+	}
+	if versions.SupabaseCliVersion != string(pinned[1]) {
+		t.Fatalf("SUPABASE_CLI_VERSION is %q, e2e/package.json pins %q: bump the pin in deploy/versions.env",
+			versions.SupabaseCliVersion, pinned[1])
+	}
+}
+
+// TestSupabaseCliPinsEveryPlatform keeps the four archives we can run the CLI on
+// pinned by checksum, so a download is checked before it is unpacked.
+func TestSupabaseCliPinsEveryPlatform(t *testing.T) {
+	versions, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, platform := range []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"} {
+		checksum := versions.SupabaseCliSHA256[platform]
+		if len(checksum) != 64 {
+			t.Errorf("SUPABASE_CLI_SHA256 for %s is %q, want a SHA-256", platform, checksum)
+		}
+	}
+}

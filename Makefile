@@ -40,7 +40,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
+.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -145,6 +145,11 @@ e2e:
 engine-test:
 	@$(MAKE) --no-print-directory env-up
 	@$(GO) test -tags engine -count=1 -v -timeout 25m ./internal/engine/
+
+# The sibilla CLI of this host, in .cache/bin/sibilla. make dist builds the four
+# platforms into the bundle, so a laptop has one too.
+cli:
+	@scripts/cli.sh
 
 # The bundle a fresh server installs from, and the throwaway VM that plays the
 # fresh server. The VM's ports are 2222 (SSH), 18080 (HTTP) and 5432 (the

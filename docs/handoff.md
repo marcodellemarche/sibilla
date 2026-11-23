@@ -1,12 +1,26 @@
 # Handoff
 
-Written 2026-11-23 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 035. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 and 035 are done, 036 (the `sibilla` CLI) is next.
+Written 2026-11-23 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 036. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034, 035 and 036 are done, 037 (static site deploys) is next.
+
+## Task 036, the `sibilla` CLI (closed 2026-11-23)
+
+Brief `docs/tasks/done/036-sibilla-cli.md`, spec `docs/spec/cli.md`, built by `model-b` through pi (session `sibilla-036`), one review round of 20 points, finished by the planner. Code: `cmd/sibilla` (commands, pass-through), `internal/config` (address rules, platform client, configuration files), `internal/supabasecli` (finding and downloading the official CLI), `internal/terminal` (everything printed; the site deploys use its `Step`, `Table`, `Error` and `Clean`).
+
+Verified by the planner on the arm64 server: `make check` and `check-selftest` all PASS, `make e2e` 65 of 65 twice, each on an environment created from nothing, the four cross builds (6.5 to 7.2 MB). `env-smoke` was run once, on the cluster that disk pressure had broken (below), where it failed; it was not rerun, the suite covers it. Seven deliberate breaks (the caller's token kept, `--profile` let through, the checksum not compared, the token 0644, `logout` removing the directory, flags lost before `--`, an unknown status painted raw) each fail a named Go test. By hand: a real download (15 s, 141 MB, the second run 0.9 s and silent), the banner in 24-bit color under a pseudo-terminal, a token typed at the prompt not echoed, `logout` leaving a foreign file alone.
+
+Not verified: `make dist` end to end and `make vm-e2e` with the new `cli/` folder in the bundle (no KVM here); for the planner on Marco's amd64 machine.
+
+Choices made alone (reversible): `projects` is ours only bare or with `--json`, everything else goes to the official CLI; a login replaces the files with the token removed first and written last, so an interrupted one is signed out rather than mixed; `logout` removes only our own files; the host must be a DNS name, IP addresses are refused; `logout` does not revoke the token.
+
+Design: Marco answered the four questions (blue main action, dark by default, 16 ANSI colors, the mark as it is); `tokens.css`, `system.md` and the preview follow. The check now measures `success` and `info` too (the text said it did, it did not) and keeps `success` away from Supabase's hue as well. A design pass on the console is under Later in the roadmap: no milestone 3 time on it beyond `tokens.css`.
+
+Disk: the first run failed because `env-up`'s image import took `/` from 19 GB free down to 2.9 GB, the kubelet reported disk pressure and evicted pods (the API answered nothing, then "exists but is not healthy"). The planner removed old build cache entries by id, only those whose description or only child names `cmd/sibilla-*` or `/out/sibilla`, in several passes because a parent goes only after its children. Check `df -h /` before `env-up`: at least 25 GB free, then it is fine. The `.dockerignore` task would stop the growth.
 
 ## Task 035, the design system (closed 2026-11-23)
 
 Brief `docs/tasks/done/035-design-system.md`, built by `model-b` through pi (session `sibilla-035`), one review round, finished by the planner. Everything is in `docs/design/`: `system.md` is the document, `tokens.css` the only place with color values, `check.mjs` the `design tokens` step of `make check`. It is a proposal; the next tasks use it without waiting.
 
-For Marco to look at: open `docs/design/preview.html` in a browser and run `docs/design/terminal-preview.sh` in a terminal, then the four questions under "For Marco" in `system.md` (pasture green or the blue for the main action; dark when the browser states no preference; the 16 ANSI colors in the CLI; the mark, whose arch nearly disappears at 16 px).
+For Marco to look at: open `docs/design/preview.html` in a browser and run `docs/design/terminal-preview.sh` in a terminal, whose four questions Marco has answered (`system.md`, "What Marco decided").
 
 Verified by the planner on the arm64 server: `make check` and `check-selftest` all PASS, `make e2e` 54 of 54 twice from scratch, each break of the brief fails with the token named, the terminal preview prints no escape when piped or with `TERM=dumb` and no color with `NO_COLOR`, the page at 1280 px in Chromium has no sideways scroll. The palette's contrast was recomputed with a separate script.
 
@@ -28,11 +42,10 @@ CI: GitHub Actions does not start (billing). Marco answered to push `main` on th
 
 ## Do next
 
-Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 036:
+Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 037:
 
-1. The `sibilla` CLI (decision 0019): Go, `cmd/sibilla`; `login` (asks the platform address and a token, or takes them as flags, writes the profile and keeps the token with private file modes), `logout`, `whoami`, `projects`, `link`; every other command passed to the pinned official CLI with `--profile`, the token and the platform CA when the install uses a private one; `--json` and `NO_COLOR`; the pinned official CLI version in `deploy/versions.env`. Ship it in the install bundle for amd64 and arm64. The e2e suite runs its backend steps through it. Follows "The terminal" and "Voice" in `docs/design/system.md` to the letter (streams, symbols, spinner, exit codes, banner); `terminal-preview.sh` is the reference for how it looks.
-2. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default, now that task 034 stores `site_url`), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
-3. The console's deploys page, and the console on `tokens.css`.
+1. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default, now that task 034 stores `site_url`), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
+2. The console's deploys page, and the console on `tokens.css` (only the tokens, no redesign).
 
 ## Product direction (2026-11-23)
 

@@ -28,18 +28,17 @@ const functionsPath = 'supabase/functions'
 
 // linkedProject is a throwaway copy of e2e/supabase linked to the suite's
 // project: link writes supabase/.temp, which must never land in the repository.
-function linkedProject(prefix: string): { workdir: string; profile: string; token: string } {
-	const { projectRef, platformToken, cliProfile } = suiteContext()
+function linkedProject(prefix: string): { workdir: string; token: string } {
+	const { projectRef, platformToken } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), `sibilla-cli-${prefix}-`))
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 
 	const linked = cli(['link', '--project-ref', projectRef], {
-		profile: cliProfile,
 		token: platformToken,
 		workdir,
 	})
 	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
-	return { workdir, profile: cliProfile, token: platformToken }
+	return { workdir, token: platformToken }
 }
 
 // lastJson is the JSON line the CLI prints for the machine, whatever it logged
@@ -51,8 +50,8 @@ function lastJson(output: string): DeployOutput {
 }
 
 // deployedFunctions is what `functions list` reports, by slug.
-function deployedFunctions(workdir: string, profile: string, token: string): Map<string, FunctionRow> {
-	const listed = cli(['functions', 'list'], { workdir, profile, token })
+function deployedFunctions(workdir: string, token: string): Map<string, FunctionRow> {
+	const listed = cli(['functions', 'list'], { workdir, token })
 	assert.equal(listed.status, 0, `functions list exited ${listed.status}:\n${listed.output}`)
 	const json = listed.output
 		.split('\n')
@@ -78,25 +77,24 @@ function versionsOf(functions: Map<string, FunctionRow>): Map<string, number> {
 
 // aFunctionsCli returns the CLI options of the throwaway project, with no
 // database password anywhere: the functions routes need none.
-function aFunctionsCli(workdir: string, profile: string, token: string) {
+function aFunctionsCli(workdir: string, token: string) {
 	return {
 		workdir,
-		profile,
 		token,
 		env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('SUPABASE_DB_'))),
 	}
 }
 
 test('the CLI deploys both functions in the default mode, and a second deploy uploads nothing', () => {
-	const { workdir, profile, token } = linkedProject('functions-bundle')
-	const options = aFunctionsCli(workdir, profile, token)
+	const { workdir, token } = linkedProject('functions-bundle')
+	const options = aFunctionsCli(workdir, token)
 
 	const first = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(first.status, 0, `functions deploy exited ${first.status}:\n${first.output}`)
 	assert.deepEqual(lastJson(first.output).functions?.slice().sort(), ['withsecret', 'withshared', 'withsibling'],
 		`the deploy did not report both functions:\n${first.output}`)
 
-	const deployed = deployedFunctions(workdir, profile, token)
+	const deployed = deployedFunctions(workdir, token)
 	assert.deepEqual([...deployed.keys()].sort(), ['withsecret', 'withshared', 'withsibling'], `functions list = ${[...deployed.keys()]}`)
 	const firstVersions = versionsOf(deployed)
 	for (const [slug, version] of firstVersions) {
@@ -107,7 +105,7 @@ test('the CLI deploys both functions in the default mode, and a second deploy up
 	// bundle it just built with the one the list reports, and uploads nothing.
 	const second = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(second.status, 0, `the second functions deploy exited ${second.status}:\n${second.output}`)
-	assert.deepEqual(versionsOf(deployedFunctions(workdir, profile, token)), firstVersions,
+	assert.deepEqual(versionsOf(deployedFunctions(workdir, token)), firstVersions,
 		`the second deploy of unchanged code moved a version:\n${second.output}`)
 
 	// That comparison is only possible because the list echoes the digest.
@@ -120,31 +118,31 @@ test('the CLI deploys both functions in the default mode, and a second deploy up
 })
 
 test('the CLI deploys with --use-api and the versions move', () => {
-	const { workdir, profile, token } = linkedProject('functions-api')
-	const options = aFunctionsCli(workdir, profile, token)
+	const { workdir, token } = linkedProject('functions-api')
+	const options = aFunctionsCli(workdir, token)
 
 	// The default mode first, so the --use-api deploy is a redeploy of the same
 	// functions in the other shape.
 	const bundled = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(bundled.status, 0, `functions deploy exited ${bundled.status}:\n${bundled.output}`)
-	const before = versionsOf(deployedFunctions(workdir, profile, token))
+	const before = versionsOf(deployedFunctions(workdir, token))
 
 	const api = cli(['functions', 'deploy', '--use-api', '--yes'], options)
 	assert.equal(api.status, 0, `functions deploy --use-api exited ${api.status}:\n${api.output}`)
 
-	const after = versionsOf(deployedFunctions(workdir, profile, token))
+	const after = versionsOf(deployedFunctions(workdir, token))
 	for (const [slug, version] of before) {
 		assert.equal(after.get(slug), version + 1, `${slug} is at ${after.get(slug)} after --use-api, want ${version + 1}`)
 	}
 })
 
 test('the CLI deploys one changed function and only its version moves', () => {
-	const { workdir, profile, token } = linkedProject('functions-one')
-	const options = aFunctionsCli(workdir, profile, token)
+	const { workdir, token } = linkedProject('functions-one')
+	const options = aFunctionsCli(workdir, token)
 
 	const first = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(first.status, 0, `functions deploy exited ${first.status}:\n${first.output}`)
-	const before = versionsOf(deployedFunctions(workdir, profile, token))
+	const before = versionsOf(deployedFunctions(workdir, token))
 
 	// A change inside the shared module, which only the function importing it
 	// bundles: the other function is untouched.
@@ -154,7 +152,7 @@ test('the CLI deploys one changed function and only its version moves', () => {
 	const one = cli(['functions', 'deploy', 'withshared', '--yes'], options)
 	assert.equal(one.status, 0, `functions deploy withshared exited ${one.status}:\n${one.output}`)
 
-	const after = versionsOf(deployedFunctions(workdir, profile, token))
+	const after = versionsOf(deployedFunctions(workdir, token))
 	assert.equal(after.get('withshared'), (before.get('withshared') ?? 0) + 1,
 		`withshared is at ${after.get('withshared')}, want one version more`)
 	assert.equal(after.get('withsibling'), before.get('withsibling'),
@@ -162,8 +160,8 @@ test('the CLI deploys one changed function and only its version moves', () => {
 })
 
 test('the CLI deletes a function and the list no longer shows it', () => {
-	const { workdir, profile, token } = linkedProject('functions-delete')
-	const options = aFunctionsCli(workdir, profile, token)
+	const { workdir, token } = linkedProject('functions-delete')
+	const options = aFunctionsCli(workdir, token)
 
 	const deployed = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(deployed.status, 0, `functions deploy exited ${deployed.status}:\n${deployed.output}`)
@@ -171,13 +169,13 @@ test('the CLI deletes a function and the list no longer shows it', () => {
 	const deleted = cli(['functions', 'delete', 'withsibling', '--yes'], options)
 	assert.equal(deleted.status, 0, `functions delete exited ${deleted.status}:\n${deleted.output}`)
 
-	const listed = deployedFunctions(workdir, profile, token)
+	const listed = deployedFunctions(workdir, token)
 	assert.deepEqual([...listed.keys()].sort(), ['withsecret', 'withshared'], `functions list after the delete = ${[...listed.keys()]}`)
 })
 
 test('another organization cannot list or deploy the project\'s functions', async () => {
-	const { workdir, profile, token } = linkedProject('functions-outsider')
-	const options = aFunctionsCli(workdir, profile, token)
+	const { workdir, token } = linkedProject('functions-outsider')
+	const options = aFunctionsCli(workdir, token)
 
 	const deployed = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(deployed.status, 0, `functions deploy exited ${deployed.status}:\n${deployed.output}`)
@@ -206,7 +204,7 @@ test('another organization cannot list or deploy the project\'s functions', asyn
 		`a deploy with another organization's token failed for another reason:\n${refused.output}`)
 
 	// The project's own functions are still there and untouched.
-	const still = versionsOf(deployedFunctions(workdir, profile, token))
+	const still = versionsOf(deployedFunctions(workdir, token))
 	assert.equal(still.size, 3, `the project has ${still.size} functions after the refused deploy, want 3`)
 })
 
@@ -259,11 +257,11 @@ async function untilTrue(what: () => Promise<void>, deadlineMs: number, message:
 
 // withDeployedFunctions deploys both functions and hands the CLI options over.
 async function withDeployedFunctions(tag: string) {
-	const { workdir, profile, token } = linkedProject(tag)
-	const options = aFunctionsCli(workdir, profile, token)
+	const { workdir, token } = linkedProject(tag)
+	const options = aFunctionsCli(workdir, token)
 	const deployed = cli(['functions', 'deploy', '--yes'], options)
 	assert.equal(deployed.status, 0, `functions deploy exited ${deployed.status}:\n${deployed.output}`)
-	return { workdir, profile, token, options }
+	return { workdir, token, options }
 }
 
 test('both functions answer after a bundled deploy, through supabase-js and fetch', async () => {

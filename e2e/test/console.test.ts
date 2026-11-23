@@ -11,7 +11,7 @@ import { Browser, consoleCredentials, liveConsoleTokens, signIn } from '../src/c
 import { suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
-const { cliProfile, platformToken } = suiteContext()
+const { platformToken } = suiteContext()
 const credentials = consoleCredentials()
 
 // The project this file creates through the form, deleted through the form too.
@@ -106,7 +106,6 @@ test('the console signs in, shows the organization and creates a project that be
 
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-console-'))
 	const listed = cli(['projects', 'list', '--output-format', 'json'], {
-		profile: cliProfile,
 		token: accessToken,
 		workdir,
 	})
@@ -121,7 +120,6 @@ test('the console signs in, shows the organization and creates a project that be
 	assert.equal(revoked.status, 303, `revoking the token answered ${revoked.status}:\n${revoked.body}`)
 
 	const refused = cli(['projects', 'list', '--output-format', 'json'], {
-		profile: cliProfile,
 		token: accessToken,
 		workdir,
 	})

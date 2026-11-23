@@ -32,7 +32,7 @@ Every apply is audited as `database.migration_applied` with `read_only: false` a
 - `GET /v1/projects/{ref}/api-keys/legacy` answers `{"enabled": true}`: the platform always serves the legacy JWT keys, and the tools read this to mark the anon key as usable.
 - `GET /v1/projects/{ref}/functions/{slug}/body` answers one function's sources as `multipart/form-data`, one file part per uploaded source, the part's filename the workdir-relative path. A function held as an eszip bundle (the CLI's Docker mode) has no sources, so the answer carries the stored bytes under the entrypoint path; the tools only read. The parser the tools use keeps the directory part of a filename, which Go's `mime/multipart` reader does not, so the API's tests read the `Content-Disposition` header directly.
 - `GET /v1/organizations/{slug}` answers one organization by slug or uuid, with `allowed_release_channels` and `opt_in_tags` the tools parse. A user who is not a member gets 404, so an organization does not leak.
-- `GET /v1/profile` answers the caller's own id as `{"id": ...}`. The MCP server reads only the `X-Gotrue-Id` response header for its feedback tools, which are out of scope; no such header is set.
+- `GET /v1/profile` answers `V1ProfileResponse_Output`, the schema the official CLI's `whoami` decodes: `{"gotrue_id": <the user's id>, "primary_email": <the user's address>, "username": <the same address>}`, all three required. A platform user has one address and no separate username. The MCP server reads only the `X-Gotrue-Id` response header for its feedback tools, which are out of scope; no such header is set.
 
 ## Known limits
 

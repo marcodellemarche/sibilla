@@ -1,24 +1,24 @@
-// The CLI against the platform: list, link and a refused token, through the
-// profile run.ts writes for the target and the suite's platform token.
+// The official CLI alone against the platform: list, link and a refused token,
+// with the profile run.ts writes and the token in its environment. The same
+// commands through sibilla are in sibilla.test.ts.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { cli, readLinkFile } from '../src/cli.ts'
+import { officialCli, readLinkFile } from '../src/cli.ts'
 import { suiteContext } from '../src/env.ts'
 
 type ProjectsListOutput = { name?: string; ref?: string }[]
 
-const { projectName, projectRef, platformToken, cliProfile } = suiteContext()
+const { projectName, projectRef, platformToken } = suiteContext()
 
 test('the CLI lists the project created through the platform', () => {
 	// projects list needs no config.toml; --workdir is the directory that
 	// contains the supabase/ folder, so a plain empty temporary one does.
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-list-'))
-	const result = cli(['projects', 'list', '--output-format', 'json'], {
-		profile: cliProfile,
+	const result = officialCli(['projects', 'list', '--output-format', 'json'], {
 		token: platformToken,
 		workdir,
 	})
@@ -32,8 +32,7 @@ test('the CLI lists the project created through the platform', () => {
 
 test('the CLI links the project', () => {
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-link-'))
-	const result = cli(['link', '--project-ref', projectRef], {
-		profile: cliProfile,
+	const result = officialCli(['link', '--project-ref', projectRef], {
 		token: platformToken,
 		workdir,
 	})
@@ -44,8 +43,7 @@ test('the CLI links the project', () => {
 
 test('the CLI refuses a token the platform does not know', () => {
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-refused-'))
-	const result = cli(['projects', 'list', '--output-format', 'json'], {
-		profile: cliProfile,
+	const result = officialCli(['projects', 'list', '--output-format', 'json'], {
 		token: `sbp_${'c'.repeat(40)}`,
 		workdir,
 	})

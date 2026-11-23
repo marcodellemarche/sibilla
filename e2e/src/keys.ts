@@ -11,12 +11,11 @@ import { target } from './target.ts'
 // deployVerifyJwtFunction deploys withshared, which keeps verify_jwt true, from
 // a throwaway copy of e2e/supabase linked to the suite's project.
 export async function deployVerifyJwtFunction(tag: string) {
-	const { projectRef, platformToken, cliProfile } = suiteContext()
+	const { projectRef, platformToken } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), `sibilla-cli-${tag}-`))
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 
 	const linked = cli(['link', '--project-ref', projectRef], {
-		profile: cliProfile,
 		token: platformToken,
 		workdir,
 	})
@@ -26,7 +25,7 @@ export async function deployVerifyJwtFunction(tag: string) {
 	const env = Object.fromEntries(
 		Object.entries(process.env).filter(([name]) => !name.startsWith('SUPABASE_DB_')),
 	)
-	const deployed = cli(['functions', 'deploy', 'withshared', '--yes'], { workdir, profile: cliProfile, token: platformToken, env })
+	const deployed = cli(['functions', 'deploy', 'withshared', '--yes'], { workdir, token: platformToken, env })
 	if (deployed.status !== 0) {
 		throw new Error(`functions deploy exited ${deployed.status}:\n${deployed.output}`)
 	}

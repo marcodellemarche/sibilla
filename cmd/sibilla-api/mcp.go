@@ -51,11 +51,13 @@ type legacyAPIKeysResponse struct {
 	Enabled bool `json:"enabled"`
 }
 
-// profileResponse is what /v1/profile answers: the server does not use the
-// body, and the MCP server reads only the X-Gotrue-Id header, so anything the
-// auth schema requires is an empty object.
+// profileResponse is V1ProfileResponse_Output: the official CLI's whoami decodes
+// against that schema, so every field is there and required. A platform user has
+// one address and no separate username.
 type profileResponse struct {
-	ID string `json:"id"`
+	GotrueID     string `json:"gotrue_id"`
+	PrimaryEmail string `json:"primary_email"`
+	Username     string `json:"username"`
 }
 
 // handleQuery runs one SQL statement on the project's database, the route
@@ -241,11 +243,15 @@ type organizationDetail struct {
 	OptInTags              []string `json:"opt_in_tags"`
 }
 
-// handleProfile answers the caller's own profile. The MCP server's feedback
-// group reads only the X-Gotrue-Id response header; the e2e suite proves the
-// account tools work without it, so a plain JSON answer is what this is.
+// handleProfile answers the caller's own profile. The MCP server reads only the
+// X-Gotrue-Id response header, which is not set, and the official CLI's whoami
+// decodes the body.
 func (a *api) handleProfile(w http.ResponseWriter, r *http.Request, user store.User) {
-	writeJSON(w, http.StatusOK, profileResponse{ID: user.ID.String()})
+	writeJSON(w, http.StatusOK, profileResponse{
+		GotrueID:     user.ID.String(),
+		PrimaryEmail: user.Email,
+		Username:     user.Email,
+	})
 }
 
 // healthyProject is projectForUser with the healthy check the SQL routes

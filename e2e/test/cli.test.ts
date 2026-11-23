@@ -23,20 +23,19 @@ const createNotes = 'CREATE TABLE "public"."notes"'
 
 // A linked project in a throwaway copy of e2e/supabase: link writes
 // supabase/.temp, which must never land in the repository.
-function linkedProject(): { workdir: string; profile: string; token: string } {
-	const { projectRef, platformToken, cliProfile } = suiteContext()
+function linkedProject(): { workdir: string; token: string } {
+	const { projectRef, platformToken } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-push-'))
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 
 	const linked = cli(['link', '--project-ref', projectRef], {
-		profile: cliProfile,
 		token: platformToken,
 		workdir,
 	})
 	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
 	assert.equal(readdirSync(join(workdir, 'supabase')).includes('.temp'), true, 'link wrote no supabase/.temp')
 
-	return { workdir, profile: cliProfile, token: platformToken }
+	return { workdir, token: platformToken }
 }
 
 // dbEnv is the CLI's environment with no database password in it, whatever a
@@ -47,8 +46,8 @@ function dbEnv(): NodeJS.ProcessEnv {
 }
 
 test('the CLI applies the migrations and a second push finds nothing to apply', () => {
-	const { workdir, profile, token } = linkedProject()
-	const options = { workdir, profile, token, env: dbEnv() }
+	const { workdir, token } = linkedProject()
+	const options = { workdir, token, env: dbEnv() }
 
 	const first = cli(['db', 'push', '--remote', '--yes'], options)
 	assert.equal(first.status, 0, `db push exited ${first.status}:\n${first.output}`)
@@ -64,9 +63,9 @@ test('the CLI applies the migrations and a second push finds nothing to apply', 
 })
 
 test('the CLI lists the migration as applied on the database', () => {
-	const { workdir, profile, token } = linkedProject()
+	const { workdir, token } = linkedProject()
 
-	const result = cli(['migration', 'list', '--remote'], { workdir, profile, token, env: dbEnv() })
+	const result = cli(['migration', 'list', '--remote'], { workdir, token, env: dbEnv() })
 	assert.equal(result.status, 0, `migration list exited ${result.status}:\n${result.output}`)
 	const listed = lastJsonLine(result.output) as ListOutput
 	const row = (listed.migrations ?? []).find((entry) => entry.local === migration)
@@ -77,14 +76,14 @@ test('the CLI lists the migration as applied on the database', () => {
 type PullHistory = { migrations?: { local?: string; remote?: string }[] }
 
 test('the CLI pulls the linked project\'s schema', () => {
-	const { projectRef, platformToken, cliProfile } = suiteContext()
+	const { projectRef, platformToken } = suiteContext()
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-cli-pull-'))
 	// A fresh copy of the project's directory with the migration removed, so
 	// there is a schema to pull and nothing local to compare against.
 	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
 	rmSync(join(workdir, 'supabase', 'migrations', `${migration}_notes.sql`))
 
-	const options = { workdir, profile: cliProfile, token: platformToken, env: dbEnv() }
+	const options = { workdir, token: platformToken, env: dbEnv() }
 	const linked = cli(['link', '--project-ref', projectRef], options)
 	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
 
