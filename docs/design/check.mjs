@@ -254,6 +254,61 @@ for (const token of PALETTE) {
 	if (!inTable.has(token)) fail(`${shown('system.md')}: the palette table has no ${token} row`)
 }
 
+// Every color the prose names, the two ridge tones included, is a token's.
+const tokenColors = new Set()
+for (const values of Object.values(themes)) {
+	for (const value of Object.values(values)) tokenColors.add(value.toLowerCase())
+}
+const prose = /`(#[0-9a-fA-F]{6})`/g
+let proseMatch
+while ((proseMatch = prose.exec(md))) {
+	if (!tokenColors.has(proseMatch[1].toLowerCase())) {
+		fail(`${shown('system.md')}: it names the color ${proseMatch[1]}, which is no token in tokens.css`)
+	}
+}
+
+// The sources the brief fixed: the page cites each one, and the palette table
+// and the prose say nothing the mountains' pages do not.
+const SOURCES = [
+	'https://it.wikipedia.org/wiki/Monti_Sibillini',
+	'https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze',
+	'https://it.wikipedia.org/wiki/Castelluccio_di_Norcia',
+	'https://it.wikipedia.org/wiki/Lago_di_Pilato',
+	'https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css',
+	'https://no-color.org',
+]
+for (const source of SOURCES) {
+	if (!md.includes(`](${source})`) && !md.includes(`](<${source}>)`)) {
+		fail(`${shown('system.md')}: it does not link ${source}`)
+	}
+}
+
+// --- terminal-preview.sh --------------------------------------------------
+
+// The banner's 24-bit codes are the two ridge tones, written a second time
+// because a terminal needs the numbers.
+const preview = readFileSync(file('terminal-preview.sh'), 'utf8')
+const truecolor = [...preview.matchAll(/\\e\[38;2;(\d+);(\d+);(\d+)m/g)].map((m) =>
+	[m[1], m[2], m[3]].map((n) => Number(n)),
+)
+for (const [token, expected] of [
+	['ridge-green', themes.dark && themes.dark['ridge-green']],
+	['ridge-blue', themes.dark && themes.dark['ridge-blue']],
+]) {
+	const rgb = expected && parseHex(expected)
+	if (!rgb) continue
+	if (!truecolor.some(([r, g, b]) => r === rgb[0] && g === rgb[1] && b === rgb[2])) {
+		fail(`${shown('terminal-preview.sh')}: the banner never prints ${token} ${expected} as a 24-bit color`)
+	}
+}
+for (const [r, g, b] of truecolor) {
+	const hex = '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')
+	const ridge = RIDGE.map((token) => themes.dark && themes.dark[token])
+	if (!ridge.includes(hex)) {
+		fail(`${shown('terminal-preview.sh')}: the banner prints ${hex}, which is no ridge tone in tokens.css`)
+	}
+}
+
 // --- preview.html ---------------------------------------------------------
 
 const html = readFileSync(file('preview.html'), 'utf8')
@@ -326,6 +381,19 @@ while ((literalMatch = literal.exec(stray))) {
 if (/<script/i.test(html)) fail(`${shown('preview.html')}: it has a <script>`)
 if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
 	fail(`${shown('preview.html')}: it loads an asset from outside the repository`)
+}
+if (!/<link\s+rel="stylesheet"\s+href="tokens\.css"/i.test(html)) {
+	fail(`${shown('preview.html')}: it does not link tokens.css`)
+}
+for (const theme of ['dark', 'light']) {
+	if (!html.includes(`data-theme="${theme}"`)) {
+		fail(`${shown('preview.html')}: nothing on the page is in the ${theme} theme`)
+	}
+}
+for (const size of ['16', '32', '128']) {
+	if (!new RegExp(`src="mark\\.svg"[^>]*width="${size}"`).test(html)) {
+		fail(`${shown('preview.html')}: the mark is not shown at ${size} px`)
+	}
 }
 
 // --- result ---------------------------------------------------------------

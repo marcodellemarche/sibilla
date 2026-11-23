@@ -9,7 +9,7 @@ Sibilla looks like the Sibillini: limestone and cave dark for the surfaces, past
 Where the names come from, all of it from the mountains' own pages:
 
 - The Sibillini are mostly limestone, and their highest peak is Monte Vettore at 2476 m. The chain is named after Monte Sibilla, 2173 m, whose cave the legend makes the home of the Apennine Sibyl. Beech woods below, pastures above: [it.wikipedia.org/wiki/Monti_Sibillini](https://it.wikipedia.org/wiki/Monti_Sibillini). Hence `bg` is the cave, `primary` the pasture.
-- Leopardi calls them "quei monti azzurri" in *Le ricordanze* ([it.wikisource.org](https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze)), so `link` is the blue mountains.
+- Leopardi calls them "quei monti azzurri" in *Le ricordanze* ([it.wikisource.org](<https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze>)), so `link` is the blue mountains.
 - The plain of Castelluccio flowers between the end of May and the beginning of July, mostly poppies, cornflowers and daisies, and grows lentils ([it.wikipedia.org/wiki/Castelluccio_di_Norcia](https://it.wikipedia.org/wiki/Castelluccio_di_Norcia)). Hence `danger` is the poppy and `warning` the lentil.
 - Lago di Pilato is called the lake with glasses for its two joined basins ([it.wikipedia.org/wiki/Lago_di_Pilato](https://it.wikipedia.org/wiki/Lago_di_Pilato)), and the mark's two peaks echo them.
 
