@@ -112,49 +112,29 @@
     white-space: pre;
     tab-size: 4;
   }
-  /* allow-colors: the two terminal backgrounds and the 16 ANSI colors */
+  /* allow-colors: the two terminal backgrounds and the ANSI colors the samples use */
   .terminal-dark {
     --term-bg: #101418;
-    --term-black: #6b7680;
     --term-red: #f0705c;
     --term-green: #9ccc5a;
     --term-yellow: #e8b83a;
-    --term-blue: #7fb2e5;
-    --term-magenta: #c792ea;
     --term-cyan: #56c9c0;
-    --term-white: #eceae4;
-    --term-bright-black: #8b959e;
-    --term-bright-red: #ff9b8a;
-    --term-bright-green: #b8dc84;
-    --term-bright-yellow: #f2d072;
-    --term-bright-blue: #a6cbef;
-    --term-bright-magenta: #dcb4f0;
-    --term-bright-cyan: #8adbd3;
-    --term-bright-white: #ffffff;
+    --term-dim: #8b959e;
+    --term-text: #eceae4;
   }
   .terminal-light {
     --term-bg: #fbfbfb;
-    --term-black: #3a4048;
     --term-red: #b5311f;
     --term-green: #426b14;
     --term-yellow: #855800;
-    --term-blue: #215f9e;
-    --term-magenta: #7b2f86;
     --term-cyan: #166b6b;
-    --term-white: #6b7680;
-    --term-bright-black: #5a6169;
-    --term-bright-red: #8f2415;
-    --term-bright-green: #31530c;
-    --term-bright-yellow: #6b4600;
-    --term-bright-blue: #17497c;
-    --term-bright-magenta: #5f2069;
-    --term-bright-cyan: #0d5353;
-    --term-bright-white: #1c2024;
+    --term-dim: #5a6169;
+    --term-text: #1c2024;
   }
   /* end-allow-colors */
-  .terminal { background: var(--term-bg); color: var(--term-white); }
+  .terminal { background: var(--term-bg); color: var(--term-text); }
   .terminal .t-bold { font-weight: var(--sib-weight-bold); }
-  .terminal .t-dim { color: var(--term-bright-black); }
+  .terminal .t-dim { color: var(--term-dim); }
   .terminal .t-red { color: var(--term-red); }
   .terminal .t-green { color: var(--term-green); }
   .terminal .t-yellow { color: var(--term-yellow); }
@@ -162,6 +142,8 @@
   .terminal .t-ridge { color: var(--sib-ridge-green); }
   .terminal .t-ridge-blue { color: var(--sib-ridge-blue); }
   .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sib-space-4); align-items: start; }
+  .stacked { grid-template-columns: minmax(0, 1fr); }
+  .themes.stacked .theme { max-width: 56rem; }
   @media (max-width: 62rem) { .themes, .grid2 { grid-template-columns: minmax(0, 1fr); } }
   footer { margin-top: var(--sib-space-10); padding-top: var(--sib-space-4); border-top: 1px solid var(--sib-border); font-size: var(--sib-text-xs); color: var(--sib-muted); }
 </style>
@@ -340,7 +322,7 @@ supabase --profile sibilla link \
 </div>
 
 <h2>The console's project list, as it would look</h2>
-<div class="themes">
+<div class="themes stacked">
   <div class="theme" data-theme="dark">
     <div class="label">dark</div>
     <header class="site-header">
@@ -360,14 +342,14 @@ supabase --profile sibilla link \
             <td><a href="#console-project-list">notes</a></td>
             <td class="ref">kxwqnbrmtzvphlgdacfe</td>
             <td><span class="status status-healthy"><i></i>healthy</span></td>
-            <td class="url"><a href="#console-project-list">https://&lt;site address&gt;</a></td>
+            <td class="url"><a href="#console-project-list">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td>
             <td><a href="#console-project-list">Delete</a></td>
           </tr>
           <tr>
             <td><a href="#console-project-list">notes</a></td>
             <td class="ref">pmvbcrkztlqshdawgxfe</td>
             <td><span class="status status-coming-up"><i></i>coming up</span></td>
-            <td class="url"><a href="#console-project-list">https://&lt;site address&gt;</a></td>
+            <td class="url"><a href="#console-project-list">https://pmvbcrkztlqshdawgxfe.sibilla.example</a></td>
             <td><a href="#console-project-list">Delete</a></td>
           </tr>
         </tbody>
@@ -399,14 +381,14 @@ supabase --profile sibilla link \
             <td><a href="#console-project-list">notes</a></td>
             <td class="ref">kxwqnbrmtzvphlgdacfe</td>
             <td><span class="status status-healthy"><i></i>healthy</span></td>
-            <td class="url"><a href="#console-project-list">https://&lt;site address&gt;</a></td>
+            <td class="url"><a href="#console-project-list">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td>
             <td><a href="#console-project-list">Delete</a></td>
           </tr>
           <tr>
             <td><a href="#console-project-list">notes</a></td>
             <td class="ref">pmvbcrkztlqshdawgxfe</td>
             <td><span class="status status-coming-up"><i></i>coming up</span></td>
-            <td class="url"><a href="#console-project-list">https://&lt;site address&gt;</a></td>
+            <td class="url"><a href="#console-project-list">https://pmvbcrkztlqshdawgxfe.sibilla.example</a></td>
             <td><a href="#console-project-list">Delete</a></td>
           </tr>
         </tbody>
@@ -422,7 +404,7 @@ supabase --profile sibilla link \
 </div>
 
 <h2>The console's project page, as it would look</h2>
-<div class="themes">
+<div class="themes stacked">
   <div class="theme" data-theme="dark">
     <div class="label">dark</div>
     <header class="site-header">
@@ -439,7 +421,7 @@ supabase --profile sibilla link \
         <tbody>
           <tr><th>Ref</th><td class="ref">kxwqnbrmtzvphlgdacfe</td></tr>
           <tr><th>Status</th><td><span class="status status-healthy"><i></i>healthy</span></td></tr>
-          <tr><th>URL</th><td class="url"><a href="#console-project-page">https://&lt;site address&gt;</a></td></tr>
+          <tr><th>URL</th><td class="url"><a href="#console-project-page">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td></tr>
           <tr><th>Organization</th><td><code>personal</code></td></tr>
         </tbody>
       </table>
@@ -472,7 +454,7 @@ supabase --profile sibilla link \
         <tbody>
           <tr><th>Ref</th><td class="ref">kxwqnbrmtzvphlgdacfe</td></tr>
           <tr><th>Status</th><td><span class="status status-healthy"><i></i>healthy</span></td></tr>
-          <tr><th>URL</th><td class="url"><a href="#console-project-page">https://&lt;site address&gt;</a></td></tr>
+          <tr><th>URL</th><td class="url"><a href="#console-project-page">https://kxwqnbrmtzvphlgdacfe.sibilla.example</a></td></tr>
           <tr><th>Organization</th><td><code>personal</code></td></tr>
         </tbody>
       </table>
@@ -533,17 +515,17 @@ access token
 </div>
 
 <h3>sibilla projects</h3>
-<div class="grid2">
+<div class="grid2 stacked">
   <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla projects
 <span class="t-bold">NAME   REF                   STATUS     URL</span>
-notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">healthy</span>    https://&lt;site address&gt;
-notes  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://&lt;site address&gt;
-atlas  rtbqwnkzmvlsxhdaepfc  <span class="t-cyan">upgrading</span>  https://&lt;site address&gt;</pre>
+notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">healthy</span>    https://kxwqnbrmtzvphlgdacfe.sibilla.example
+notes  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://pmvbcrkztlqshdawgxfe.sibilla.example
+atlas  rtbqwnkzmvlsxhdaepfc  <span class="t-cyan">upgrading</span>  https://rtbqwnkzmvlsxhdaepfc.sibilla.example</pre>
   <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla projects
 <span class="t-bold">NAME   REF                   STATUS     URL</span>
-notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">healthy</span>    https://&lt;site address&gt;
-notes  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://&lt;site address&gt;
-atlas  rtbqwnkzmvlsxhdaepfc  <span class="t-cyan">upgrading</span>  https://&lt;site address&gt;</pre>
+notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">healthy</span>    https://kxwqnbrmtzvphlgdacfe.sibilla.example
+notes  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://pmvbcrkztlqshdawgxfe.sibilla.example
+atlas  rtbqwnkzmvlsxhdaepfc  <span class="t-cyan">upgrading</span>  https://rtbqwnkzmvlsxhdaepfc.sibilla.example</pre>
 </div>
 
 <h3>A step, running and finished</h3>

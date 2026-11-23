@@ -6,12 +6,11 @@ A proposal for Marco to approve. The values live in `tokens.css`, this page says
 
 Sibilla looks like the Sibillini: limestone and cave dark for the surfaces, pasture green for the main action, the blue of the far mountains for links, lentil and poppy for what went wrong. It is dark first and compact, because people come from Supabase and should find their way around without learning a new console: a green for the one action that matters, gray surfaces, small radii, monospace for refs and keys. What we refuse is Supabase's identity: never its name, never its logo, and a green at least 40 degrees of hue away from its brand green (hue 153). The palette's own colors are `--sib-` custom properties, and they appear in one other place only: the terminal banner.
 
-Where the names come from, all of it from the mountains' own pages:
+Where the names come from, all of it from the pages linked here:
 
 - The Sibillini are mostly limestone, and their highest peak is Monte Vettore at 2476 m. The chain is named after Monte Sibilla, 2173 m, whose cave the legend makes the home of the Apennine Sibyl. Beech woods below, pastures above: [it.wikipedia.org/wiki/Monti_Sibillini](https://it.wikipedia.org/wiki/Monti_Sibillini). Hence `bg` is the cave, `primary` the pasture.
 - Leopardi calls them "quei monti azzurri" in *Le ricordanze* ([it.wikisource.org](<https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze>)), so `link` is the blue mountains.
 - The plain of Castelluccio flowers between the end of May and the beginning of July, mostly poppies, cornflowers and daisies, and grows lentils ([it.wikipedia.org/wiki/Castelluccio_di_Norcia](https://it.wikipedia.org/wiki/Castelluccio_di_Norcia)). Hence `danger` is the poppy and `warning` the lentil.
-- Lago di Pilato is called the lake with glasses for its two joined basins ([it.wikipedia.org/wiki/Lago_di_Pilato](https://it.wikipedia.org/wiki/Lago_di_Pilato)). The palette takes nothing from it.
 
 Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark theme and `152.9deg 60% 52.9%` in its light one, so hue 153 ([dark.css](https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css), `light.css` next to it). Ours is hue 85.3 in the dark theme and 88.3 in the light one.
 
@@ -67,7 +66,7 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 
 **Table.** `surface` background, `border` row separators, `raised` on hover, a `--sib-weight-bold` header in `--sib-text-sm`, cells at `--sib-space-3` by `--sib-space-2`. Refs and keys are in `--sib-font-mono` and are never truncated, whatever the width: the table scrolls sideways instead. The rule: the first column is the thing's name and it links to the thing.
 
-**Notice.** `raised` background with a 1 px border on all four sides in the color of its kind: `info`, `success`, `warning`, `danger`. `text` for the message, `--sib-radius-sm`, `--sib-space-3` of padding, and a symbol and a word before the text. The rule: a notice says what happened and what to do, and the color is never the only thing that says which kind it is.
+**Notice.** `raised` background with a 1 px border on all four sides in the color of its kind: `info`, `success`, `warning`, `danger`. `text` for the message, `--sib-radius-sm`, `--sib-space-3` of padding, and the kind's word in bold before the text. The rule: a notice says what happened and what to do, and the color is never the only thing that says which kind it is.
 
 **Status.** A `--sib-dot` dot in the color of the state and the state's word in `text`, both on one line, with the words the console already shows:
 
@@ -110,7 +109,7 @@ The `sibilla` CLI is written next (decision 0019). These are the decisions it fo
 
 **The result goes to stdout, everything else to stderr.** Progress, notices, errors and prompts go to stderr, so a pipe receives only what was asked for. With `--json`, stdout is exactly one JSON document and stderr carries no spinner; an error is `{"error":{"message":"...","hint":"..."}}` on stderr, with `hint` only when there is one to give.
 
-**The spinner is a small symmetric ridge moving sideways** (`▂▅▂▁▁▁` and its shifts), on stderr, one line, 0.1 s a frame for two seconds in all, only on a terminal that is not `dumb`; otherwise each step prints one plain line when it starts and one when it ends, so a CI log reads as a list. It never hides a line it did not print and restores no cursor it did not change. `NO_COLOR` keeps the spinner, without color. It has an ASCII fallback.
+**The spinner is a small symmetric ridge moving sideways** (`▂▅▂▁▁▁` and its shifts), on stderr, one line, 0.1 s a frame until the step ends, only on a terminal that is not `dumb`; otherwise each step prints one plain line when it starts and one when it ends, so a CI log reads as a list. `NO_COLOR` keeps the spinner, without color. It has an ASCII fallback.
 
 **Tables** have no box drawing, two spaces between columns, a bold header, and refs and ids are never truncated. When stdout is not a terminal the columns are the same and the color is gone: the table is meant to be read by a person, and a program wants `--json`.
 
@@ -130,7 +129,7 @@ The `sibilla` CLI is written next (decision 0019). These are the decisions it fo
   /_____/ \_________\
 ```
 
-Monte Sibilla's ridge, the same silhouette as the mark: one summit, a lower shoulder, the cave's arch off center at the foot. Five lines and 40 columns at most, so it fits any terminal, and `check.mjs` holds it to both. The base is `ridge-green` (the pasture) and the rest `ridge-blue`.
+Monte Sibilla's ridge, the same silhouette as the mark: one summit, a lower shoulder, the cave's arch off center at the foot. Five lines and 40 columns at most, so it fits any terminal. The base is `ridge-green` (the pasture) and the rest `ridge-blue`.
 
 ### `sibilla login`
 
@@ -144,7 +143,7 @@ $ sibilla login
 
 platform address  https://sibilla.example.com
 access token
-+ signed in as marco@example.com, organization personal
+✓ signed in as marco@example.com
 ```
 
 The banner and the two prompts go to stderr, and the token is typed without echo; `--address` and `--token` answer them without a terminal.
@@ -154,16 +153,16 @@ The banner and the two prompts go to stderr, and the token is typed without echo
 ```
 $ sibilla projects
 NAME   REF                   STATUS     URL
-notes  kxwqnbrmtzvphlgdacfe  healthy    https://<site address>
-notes  pmvbcrkztlqshdawgxfe  coming up  https://<site address>
-atlas  rtbqwnkzmvlsxhdaepfc  upgrading  https://<site address>
+notes  kxwqnbrmtzvphlgdacfe  healthy    https://kxwqnbrmtzvphlgdacfe.sibilla.example
+notes  pmvbcrkztlqshdawgxfe  coming up  https://pmvbcrkztlqshdawgxfe.sibilla.example
+atlas  rtbqwnkzmvlsxhdaepfc  upgrading  https://rtbqwnkzmvlsxhdaepfc.sibilla.example
 ```
 
-`healthy` is green and the two on their way are cyan, and the status word is there even when the color is not. Where a project's site is served is not decided yet, so the address reads `<site address>` until it is.
+`healthy` is green and the two on their way are cyan, and the status word is there even when the color is not.
 
 ### A step, running and finished
 
-On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result:
+On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result. Where a project's site is served is not decided yet, so its address reads `<site address>` here:
 
 ```
 ▂▅▂▁▁▁ deploying notes
@@ -205,4 +204,4 @@ A message says what happened and what to do, in that order, in plain words. It n
 1. **The main action.** We chose pasture green, as Supabase does, because that is what its users expect a primary button to be, and it is our own hue. The alternative is the blue mountains: distinct, but then green means nothing in particular.
 2. **Dark when the browser states no preference.** `tokens.css` already follows the system preference both ways, and the question is what happens when there is none: we chose dark, because the dark palette is the one we designed first and the one a person coming from Supabase expects. The alternative is always dark, whatever the system says, which loses the light theme for people who ask for it.
 3. **The 16 ANSI colors in the CLI.** We chose them over our own colors because the CLI cannot know the terminal's background. The alternative is 24-bit everywhere, which is beautiful on the terminal we tested and unreadable on someone else's.
-4. **The mark.** We chose Monte Sibilla's ridge with the cave's arch at its foot: one summit, a lower shoulder, the arch off center, one flat `ridge-blue`. The alternative is a letter `S`, which is what every platform does and reads as nothing at 16 px.
+4. **The mark.** We chose Monte Sibilla's ridge with the cave's arch at its foot: one summit, a lower shoulder, the arch off center, one flat `ridge-blue`. At 16 px the arch is almost gone and the two summits carry it. The alternative is the arch alone, bigger, which says cave but not mountain.

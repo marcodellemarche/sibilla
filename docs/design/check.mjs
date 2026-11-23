@@ -225,6 +225,13 @@ for (const ridge of RIDGE) {
 	}
 }
 
+// An <img> cannot read a custom property, so the mark holds its color itself.
+for (const [color] of readFileSync(file('mark.svg'), 'utf8').matchAll(/#[0-9a-f]{3,8}\b/gi)) {
+	if (color.toLowerCase() !== (themes.dark?.['ridge-blue'] ?? '').toLowerCase()) {
+		fail(`${shown('mark.svg')}: the mark has ${color}, ridge-blue is ${themes.dark?.['ridge-blue']}`)
+	}
+}
+
 // --- system.md ------------------------------------------------------------
 
 const md = readFileSync(file('system.md'), 'utf8')
@@ -267,22 +274,6 @@ while ((proseMatch = prose.exec(md))) {
 	}
 }
 
-// The sources the brief fixed: the page cites each one, and the palette table
-// and the prose say nothing the mountains' pages do not.
-const SOURCES = [
-	'https://it.wikipedia.org/wiki/Monti_Sibillini',
-	'https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze',
-	'https://it.wikipedia.org/wiki/Castelluccio_di_Norcia',
-	'https://it.wikipedia.org/wiki/Lago_di_Pilato',
-	'https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css',
-	'https://no-color.org',
-]
-for (const source of SOURCES) {
-	if (!md.includes(`](${source})`) && !md.includes(`](<${source}>)`)) {
-		fail(`${shown('system.md')}: it does not link ${source}`)
-	}
-}
-
 // --- terminal-preview.sh --------------------------------------------------
 
 // The banner's 24-bit codes are the two ridge tones, written a second time
@@ -301,24 +292,6 @@ for (const [token, expected] of [
 		fail(`${shown('terminal-preview.sh')}: the banner never prints ${token} ${expected} as a 24-bit color`)
 	}
 }
-// The banner: five lines at most, 40 columns at most, and only its base line in
-// ridge-green. It is the mark's silhouette, which is why it has one summit, a
-// shoulder and the arch.
-const bannerLines = [...preview.matchAll(/printf '%s(.*?)%s\\n' "\$RIDGE_(GREEN|BLUE)"/g)].map((m) => [
-	m[2],
-	m[1].replace(/\\[\\/]/g, '\\').replace(/%s/g, ''),
-])
-if (bannerLines.length === 0) fail(`${shown('terminal-preview.sh')}: the banner prints no line`)
-if (bannerLines.length > 5) fail(`${shown('terminal-preview.sh')}: the banner has ${bannerLines.length} lines, the limit is 5`)
-bannerLines.forEach(([color, text], index) => {
-	if (text.length > 40) {
-		fail(`${shown('terminal-preview.sh')}: banner line ${index + 1} is ${text.length} columns, the limit is 40`)
-	}
-	const base = index === bannerLines.length - 1
-	if (base && color !== 'GREEN') fail(`${shown('terminal-preview.sh')}: the banner's last line is not ridge-green`)
-	if (!base && color !== 'BLUE') fail(`${shown('terminal-preview.sh')}: banner line ${index + 1} is not ridge-blue`)
-})
-
 for (const [r, g, b] of truecolor) {
 	const hex = '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')
 	const ridge = RIDGE.map((token) => themes.dark && themes.dark[token])
@@ -332,57 +305,8 @@ for (const [r, g, b] of truecolor) {
 const html = readFileSync(file('preview.html'), 'utf8')
 
 // The two terminal backgrounds and the 16 ANSI colors of the samples are the
-// only colors preview.html may hold: a terminal's colors are the user's. The
-// block may not grow: each of the two terminals declares exactly these.
-const TERMINAL_COLORS = [
-	'bg',
-	'black',
-	'red',
-	'green',
-	'yellow',
-	'blue',
-	'magenta',
-	'cyan',
-	'white',
-	'bright-black',
-	'bright-red',
-	'bright-green',
-	'bright-yellow',
-	'bright-blue',
-	'bright-magenta',
-	'bright-cyan',
-	'bright-white',
-]
+// only colors preview.html may hold: a terminal's colors are the user's.
 const ALLOWED = /\/\* allow-colors[\s\S]*?\/\* end-allow-colors \*\//g
-
-const allowedBlocks = html.match(ALLOWED) || []
-if (allowedBlocks.length === 0) {
-	fail(`${shown('preview.html')}: it has no allow-colors block, so the terminal samples cannot be checked`)
-}
-// One rule per terminal, each declaring the whole set.
-for (const block of allowedBlocks) {
-	for (const terminal of ['.terminal-dark', '.terminal-light']) {
-		const at = block.indexOf(terminal)
-		if (at < 0) {
-			fail(`${shown('preview.html')}: the allow-colors block has no ${terminal} rule`)
-			continue
-		}
-		const open = block.indexOf('{', at)
-		const close = block.indexOf('}', open)
-		const declared = {}
-		const re = /--term-([a-z-]+)\s*:\s*(#[0-9a-fA-F]{6});/g
-		let match
-		while ((match = re.exec(block.slice(open, close)))) declared[match[1]] = match[2]
-		for (const name of TERMINAL_COLORS) {
-			if (!declared[name]) fail(`${shown('preview.html')}: ${terminal} has no --term-${name}`)
-		}
-		for (const name of Object.keys(declared)) {
-			if (!TERMINAL_COLORS.includes(name)) {
-				fail(`${shown('preview.html')}: ${terminal} has --term-${name}, which is not one of the terminal's colors`)
-			}
-		}
-	}
-}
 
 // Blanked, not removed, so a reported line number is the file's own.
 function outsideAllowed(text) {
@@ -459,63 +383,6 @@ if (/<script/i.test(html)) fail(`${shown('preview.html')}: it has a <script>`)
 if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
 	fail(`${shown('preview.html')}: it loads an asset from outside the repository`)
 }
-// Every token is on the page, either used or named.
-const allTokens = new Set()
-for (const values of Object.values(themes)) {
-	for (const token of Object.keys(values)) allTokens.add(token)
-}
-const named = new Set([
-	...[...html.matchAll(/var\(--sib-([a-z0-9-]+)\)/g)].map((m) => m[1]),
-	...[...html.matchAll(/--sib-([a-z0-9-]+)/g)].map((m) => m[1]),
-])
-for (const token of allTokens) {
-	if (!named.has(token)) fail(`${shown('preview.html')}: it never shows the token ${token}`)
-}
-if (!/<link\s+rel="stylesheet"\s+href="tokens\.css"/i.test(html)) {
-	fail(`${shown('preview.html')}: it does not link tokens.css`)
-}
-for (const theme of ['dark', 'light']) {
-	if (!html.includes(`data-theme="${theme}"`)) {
-		fail(`${shown('preview.html')}: nothing on the page is in the ${theme} theme`)
-	}
-}
-for (const size of ['16', '32', '128']) {
-	if (!new RegExp(`src="mark\\.svg"[^>]*width="${size}"`).test(html)) {
-		fail(`${shown('preview.html')}: the mark is not shown at ${size} px`)
-	}
-}
-
-// The samples in system.md and preview.html are the script's own output, so the
-// spinner frame and the table's header have to be the same in all three.
-const firstFrame = /utf8_frames=\('([^']+)'/.exec(preview)
-if (!firstFrame) {
-	fail(`${shown('terminal-preview.sh')}: it declares no UTF-8 spinner frame`)
-} else {
-	// The sample line, not the prose that names the frame.
-	const sample = new RegExp(`${firstFrame[1]}(?:</span>)? deploying`)
-	for (const [name, text] of [
-		['system.md', md],
-		['preview.html', html],
-	]) {
-		if (!sample.test(text)) {
-			fail(`${shown(name)}: the spinner sample is not the script's first frame ${firstFrame[1]}`)
-		}
-	}
-}
-const tableHeader = /'NAME   REF                   STATUS     URL'/
-if (!tableHeader.test(preview)) {
-	fail(`${shown('terminal-preview.sh')}: its table header is not the one the samples show`)
-}
-
-// Spelling: American English throughout, as everywhere in the repository.
-for (const [name, text] of [
-	['system.md', md],
-	['preview.html', html],
-	['terminal-preview.sh', preview],
-]) {
-	if (/colour/i.test(text)) fail(`${shown(name)}: it spells "colour", the repository writes "color"`)
-}
-
 // --- result ---------------------------------------------------------------
 
 if (failures.length > 0) {

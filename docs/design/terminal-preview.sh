@@ -88,9 +88,9 @@ symbols() {
 # doing what it should.
 table() {
 	printf '%s%s%s\n' "$BOLD" 'NAME   REF                   STATUS     URL' "$RESET"
-	printf 'notes  kxwqnbrmtzvphlgdacfe  %shealthy%s    https://<site address>\n' "$GREEN" "$RESET"
-	printf 'notes  pmvbcrkztlqshdawgxfe  %scoming up%s  https://<site address>\n' "$CYAN" "$RESET"
-	printf 'atlas  rtbqwnkzmvlsxhdaepfc  %supgrading%s  https://<site address>\n' "$CYAN" "$RESET"
+	printf 'notes  kxwqnbrmtzvphlgdacfe  %shealthy%s    https://kxwqnbrmtzvphlgdacfe.sibilla.example\n' "$GREEN" "$RESET"
+	printf 'notes  pmvbcrkztlqshdawgxfe  %scoming up%s  https://pmvbcrkztlqshdawgxfe.sibilla.example\n' "$CYAN" "$RESET"
+	printf 'atlas  rtbqwnkzmvlsxhdaepfc  %supgrading%s  https://rtbqwnkzmvlsxhdaepfc.sibilla.example\n' "$CYAN" "$RESET"
 }
 
 # An error is two lines: what failed, then what to do next.
@@ -136,8 +136,7 @@ caption 'the banner: sibilla login prints it on stderr, sibilla with no argument
 if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then
 	banner
 else
-	printf '%s
-' 'not printed here: this stream is not a terminal, and a picture is for a person'
+	printf '%s\n' 'not printed here: this stream is not a terminal, and a picture is for a person'
 fi
 
 caption 'the symbols, both sets, then the set this locale asks for'
