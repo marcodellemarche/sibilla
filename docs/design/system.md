@@ -11,7 +11,7 @@ Where the names come from, all of it from the mountains' own pages:
 - The Sibillini are mostly limestone, and their highest peak is Monte Vettore at 2476 m. The chain is named after Monte Sibilla, 2173 m, whose cave the legend makes the home of the Apennine Sibyl. Beech woods below, pastures above: [it.wikipedia.org/wiki/Monti_Sibillini](https://it.wikipedia.org/wiki/Monti_Sibillini). Hence `bg` is the cave, `primary` the pasture.
 - Leopardi calls them "quei monti azzurri" in *Le ricordanze* ([it.wikisource.org](https://it.wikisource.org/wiki/Canti_(1835)/Le_ricordanze)), so `link` is the blue mountains.
 - The plain of Castelluccio flowers between the end of May and the beginning of July, mostly poppies, cornflowers and daisies, and grows lentils ([it.wikipedia.org/wiki/Castelluccio_di_Norcia](https://it.wikipedia.org/wiki/Castelluccio_di_Norcia)). Hence `danger` is the poppy and `warning` the lentil.
-- Lago di Pilato is called the lake with glasses for its two joined basins ([it.wikipedia.org/wiki/Lago_di_Pilato](https://it.wikipedia.org/wiki/Lago_di_Pilato)). It is the shape of the mark.
+- Lago di Pilato is called the lake with glasses for its two joined basins ([it.wikipedia.org/wiki/Lago_di_Pilato](https://it.wikipedia.org/wiki/Lago_di_Pilato)), and the mark's two peaks echo them.
 
 Supabase's brand green is `--brand-default: 153.1deg 60.2% 52.7%` in its dark theme and `152.9deg 60% 52.9%` in its light one, so hue 153 ([dark.css](https://github.com/supabase/supabase/blob/master/packages/ui/build/css/themes/dark.css), `light.css` next to it). Ours is hue 85.3 in the dark theme and 88.3 in the light one.
 
@@ -47,7 +47,7 @@ Two stacks, no web font and no download, because the console loads nothing from 
 
 ## Spacing, radii, focus
 
-A 4 px base, and the token's number is the multiple: `--sib-space-1` is 4 px, `--sib-space-3` is 12, `--sib-space-12` is 48. The steps are 4, 8, 12, 16, 20, 24, 32, 40 and 48, and nothing in between. Page padding is 24, the gap inside a card 16, the gap between a label and its input 4, the gap between rows 8. Radii are `--sib-radius-sm` 3 for inputs, buttons and notices, `--sib-radius` 6 for cards and code blocks, and `--sib-radius-pill` for a status dot only.
+A 4 px base, and the token's number is the multiple: `--sib-space-1` is 4 px, `--sib-space-3` is 12, `--sib-space-12` is 48. The steps are 4, 8, 12, 16, 20, 24, 32, 40 and 48, and nothing in between. Page padding is 24, the gap inside a card 16, the gap between a label and its input 4, the gap between rows 8. Radii are `--sib-radius-sm` 3 for inputs, buttons and notices, `--sib-radius` 6 for cards and code blocks, and `--sib-radius-pill` for a status dot only. Two more tokens keep a size in one place: `--sib-control-height` 32, the height of a button and of an input, and `--sib-dot` 8, the size of a status dot.
 
 The focus ring is `--sib-link` at 2 px, offset 2 px, on `:focus-visible` and nowhere else, so a mouse click does not draw it. It is never removed: an element that takes focus draws it.
 
@@ -57,15 +57,15 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 
 **Page header.** `text`, `muted`, `border`, `--sib-text-xl`, `--sib-space-6`. The title on the left, the page's own actions on the right, one `border` line under both. One `<h1>` per page, and the organization or project the page is about is in it.
 
-**Button.** Three kinds. Primary: `primary` background, `on-primary` text, no border, and one per page. Secondary: `surface` background, `control` border, `text` label. Danger: `surface` background, `danger` border and label, and it is the only thing a destructive form may submit. All three are 32 px tall, `--sib-radius-sm`, `--sib-text-sm`, `--sib-space-3` of horizontal padding. The rule: a button says what happens ("Create project", "Delete project"), never "OK", and a destructive one names the thing it destroys.
+**Button.** Three kinds. Primary: `primary` background, `on-primary` text, no border, and one per page. Secondary: `surface` background, `control` border, `text` label. Danger: `surface` background, `danger` border and label, and it is the only thing a destructive form may submit. All three are `--sib-control-height` tall, `--sib-radius-sm`, `--sib-text-sm`, `--sib-space-3` of horizontal padding. The rule: a button says what happens ("Create project", "Delete project"), never "OK", and a destructive one names the thing it destroys.
 
-**Input.** `surface` background, `control` border, `text` value, `muted` placeholder, `--sib-radius-sm`, 32 px tall, the label above it in `--sib-text-sm`. The rule: every input has a visible label, and an error is a `notice` above the form, never red text under the field.
+**Input.** `surface` background, `control` border, `text` value, `muted` placeholder, `--sib-radius-sm`, `--sib-control-height` tall, the label above it in `--sib-text-sm`. The rule: every input has a visible label, and an error is a `notice` above the form, never red text under the field.
 
 **Table.** `surface` background, `border` row separators, `raised` on hover, a `--sib-weight-bold` header in `--sib-text-sm`, cells at `--sib-space-3` by `--sib-space-2`. Refs and keys are in `--sib-font-mono` and are never truncated, whatever the width: the table scrolls sideways instead. The rule: the first column is the thing's name and it links to the thing.
 
 **Notice.** `raised` background with a 3 px left border in the color of its kind: `info`, `success`, `warning`, `danger`. `text` for the message, `--sib-radius-sm`, `--sib-space-3` of padding, and a symbol and a word before the text. The rule: a notice says what happened and what to do, and the color is never the only thing that says which kind it is.
 
-**Status.** A dot in the color of the state and the state's word in `text`, both on one line. Ready is `success`, building is `warning`, failed is `danger`, paused is `muted`. The rule: the word is always there, so the dot can be the only thing that is colored.
+**Status.** A `--sib-dot` dot in the color of the state and the state's word in `text`, both on one line. Ready is `success`, building is `warning`, failed is `danger`, paused is `muted`, and a deploy that is serving is `primary`. The rule: the word is always there, so the dot can be the only thing that is colored.
 
 **Code block.** `raised` background, `--sib-font-mono`, `--sib-text-sm`, `--sib-radius`, `--sib-space-4` of padding, no syntax colors: a block holds a command to copy. The rule: one command per line, and a command that needs the project's ref has the real ref in it.
 
@@ -114,7 +114,7 @@ The `sibilla` CLI is written next (decision 0019). These are the decisions it fo
              ( sibilla )
 ```
 
-The two peaks are Monte Vettore and Monte Sibilla; the gap between them is the cave, which is also the mark's opening.
+The two peaks are Monte Vettore and Monte Sibilla, and the gap between them is the cave: the mark opens the same cave at its foot.
 
 ### `sibilla login`
 
@@ -189,5 +189,5 @@ A message says what happened and what to do, in that order, in plain words. It n
 1. **The main action.** We chose pasture green, as Supabase does, because that is what its users expect a primary button to be, and it is our own hue. The alternative is the blue mountains: distinct, but then green means nothing in particular.
 2. **Dark first.** We chose dark as the default and light behind `prefers-color-scheme`. The alternative is to follow the system preference both ways, which is what most tools do now, but the dark palette is the one we designed first.
 3. **The 16 ANSI colors in the CLI.** We chose them over our own colors because the CLI cannot know the terminal's background. The alternative is 24-bit everywhere, which is beautiful on the terminal we tested and unreadable on someone else's.
-4. **The mark.** We chose the ridge with the cave's opening, from Lago di Pilato's two basins. The alternative is a letter `S`, which is what every platform does and reads as nothing at 16 px.
+4. **The mark.** We chose the ridge with the cave's opening at its foot. The alternative is a letter `S`, which is what every platform does and reads as nothing at 16 px.
 5. **`muted` at 7.7:1 in the dark theme** is more contrast than secondary text needs. We kept it because it also carries timestamps and refs, which people read. The alternative is to push it down to 4.5 and let it recede.

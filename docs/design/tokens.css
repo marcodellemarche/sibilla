@@ -60,6 +60,10 @@
 	--sib-radius: 6px;
 	--sib-radius-pill: 999px;
 
+	/* The height of a button and of an input, and the size of a status dot. */
+	--sib-control-height: 32px;
+	--sib-dot: 8px;
+
 	--sib-focus-width: 2px;
 	--sib-focus-offset: 2px;
 }

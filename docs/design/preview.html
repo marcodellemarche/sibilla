@@ -45,16 +45,18 @@
   .page-header .actions { display: flex; gap: var(--sib-space-3); align-items: center; }
 
   /* Buttons */
-  .button { font-family: inherit; font-size: var(--sib-text-sm); height: 32px; padding: 0 var(--sib-space-3); border-radius: var(--sib-radius-sm); border: 1px solid transparent; cursor: pointer; }
+  .button { font-family: inherit; font-size: var(--sib-text-sm); height: var(--sib-control-height); padding: 0 var(--sib-space-3); border-radius: var(--sib-radius-sm); border: 1px solid transparent; cursor: pointer; }
   .button-primary { background: var(--sib-primary); color: var(--sib-on-primary); border-color: var(--sib-primary); font-weight: var(--sib-weight-bold); }
   .button-secondary { background: var(--sib-surface); color: var(--sib-text); border-color: var(--sib-control); }
   .button-danger { background: var(--sib-surface); color: var(--sib-danger); border-color: var(--sib-danger); }
   .button:focus-visible, a:focus-visible, input:focus-visible { outline: var(--sib-focus-width) solid var(--sib-link); outline-offset: var(--sib-focus-offset); }
+  /* The same ring, drawn without taking the page's focus. */
+  .focus-demo { outline: var(--sib-focus-width) solid var(--sib-link); outline-offset: var(--sib-focus-offset); }
 
   /* Input */
   .field { margin-bottom: var(--sib-space-3); }
   .field label { display: block; font-size: var(--sib-text-sm); margin-bottom: var(--sib-space-1); }
-  .field input { font-family: inherit; font-size: var(--sib-text-sm); height: 32px; padding: 0 var(--sib-space-2); width: 20rem; max-width: 100%; background: var(--sib-surface); color: var(--sib-text); border: 1px solid var(--sib-control); border-radius: var(--sib-radius-sm); }
+  .field input { font-family: inherit; font-size: var(--sib-text-sm); height: var(--sib-control-height); padding: 0 var(--sib-space-2); width: 20rem; max-width: 100%; background: var(--sib-surface); color: var(--sib-text); border: 1px solid var(--sib-control); border-radius: var(--sib-radius-sm); }
   .field input::placeholder { color: var(--sib-muted); }
 
   /* Table */
@@ -74,11 +76,12 @@
 
   /* Status */
   .status { display: inline-flex; align-items: center; gap: var(--sib-space-2); font-size: var(--sib-text-sm); }
-  .status i { width: 8px; height: 8px; border-radius: var(--sib-radius-pill); display: block; }
+  .status i { width: var(--sib-dot); height: var(--sib-dot); border-radius: var(--sib-radius-pill); display: block; }
   .status-ready i { background: var(--sib-success); }
   .status-building i { background: var(--sib-warning); }
   .status-failed i { background: var(--sib-danger); }
   .status-paused i { background: var(--sib-muted); }
+  .status-live i { background: var(--sib-primary); }
 
   /* Code block */
   pre.code { font-family: var(--sib-font-mono); font-size: var(--sib-text-sm); background: var(--sib-raised); border-radius: var(--sib-radius); padding: var(--sib-space-4); overflow-x: auto; margin: 0 0 var(--sib-space-3); }
@@ -165,7 +168,7 @@
   <figure><img src="mark.svg" alt="Sibilla" width="16" height="16"><figcaption>16 px</figcaption></figure>
   <figure><img src="mark.svg" alt="Sibilla" width="32" height="32"><figcaption>32 px</figcaption></figure>
   <figure><img src="mark.svg" alt="Sibilla" width="128" height="128"><figcaption>128 px</figcaption></figure>
-  <p class="lede">The ridge with the cave's opening under Monte Sibilla, one flat colour, taken from Lago di Pilato's two joined basins. It reads at 16 px, so it has one shape and one detail.</p>
+  <p class="lede">The ridge with the cave's opening at its foot, in one flat colour. The two peaks echo Lago di Pilato's two joined basins. It reads at 16 px, so it has one shape and one detail.</p>
 </div>
 
 <h2>The palette, in both themes</h2>
@@ -244,6 +247,11 @@
   <span style="display: inline-block; width: 4rem; height: 2rem; background: var(--sib-raised); border: 1px solid var(--sib-border); border-radius: var(--sib-radius)"></span>
   <span class="lede">--sib-radius, 6 px: cards, code blocks</span>
 </div>
+<h3>Focus</h3>
+<div class="row">
+  <button class="button button-secondary focus-demo">Create project</button>
+  <span class="lede">--sib-link at 2 px, offset 2 px, on :focus-visible only: a mouse click draws nothing. Tab to any control to see the real one.</span>
+</div>
 
 <h2>The components, in both themes</h2>
 <div class="themes">
@@ -271,6 +279,7 @@
       <span class="status status-building"><i></i>building</span>
       <span class="status status-failed"><i></i>failed</span>
       <span class="status status-paused"><i></i>paused</span>
+      <span class="status status-live"><i></i>live</span>
     </div>
     <pre class="code"><code>supabase --profile sibilla projects list
 supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
@@ -299,6 +308,7 @@ supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
       <span class="status status-building"><i></i>building</span>
       <span class="status status-failed"><i></i>failed</span>
       <span class="status status-paused"><i></i>paused</span>
+      <span class="status status-live"><i></i>live</span>
     </div>
     <pre class="code"><code>supabase --profile sibilla projects list
 supabase --profile sibilla link --project-ref kxwqnbrmtzvphlgdacfe</code></pre>
