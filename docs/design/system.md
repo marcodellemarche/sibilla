@@ -41,6 +41,8 @@ The rules, which are the Web Content Accessibility Guidelines' limits for text (
 - `control` is at least 3:1 on `bg`, `surface` and `raised`.
 - `border` has no rule: it only ever draws a separator next to a `surface`, never the only thing that carries meaning.
 
+`success` and `info` hold the same values as `primary` and `link`, so they follow the same rule, and `check.mjs` measures them as themselves.
+
 ## Type
 
 Two stacks, no web font and no download, because the console loads nothing from outside its own server: `--sib-font-sans` is the system UI font, `--sib-font-mono` the system monospace one. Five sizes at most: 12, 14, 16, 20 and 28 px. Body text is 16 px with a 1.5 line height, table cells and labels 14, the page header 28 in `--sib-weight-bold`, secondary text 12 in `muted`. Nothing is set in italics and nothing is uppercased.

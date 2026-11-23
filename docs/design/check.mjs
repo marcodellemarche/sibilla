@@ -382,6 +382,18 @@ if (/<script/i.test(html)) fail(`${shown('preview.html')}: it has a <script>`)
 if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
 	fail(`${shown('preview.html')}: it loads an asset from outside the repository`)
 }
+// Every token is on the page, either used or named.
+const allTokens = new Set()
+for (const values of Object.values(themes)) {
+	for (const token of Object.keys(values)) allTokens.add(token)
+}
+const named = new Set([
+	...[...html.matchAll(/var\(--sib-([a-z0-9-]+)\)/g)].map((m) => m[1]),
+	...[...html.matchAll(/--sib-([a-z0-9-]+)/g)].map((m) => m[1]),
+])
+for (const token of allTokens) {
+	if (!named.has(token)) fail(`${shown('preview.html')}: it never shows the token ${token}`)
+}
 if (!/<link\s+rel="stylesheet"\s+href="tokens\.css"/i.test(html)) {
 	fail(`${shown('preview.html')}: it does not link tokens.css`)
 }
