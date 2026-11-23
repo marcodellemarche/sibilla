@@ -18,6 +18,9 @@ type reconciler struct {
 	backend backend
 	engine  engineBackend
 	logger  *log.Logger
+	// publicURL builds the address of a project's site, which the auth default
+	// names.
+	publicURL publicURL
 	// interval is how often the loop looks for work, and createDeadline how long
 	// a project may stay in `creating`: the operator deletes a finished Job after
 	// 30 seconds, so a failed install leaves nothing to read.
@@ -35,11 +38,14 @@ type reconciler struct {
 	wg       sync.WaitGroup
 }
 
-func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler {
+// newReconciler builds the loop for a platform addressed at u: the auth default
+// it applies names the project's site.
+func newReconciler(b backend, eng engineBackend, logger *log.Logger, u publicURL) *reconciler {
 	return &reconciler{
 		backend:        b,
 		engine:         eng,
 		logger:         logger,
+		publicURL:      u,
 		interval:       5 * time.Second,
 		createDeadline: 15 * time.Minute,
 		deleteTimeout:  10 * time.Minute,

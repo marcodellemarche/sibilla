@@ -190,10 +190,26 @@ func (a *api) studioHost(ref string) string {
 }
 
 func (a *api) studioRef(host string) (string, bool) {
+	return hostRef(host, studioLabel, a.publicURL.Domain)
+}
+
+// The labels a project's own hosts carry, between the ref and the domain.
+const (
+	studioLabel = "studio"
+	siteLabel   = "site"
+	// refLength is the length of a project's ref, as the schema and the engine
+	// spell it.
+	refLength = 20
+)
+
+// hostRef reads the project a host names: exactly <ref>.<label>.<domain>, with a
+// ref of 20 lowercase letters. Hosts compare case-insensitively, and a port is
+// not part of the name.
+func hostRef(host, label, domain string) (string, bool) {
 	name, _, _ := strings.Cut(host, ":")
-	suffix := ".studio." + a.publicURL.Domain
-	ref, found := strings.CutSuffix(name, suffix)
-	if !found || len(ref) != 20 {
+	suffix := "." + label + "." + domain
+	ref, found := strings.CutSuffix(strings.ToLower(name), strings.ToLower(suffix))
+	if !found || len(ref) != refLength {
 		return "", false
 	}
 	for _, r := range ref {

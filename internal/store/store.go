@@ -55,6 +55,23 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	return store, nil
 }
 
+// OpenReadOnly opens the platform database for a process that only reads: no
+// migration runs, every session is read-only, and the pool is bounded so one
+// process serving public traffic cannot take every connection.
+func OpenReadOnly(ctx context.Context, url string, maxConns int32) (*Store, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("open platform database: %w", err)
+	}
+	config.MaxConns = maxConns
+	config.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("open platform database: %w", err)
+	}
+	return &Store{pool: pool}, nil
+}
+
 // Close releases the connections.
 func (s *Store) Close() {
 	s.pool.Close()

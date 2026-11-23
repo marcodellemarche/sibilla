@@ -37,6 +37,10 @@ func main() {
 		runFunctionsSync(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "serve-sites" {
+		runServeSites(os.Args[2:])
+		return
+	}
 
 	config, err := FromEnv()
 	if err != nil {
@@ -74,15 +78,16 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 
-	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
+	platformURL := publicURL{
+		Scheme: config.PublicURLScheme,
+		Domain: config.ProjectDomain,
+		Port:   config.PublicURLPort,
+	}
+	go newReconciler(storeBackend{s}, eng, log.Default(), platformURL).run(ctx)
 
 	server := &http.Server{
-		Addr: config.ListenAddr,
-		Handler: newAPIHandlerWithURL(storeBackend{s}, eng, versions, publicURL{
-			Scheme: config.PublicURLScheme,
-			Domain: config.ProjectDomain,
-			Port:   config.PublicURLPort,
-		}, log.Default()),
+		Addr:              config.ListenAddr,
+		Handler:           newAPIHandlerWithURL(storeBackend{s}, eng, versions, platformURL, log.Default()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

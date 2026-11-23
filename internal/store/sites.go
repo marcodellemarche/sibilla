@@ -293,8 +293,9 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 		}
 
 		deploy, err = scanSiteDeploy(tx.QueryRow(ctx,
-			`select project_ref, number, created_at, created_by, '', files, bytes
-			 from site_deploys where project_ref = $1 and number = $2`, projectRef, target))
+			`select d.project_ref, d.number, d.created_at, d.created_by, coalesce(u.email, ''), d.files, d.bytes
+			 from site_deploys d left join users u on u.id = d.created_by
+			 where d.project_ref = $1 and d.number = $2`, projectRef, target))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: %s has no deploy %d", ErrNotFound, projectRef, target)
 		}

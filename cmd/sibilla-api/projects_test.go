@@ -411,7 +411,7 @@ func TestReconcilerCreatesAndDeletes(t *testing.T) {
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "first")
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 
 	// The engine is not ready yet: the project stays creating.
 	r.reconcile(context.Background())
@@ -480,7 +480,7 @@ func TestReconcilerMovesAFailedInstallToFailed(t *testing.T) {
 	created := createProject(t, handler, token, org.Slug, "first")
 	fake.setCreateError(created.Ref, engine.ErrInstallFailed)
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	project, _ := s.ProjectByRef(context.Background(), created.Ref)
@@ -506,7 +506,7 @@ func TestReconcilerDeadlineMovesAStuckProjectToFailed(t *testing.T) {
 
 	// An install that keeps failing with the clock past the deadline.
 	fake.setCreateError(created.Ref, errEngineUnavailable)
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.now = func() time.Time { return time.Now().Add(r.createDeadline + time.Minute) }
 	r.reconcile(context.Background())
 
@@ -547,7 +547,7 @@ func TestReconcilerOneErrorDoesNotBlockAnother(t *testing.T) {
 	fake.setStatusError(broken.Ref, errEngineUnavailable)
 	fake.setStatus(working.Ref, engine.Status{State: engine.StateReady, Reason: "ready"})
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	if project, _ := s.ProjectByRef(context.Background(), broken.Ref); project.Status != store.ProjectCreating {
@@ -567,7 +567,7 @@ func TestReconcilerRetriesAFailedDelete(t *testing.T) {
 	}
 	fake.setDeleteError(created.Ref, errEngineUnavailable)
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 	if project, _ := s.ProjectByRef(context.Background(), created.Ref); project.Status != store.ProjectDeleting {
 		t.Fatalf("status = %s after a failed delete, want deleting", project.Status)
@@ -590,7 +590,7 @@ func TestReconcilerASlowInstallDoesNotHoldUpAnother(t *testing.T) {
 	defer release()
 	fake.setStatus(quick.Ref, engine.Status{State: engine.StateReady, Reason: "ready"})
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.dispatch(context.Background())
 
 	// The quick project is healthy while the slow install is still running.
@@ -634,7 +634,7 @@ func TestReconcilerResumesAfterARestart(t *testing.T) {
 	created := createProject(t, handler, token, org.Slug, "first")
 
 	// The first process starts the install and dies before reading the status.
-	first := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	first := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	first.reconcile(context.Background())
 	if project, _ := s.ProjectByRef(context.Background(), created.Ref); project.Status != store.ProjectCreating {
 		t.Fatalf("status = %s, want creating", project.Status)
@@ -642,7 +642,7 @@ func TestReconcilerResumesAfterARestart(t *testing.T) {
 
 	// A fresh process finds the project in the store and finishes the job.
 	fake.setStatus(created.Ref, engine.Status{State: engine.StateReady, Reason: "ready"})
-	second := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	second := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	second.reconcile(context.Background())
 	if project, _ := s.ProjectByRef(context.Background(), created.Ref); project.Status != store.ProjectHealthy {
 		t.Fatalf("status = %s after the restart, want healthy", project.Status)
@@ -655,7 +655,7 @@ func TestReconcilerRunLoopsAndStopsWithTheContext(t *testing.T) {
 	created := createProject(t, handler, token, org.Slug, "first")
 	fake.setStatus(created.Ref, engine.Status{State: engine.StateReady, Reason: "ready"})
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.interval = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -690,7 +690,7 @@ func TestReconcilerRecoversFromAnInstallThatDied(t *testing.T) {
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "first")
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 
 	// The previous process was killed mid-install: the release record says an
 	// install is still going, and the stack never came up.
@@ -721,7 +721,7 @@ func TestReconcilerKeepsAProjectThatCameUpUnderADeadInstall(t *testing.T) {
 	// brought the stack up: the project is healthy, not reinstalled.
 	fake.setCreateError(created.Ref, engine.ErrInstallInProgress)
 	fake.setStatus(created.Ref, engine.Status{State: engine.StateReady, Reason: "ready"})
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	if project, _ := s.ProjectByRef(context.Background(), created.Ref); project.Status != store.ProjectHealthy {

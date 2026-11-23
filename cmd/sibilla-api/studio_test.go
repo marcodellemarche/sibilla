@@ -356,12 +356,15 @@ func TestStudioHostShape(t *testing.T) {
 	if got := a.studioURL(ref, "ticket"); got != "http://"+ref+".studio.sibilla.localhost:18000"+studioEnterPath+"?ticket=ticket" {
 		t.Fatalf("studioURL = %q", got)
 	}
+	// Hosts compare case-insensitively, so a browser that upper-cases one
+	// still reaches its project.
 	for host, want := range map[string]string{
-		ref + ".studio.sibilla.localhost:18000":         ref,
-		ref + ".studio.sibilla.localhost":               ref,
-		"api.sibilla.localhost":                         "",
-		"studio.sibilla.localhost":                      "",
-		"ABCDEFGHIJKLMNOPQRST.studio.sibilla.localhost": "",
+		ref + ".studio.sibilla.localhost:18000":            ref,
+		ref + ".studio.sibilla.localhost":                  ref,
+		strings.ToUpper(ref) + ".STUDIO.sibilla.localhost": ref,
+		"api.sibilla.localhost":                            "",
+		"studio.sibilla.localhost":                         "",
+		"ABCDEFGHIJKLMNOPQRST.studio.evil.test":            "",
 	} {
 		got, ok := a.studioRef(host)
 		if got != want || ok != (want != "") {

@@ -24,7 +24,7 @@ func healthyProjectWithToken(t *testing.T, handler http.Handler, s *store.Store,
 	return created
 }
 
-func TestAuthConfigGetAnswersTheProjectURLBeforeAnyChange(t *testing.T) {
+func TestAuthConfigGetAnswersTheSiteURLBeforeAnyChange(t *testing.T) {
 	handler, s, _ := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
@@ -35,12 +35,15 @@ func TestAuthConfigGetAnswersTheProjectURLBeforeAnyChange(t *testing.T) {
 	}
 	body := decodeJSON[map[string]any](t, rec)
 
-	own := "https://" + created.Ref + "." + testProjectDomain // the engine's PublicURL, which the install renders
-	if body["site_url"] != own {
-		t.Errorf("site_url = %v, want the project URL %q", body["site_url"], own)
+	// A project whose owner set nothing signs in from its site and lands back
+	// on it; the project URL may finish a sign-in too.
+	site := "http://" + created.Ref + ".site." + testProjectDomain
+	project := "https://" + created.Ref + "." + testProjectDomain
+	if body["site_url"] != site {
+		t.Errorf("site_url = %v, want the site URL %q", body["site_url"], site)
 	}
-	if body["uri_allow_list"] != own {
-		t.Errorf("uri_allow_list = %v, want the project URL %q", body["uri_allow_list"], own)
+	if want := site + "/**," + project; body["uri_allow_list"] != want {
+		t.Errorf("uri_allow_list = %v, want %q", body["uri_allow_list"], want)
 	}
 
 	// The fixed settings the values template gives every project, with the
@@ -332,7 +335,7 @@ func TestReconcilerAppliesANewerRevisionOnce(t *testing.T) {
 		t.Fatalf("PATCH = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	applied := fake.authAppliedFor(created.Ref)
@@ -374,7 +377,7 @@ func TestReconcilerLeavesAFailedAuthChangePending(t *testing.T) {
 	}
 
 	fake.setAuthApplyError(engine.ErrNotDeployed)
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
@@ -422,7 +425,7 @@ func TestReconcilerDoesNotMarkARevisionItDidNotApply(t *testing.T) {
 		}
 	})
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
@@ -454,16 +457,16 @@ func TestReconcilerDoesNotMarkARevisionItDidNotApply(t *testing.T) {
 	}
 }
 
-func TestReconcilerCreateCarriesTheProjectURL(t *testing.T) {
+func TestReconcilerCreateCarriesTheAuthDefault(t *testing.T) {
 	handler, s, fake := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "first")
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	// A project created without settings has nothing stored and is installed
-	// with its own URL for both, which is what the values template renders.
+	// with the auth default, which is what the values template renders.
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
 	if err != nil {
 		t.Fatalf("read the settings: %v", err)
@@ -476,9 +479,13 @@ func TestReconcilerCreateCarriesTheProjectURL(t *testing.T) {
 	if len(created0) != 1 {
 		t.Fatalf("Create ran %d times, want once", len(created0))
 	}
-	want := "https://" + created.Ref + "." + testProjectDomain
-	if created0[0].params.Auth.SiteURL != want || created0[0].params.Auth.URIAllowList != want {
-		t.Errorf("Create was given %+v, want %q for both", created0[0].params.Auth, want)
+	site := "http://" + created.Ref + ".site." + testProjectDomain
+	project := "https://" + created.Ref + "." + testProjectDomain
+	if created0[0].params.Auth.SiteURL != site {
+		t.Errorf("Create was given site_url %q, want %q", created0[0].params.Auth.SiteURL, site)
+	}
+	if want := site + "/**," + project; created0[0].params.Auth.URIAllowList != want {
+		t.Errorf("Create was given uri_allow_list %q, want %q", created0[0].params.Auth.URIAllowList, want)
 	}
 }
 
@@ -494,7 +501,7 @@ func TestReconcilerInstallCarriesSettingsSetBeforeTheInstall(t *testing.T) {
 		t.Fatalf("write the settings: %v", err)
 	}
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
 	r.reconcile(context.Background())
 
 	params := fake.createParamsFor(created.Ref)

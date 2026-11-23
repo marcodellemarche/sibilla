@@ -114,6 +114,18 @@ func (b storeBackend) DeleteFunction(ctx context.Context, actor store.Actor, pro
 	return b.s.DeleteFunction(ctx, actor, projectRef, slug)
 }
 
+func (b storeBackend) ProjectSite(ctx context.Context, projectRef string) (store.ProjectSite, error) {
+	return b.s.ProjectSite(ctx, projectRef)
+}
+
+func (b storeBackend) DeploySite(ctx context.Context, actor store.Actor, projectRef string, input store.SiteDeployInput) (store.SiteDeploy, error) {
+	return b.s.DeploySite(ctx, actor, projectRef, input)
+}
+
+func (b storeBackend) RollbackSite(ctx context.Context, actor store.Actor, projectRef string, number int) (store.SiteDeploy, error) {
+	return b.s.RollbackSite(ctx, actor, projectRef, number)
+}
+
 func (b storeBackend) RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error {
 	return b.s.RecordAudit(ctx, actor, organizationID, projectRef, action, details)
 }
