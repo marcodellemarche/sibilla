@@ -18,12 +18,35 @@ Every host answers on HTTPS, port 443; port 80 only redirects to it. The certifi
 | `charts/cert-manager.tgz` | the pinned cert-manager chart, installed only for Let's Encrypt |
 | `k3s` | the pinned k3s binary, checked by SHA-256 before it runs |
 | `helm` | the pinned Helm CLI, checked by SHA-256 |
+| `cli/sibilla-<os>-<arch>` | the `sibilla` CLI for linux and darwin on amd64 and arm64, in `SHA256SUMS` like every other file |
 | `images.tar` | our three images (API, console, router) as one `docker save` archive |
 | `versions.env` | every pin the install reads |
 | `bundle.env` | the version the bundle was built from, which the image tags carry |
 | `SHA256SUMS` | the checksum of each file, checked before anything runs |
 
 Upstream images (Postgres, GoTrue, PostgREST, Realtime, storage, Studio, Envoy, the operator, cert-manager) are not in the bundle: the server pulls them from their registries, at the versions pinned in `deploy/versions.env`.
+
+## The CLI on a laptop
+
+`make dist` builds four binaries into `cli/`, and they are the ones a person copies to their machine: the server installs nothing new.
+
+| File | Runs on |
+|---|---|
+| `cli/sibilla-linux-amd64` | linux on Intel or AMD |
+| `cli/sibilla-linux-arm64` | linux on ARM |
+| `cli/sibilla-darwin-amd64` | macOS on Intel |
+| `cli/sibilla-darwin-arm64` | macOS on Apple silicon |
+
+Copy the one for the machine, make it executable, sign in:
+
+```sh
+chmod +x sibilla-darwin-arm64
+./sibilla-darwin-arm64 login --address https://sibilla.example.com
+```
+
+`login` asks for the access token, typed without echo, and for the platform address when `--address` is not given. The token comes from the console's access-token page. A platform whose certificate comes from an authority the machine does not trust (a test install with its own CA) needs `--ca <file>`, the authority in PEM.
+
+After that `sibilla projects` lists the projects and every command of the official Supabase CLI works through it: `sibilla db push`, `sibilla functions deploy`, `sibilla link <name>`. The first command that needs the official CLI downloads it once into `~/.cache/sibilla/supabase-cli/<version>-<os>-<arch>/`, checked against the pin; `SIBILLA_SUPABASE_CLI=<path>` uses a copy the machine already has instead.
 
 ## Installing
 
