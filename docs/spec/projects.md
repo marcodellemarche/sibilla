@@ -140,7 +140,7 @@ A change is stored with a revision that grows on every write, and its audit row 
 
 The same project rules as the other routes: another organization's project and an unknown ref are 404, a project that is not healthy is 409.
 
-Limits: one change at a time per project (the reconciler's per-project claim is the same one create and delete take), a change that fails to apply is logged and retried on the next pass while the project stays `healthy`, and a second PATCH that lands while the first is being applied is applied by the pass after it.
+Limits: one change at a time per project (the reconciler's per-project claim is the same one create and delete take), a change that fails to apply is logged and retried on the next pass while the project stays `healthy`, and a second PATCH that lands while the first is being applied is applied by the pass after it. Two PATCHes at the same moment that each set a different field are last writer wins on the pair: each request reads the current settings and writes both, so the later one can put back the field the earlier one changed.
 
 ### Secrets
 
@@ -168,6 +168,8 @@ A loop in the API process, started at boot, every five seconds. It keeps no stat
 | `healthy`, auth revision ahead of the applied one | `engine.ApplyAuthSettings` (a Helm upgrade), then the applied revision moves up; a failure is logged, the revision stays pending and the project stays `healthy` |
 
 A release that never finished installing (`pending-install`) is what a process killed mid-install leaves behind, and nothing else will ever finish it. So the reconciler removes that project and lets the next pass install it again, which is also what makes a restart of the API mid-install safe.
+
+An upgrade that applies auth settings and dies with the API leaves the release `pending-upgrade`, and Helm refuses every later upgrade while it is. Once it is older than the engine's 10 minute install timeout, which a live upgrade never outlives, the engine rolls the release back to its last good revision and upgrades again; a younger one is left alone and retried. So after an API restart mid-upgrade, the settings land within about 10 minutes.
 
 A project in `creating` for longer than 15 minutes is moved to `failed`, with the reason in the audit event. The deadline is what catches an install that leaves no trace: the operator deletes a finished Job after 30 seconds, so a failed Job is visible only briefly.
 
