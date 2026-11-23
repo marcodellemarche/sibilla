@@ -68,7 +68,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | Commit on `main` | Verified locally |
 |---|---|
 | `2f7fcc7`, the merge of task 034 | arm64 server, from scratch: `make check`, `env-up`, `env-smoke`, `make e2e` 54 of 54 twice, `platform-smoke`, `check-selftest` |
-| `MERGE`, the merge of task 035 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 54 of 54 twice |
+| `ff13b33`, the merge of task 035 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 54 of 54 twice |
 
 ## Open questions
 
