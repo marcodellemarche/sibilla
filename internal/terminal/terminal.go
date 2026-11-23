@@ -384,10 +384,14 @@ func (s *Step) spin() {
 		select {
 		case <-s.stop:
 			return
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(frameDuration):
 		}
 	}
 }
+
+// frameDuration is how long a frame of the spinner stays, which a test shrinks to
+// catch the moment a step ends while the spinner is writing.
+var frameDuration = 100 * time.Millisecond
 
 func framesFor(utf8 bool) []string {
 	if utf8 {

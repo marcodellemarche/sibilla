@@ -323,16 +323,32 @@ func TestControlCharactersNeverReachTheTerminal(t *testing.T) {
 	}
 }
 
+// slowWriter takes its time, so a step ends while the spinner is still writing
+// its frame.
+type slowWriter struct{}
+
+func (slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(200 * time.Microsecond)
+	return len(p), nil
+}
+
+// TestTwoStepsEndedQuicklyDoNotHang ends steps faster than a frame, with a write
+// that takes longer than one: the spinner is always in the middle of a frame when
+// a step ends, which is where the deadlock was.
 func TestTwoStepsEndedQuicklyDoNotHang(t *testing.T) {
-	var out, errOut bytes.Buffer
-	terminal := New(&out, &errOut, Env{Term: "xterm"}, false)
+	previous := frameDuration
+	frameDuration = 50 * time.Microsecond
+	t.Cleanup(func() { frameDuration = previous })
+
+	var out bytes.Buffer
+	terminal := New(&out, slowWriter{}, Env{Term: "xterm"}, false)
 	// A fake terminal: NewStream's own terminal flag, which is what the spinner
 	// asks for.
-	terminal.Err = NewStream(&errOut, Env{Term: "xterm"}, true, false)
+	terminal.Err = NewStream(slowWriter{}, Env{Term: "xterm"}, true, false)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < 20; i++ {
+		for i := 0; i < 500; i++ {
 			step := terminal.Start("working on it")
 			step.Done("done")
 			second := terminal.Start("another one")
@@ -341,7 +357,7 @@ func TestTwoStepsEndedQuicklyDoNotHang(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("two steps ended quickly hung")
 	}
 }
