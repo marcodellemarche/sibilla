@@ -1,0 +1,18 @@
+# Backlog
+
+Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap leaves this list when its brief is written.
+
+| Gap | Where it comes from |
+|---|---|
+| A design pass on the console: the HTML pages look poor to Marco. Decide the Platform Kit question first (decision 0003) | Marco, 2026-11-23 |
+| The project page hard-codes `http://<ref>.sibilla.localhost:18000` and `--profile sibilla-local`, wrong on a real install | `cmd/sibilla-console/templates/project.html` |
+| `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config` | task 034 |
+| No rate limit or lockout on sign-in | `spec/console.md`, Limits |
+| No password reset, no way to invite members | Marco |
+| No `.dockerignore`: each API build adds about a gigabyte of build cache | milestone 2 run, in the handoff |
+| A function's `entrypoint_path` is not validated by the API | milestone 2 review, in the handoff |
+| The functions main service fetches `jose` from JSR when its pod starts, so a server with no outbound network cannot serve functions | milestone 2 review, in the handoff |
+| The API logs every functions-sync poll, one line per project every 2 s | milestone 2 run, in the handoff |
+| Projects created before task 030 have no sync token and no Edge Runtime | milestone 2 run, in the handoff |
+| `database/query` takes one statement per call | milestone 2 run, in the handoff |
+| The database calls the project's functions by an internal gateway name in the local setups; check the public URL on a real server | experiment B |

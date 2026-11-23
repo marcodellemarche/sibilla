@@ -15,7 +15,7 @@ It has its own look from the design system (Sibillini theme), never Supabase's n
 
 - The official CLI working unchanged is why Sibilla won the hosting experiment of November 2026 (`../../spikes/product-experiments/results/b.md`); a fork would ask every user and every agent to install ours instead.
 - Upstream rewrote the CLI in TypeScript in 2026 and changes it every week; a fork is a second product to keep in step.
-- The bugs we met are small: a dashboard link hard-coded to supabase.com after a deploy, a misleading error when the profile file is missing. The first can be proposed upstream, the second disappears when `sibilla login` writes the profile.
+- What we met is small: after a deploy the CLI prints a supabase.com dashboard link instead of the profile's, and the profile is a file written by hand. The first can be proposed upstream, the second disappears when `sibilla login` writes the profile.
 
 ## Consequences
 

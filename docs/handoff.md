@@ -38,7 +38,7 @@ Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 036:
 
 Marco wanted one product covering Supabase and what Vercel and Netlify do. We compared three ways to host his app Notes (React PWA, 21 migrations with row-level security, three Edge Functions, push through `pg_cron`, `pg_net` and Vault), guides and results in `spikes/product-experiments/`:
 
-- A, Coolify 4.7.6 with its Supabase template: good frontend hosting (Railpack, static output, domains); a poor Supabase (no CLI, functions copied by hand, Postgres behind an SSH tunnel without TLS, variables saved in part with no feedback, every secret in every container).
+- A, Coolify 4.7.6 with its Supabase template: good frontend hosting (Railpack, static output, domains); a poor Supabase (no Management API, so no `link` or `functions deploy`; functions copied by hand; Postgres behind an SSH tunnel without TLS; the functions runtime gets other parts' secrets).
 - B, Sibilla for the backend: Notes's own CLI workflow ran unchanged with a profile. No frontend.
 - C, Appwrite: Model B ported Notes on the branch `exp/appwrite` of the Notes repository (`PORT.md` there), the planner reran its checks. Row-level security becomes permissions written on every row, cron has a one-minute floor.
 

@@ -10,7 +10,7 @@ Self-hosted Supabase is one project per installation. The upstream docs say so: 
 
 About fifteen small projects try to fill that hole with a console that starts containers. None of them exposes an API compatible with the Supabase Management API, so the CLI works with none of them. That API is what we build first.
 
-A Supabase backend is half an app: the frontend usually goes to Vercel or Netlify, which nobody can self-host. A general platform like Coolify serves the frontend well and runs Supabase as a template, but knows nothing about it: no CLI, functions copied by hand, the database behind an SSH tunnel. We tried both on a real app (Notes) in November 2026; the results are in `../spikes/product-experiments/results/`. Sibilla won on the backend, Coolify on the frontend. So we add the frontend too, starting small.
+A Supabase backend is half an app: the frontend usually goes to Vercel or Netlify, which nobody can self-host. A general platform like Coolify serves the frontend well and runs Supabase as a template, but knows nothing about it: no Management API, functions copied by hand, the database behind an SSH tunnel. We tried both on a real app (Notes) in November 2026; the results are in `../spikes/product-experiments/results/`. Sibilla won on the backend, Coolify on the frontend. So we add the frontend too, starting small.
 
 ## For whom
 
