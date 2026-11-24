@@ -269,6 +269,21 @@ func TestReplacedPages(t *testing.T) {
 		}
 	})
 
+	t.Run("a path that is not a page of the application is a page of its own", func(t *testing.T) {
+		for _, path := range []string{"/nowhere", "/projects/aaaaaaaaaaaaaaaaaaaa/database", "/projects/a/b/c"} {
+			rec := b.get(path)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("GET %s = %d, want 404", path, rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), "This page does not exist") {
+				t.Fatalf("GET %s does not say the page is not there:\n%s", path, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), `<div id="root">`) {
+				t.Fatalf("GET %s answered the application", path)
+			}
+		}
+	})
+
 	t.Run("no API, session, static or asset path falls back to the application", func(t *testing.T) {
 		for _, path := range []string{
 			"/api/v1/nothing",

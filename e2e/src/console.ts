@@ -33,11 +33,12 @@ export class Browser {
 	}
 
 	// call sends a JSON call of the application's own routes, with the Origin and
-	// the forgery token a browser would send.
-	async call(method: string, path: string, body?: unknown): Promise<Answer> {
+	// the forgery token a browser would send. A test that proves the Origin check
+	// can fail names another one.
+	async call(method: string, path: string, body?: unknown, origin = target().consolePublicUrl): Promise<Answer> {
 		// The origin the console compares against is its own public URL, which is
 		// what a browser sends: on the VM the suite reaches it on a forwarded port.
-		const headers: Record<string, string> = { Origin: target().consolePublicUrl }
+		const headers: Record<string, string> = { Origin: origin }
 		if (this.csrfToken !== '') headers['X-Sibilla-CSRF'] = this.csrfToken
 		return this.request(method, path, body === undefined ? undefined : JSON.stringify(body), 'application/json', headers)
 	}

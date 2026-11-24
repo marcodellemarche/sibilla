@@ -32,6 +32,11 @@ let page: Page
 let projectRef = ''
 const requests: string[] = []
 const errors: string[] = []
+// notices are the browser's own "Failed to load resource" lines, which it writes
+// for any answer outside 2xx: the session route answers 401 to a page nobody
+// signed in to, so those are expected and counted apart from the page's errors.
+const notices: string[] = []
+let refusedSessions = 0
 
 before(async () => {
 	ensureChromium()
@@ -51,6 +56,9 @@ before(async () => {
 		void route.abort()
 	})
 	context.on('page', watch)
+	context.on('response', (response) => {
+		if (response.status() === 401 && response.url().endsWith('/_console/session')) refusedSessions++
+	})
 	page = await context.newPage()
 	watch(page)
 	mkdirSync(shots, { recursive: true })
@@ -60,10 +68,14 @@ after(async () => {
 	await browser?.close()
 })
 
-// watch records what a page says went wrong.
+// watch records what a page says went wrong: its own errors, and the browser's
+// notices about an answer outside 2xx, which are counted apart.
 function watch(one: Page): void {
 	one.on('console', (message) => {
-		if (message.type() === 'error') errors.push(`${one.url()} ${message.text()}`)
+		if (message.type() !== 'error') return
+		const text = `${one.url()} ${message.text()}`
+		if (message.text().startsWith('Failed to load resource:')) notices.push(text)
+		else errors.push(text)
 	})
 	one.on('pageerror', (error) => errors.push(`${one.url()} ${String(error)}`))
 }
@@ -80,10 +92,15 @@ async function navigationCount(one: Page): Promise<number> {
 	return await one.evaluate(() => window.performance.getEntriesByType('navigation').length)
 }
 
-// signIn signs a page in through the form and lands on the project list.
+// signIn signs a page in through the form and lands on the project list, or
+// finds it already signed in, which is where a session left by an earlier test
+// sends it.
 async function signIn(one: Page, email: string, password: string): Promise<void> {
 	await one.goto(`${platform.consolePublicUrl}/sign-in`)
-	await one.waitForSelector('#email')
+	const form = one.locator('#email')
+	const projects = one.locator('h1:has-text("Projects")')
+	await form.or(projects).first().waitFor()
+	if (await projects.isVisible()) return
 	await one.fill('#email', email)
 	await one.fill('#password', password)
 	await one.click('button[type="submit"]')
@@ -259,4 +276,10 @@ test('the run reached no host but the console’s and the project’s Studio, an
 		assert.ok(allowed, `the application reached ${host}, which is neither the console nor a Studio host`)
 	}
 	assert.deepEqual(errors, [], `the pages logged errors:\n${errors.join('\n')}`)
+	// The browser's own notices are the session route's 401, which is the answer
+	// a page nobody signed in to gets: nothing else was written.
+	assert.ok(refusedSessions > 0, 'no page asked for a session it did not have, so the notices were never checked')
+	for (const notice of notices) {
+		assert.match(notice, /status of 401/, `the browser complained about something else: ${notice}`)
+	}
 })

@@ -41,23 +41,19 @@ test('a write without the forgery token or from another origin is refused', asyn
 	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 
-	const page = await browser.get('/access-tokens')
 	const withoutToken = await browser.post('/access-tokens', { name: 'no forgery token' })
 	assert.equal(withoutToken.status, 403, `a form without the token answered ${withoutToken.status}:\n${withoutToken.body}`)
 	assert.match(withoutToken.body, /cross-site request forgery/)
 
-	// The application's own route, with the token but from another site.
-	const foreign = await fetch(`${target().consoleUrl}/api/v1/projects`, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			Origin: 'https://evil.example',
-			'X-Sibilla-CSRF': /name="csrf" value="([^"]+)"/.exec(page.body)?.[1] ?? '',
-		},
-		body: JSON.stringify({ name: 'sneaky', organization_slug: 'personal' }),
-		signal: AbortSignal.timeout(30000),
-	})
-	assert.equal(foreign.status, 403, `a write from another origin answered ${foreign.status}`)
+	// The application's own route, with the session's token but from another site.
+	const foreign = await browser.call(
+		'POST',
+		'/api/v1/projects',
+		{ name: 'sneaky', organization_slug: 'personal' },
+		'https://evil.example',
+	)
+	assert.equal(foreign.status, 403, `a write from another origin answered ${foreign.status}:\n${foreign.body}`)
+	assert.match(foreign.body, /console's own page/, 'the refusal does not say why')
 })
 
 test('the console signs in, creates a project that becomes healthy, and deletes it', async () => {
@@ -98,7 +94,8 @@ test('the console signs in, creates a project that becomes healthy, and deletes 
 	const publishable = list.find((key) => key.type === 'publishable')?.api_key ?? ''
 	assert.match(publishable, /^sb_publishable_/, `the answer holds no publishable key:\n${keys.body}`)
 	assert.ok(!list.some((key) => key.type === 'secret'), `a secret key came back:\n${keys.body}`)
-	assert.ok(!keys.body.includes(suiteContext().secretKey), 'the project’s secret key reached the browser')
+	assert.ok(!keys.body.includes('sb_secret_'), 'a secret key reached the browser')
+	assert.ok(!keys.body.includes('service_role'), 'the legacy service_role key reached the browser')
 
 	const health = await fetch(`${target().projectUrl(project.ref)}/auth/v1/health`, {
 		headers: { apikey: publishable, Authorization: `Bearer ${publishable}` },

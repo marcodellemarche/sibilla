@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -170,6 +171,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /organizations", redirectToProjects)
 	mux.HandleFunc("GET /organizations/{slug}/projects", redirectToProjects)
 
+	// Anything else is not a page of the application, so it is a 404 with a page
+	// of its own rather than the application's entry point.
+	mux.HandleFunc("/", s.handleNotFound)
+
 	return s.withHeaders(s.logRequests(s.dispatch(mux)))
 }
 
@@ -234,6 +239,40 @@ func (s *server) handleApp(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = w.Write(s.indexHTML)
 }
+
+// handleNotFound answers a path that is not a page of the application. It is not
+// the application's entry point: a person who mistyped an address gets a page
+// that says so, and a browser never mistakes a wrong address for a route.
+func (s *server) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotFound)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.WriteString(w, notFoundHTML)
+}
+
+// notFoundHTML is that page: the design system's look, with no script and no
+// stylesheet of the application, since there is nothing of it to run.
+const notFoundHTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Not found · Sibilla</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+<header class="site-header"><a class="brand" href="/projects"><img src="/static/mark.svg" alt="" width="16" height="16">Sibilla</a></header>
+<div class="page-header"><h1>This page does not exist</h1></div>
+<p>The console has no page at this address.</p>
+<p><a href="/projects">Go to your projects</a></p>
+</body>
+</html>
+`
 
 // assetTypes is the type of every file the build writes, by extension. It is
 // written here rather than read from the host, so a container without a mime
