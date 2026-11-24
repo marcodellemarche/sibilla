@@ -130,7 +130,10 @@ test('the console lists the deploys, brings an earlier one live and back', async
 	assert.equal(await servedMarker(), 'console-site two', 'the site does not serve the newest deploy')
 	const earlierForm = formOf(page.body, earlier)
 	assert.equal(earlierForm.button, `Roll back to deploy ${earlier}`, `the earlier row's button reads ${earlierForm.button}`)
-	assert.equal(formOf(page.body, newest).button, '', `the live row has a button of its own:\n${rowOf(page.body, newest)}`)
+	assert.ok(
+		!/<form /.test(rowOf(page.body, newest)),
+		`the live row has a form of its own:\n${rowOf(page.body, newest)}`,
+	)
 
 	// The earlier deploy comes live, and the site serves its bytes.
 	let after = await submit(browser, earlier)
