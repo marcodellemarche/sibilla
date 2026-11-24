@@ -26,3 +26,7 @@ The console is a Go binary, `cmd/sibilla-console`, that renders HTML on the serv
 ## Update, 2026-11-23
 
 Every host is HTTPS since decision 0018, so the console cookie is always `Secure`. Milestone 3 adds live deploy status to the console; if plain page reloads are not enough, a small amount of JavaScript (server-sent events) is allowed, still with no build step.
+
+## Update, 2026-11-24
+
+After milestone 3 the pages become a React application built to static files (decision 0021). What this decision says about the session, the token, the forgery check and going through the API still holds.

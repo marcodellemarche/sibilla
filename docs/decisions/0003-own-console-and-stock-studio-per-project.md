@@ -25,3 +25,7 @@ We do not run Studio in platform mode (`NEXT_PUBLIC_IS_PLATFORM=true`).
 ## Update, 2026-11-23
 
 Marco wants the project to feel like one app, and finds Studio inside an iframe a workaround. The candidate is Supabase's Platform Kit: React components for the database, auth, storage, secrets and logs that talk only to the Management API, which we implement. It needs a spike before it can replace or sit next to the stock Studio (`../roadmap.md`, Later). Until then this decision holds.
+
+## Update, 2026-11-24
+
+The spike ran. The stock Studio stays and goes inside our console, made to look like a part of it: decision 0021. Platform Kit gives one page.
