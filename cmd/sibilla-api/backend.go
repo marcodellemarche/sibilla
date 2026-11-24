@@ -62,8 +62,16 @@ func (b storeBackend) SetProjectAuthSettings(ctx context.Context, actor store.Ac
 	return b.s.SetProjectAuthSettings(ctx, actor, ref, params)
 }
 
-func (b storeBackend) ProjectsWithPendingAuthSettings(ctx context.Context) ([]store.Project, error) {
-	return b.s.ProjectsWithPendingAuthSettings(ctx)
+func (b storeBackend) ProjectsWithPendingSettings(ctx context.Context) ([]store.Project, error) {
+	return b.s.ProjectsWithPendingSettings(ctx)
+}
+
+func (b storeBackend) SMTPRevisions(ctx context.Context, ref string) (int, int, error) {
+	return b.s.SMTPRevisions(ctx, ref)
+}
+
+func (b storeBackend) MarkSMTPSettingsApplied(ctx context.Context, ref string, revision int) error {
+	return b.s.MarkSMTPSettingsApplied(ctx, ref, revision)
 }
 
 func (b storeBackend) MarkAuthSettingsApplied(ctx context.Context, ref string, revision int) (store.ProjectAuthSettings, error) {

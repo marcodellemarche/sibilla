@@ -28,7 +28,9 @@ render_manifest() {
 }
 
 # render_platform <repo> <output directory> <KEY=value>...: writes platform.yaml
-# and, when MAILPIT_IMAGE is set, mailpit.yaml next to it.
+# and, when MAILPIT_IMAGE is set, mailpit.yaml next to it. SMTP_FROM and
+# SMTP_CREDENTIALS_DIR are always written: an empty one is what "no credentials,
+# admin@<domain>" means, so the manifest never carries a password.
 render_platform() {
 	local repo=$1 outdir=$2
 	shift 2

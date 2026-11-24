@@ -103,9 +103,11 @@ type fakeEngine struct {
 
 	// The auth settings side: every ApplyAuthSettings call and the error a
 	// test wants back.
-	authApplied    []authApplied
-	authApplyError error
-	onApply        func()
+	authApplied     []authApplied
+	authApplyError  error
+	smtpEnsured     []string
+	smtpEnsureError error
+	onApply         func()
 	// publicDomain is what PublicURL builds a project's address from.
 	publicDomain string
 }
@@ -449,14 +451,23 @@ func (f *fakeEngine) EnsureSyncToken(ctx context.Context, projectRef, digest str
 	return digest, nil // tests use a real store for this, so the fake here is unreachable
 }
 
-// authApplied is one ApplyAuthSettings call: the ref and what it was given.
+// authApplied is one ApplySettings call: the ref and what it was given.
 type authApplied struct {
 	ref  string
 	auth engine.AuthSettings
 }
 
-// ApplyAuthSettings records the call and fails when the test asked for it.
-func (f *fakeEngine) ApplyAuthSettings(ctx context.Context, ref string, auth engine.AuthSettings) error {
+// EnsureSMTP records what a create wrote and how many passes found it already
+// there, which is what a rotation test looks at.
+func (f *fakeEngine) EnsureSMTP(ctx context.Context, ref string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.smtpEnsured = append(f.smtpEnsured, ref)
+	return false, f.smtpEnsureError
+}
+
+// ApplySettings records the call and fails when the test asked for it.
+func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error {
 	f.mu.Lock()
 	f.authApplied = append(f.authApplied, authApplied{ref: ref, auth: auth})
 	err := f.authApplyError

@@ -18,6 +18,11 @@ data:
   SIBILLA_SMTP_HOST: __SMTP_HOST__
   SIBILLA_SMTP_PORT: "__SMTP_PORT__"
   SIBILLA_SMTP_SENDER: __SMTP_SENDER__
+  SIBILLA_SMTP_FROM: __SMTP_FROM__
+  # The mail credentials are in the Secret sibilla-smtp, mounted here: a
+  # password is in no value, no manifest and no command line. Empty means the
+  # platform sends mail with none.
+  SIBILLA_SMTP_CREDENTIALS_DIR: __SMTP_CREDENTIALS_DIR__
   # Who the engine acts as inside the cluster: the account the RoleBinding in
   # each project namespace is written for.
   SIBILLA_SERVICE_ACCOUNT_NAME: sibilla-api
@@ -238,6 +243,13 @@ spec:
         app: sibilla-api
     spec:
       serviceAccountName: sibilla-api
+      # The mail credentials, as the files the API reads them from. Optional: a
+      # platform that sends mail with none has no such Secret.
+      volumes:
+        - name: smtp-credentials
+          secret:
+            secretName: sibilla-smtp
+            optional: true
       containers:
         - name: api
           image: __API_IMAGE__
@@ -257,6 +269,10 @@ spec:
                   key: password
             - name: SIBILLA_DATABASE_URL
               value: postgres://sibilla:$(SIBILLA_PASSWORD)@sibilla-db:5432/sibilla?sslmode=disable
+          volumeMounts:
+            - name: smtp-credentials
+              mountPath: /etc/sibilla-smtp
+              readOnly: true
           ports:
             - containerPort: 8080
               name: http

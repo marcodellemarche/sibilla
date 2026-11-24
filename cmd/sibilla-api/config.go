@@ -21,6 +21,18 @@ type Config struct {
 	SMTPHost   string
 	SMTPPort   int
 	SMTPSender string
+	// SMTPFrom is the sender address, admin@<ProjectDomain> when empty. The
+	// credentials come from the Secret sibilla-smtp, mounted read-only.
+	SMTPFrom     string
+	SMTPUser     string
+	SMTPPassword string
+	SMTPCAPEM    string
+	// SMTPCredentialsDir is where that Secret is mounted. Empty means the
+	// platform sends mail with no credentials, as before there were any.
+	SMTPCredentialsDir string
+	// SMTPGeneration is the value the install drew when it wrote the
+	// credentials: it moves when they change and never carries them.
+	SMTPGeneration string
 	// The account the engine acts as inside the cluster; each project
 	// namespace gets a RoleBinding for it.
 	ServiceAccountName      string
@@ -44,8 +56,6 @@ func FromEnv() (Config, error) {
 	config.PublicURLScheme = strings.TrimSpace(os.Getenv("SIBILLA_PUBLIC_URL_SCHEME"))
 	config.IngressClass = strings.TrimSpace(os.Getenv("SIBILLA_INGRESS_CLASS"))
 	config.TLSIssuer = strings.TrimSpace(os.Getenv("SIBILLA_TLS_ISSUER"))
-	config.SMTPHost = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_HOST"))
-	config.SMTPSender = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_SENDER"))
 	config.ServiceAccountName = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAME"))
 	config.ServiceAccountNamespace = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAMESPACE"))
 	config.APIImage = strings.TrimSpace(os.Getenv("SIBILLA_API_IMAGE"))
@@ -57,8 +67,6 @@ func FromEnv() (Config, error) {
 		"SIBILLA_PROJECT_DOMAIN":    config.ProjectDomain,
 		"SIBILLA_PUBLIC_URL_SCHEME": config.PublicURLScheme,
 		"SIBILLA_INGRESS_CLASS":     config.IngressClass,
-		"SIBILLA_SMTP_HOST":         config.SMTPHost,
-		"SIBILLA_SMTP_SENDER":       config.SMTPSender,
 	} {
 		if value == "" {
 			missing = append(missing, name)
@@ -73,13 +81,42 @@ func FromEnv() (Config, error) {
 	if config.PublicURLPort, err = optionalPort("SIBILLA_PUBLIC_URL_PORT"); err != nil {
 		return Config{}, err
 	}
-	if config.SMTPPort, err = requiredPort("SIBILLA_SMTP_PORT"); err != nil {
-		return Config{}, err
-	}
 	if config.ListenAddr == "" {
 		config.ListenAddr = "0.0.0.0:8080"
 	}
+	if config.SMTPHost, config.SMTPPort, config.SMTPSender, config.SMTPFrom, err = mailSettingsFromEnv(); err != nil {
+		return Config{}, err
+	}
+	credentials, err := readSMTPCredentials(strings.TrimSpace(os.Getenv("SIBILLA_SMTP_CREDENTIALS_DIR")))
+	if err != nil {
+		return Config{}, err
+	}
+	config.SMTPUser, config.SMTPPassword = credentials.User, credentials.Password
+	config.SMTPCAPEM, config.SMTPGeneration = credentials.CAPEM, credentials.Generation
 	return config, nil
+}
+
+// mailSettingsFromEnv is the part of the configuration mail needs alone, which
+// is what admin test-mail reads: it sends a message and touches nothing else.
+func mailSettingsFromEnv() (host string, port int, sender, from string, err error) {
+	var missing []string
+	host = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_HOST"))
+	sender = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_SENDER"))
+	from = strings.TrimSpace(os.Getenv("SIBILLA_SMTP_FROM"))
+	for name, value := range map[string]string{
+		"SIBILLA_SMTP_HOST":   host,
+		"SIBILLA_SMTP_SENDER": sender,
+	} {
+		if value == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return "", 0, "", "", fmt.Errorf("the mail settings come from the environment; missing: %s",
+			strings.Join(missing, ", "))
+	}
+	port, err = requiredPort("SIBILLA_SMTP_PORT")
+	return host, port, sender, from, err
 }
 
 func optionalPort(name string) (int, error) {

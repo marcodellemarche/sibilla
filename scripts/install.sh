@@ -31,6 +31,10 @@ admin_email=""
 smtp_host=""
 smtp_port="25"
 smtp_sender="Sibilla"
+smtp_user=""
+smtp_password_file=""
+smtp_password=""
+smtp_from=""
 with_test_mail=false
 acme_email=""
 tls_cert=""
@@ -76,6 +80,13 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --smtp-host <h>       the SMTP server a project's auth sends mail through
   --smtp-port <p>       its port, 25 by default
   --smtp-sender <name>  the sender name that mail carries
+  --smtp-from <address> the sender address mail carries, admin@<domain> by
+                        default
+  --smtp-user <u>       the user the mail server asks for
+  --smtp-password-file <file>
+                        the file holding its password, read once; it must not
+                        be readable by anybody but you
+
   --acme-email <e>      get every certificate from Let's Encrypt, which
                         writes to this address about the account
   --tls-cert <file>     a certificate (PEM, with its chain) for *.<d>,
@@ -101,6 +112,9 @@ parse_args() {
 		--smtp-host) smtp_host=${2:-}; shift 2 || die "--smtp-host needs a value" ;;
 		--smtp-port) smtp_port=${2:-}; shift 2 || die "--smtp-port needs a value" ;;
 		--smtp-sender) smtp_sender=${2:-}; shift 2 || die "--smtp-sender needs a value" ;;
+		--smtp-from) smtp_from=${2:-}; shift 2 || die "--smtp-from needs a value" ;;
+		--smtp-user) smtp_user=${2:-}; shift 2 || die "--smtp-user needs a value" ;;
+		--smtp-password-file) smtp_password_file=${2:-}; shift 2 || die "--smtp-password-file needs a value" ;;
 		--acme-email) acme_email=${2:-}; shift 2 || die "--acme-email needs a value" ;;
 		--tls-cert) tls_cert=${2:-}; shift 2 || die "--tls-cert needs a value" ;;
 		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
@@ -125,6 +139,21 @@ parse_args() {
 		smtp_sender="Sibilla test mail"
 	fi
 	[[ "$smtp_port" =~ ^[0-9]+$ ]] || die "--smtp-port must be a port number, not '$smtp_port'"
+	if [ -z "$smtp_from" ]; then
+		smtp_from="admin@$domain"
+	fi
+	[[ "$smtp_from" == *@*.* ]] || die "--smtp-from must be an email address, not '$smtp_from'"
+	# The test catcher takes no credentials, and the install refuses them
+	# rather than writing a Secret Mailpit would ignore.
+	if [ "$with_test_mail" = true ] && { [ -n "$smtp_user" ] || [ -n "$smtp_password_file" ]; }; then
+		die "--with-test-mail takes no --smtp-user and no --smtp-password-file: the test catcher asks for neither"
+	fi
+	if [ -n "$smtp_user" ] && [ -z "$smtp_password_file" ]; then
+		die "--smtp-user and --smtp-password-file go together: pass both, or neither"
+	fi
+	if [ -n "$smtp_password_file" ] && [ -z "$smtp_user" ]; then
+		die "--smtp-user and --smtp-password-file go together: pass both, or neither"
+	fi
 	if [ -n "$acme_email" ] && { [ -n "$tls_cert" ] || [ -n "$tls_key" ]; }; then
 		die "--acme-email and --tls-cert are two ways to get certificates: pick one"
 	fi
@@ -219,6 +248,8 @@ already_installed() {
 		[ "$(state_value SMTP_HOST)" = "$smtp_host" ] &&
 		[ "$(state_value SMTP_PORT)" = "$smtp_port" ] &&
 		[ "$(state_value SMTP_SENDER)" = "$smtp_sender" ] &&
+		[ "$(state_value SMTP_FROM)" = "$smtp_from" ] &&
+		[ "$(state_value SMTP_USER)" = "$smtp_user" ] &&
 		[ "$(state_value TEST_MAIL)" = "$with_test_mail" ] &&
 		[ "$(state_value TLS)" = "$(tls_source)" ]
 }
@@ -228,6 +259,24 @@ already_installed() {
 # change on every run.
 tls_source() {
 	if [ -n "$acme_email" ]; then printf 'acme:%s' "$acme_email"; else printf own; fi
+}
+
+# smtp_credentials_changed says whether this run's credentials differ from the
+# ones the cluster has. Without a password file it is never a change: the
+# record and the arguments already matched.
+smtp_credentials_changed() {
+	smtp_credentials_wanted || return 1
+	! smtp_secret_matches
+}
+
+# restart_api makes the API read the Secret again, which is where it takes the
+# mail credentials from at start. The reconciler then brings every project to
+# the new generation.
+restart_api() {
+	k3s kubectl rollout restart deployment/sibilla-api -n "$namespace" >/dev/null ||
+		die "cannot restart the API with the new mail credentials"
+	k3s kubectl rollout status deployment/sibilla-api -n "$namespace" --timeout=600s >/dev/null ||
+		die "the API did not come back after the new mail credentials"
 }
 
 # refuse_foreign_k3s refuses a machine whose k3s this install did not make.
@@ -712,6 +761,66 @@ wait_platform_certificate() {
 		"$domain" "$domain" "$namespace" >&2
 }
 
+# read_smtp_password reads --smtp-password-file once, into a variable no command
+# line or log carries. A file others can read is refused.
+read_smtp_password() {
+	[ -n "$smtp_password_file" ] || return 0
+	[ -r "$smtp_password_file" ] || die "cannot read --smtp-password-file $smtp_password_file"
+	local mode
+	mode=$(stat -c '%a' "$smtp_password_file") ||
+		die "cannot read the mode of $smtp_password_file"
+	if [ "${mode: -2}" != "00" ]; then
+		die "$smtp_password_file is readable by others (mode $mode): chmod 600 it first"
+	fi
+	# A trailing newline from an editor or an echo is not part of the password.
+	smtp_password=$(cat "$smtp_password_file") || die "cannot read $smtp_password_file"
+	smtp_password=${smtp_password%$'\n'}
+	[ -n "$smtp_password" ] || die "$smtp_password_file is empty"
+}
+
+# smtp_credentials_wanted says whether this install has credentials to write.
+smtp_credentials_wanted() { [ -n "$smtp_user" ]; }
+
+# smtp_credentials_dir is where the API reads the Secret from, empty when the
+# platform sends mail with no credentials.
+smtp_credentials_dir() {
+	if smtp_credentials_wanted; then printf /etc/sibilla-smtp; fi
+}
+
+# smtp_secret_matches says whether the Secret already holds exactly these
+# credentials. The password is compared with what the Secret holds, which is a
+# place it may live: the install record never carries it, nor a hash of it.
+smtp_secret_matches() {
+	local user password
+	user=$(k3s kubectl get secret -n "$namespace" sibilla-smtp -o jsonpath='{.data.user}' 2>/dev/null | base64 -d 2>/dev/null) || return 1
+	password=$(k3s kubectl get secret -n "$namespace" sibilla-smtp -o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null) || return 1
+	[ "$user" = "$smtp_user" ] && [ "$password" = "$smtp_password" ]
+}
+
+# ensure_smtp_secret writes the mail credentials into the Secret the API reads,
+# with a generation so every project follows. The password goes in on stdin: a
+# command line is visible in ps.
+ensure_smtp_secret() {
+	if ! smtp_credentials_wanted; then
+		# Credentials an earlier run with a password file wrote: this run has
+		# none, so they go, or the platform would keep sending with them.
+		k3s kubectl delete secret -n "$namespace" sibilla-smtp --ignore-not-found >/dev/null 2>&1 || true
+		return 0
+	fi
+	if smtp_secret_matches; then
+		return 0
+	fi
+	local generation
+	generation=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+	printf '%s' "$smtp_password" | k3s kubectl create secret generic -n "$namespace" sibilla-smtp \
+		--from-literal=user="$smtp_user" \
+		--from-literal=generation="$generation" \
+		--from-file=password=/dev/stdin \
+		--dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null ||
+		die "cannot write the mail credentials into the cluster"
+	note "mail credentials written for $smtp_user"
+}
+
 # ensure_database_password generates the platform database's password once and
 # keeps it in a Secret: it is in no manifest, so applying one cannot reset it.
 ensure_database_password() {
@@ -730,6 +839,7 @@ install_platform() {
 	step "installing the platform for $domain"
 	k3s kubectl create namespace "$namespace" >/dev/null 2>&1 || true
 	ensure_database_password
+	ensure_smtp_secret
 	render_platform "$bundle" "$state_dir/manifests" \
 		"DOMAIN=$domain" \
 		"PUBLIC_URL_PORT=" \
@@ -739,6 +849,8 @@ install_platform() {
 		"SMTP_HOST=$smtp_host" \
 		"SMTP_PORT=$smtp_port" \
 		"SMTP_SENDER=$smtp_sender" \
+		"SMTP_FROM=$smtp_from" \
+		"SMTP_CREDENTIALS_DIR=$(smtp_credentials_dir)" \
 		"IMAGE_PULL_POLICY=IfNotPresent" \
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
 		"API_IMAGE=$api_image" \
@@ -818,6 +930,9 @@ record_install() {
 		printf 'SMTP_HOST=%s\n' "$smtp_host"
 		printf 'SMTP_PORT=%s\n' "$smtp_port"
 		printf 'SMTP_SENDER=%s\n' "$smtp_sender"
+		printf 'SMTP_FROM=%s\n' "$smtp_from"
+		# The user, never the password and never a hash of it.
+		printf 'SMTP_USER=%s\n' "$smtp_user"
 		printf 'TEST_MAIL=%s\n' "$with_test_mail"
 		printf 'TLS=%s\n' "$(tls_source)"
 	} >"$state_file"
@@ -833,6 +948,12 @@ print_summary() {
 	if [ "$with_test_mail" = true ]; then
 		printf '  mail:    https://mail.%s\n' "$domain"
 	fi
+	if smtp_credentials_wanted; then
+		printf '  mail goes through %s:%s as %s, from %s\n' "$smtp_host" "$smtp_port" "$smtp_user" "$smtp_from"
+	else
+		printf '  mail goes through %s:%s, from %s, with no credentials\n' "$smtp_host" "$smtp_port" "$smtp_from"
+	fi
+	printf '  send a test message: k3s kubectl exec -n %s deploy/sibilla-api -- /sibilla-api admin test-mail --to you@example.com\n' "$namespace"
 	printf '  first user: %s\n' "$admin_email"
 	printf '  its password: %s (root only)\n' "$password_file"
 }
@@ -849,6 +970,7 @@ main() {
 
 	api_url="https://api.$domain"
 	console_url="https://console.$domain"
+	read_smtp_password
 	# shellcheck disable=SC2153 # MAILPIT_IMAGE is the pin, mailpit_image the value
 	if [ "$with_test_mail" = true ]; then
 		mailpit_image=$MAILPIT_IMAGE
@@ -859,7 +981,15 @@ main() {
 			apply_own_certificate
 			note "certificate $tls_cert applied"
 		fi
-		printf 'Sibilla is already installed for %s with these arguments: nothing else to do.\n' "$domain"
+		if smtp_credentials_changed; then
+			# The record cannot tell: it never holds the password. The Secret
+			# can, and it is where the new one has to go.
+			ensure_smtp_secret
+			restart_api
+			note "mail credentials replaced: every project's auth restarts with them within a minute"
+		else
+			printf 'Sibilla is already installed for %s with these arguments: nothing else to do.\n' "$domain"
+		fi
 		print_summary
 		return 0
 	fi

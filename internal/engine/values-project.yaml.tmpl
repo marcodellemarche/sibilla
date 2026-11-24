@@ -131,6 +131,25 @@ vector:
 # URL settings come from the caller and are quoted as YAML strings, because
 # they carry what a project's owner typed.
 auth:
+{{- if .SMTPCA}}
+  # A mail server no public authority signs: the auth container verifies it
+  # against this certificate, which is mounted read-only and nowhere else.
+  pod:
+    spec:
+      containers:
+        - name: auth
+          env:
+            - name: SSL_CERT_FILE
+              value: /etc/sibilla-smtp-ca/ca.crt
+          volumeMounts:
+            - name: sibilla-smtp-ca
+              mountPath: /etc/sibilla-smtp-ca
+              readOnly: true
+      volumes:
+        - name: sibilla-smtp-ca
+          secret:
+            secretName: "{{.SMTPSecretName}}"
+{{- end}}
   config:
     - name: GOTRUE_SITE_URL
       value: {{yamlString .SiteURL}}
@@ -147,13 +166,27 @@ auth:
     - name: GOTRUE_EXTERNAL_PHONE_ENABLED
       value: "false"
     - name: GOTRUE_SMTP_ADMIN_EMAIL
-      value: "{{.SMTPAdminEmail}}"
+      value: {{yamlString .SMTPAdminEmail}}
     - name: GOTRUE_SMTP_HOST
       value: "{{.SMTPHost}}"
     - name: GOTRUE_SMTP_PORT
       value: "{{.SMTPPort}}"
     - name: GOTRUE_SMTP_SENDER_NAME
-      value: "{{.SMTPSender}}"
+      value: {{yamlString .SMTPSender}}
+{{- if .SMTPUser}}
+    # The credentials live in the project's own Secret: the password is in no
+    # value, no release record and no log. Only the auth container reads them.
+    - name: GOTRUE_SMTP_USER
+      valueFrom:
+        secretKeyRef:
+          name: "{{.SMTPSecretName}}"
+          key: user
+    - name: GOTRUE_SMTP_PASS
+      valueFrom:
+        secretKeyRef:
+          name: "{{.SMTPSecretName}}"
+          key: password
+{{- end}}
     - name: GOTRUE_SMTP_MAX_FREQUENCY
       value: "1s"
     - name: GOTRUE_MAILER_URLPATHS_INVITE

@@ -33,8 +33,10 @@ type backend interface {
 	SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error)
 	ProjectAuthSettings(ctx context.Context, ref string) (store.ProjectAuthSettings, error)
 	SetProjectAuthSettings(ctx context.Context, actor store.Actor, ref string, params store.ProjectAuthSettingsParams) (store.ProjectAuthSettings, error)
-	ProjectsWithPendingAuthSettings(ctx context.Context) ([]store.Project, error)
+	ProjectsWithPendingSettings(ctx context.Context) ([]store.Project, error)
 	MarkAuthSettingsApplied(ctx context.Context, ref string, revision int) (store.ProjectAuthSettings, error)
+	SMTPRevisions(ctx context.Context, ref string) (int, int, error)
+	MarkSMTPSettingsApplied(ctx context.Context, ref string, revision int) error
 	MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
 	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
 	FunctionsForProject(ctx context.Context, projectRef string) ([]store.Function, error)

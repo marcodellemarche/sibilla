@@ -18,7 +18,8 @@ import (
 // a fake.
 type engineBackend interface {
 	Create(ctx context.Context, ref string, params engine.CreateParams) error
-	ApplyAuthSettings(ctx context.Context, ref string, auth engine.AuthSettings) error
+	ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error
+	EnsureSMTP(ctx context.Context, ref string) (bool, error)
 	PublicURL(ref string) string
 	SiteURL(ref string) string
 	SyncToken(ctx context.Context, ref string) (string, error)

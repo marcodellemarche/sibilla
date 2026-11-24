@@ -33,6 +33,10 @@ func main() {
 		adminBootstrap(os.Args[3:])
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == "admin" && os.Args[2] == "test-mail" {
+		adminTestMail(os.Args[3:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "functions-sync" {
 		runFunctionsSync(os.Args[2:])
 		return
@@ -69,6 +73,11 @@ func main() {
 		SMTPHost:                config.SMTPHost,
 		SMTPPort:                config.SMTPPort,
 		SMTPSender:              config.SMTPSender,
+		SMTPFrom:                config.SMTPFrom,
+		SMTPUser:                config.SMTPUser,
+		SMTPPassword:            config.SMTPPassword,
+		SMTPCAPEM:               config.SMTPCAPEM,
+		SMTPGeneration:          config.SMTPGeneration,
 		ServiceAccountName:      config.ServiceAccountName,
 		ServiceAccountNamespace: config.ServiceAccountNamespace,
 		APIImage:                config.APIImage,
@@ -82,6 +91,9 @@ func main() {
 		Scheme: config.PublicURLScheme,
 		Domain: config.ProjectDomain,
 		Port:   config.PublicURLPort,
+	}
+	if err := recordSMTPGeneration(ctx, s, config); err != nil {
+		log.Fatalf("%v", err)
 	}
 	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
 
