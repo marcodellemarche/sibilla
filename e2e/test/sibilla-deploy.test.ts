@@ -467,8 +467,19 @@ test('the deployed app is the same bytes the folder holds', async () => {
 })
 
 test('the official CLI has no deploy and no rollback of its own', async () => {
-	// These two are ours outright, which is why the routing shadows nothing.
-	const help = spawnSync(officialCLIPath(), ['--help'], { encoding: 'utf8' })
+	// These two are ours outright, which is why the routing shadows nothing. The
+	// CLI runs in a directory of its own: anywhere under the repository it finds
+	// `e2e/supabase` and leaves its update check in `supabase/.temp`.
+	const help = spawnSync(officialCLIPath(), ['--help'], {
+		cwd: privateDirectory('sibilla-e2e-official-help-'),
+		encoding: 'utf8',
+		env: {
+			...process.env,
+			SUPABASE_NO_UPDATE_NOTIFIER: '1',
+			SUPABASE_TELEMETRY_DISABLED: '1',
+			DO_NOT_TRACK: '1',
+		},
+	})
 	assert.equal(help.status, 0, `the official CLI's help exited ${help.status}`)
 	for (const command of ['deploy', 'rollback']) {
 		assert.equal(
