@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -72,8 +75,9 @@ func TestForwardableRefusesWhatThePagesDoNotNeed(t *testing.T) {
 
 func TestSuspiciousPathNamesTheReason(t *testing.T) {
 	cases := map[string]string{
+		"/v1/%2fprofile":  "the path carries a percent escape",
+		"/v1/%00":         "the path carries a percent escape",
 		"/v1/../profile":  "the path climbs out of itself",
-		"/v1/%2fprofile":  "the path carries an encoded separator or dot",
 		"/v1\\profile":    "the path carries a backslash",
 		"/v1//profile":    "the path carries an empty segment",
 		"/v1/pro\x01file": "the path carries a control character",
@@ -150,5 +154,29 @@ func TestStudioOriginCarriesThePort(t *testing.T) {
 	plain := config{domain: "sibilla.localhost", listen: "[::1]:443", tls: true}
 	if got := plain.studioOrigin(); got != "https://*.sibilla.localhost" {
 		t.Errorf("a Studio origin on 443 = %q, it carries no port", got)
+	}
+}
+
+// The bug this test holds shut: a check on URL.Path saw /v1/projects/<ref>/secrets
+// for /v1/projects/<ref>%2fsecrets and let it through.
+func TestAnEncodedSlashIsRefusedAsTheBrowserSentIt(t *testing.T) {
+	const ref = "abcdefghijabcdefghij"
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+ref+"%2fsecrets", nil)
+	if request.URL.Path == request.URL.EscapedPath() {
+		t.Fatal("this Go version did not decode %2f, the test proves nothing")
+	}
+	fake := newFakeAPI(t)
+	built := newTestApp(t, fake)
+	cookie, _ := signIn(t, built)
+	request.AddCookie(cookie)
+	recorder := httptest.NewRecorder()
+	built.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("an encoded slash answered %d, want 403", recorder.Code)
+	}
+	for _, one := range fake.requests {
+		if strings.Contains(one.path, "/secrets") && one.path != "/v1/projects/"+ref+"/secrets" {
+			t.Fatalf("a decoded path reached the API: %s", one.path)
+		}
 	}
 }

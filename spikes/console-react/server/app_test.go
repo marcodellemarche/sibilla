@@ -457,3 +457,67 @@ func TestStripSecretKeysKeepsThePublishableOne(t *testing.T) {
 		t.Error("the publishable key was dropped")
 	}
 }
+
+func TestTheStudioProxyRefusesAPathThatClimbsOut(t *testing.T) {
+	fake := newFakeAPI(t)
+	built := newTestApp(t, fake)
+	before := len(fake.requests)
+	for _, path := range []string{"/../api/v1/profile", "/%2e%2e/etc/passwd", "//etc/passwd"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Host = "abcdefghijabcdefghij.studio.sibilla.localhost:18090"
+		recorder := httptest.NewRecorder()
+		built.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Errorf("%s answered %d, want 403", path, recorder.Code)
+		}
+	}
+	if len(fake.requests) != before {
+		t.Errorf("%d requests reached the API, none should have", len(fake.requests)-before)
+	}
+}
+
+func TestNoSetCookieOfTheAPIRedachesTheBrowser(t *testing.T) {
+	fake := newFakeAPI(t)
+	built := newTestApp(t, fake)
+	cookie, _ := signIn(t, built)
+
+	// The fake API sends Set-Cookie on every answer; the console's own proxy must
+	// drop it, or the API could plant a cookie on the console's origin.
+	for _, target := range []struct {
+		method, path, host string
+	}{
+		{http.MethodGet, "/api/v1/projects", ""},
+		{http.MethodGet, "/project/default", "abcdefghijabcdefghij.studio.sibilla.localhost:18090"},
+	} {
+		request := httptest.NewRequest(target.method, target.path, nil)
+		if target.host != "" {
+			request.Host = target.host
+		}
+		request.AddCookie(cookie)
+		recorder := httptest.NewRecorder()
+		built.ServeHTTP(recorder, request)
+		for _, set := range recorder.Header().Values("Set-Cookie") {
+			if strings.Contains(set, "api_cookie") {
+				t.Errorf("%s %s forwarded the API's cookie: %q", target.method, target.path, set)
+			}
+		}
+	}
+}
+
+func TestTheStudioSessionCookieStillCrossesTheProxy(t *testing.T) {
+	fake := newFakeAPI(t)
+	built := newTestApp(t, fake)
+	fake.answer = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "sibilla_studio=abc; Path=/; HttpOnly; Secure; SameSite=Lax")
+		w.Header().Add("Set-Cookie", "something_else=x; Path=/")
+		w.WriteHeader(http.StatusOK)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/project/default", nil)
+	request.Host = "abcdefghijabcdefghij.studio.sibilla.localhost:18090"
+	recorder := httptest.NewRecorder()
+	built.ServeHTTP(recorder, request)
+	cookies := recorder.Header().Values("Set-Cookie")
+	if len(cookies) != 1 || !strings.HasPrefix(cookies[0], "sibilla_studio=") {
+		t.Fatalf("the Studio proxy answered Set-Cookie %v, want only the Studio session", cookies)
+	}
+}

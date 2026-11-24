@@ -319,12 +319,37 @@ const noCSRF = await page.evaluate(async (ref) => {
 }, projectRef)
 check(noCSRF === 403, 'F: a write without the forgery token is refused', `answered ${noCSRF}`)
 
-// A path outside the allow list is refused.
+// A path outside the allow list is refused, and so is a path that climbs out of
+// itself or carries an encoded separator: the list is matched against the whole
+// path, and these shapes never reach the API.
 const outside = await page.evaluate(async (ref) => {
-  const answer = await fetch(`/api/v1/projects/${ref}/functions`)
-  return answer.status
+  const paths = [
+    `/api/v1/projects/${ref}/functions`,
+    `/api/v1/projects/${ref}/database/migrations`,
+    '/api/healthz',
+    '/api/v1/projects/../v1/profile',
+    `/api/v1/projects/${ref}/secrets%2f..`,
+    `/api/v1/projects/${ref}%2fsecrets`,
+    '/api/v1//projects',
+  ]
+  const answers = []
+  for (const path of paths) {
+    try {
+      const answer = await fetch(path)
+      answers.push(`${path} ${answer.status}`)
+    } catch {
+      // a fetch the browser itself refuses is also a refusal
+      answers.push(`${path} refused by the browser`)
+    }
+  }
+  return answers
 }, projectRef)
-check(outside === 403, 'F: a path outside the allow list is refused', `answered ${outside}`)
+const outsideRefused = outside.every((one) => one.endsWith('403') || one.includes('refused by the browser'))
+check(
+  outsideRefused,
+  'F: a path outside the allow list, and a path that climbs out, are refused',
+  outside.join(' | '),
+)
 
 // A page on another origin cannot frame the console. The other origin is the
 // Studio host, which is a real second origin of ours and is allowed to be

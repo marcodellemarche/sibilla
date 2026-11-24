@@ -93,6 +93,13 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
 	if _, ok := a.cfg.studioRef(r.Host); ok {
+		// The Studio proxy builds an upstream request from this path, so the
+		// shapes the API proxy refuses are refused here too.
+		if reason := suspiciousPath(r.URL.EscapedPath()); reason != "" {
+			a.logger.Printf("studio %s refused: %s", r.URL.Path, reason)
+			writeError(w, http.StatusForbidden, reason)
+			return
+		}
 		a.studio.ServeHTTP(w, r)
 		return
 	}
@@ -106,7 +113,10 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serveAPI forwards one request to the platform API once the allow list, the
 // session and the forgery check have had their say.
 func (a *app) serveAPI(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api")
+	// The escaped path, not the decoded one: Go has already turned %2f into "/"
+	// in URL.Path, and the allow list has to see what the browser sent.
+	escaped := r.URL.EscapedPath()
+	path := strings.TrimPrefix(escaped, "/api")
 	if ok, reason := forwardable(r.Method, path); !ok {
 		a.logger.Printf("%s %s refused: %s", r.Method, r.URL.Path, reason)
 		writeError(w, http.StatusForbidden, reason)
@@ -401,6 +411,21 @@ func (a *app) newStudioProxy(transport http.RoundTripper) *httputil.ReverseProxy
 			pr.Out.Header.Del(csrfHeader)
 		},
 		ModifyResponse: func(response *http.Response) error {
+			// A Set-Cookie from Studio would be planted on the console's own
+			// origin, where the frame lives. Only the Studio session cookie is
+			// the proxy's to pass, and it is host-only and HttpOnly already.
+			if cookies := response.Header.Values("Set-Cookie"); len(cookies) > 0 {
+				kept := make([]string, 0, len(cookies))
+				for _, cookie := range cookies {
+					if strings.HasPrefix(cookie, studioCookie+"=") {
+						kept = append(kept, cookie)
+					}
+				}
+				response.Header.Del("Set-Cookie")
+				for _, cookie := range kept {
+					response.Header.Add("Set-Cookie", cookie)
+				}
+			}
 			response.Header.Del("X-Frame-Options")
 			if policy := response.Header.Get("Content-Security-Policy"); policy != "" {
 				response.Header.Set("Content-Security-Policy", dropFrameAncestors(policy))

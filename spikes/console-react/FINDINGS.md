@@ -116,6 +116,7 @@ What happens offline: Monaco loads from `jsdelivr.net` by default, and the copie
 - `POST /v1/projects/{ref}/database/query` takes one statement per call: a `create table …; insert …` in one body is 503 `cannot insert multiple commands into a prepared statement`. Platform Kit's `listTablesSql` is one statement, so it is fine; a setup script has to split.
 - The Studio proxy has to drop `X-Frame-Options` *and* `frame-ancestors`, not one of the two: both are on every Studio page.
 - A project is `ACTIVE_HEALTHY` before its database answers a query, so a setup script needs a retry loop, not a status check.
+- An allow list checked against `r.URL.Path` is not a check: Go decodes `%2f` into `/` before the handler runs, so `/v1/projects/<ref>%2fsecrets` arrived as `/v1/projects/<ref>/secrets`, matched, and was forwarded. The check has to read `r.URL.EscapedPath()`, and it has to refuse every percent sign, since no path of ours needs one. The spike had this bug and the browser check caught it: it is the one bug in the proxy the unit tests alone would have missed.
 - The Platform Kit registry's `dependencies` list does not include what the files really import: `lucide-react`, `zod`, `sonner`, `@tanstack/react-table`, `cmdk` and `react-markdown` appear only in the files' own imports.
 - The registry's `registryDependencies` names twenty shadcn/ui components; what the four sections the spike uses need is fourteen, and `card` comes in only through `chart`.
 

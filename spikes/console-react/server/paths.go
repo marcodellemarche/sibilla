@@ -62,16 +62,14 @@ func forwardable(method, path string) (bool, string) {
 }
 
 // suspiciousPath finds the shapes a forwarded path must never have: a dot
-// segment, an encoded separator or dot, a control character, an empty segment.
+// segment, any percent-encoding, a control character, an empty segment. It is
+// meant for the escaped path, since Go decodes %2f into "/" before the handler.
 func suspiciousPath(path string) string {
 	if path == "" || path[0] != '/' {
 		return "the path does not start at the root"
 	}
-	lower := strings.ToLower(path)
-	for _, marker := range []string{"%2f", "%5c", "%2e", "%00", "%25"} {
-		if strings.Contains(lower, marker) {
-			return "the path carries an encoded separator or dot"
-		}
+	if strings.Contains(path, "%") {
+		return "the path carries a percent escape"
 	}
 	if strings.Contains(path, "\\") {
 		return "the path carries a backslash"
