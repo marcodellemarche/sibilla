@@ -4,7 +4,7 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 
 | Gap | Where it comes from |
 |---|---|
-| A design pass on the console: the HTML pages look poor to Marco. Decide the Platform Kit question first (decision 0003) | Marco, 2026-11-23 |
+| The React console with Studio inside (decision 0021), which is the design pass Marco asked for on 2026-11-23 | Marco, 2026-11-24 |
 | `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config` | task 034 |
 | No rate limit or lockout on sign-in | `spec/console.md`, Limits |
 | No password reset, no way to invite members | Marco |
