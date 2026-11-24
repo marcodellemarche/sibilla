@@ -45,6 +45,8 @@ type fakeAPI struct {
 	// rollbackAnswers makes the next rollback answer 200 with this body, so a
 	// test can send an answer that is not the deploy it asked for.
 	rollbackAnswers []string
+	// rollbackRedirects makes the next rollback answer 307 to this address.
+	rollbackRedirects []string
 	// server is the httptest server the console talks to.
 	server *httptest.Server
 }
@@ -231,6 +233,14 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeFakeError(w, failure.status, failure.message)
+			return
+		}
+		if len(f.rollbackRedirects) > 0 {
+			target := f.rollbackRedirects[0]
+			f.rollbackRedirects = f.rollbackRedirects[1:]
+			f.mu.Unlock()
+			w.Header().Set("Location", target)
+			w.WriteHeader(http.StatusTemporaryRedirect)
 			return
 		}
 		if len(f.rollbackAnswers) > 0 {

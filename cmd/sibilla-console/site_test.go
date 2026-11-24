@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -832,5 +833,48 @@ func TestNoticesOfOneSessionAtOnce(t *testing.T) {
 		if again := session.takeNotice(); again.Message != "" {
 			t.Fatalf("two notices were left over: %q and %q", left.Message, again.Message)
 		}
+	}
+}
+
+func TestTheRollbackIsNeverSentTwice(t *testing.T) {
+	// A second server that records every request it gets: Go's client would
+	// follow a 307 by sending the body again, and the console's must not.
+	var mu sync.Mutex
+	var reached int
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		reached++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"number": 1, "live": true}`))
+	}))
+	t.Cleanup(second.Close)
+
+	fake, _, b, ref := siteFixture(t)
+	live := 1
+	fake.deploySite(ref, &live,
+		aDeploy(2, "ada@example.com", aTime, 1, 1),
+		aDeploy(1, "ada@example.com", aTime, 1, 1),
+	)
+	fake.mu.Lock()
+	fake.rollbackRedirects = []string{second.URL + "/platform/projects/" + ref + "/site/rollback"}
+	fake.mu.Unlock()
+
+	rec := b.post("/projects/"+ref+"/site/rollback", url.Values{
+		"csrf":   {csrfFrom(t, b.get("/projects/"+ref+"/site").Body.String())},
+		"number": {"2"},
+	})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("a redirect answered %d, want the page back", rec.Code)
+	}
+	mu.Lock()
+	sent := reached
+	mu.Unlock()
+	if sent != 0 {
+		t.Fatalf("the rollback was sent again to the redirect's address %d time(s)", sent)
+	}
+	body := b.get("/projects/" + ref + "/site").Body.String()
+	if !strings.Contains(body, "the platform did not confirm the rollback") {
+		t.Fatalf("a redirect does not read as an unconfirmed rollback:\n%s", body)
 	}
 }
