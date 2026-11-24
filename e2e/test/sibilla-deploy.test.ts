@@ -293,10 +293,13 @@ test('a linked directory deploys the built app with no --project', async () => {
 	const site = await siteOf()
 	firstApp = site.live ?? 0
 	assert.equal(firstApp, deployCount + 1, `the deploy is ${firstApp}, want ${deployCount + 1}`)
+	// The step's last line is the result, so it is on stderr with the step and
+	// stdout stays empty for a pipe.
 	assert.ok(
-		deployed.stdout.includes(`${projectName} (deploy ${firstApp}) is live at ${sitePublicOrigin}`),
-		`stdout is ${JSON.stringify(deployed.stdout)}`,
+		deployed.stderr.includes(`${projectName} (deploy ${firstApp}) is live at ${sitePublicOrigin}`),
+		`stderr is ${JSON.stringify(deployed.stderr)}`,
 	)
+	assert.equal(deployed.stdout, '', `a deploy wrote on stdout: ${JSON.stringify(deployed.stdout)}`)
 	assert.equal(site.deploys.length, deployCount + 1, `the site holds ${site.deploys.length} deploys`)
 	assert.ok(
 		(site.deploys[0]?.created_by ?? '') !== '',

@@ -88,8 +88,12 @@ func (c *cli) deploySite(args []string) int {
 		}
 		return c.fail(err)
 	}
+	// The step's last line is the result, so a deploy prints where it is live
+	// and nothing else: on a terminal it replaces the spinner, off one it is the
+	// second plain line.
+	live := fmt.Sprintf("%s (deploy %d) is live at %s", project.Name, deploy.Number, deploy.URL)
 	if step != nil {
-		step.Done("deploying " + project.Name)
+		step.Done(live)
 	}
 
 	if c.json() {
@@ -101,7 +105,6 @@ func (c *cli) deploySite(args []string) int {
 			Bytes:   deploy.Bytes,
 		})
 	}
-	c.t.Success(fmt.Sprintf("%s (deploy %d) is live at %s", project.Name, deploy.Number, deploy.URL))
 	return exitOK
 }
 

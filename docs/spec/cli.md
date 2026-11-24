@@ -41,7 +41,7 @@ The archive is a gzipped tar in a private temporary file, unlinked as soon as it
 
 Before the upload, `GET /platform/projects/{ref}/site` is asked, so a project that is not `healthy`, a token that is not valid and a platform without site deploys all cost no upload. The upload has a `Content-Length`, is not under the client's 30 s timeout, never follows a redirect, and cannot hang: it fails when no byte moved for 60 s, or when no answer came 5 minutes after the last byte. When the connection breaks after the body was sent, the message says the deploy may be live.
 
-`deploy` prints one step on stderr, `deploying <name>`, then `<name> (deploy <n>) is live at <url>` on stdout. A refusal before the upload prints the error only. With `--json` there is no step line: one document on stdout, or one error document on stderr.
+`deploy` prints one step on stderr, `deploying <name>`, whose last line is the result, `<name> (deploy <n>) is live at <url>`: on a terminal the result replaces the spinner, off one it is the second plain line, and stdout stays empty for a pipe. A refusal before the upload prints the error only. With `--json` there is no step line: one document on stdout, or one error document on stderr.
 
 The platform's own refusals (400, 404, 409, 413) are shown with the platform's message. Control characters are stripped from whatever the platform sends, in `--json` too.
 

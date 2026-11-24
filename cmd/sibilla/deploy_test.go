@@ -272,8 +272,11 @@ func TestDeployUploadsTheFolderAndPrintsWhereItIsLive(t *testing.T) {
 		t.Fatalf("the step line is missing: %q", h.stderr())
 	}
 	want := "notes (deploy 1) is live at https://" + testProjectRef + ".site.sibilla.localhost"
-	if !strings.Contains(h.stdout(), want) {
-		t.Fatalf("stdout is %q, want %q", h.stdout(), want)
+	if !strings.Contains(h.stderr(), want) {
+		t.Fatalf("stderr is %q, want %q", h.stderr(), want)
+	}
+	if h.stdout() != "" {
+		t.Fatalf("stdout is %q, want nothing", h.stdout())
 	}
 
 	h.mu.Lock()
@@ -778,8 +781,11 @@ func TestDeployUsesTheLinkedProject(t *testing.T) {
 	if code := h.run("deploy", folder); code != exitOK {
 		t.Fatalf("exit = %d: %s", code, h.stderr())
 	}
-	if !strings.Contains(h.stdout(), "notes (deploy 1) is live") {
-		t.Fatalf("stdout is %q", h.stdout())
+	if !strings.Contains(h.stderr(), "notes (deploy 1) is live") {
+		t.Fatalf("stderr is %q", h.stderr())
+	}
+	if h.stdout() != "" {
+		t.Fatalf("stdout is %q, want nothing", h.stdout())
 	}
 }
 

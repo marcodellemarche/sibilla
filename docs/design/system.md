@@ -162,14 +162,14 @@ atlas  rtbqwnkzmvlsxhdaepfc  upgrading  https://rtbqwnkzmvlsxhdaepfc.sibilla.exa
 
 ### A step, running and finished
 
-On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result. A site answers on its own host, `<ref>.site.<domain>` (decision 0020), and the CLI prints the address the API answered with, next to the project and the number of the deploy that is live:
+On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result, and the whole exchange is on stderr, so a pipe receives nothing. A site answers on its own host, `<ref>.site.<domain>` (decision 0020), and the result names the project, the number of the deploy that is live and the address the API answered with:
 
 ```
 ▂▅▂▁▁▁ deploying notes
 ✓ notes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
 ```
 
-The finished step uses the UTF-8 check mark when the locale is UTF-8, and `+` otherwise. Off a terminal the same two steps are two plain lines, which is what a CI log should hold:
+The finished step uses the UTF-8 check mark when the locale is UTF-8, and `+` otherwise. Off a terminal the same two steps are two plain lines, which is what a CI log should hold. A script wants `--json`, which prints the same facts as one document on stdout.
 
 ```
 deploying notes
@@ -186,7 +186,7 @@ $ sibilla rollback
 ### An error
 
 ```
-$ sibilla deploy .
+$ sibilla deploy dist
 error: the project notes (pmvbcrkztlqshdawgxfe) is not ready yet
        run sibilla projects to watch it, or wait a minute and try again
 ```
@@ -204,7 +204,7 @@ The exit code is 1. Nothing is printed on stdout.
 ### The same error under `--json`
 
 ```
-$ sibilla deploy . --json
+$ sibilla deploy dist --json
 {"error":{"message":"the project notes (pmvbcrkztlqshdawgxfe) is not ready yet","hint":"run sibilla projects to watch it, or wait a minute and try again"}}
 ```
 
