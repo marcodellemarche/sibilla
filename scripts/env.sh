@@ -363,9 +363,11 @@ install_https() {
 	kubectl create secret tls sibilla-local-ca -n cert-manager --cert "$ca_cert" --key "$ca_key" \
 		--dry-run=client -o yaml | kubectl apply -f - >/dev/null || die "cannot write the local CA secret"
 	kubectl apply -f "$here/deploy/dev/local-ca-issuer.yaml" >/dev/null || die "cannot apply the local CA issuer"
-	# k3s installs Traefik's CRDs a little after the node is ready.
-	kubectl wait --for=condition=Established crd/tlsstores.traefik.io --timeout=300s >/dev/null ||
-		die "Traefik's TLSStore CRD did not appear"
+	# k3s installs Traefik's CRDs a little after the node is ready. The platform
+	# uses two of them: the TLSStore holding the default certificate and the
+	# compress middleware of every project's site.
+	kubectl wait --for=condition=Established crd/tlsstores.traefik.io crd/middlewares.traefik.io --timeout=300s >/dev/null ||
+		die "Traefik's TLSStore and Middleware CRDs did not appear"
 	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
 	render_https "$here" "$cache" "$domain" sibilla-local-ca "api.$domain, console.$domain, mail.$domain" ||
 		die "cannot render the HTTPS manifests"
