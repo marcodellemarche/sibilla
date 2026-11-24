@@ -1,0 +1,44 @@
+/*
+ * Studio in the frame of a page of the console: our colors, and none of
+ * Studio's own chrome. The proxy adds this file to a Studio page only when the
+ * browser loads it into a frame, so the same page in a tab of its own keeps
+ * Studio's header, menu and green.
+ *
+ * Every color here is a dark value of docs/design/tokens.css, and a Go test
+ * fails when one of them drifts.
+ *
+ * The variables need a higher specificity than Studio's own `[data-theme="dark"]`
+ * because this file comes before Studio's stylesheets in the page, and the
+ * rules that hide Studio's parts need !important for the same reason.
+ */
+
+html[data-theme="dark"],
+html.dark {
+	/* --surface, --chroma and --hue are what Studio builds --background,
+	   --card, --border and the sidebar from: our --sib-bg is oklch(.2027 .0076
+	   248.2), and Studio halves the chroma for a background. */
+	--hue: 248;
+	--chroma: .014;
+	--surface: .2;
+
+	--primary: #7fb2e5;
+	--primary-solid: #7fb2e5;
+	--primary-solid-hover: #7fb2e5;
+	--primary-solid-foreground: #14171a;
+
+	--brand-default: 210deg 66.2% 69.8%;
+	--brand-200: 210deg 13% 9%;
+	--brand-300: 210deg 12.9% 12.2%;
+	--brand-400: 210deg 12.5% 15.7%;
+	--brand-500: 210deg 12.5% 22%;
+	--brand-600: 210deg 66.2% 69.8%;
+}
+
+/* Studio's own header, its icon rail and its promotion card: the console has
+   those of its own, and two of each read as two applications. The menu inside a
+   section stays, which is where the pages of a section are. */
+header.h-11,
+div.group.peer:has(> div > [data-sidebar="sidebar"]),
+div.fixed.bottom-4.right-4 {
+	display: none !important;
+}

@@ -39,13 +39,14 @@ const (
 	studioEnterPath = "/_sibilla/enter"
 )
 
-// studioTicket is one hand-off: a project, the user it was made for and the
-// console token that asked for it.
+// studioTicket is one hand-off: a project, the user it was made for, the
+// console token that asked for it and the page the browser lands on.
 type studioTicket struct {
 	userID  uuid.UUID
 	orgID   uuid.UUID
 	ref     string
 	token   string
+	path    string
 	expires time.Time
 }
 
@@ -251,11 +252,17 @@ func (a *api) handleStudioTicket(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 
+	path, ok := studioTicketPath(w, r)
+	if !ok {
+		return
+	}
+
 	ticket, err := a.studio.issue(studioTicket{
 		userID: user.ID,
 		orgID:  project.OrganizationID,
 		ref:    project.Ref,
 		token:  bearerOf(r),
+		path:   path,
 	})
 	if err != nil {
 		a.logger.Printf("issue a Studio ticket for %s: %v", project.Ref, err)
@@ -284,10 +291,18 @@ func bearerOf(r *http.Request) string {
 // serveStudio is the whole Studio host: a ticket becomes a session, and every
 // other request is proxied once the session checks out. A request the session
 // does not cover gets 403, never a redirect, which would say the project exists.
+// Every answer of the host, a refusal included, is one the console may frame.
 func (a *api) serveStudio(w http.ResponseWriter, r *http.Request) {
+	framed := &frameWriter{ResponseWriter: w, origin: a.consoleOrigin()}
+	w = framed
 	ref, ok := a.studioRef(r.Host)
 	if !ok {
 		writeError(w, http.StatusNotFound, "no such Studio host")
+		return
+	}
+
+	if asset, ok := studioFrameAssetFor(r.URL.Path); ok {
+		serveStudioFrameAsset(w, asset)
 		return
 	}
 
@@ -341,7 +356,7 @@ func (a *api) handleStudioEnter(w http.ResponseWriter, r *http.Request, ref stri
 		a.logger.Printf("audit the Studio sign-in of %s: %v", ref, err)
 	}
 	a.setStudioCookie(w, id)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, ticket.path, http.StatusSeeOther)
 }
 
 // studioSessionFor answers the session the request's cookie names, checking
@@ -421,6 +436,9 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 		return
 	}
 	header := "Basic " + base64.StdEncoding.EncodeToString([]byte(auth.Username+":"+auth.Password))
+	// Only a page loaded into a frame is ours to restyle. A tab of its own is
+	// the whole Studio, and a WebSocket or a stream is never a page.
+	framed := frameRequest(r) && r.Method == http.MethodGet
 
 	proxy := &httputil.ReverseProxy{
 		// -1 flushes every write straight through, for streaming and upgrades.
@@ -432,9 +450,20 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 			pr.Out.Header.Set("Authorization", header)
 			// Envoy strips the Authorization header before Studio sees it.
 			withoutStudioCookie(pr.Out)
+			if framed {
+				askForPlainBody(pr.Out)
+			}
 		},
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("WWW-Authenticate")
+			if !framed {
+				return nil
+			}
+			if err := framePage(response); err != nil {
+				// The page is still the page: it goes out as Studio answered it,
+				// and the one line says why it is not ours.
+				a.logger.Printf("frame the Studio page of %s: %v", session.ref, err)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
