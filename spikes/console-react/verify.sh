@@ -234,6 +234,14 @@ curl_project -H 'Content-Type: application/json' -d '{"name":"spike-bucket","pub
 curl_platform -H 'Content-Type: application/json' -d '[{"name":"SPIKE_FROM_VERIFY","value":"one"}]' \
 	"$api_url/v1/projects/$project_ref/secrets" >"$work/secret.json" 2>&1 ||
 	die "cannot set the secret"
+# The Envoy credential the API adds to every Studio request. It must never reach
+# the browser, so the browser run searches every answer for it.
+export KUBECONFIG="$env_cache/kubeconfig"
+envoy_password=$(kubectl -n "$project_ref" get secret "$project_ref-supabase-project-envoy-auth" \
+	-o jsonpath='{.data.password}' 2>/dev/null | base64 -d 2>/dev/null)
+if [ -z "$envoy_password" ]; then
+	note "could not read the Envoy credential, the leak check runs without it"
+fi
 note "the project is ready: $project_ref"
 
 # --- the browser -------------------------------------------------------------------
@@ -267,6 +275,7 @@ env -u LD_LIBRARY_PATH NODE_EXTRA_CA_CERTS="$env_cache/ca.crt" \
 	PLATFORM_PASSWORD_FILE="$env_cache/platform-password" \
 	SCREENS="$cache/screens" \
 	SPIKE_SECRET_KEY="$secret_key" \
+	SPIKE_ENVOY_PASSWORD="$envoy_password" \
 	node "$here/browser.mjs" >"$work/browser.log" 2>&1
 browser_status=$?
 cat "$work/browser.log"

@@ -28,14 +28,14 @@ export function OverviewPage({ project }: { project: Project }) {
           <Status status={project.status} />
         </dd>
         <dt className="text-[var(--sib-muted)]">URL</dt>
-        <dd className="m-0 mono">{projectURL}</dd>
+        <dd className="m-0 mono break-all">{projectURL}</dd>
         <dt className="text-[var(--sib-muted)]">Publishable key</dt>
         <dd className="m-0 mono break-all">
           {keys.isPending ? 'Loading...' : null}
           {publishable?.api_key ?? (keys.error ? `Not available: ${keys.error.message}` : 'not available')}
         </dd>
         <dt className="text-[var(--sib-muted)]">Database</dt>
-        <dd className="m-0 mono">{project.database?.host ?? 'unknown'}</dd>
+        <dd className="m-0 mono break-all">{project.database?.host ?? 'unknown'}</dd>
       </dl>
       {keys.error ? (
         <div className="mt-6">
