@@ -669,9 +669,12 @@ EOF
 import_images() {
 	step "importing the platform images"
 	k3s ctr images import "$bundle/images.tar" >/dev/null || die "cannot import $bundle/images.tar"
-	local image
+	local image present
+	# Read whole first: grep -q closes the pipe at its match, and with pipefail
+	# the list it cuts short counts as a failure.
+	present=$(k3s ctr images ls -q) || die "cannot list the images of the cluster"
 	for image in "$api_image" "$router_image" "$console_image"; do
-		k3s ctr images ls -q | grep -qx "$image" || die "$image is not in the cluster after the import"
+		grep -qx "$image" <<<"$present" || die "$image is not in the cluster after the import"
 	done
 	note "api, console and router imported"
 }

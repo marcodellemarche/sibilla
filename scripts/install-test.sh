@@ -528,6 +528,20 @@ else
 	report pass "a second run of the rules script adds nothing"
 fi
 
+# --- the images -----------------------------------------------------------------
+
+# A k3s whose list of images is longer than a pipe holds, ours first.
+mkdir -p "$work/tools-images"
+cat >"$work/tools-images/k3s" <<'EOF'
+#!/usr/bin/env bash
+[ "$3" = import ] && exit 0
+for image in api router console; do echo "sibilla.local/sibilla-$image:test"; done
+for i in $(seq 20000); do echo "docker.io/rancher/another-image:$i" || exit 141; done
+EOF
+chmod 0755 "$work/tools-images/k3s"
+expect_passes "the imported images are found in a long list" \
+	run_install "$work/bundle-host" "set -o pipefail; PATH=$work/tools-images:\$PATH && import_images"
+
 # --- the breaks this suite is here to catch -------------------------------------
 
 # A break that makes a case fail has to make it fail here too, or the case
