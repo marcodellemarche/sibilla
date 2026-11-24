@@ -50,6 +50,7 @@ code {
 /* Site header */
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--sib-space-4);
@@ -69,6 +70,7 @@ code {
 
 .site-header nav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sib-space-4);
   align-items: baseline;
   font-size: var(--sib-text-sm);
@@ -245,10 +247,6 @@ pre.code {
 }
 
 .token { word-break: break-all; }
-
-.facts {
-  margin: 0 0 var(--sib-space-4);
-}
 
 .facts th {
   width: 12rem;

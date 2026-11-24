@@ -16,7 +16,7 @@ Every state-changing form carries a per-session token in a hidden `csrf` field. 
 
 ## Notices
 
-A page that follows a redirect says what just happened with a notice in the session, taken and cleared when that session next renders a page: shown once, and only to its own session. The kinds are the design system's, `info`, `success`, `warning` and `danger`, each with its word in bold, so the color is never the only thing that says which kind it is. The `?notice=` and `?error=` a redirect used to carry are gone: a page never shows text taken from its own query string, because anyone can write a link that makes the console say anything.
+A page that follows a redirect says what just happened with a notice in the session, taken and cleared when that session next renders a page: shown once, and only to its own session. The kinds are the design system's, `info`, `success`, `warning` and `danger`, each with its word in bold, so the color is never the only thing that says which kind it is. A page never shows text taken from its own query string, because anyone can write a link that makes the console say anything.
 
 ## Pages
 

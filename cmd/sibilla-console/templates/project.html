@@ -4,6 +4,7 @@
   <h1>{{.Project.Name}}</h1>
 </div>
 {{template "project-menu" (dict "Ref" .Project.Ref "Current" "project")}}
+<div class="table-scroll">
 <table class="facts">
   <tbody>
     <tr><th>Ref</th><td class="ref">{{.Project.Ref}}</td></tr>
@@ -12,6 +13,7 @@
     <tr><th>Organization</th><td><code>{{.Project.OrganizationSlug}}</code></td></tr>
   </tbody>
 </table>
+</div>
 
 <h2>Studio</h2>
 <p><a href="/projects/{{.Project.Ref}}/studio">Open Studio</a></p>

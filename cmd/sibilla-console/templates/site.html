@@ -5,13 +5,16 @@
 </div>
 {{template "project-menu" (dict "Ref" .Project.Ref "Current" "site")}}
 {{if not .Healthy}}
+<div class="table-scroll">
 <table class="facts">
   <tbody>
     <tr><th>Status</th><td><span class="status status-{{statusKind .Project.Status}}"><i></i>{{statusText .Project.Status}}</span></td></tr>
   </tbody>
 </table>
+</div>
 <div class="notice notice-info"><b>Info.</b> A site shows up once the project is healthy, so there is nothing to deploy to yet.</div>
 {{else}}
+<div class="table-scroll">
 <table class="facts">
   <tbody>
     <tr>
@@ -30,6 +33,7 @@
     </tr>
   </tbody>
 </table>
+</div>
 
 <h2>Deploys</h2>
 {{if .Rows}}
