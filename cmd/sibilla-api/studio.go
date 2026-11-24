@@ -414,7 +414,7 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 		writeError(w, http.StatusInternalServerError, "cannot open Studio right now")
 		return
 	}
-	auth, err := a.engine.EnvoyAuth(r.Context(), session.ref)
+	auth, err := a.envoyAuth.get(r.Context(), session.ref, a.engine.EnvoyAuth)
 	if err != nil {
 		a.logger.Printf("read the Envoy credential of %s: %v", session.ref, err)
 		writeError(w, http.StatusBadGateway, "the project's Studio does not answer")
