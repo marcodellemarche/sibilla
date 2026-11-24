@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,12 +36,16 @@ type SiteFile struct {
 	Size   int64
 }
 
-// SiteDeployInput is what an upload stores: the files, and a way to read one
-// file's content when the project does not hold it yet. Open is called only for
-// a content the project is missing.
+// SiteDeployInput is what an upload stores: the files, and the bodies the
+// project does not hold yet. Bodies is called once, after the transaction has
+// taken the project's lock, and hands each missing content over with Yield, in
+// the order the archive holds them: one body is read at a time, and nothing
+// keeps them all.
 type SiteDeployInput struct {
 	Files []SiteFile
-	Open  func(sha string) (io.Reader, error)
+	// Bodies yields the content of every file whose digest the project does not
+	// hold, in archive order.
+	Bodies func(yield func(sha string, size int64, body []byte) error) error
 }
 
 // ProjectSite is where a project's site is: its latest deploys, newest first,
@@ -126,6 +129,12 @@ func (s *Store) DeploySite(ctx context.Context, actor Actor, projectRef string, 
 		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
 			return err
 		}
+		// The route checked this before the upload, which can take minutes: the
+		// row under the lock is the one that counts, or a deploy lands on a
+		// project that is going away and leaves bodies nobody removes.
+		if project.Status != ProjectHealthy {
+			return fmt.Errorf("%w: %s is %s", ErrProjectNotHealthy, projectRef, project.Status)
+		}
 
 		var number int
 		if err := tx.QueryRow(ctx,
@@ -206,45 +215,61 @@ func checkSiteFiles(files []SiteFile) error {
 // yet, once each. A body already there is left as it is: two deploys shipping
 // the same file keep one copy.
 func writeSiteBodies(ctx context.Context, tx pgx.Tx, projectRef string, input SiteDeployInput) error {
-	seen := make(map[string]bool, len(input.Files))
-	for _, file := range input.Files {
-		if seen[file.SHA256] {
-			continue
+	missing, err := missingSiteBodies(ctx, tx, projectRef, input.Files)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	if input.Bodies == nil {
+		return fmt.Errorf("%w: the deploy of %s is missing its bodies", ErrInvalidInput, projectRef)
+	}
+	return input.Bodies(func(sha string, size int64, body []byte) error {
+		if !missing[sha] {
+			return nil
 		}
-		seen[file.SHA256] = true
-
-		var exists bool
-		if err := tx.QueryRow(ctx,
-			"select exists (select 1 from site_bodies where project_ref = $1 and sha256 = $2)",
-			projectRef, file.SHA256).Scan(&exists); err != nil {
-			return fmt.Errorf("look for the body %s of %s: %w", file.SHA256, projectRef, err)
-		}
-		if exists {
-			continue
-		}
-		if input.Open == nil {
-			return fmt.Errorf("%w: the body %s of %s is missing", ErrInvalidInput, file.SHA256, projectRef)
-		}
-		reader, err := input.Open(file.SHA256)
-		if err != nil {
-			return err
-		}
-		// One file at a time: the largest one a deploy may hold is 25 MiB.
-		body, err := io.ReadAll(io.LimitReader(reader, file.Size+1))
-		if err != nil {
-			return fmt.Errorf("read the body %s of %s: %w", file.SHA256, projectRef, err)
-		}
-		if int64(len(body)) != file.Size {
+		delete(missing, sha)
+		if int64(len(body)) != size {
 			return fmt.Errorf("%w: the body %s of %s holds %d bytes, not %d",
-				ErrInvalidInput, file.SHA256, projectRef, len(body), file.Size)
+				ErrInvalidInput, sha, projectRef, len(body), size)
 		}
 		if _, err := tx.Exec(ctx,
 			"insert into site_bodies (project_ref, sha256, size, body) values ($1, $2, $3, $4)",
-			projectRef, file.SHA256, file.Size, body); err != nil {
+			projectRef, sha, size, body); err != nil {
 			return describe(err)
 		}
+		return nil
+	})
+}
+
+// missingSiteBodies names the digests of a deploy the project does not hold
+// yet, so the bodies are read once each and never for a content already there.
+func missingSiteBodies(ctx context.Context, tx pgx.Tx, projectRef string, files []SiteFile) (map[string]bool, error) {
+	digests := make([]string, 0, len(files))
+	missing := make(map[string]bool, len(files))
+	for _, file := range files {
+		if missing[file.SHA256] {
+			continue
+		}
+		digests = append(digests, file.SHA256)
+		missing[file.SHA256] = true
 	}
-	return nil
+	rows, err := tx.Query(ctx,
+		`select sha256 from site_bodies where project_ref = $1 and sha256 = any($2)`,
+		projectRef, digests)
+	if err != nil {
+		return nil, fmt.Errorf("look for the bodies of %s: %w", projectRef, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sha string
+		if err := rows.Scan(&sha); err != nil {
+			return nil, fmt.Errorf("look for the bodies of %s: %w", projectRef, err)
+		}
+		delete(missing, sha)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("look for the bodies of %s: %w", projectRef, err)
+	}
+	return missing, nil
 }
 
 // RollbackSite moves the live pointer to an earlier deploy, in one row: nothing
@@ -274,8 +299,11 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read the site of %s: %w", projectRef, err)
 		}
+		if project.Status != ProjectHealthy {
+			return fmt.Errorf("%w: %s is %s", ErrProjectNotHealthy, projectRef, project.Status)
+		}
 		if live == nil {
-			return fmt.Errorf("%w: %s has no live deploy to go back from", ErrInvalidTransition, projectRef)
+			return refuse(ErrNoLiveDeploy, "nothing is live yet")
 		}
 
 		target := number
@@ -286,10 +314,10 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 				return fmt.Errorf("find the deploy before %d of %s: %w", *live, projectRef, err)
 			}
 			if target == 0 {
-				return fmt.Errorf("%w: %s has no deploy before %d", ErrNotFound, projectRef, *live)
+				return refuse(ErrDeployNotFound, "there is no deploy before %d", *live)
 			}
 		} else if target == *live {
-			return fmt.Errorf("%w: deploy %d of %s is live already", ErrInvalidTransition, target, projectRef)
+			return refuse(ErrDeployLive, "deploy %d is live already", target)
 		}
 
 		deploy, err = scanSiteDeploy(tx.QueryRow(ctx,
@@ -297,7 +325,7 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 			 from site_deploys d left join users u on u.id = d.created_by
 			 where d.project_ref = $1 and d.number = $2`, projectRef, target))
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: %s has no deploy %d", ErrNotFound, projectRef, target)
+			return refuse(ErrDeployNotFound, "deploy %d does not exist", target)
 		}
 		if err != nil {
 			return fmt.Errorf("read deploy %d of %s: %w", target, projectRef, err)
@@ -332,7 +360,8 @@ type LiveSite struct {
 
 // LiveSiteFor reads the deploy a host serves, in one read: one request reads one
 // deploy, so a deploy that goes live halfway through it does not mix with it.
-// A project that is not healthy, and one with no live deploy, is ErrNotFound.
+// A project that is going away, is gone or has no live deploy is ErrNotFound;
+// every other status is served, so an upgrade does not take a site down.
 func (s *Store) LiveSiteFor(ctx context.Context, projectRef string) (LiveSite, error) {
 	var site LiveSite
 	var status ProjectStatus
@@ -347,7 +376,7 @@ func (s *Store) LiveSiteFor(ctx context.Context, projectRef string) (LiveSite, e
 	if err != nil {
 		return LiveSite{}, fmt.Errorf("read the live site of %s: %w", projectRef, err)
 	}
-	if status != ProjectHealthy || deploy == nil {
+	if status == ProjectDeleting || status == ProjectDeleted || deploy == nil {
 		return LiveSite{}, fmt.Errorf("%w: %s has no live site", ErrNotFound, projectRef)
 	}
 	site.Deploy = *deploy

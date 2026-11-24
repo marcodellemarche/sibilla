@@ -37,7 +37,7 @@ type siteDeployedResponse struct {
 
 // siteURL is the address a browser uses for a project's site.
 func (a *api) siteURL(ref string) string {
-	return siteURLOf(a.publicURL, ref)
+	return a.engine.SiteURL(ref)
 }
 
 // siteProject is the project check the site routes start with: another
@@ -116,8 +116,14 @@ func (a *api) handleSiteDeploy(w http.ResponseWriter, r *http.Request, user stor
 	defer archive.Close()
 
 	deploy, err := a.backend.DeploySite(r.Context(), store.Actor{UserID: user.ID}, project.Ref,
-		store.SiteDeployInput{Files: archive.files, Open: archive.Open})
-	if err != nil {
+		store.SiteDeployInput{Files: archive.files, Bodies: archive.Bodies})
+	switch {
+	case errors.Is(err, store.ErrProjectNotHealthy):
+		// The project moved on while the upload was arriving: the deploy is
+		// refused rather than stored on a project that is going away.
+		writeError(w, http.StatusConflict, "the project is not ready any more, so the deploy was not stored")
+		return
+	case err != nil:
 		a.logger.Printf("deploy the site of %s: %v", project.Ref, err)
 		writeError(w, http.StatusInternalServerError, "cannot store the deploy")
 		return
@@ -144,11 +150,11 @@ func (a *api) handleSiteRollback(w http.ResponseWriter, r *http.Request, user st
 
 	deploy, err := a.backend.RollbackSite(r.Context(), store.Actor{UserID: user.ID}, project.Ref, number)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "there is no deploy to roll back to")
+	case errors.Is(err, store.ErrDeployNotFound):
+		writeError(w, http.StatusNotFound, rollbackMessage(err))
 		return
-	case errors.Is(err, store.ErrInvalidTransition):
-		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrNoLiveDeploy), errors.Is(err, store.ErrDeployLive), errors.Is(err, store.ErrProjectNotHealthy):
+		writeError(w, http.StatusConflict, rollbackMessage(err))
 		return
 	case errors.Is(err, store.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -162,6 +168,16 @@ func (a *api) handleSiteRollback(w http.ResponseWriter, r *http.Request, user st
 		URL:               a.siteURL(project.Ref),
 		siteDeploySummary: renderSiteDeploy(deploy, &deploy.Number),
 	})
+}
+
+// rollbackMessage is what a person is told when a rollback is refused: the
+// store's sentence, never the sentinel that names the kind of refusal.
+func rollbackMessage(err error) string {
+	var refusal *store.Refusal
+	if errors.As(err, &refusal) {
+		return refusal.Message
+	}
+	return "the rollback was refused"
 }
 
 // readRollbackNumber reads the deploy a rollback names: an empty body or {} is

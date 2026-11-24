@@ -185,8 +185,10 @@ func TestSiteLookup(t *testing.T) {
 		{name: "a navigation gets the deploy's own 404", path: "/app/settings", accept: "text/html", status: 404, body: files["404.html"]},
 		{name: "a script gets the deploy's own 404", path: "/app/missing.js", accept: "*/*", status: 404, body: files["404.html"]},
 		// A path under .well-known is served when it is there, and is a plain
-		// 404 when it is not: it never becomes the app's shell.
-		{name: ".well-known never falls back", path: "/.well-known/missing", accept: "text/html", status: 404, body: files["404.html"]},
+		// 404 when it is not: it never becomes the app's shell nor the deploy's
+		// own page.
+		{name: ".well-known never falls back", path: "/.well-known/missing", accept: "text/html", status: 404, platform404: true},
+		{name: ".well-known never falls back for a script either", path: "/.well-known/missing", accept: "*/*", status: 404, platform404: true},
 		{name: "the reserved folder is not served", path: "/_sibilla/enter", status: 404, platform404: true},
 		{name: "the reserved folder does not fall back", path: "/_sibilla/enter", accept: "text/html", status: 404, platform404: true},
 		{name: "an encoded slash finds nothing", path: "/assets%2fapp.js", status: 404, platform404: true},

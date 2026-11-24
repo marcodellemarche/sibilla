@@ -83,7 +83,7 @@ func main() {
 		Domain: config.ProjectDomain,
 		Port:   config.PublicURLPort,
 	}
-	go newReconciler(storeBackend{s}, eng, log.Default(), platformURL).run(ctx)
+	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
 
 	server := &http.Server{
 		Addr:              config.ListenAddr,

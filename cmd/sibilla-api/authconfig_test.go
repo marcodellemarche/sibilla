@@ -37,7 +37,7 @@ func TestAuthConfigGetAnswersTheSiteURLBeforeAnyChange(t *testing.T) {
 
 	// A project whose owner set nothing signs in from its site and lands back
 	// on it; the project URL may finish a sign-in too.
-	site := "http://" + created.Ref + ".site." + testProjectDomain
+	site := "https://" + created.Ref + ".site." + testProjectDomain
 	project := "https://" + created.Ref + "." + testProjectDomain
 	if body["site_url"] != site {
 		t.Errorf("site_url = %v, want the site URL %q", body["site_url"], site)
@@ -335,7 +335,7 @@ func TestReconcilerAppliesANewerRevisionOnce(t *testing.T) {
 		t.Fatalf("PATCH = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
 	r.reconcile(context.Background())
 
 	applied := fake.authAppliedFor(created.Ref)
@@ -377,7 +377,7 @@ func TestReconcilerLeavesAFailedAuthChangePending(t *testing.T) {
 	}
 
 	fake.setAuthApplyError(engine.ErrNotDeployed)
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
 	r.reconcile(context.Background())
 
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
@@ -425,7 +425,7 @@ func TestReconcilerDoesNotMarkARevisionItDidNotApply(t *testing.T) {
 		}
 	})
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
 	r.reconcile(context.Background())
 
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
@@ -462,7 +462,7 @@ func TestReconcilerCreateCarriesTheAuthDefault(t *testing.T) {
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "first")
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
 	r.reconcile(context.Background())
 
 	// A project created without settings has nothing stored and is installed
@@ -479,7 +479,7 @@ func TestReconcilerCreateCarriesTheAuthDefault(t *testing.T) {
 	if len(created0) != 1 {
 		t.Fatalf("Create ran %d times, want once", len(created0))
 	}
-	site := "http://" + created.Ref + ".site." + testProjectDomain
+	site := "https://" + created.Ref + ".site." + testProjectDomain
 	project := "https://" + created.Ref + "." + testProjectDomain
 	if created0[0].params.Auth.SiteURL != site {
 		t.Errorf("Create was given site_url %q, want %q", created0[0].params.Auth.SiteURL, site)
@@ -501,7 +501,7 @@ func TestReconcilerInstallCarriesSettingsSetBeforeTheInstall(t *testing.T) {
 		t.Fatalf("write the settings: %v", err)
 	}
 
-	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0), publicURL{Scheme: "http", Domain: testProjectDomain})
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
 	r.reconcile(context.Background())
 
 	params := fake.createParamsFor(created.Ref)

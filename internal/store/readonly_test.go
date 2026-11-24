@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"io"
 	"strings"
 	"testing"
 
@@ -69,8 +68,8 @@ func TestOpenReadOnlyAnswersAWriteRefusal(t *testing.T) {
 	digest := store.SiteDigest([]byte(content))
 	_, err = reader.DeploySite(ctx, f.actor, project.Ref, store.SiteDeployInput{
 		Files: []store.SiteFile{{Path: "index.html", SHA256: digest, Size: int64(len(content))}},
-		Open: func(string) (io.Reader, error) {
-			return strings.NewReader(content), nil
+		Bodies: func(yield func(string, int64, []byte) error) error {
+			return yield(digest, int64(len(content)), []byte(content))
 		},
 	})
 	if err == nil {

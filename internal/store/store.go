@@ -28,6 +28,14 @@ var (
 	ErrNotAllowed = errors.New("store: the actor may not do this")
 	// ErrInvalidTransition is a project status change outside the lifecycle.
 	ErrInvalidTransition = errors.New("store: invalid project status transition")
+	// ErrProjectNotHealthy is a change to a project that is coming up, going
+	// away or gone: a site of it has nowhere to be served.
+	ErrProjectNotHealthy = errors.New("store: the project is not healthy")
+	// The refusals of a rollback, each one a thing a person can be told. The
+	// message of a Refusal is what the API answers with.
+	ErrNoLiveDeploy   = errors.New("store: the project has no live deploy")
+	ErrDeployLive     = errors.New("store: the deploy is live already")
+	ErrDeployNotFound = errors.New("store: no such deploy")
 	// ErrInvalidInput is input the schema or the operation refuses.
 	ErrInvalidInput = errors.New("store: invalid input")
 	// ErrTokenRevoked and ErrTokenExpired are authentication refusals that are
@@ -35,6 +43,23 @@ var (
 	ErrTokenRevoked = errors.New("store: token revoked")
 	ErrTokenExpired = errors.New("store: token expired")
 )
+
+// Refusal is a refusal a person reads: Kind says what sort it is, for errors.Is,
+// and Message is the sentence the API answers with.
+type Refusal struct {
+	Kind    error
+	Message string
+}
+
+func (r *Refusal) Error() string { return r.Kind.Error() + ": " + r.Message }
+
+// Is makes errors.Is find the kind of the refusal.
+func (r *Refusal) Is(target error) bool { return r.Kind == target }
+
+// refuse builds a refusal of a kind with a message a person reads.
+func refuse(kind error, format string, args ...any) error {
+	return &Refusal{Kind: kind, Message: fmt.Sprintf(format, args...)}
+}
 
 // Store is the platform database. It is safe for concurrent use.
 type Store struct {

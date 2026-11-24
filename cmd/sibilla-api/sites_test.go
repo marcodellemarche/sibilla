@@ -106,7 +106,7 @@ func TestSiteGetIsEmptyBeforeAnyDeploy(t *testing.T) {
 	if len(site.Deploys) != 0 {
 		t.Errorf("deploys = %+v, want none", site.Deploys)
 	}
-	if want := "http://" + created.Ref + ".site." + testProjectDomain; site.URL != want {
+	if want := "https://" + created.Ref + ".site." + testProjectDomain; site.URL != want {
 		t.Errorf("url = %q, want %q", site.URL, want)
 	}
 }
@@ -343,7 +343,7 @@ func TestSiteRollbackRefusals(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("answered %d, want 409: %s", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "no live deploy") {
+		if !strings.Contains(rec.Body.String(), "nothing is live yet") {
 			t.Errorf("the message does not say why: %s", rec.Body.String())
 		}
 	})
@@ -355,8 +355,8 @@ func TestSiteRollbackRefusals(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("answered %d, want 409: %s", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "live already") {
-			t.Errorf("the message does not say why: %s", rec.Body.String())
+		if !strings.Contains(rec.Body.String(), "deploy 1 is live already") {
+			t.Errorf("the message does not name the deploy: %s", rec.Body.String())
 		}
 	})
 
@@ -365,12 +365,21 @@ func TestSiteRollbackRefusals(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("answered %d, want 404: %s", rec.Code, rec.Body.String())
 		}
+		if !strings.Contains(rec.Body.String(), "deploy 9 does not exist") {
+			t.Errorf("the message does not name the deploy: %s", rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "store:") {
+			t.Errorf("the sentinel reached the person: %s", rec.Body.String())
+		}
 	})
 
 	t.Run("nothing below the live one", func(t *testing.T) {
 		rec := do(t, handler, http.MethodPost, path, token, "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("answered %d, want 404: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "there is no deploy before 1") {
+			t.Errorf("the message does not say which deploy is missing: %s", rec.Body.String())
 		}
 	})
 

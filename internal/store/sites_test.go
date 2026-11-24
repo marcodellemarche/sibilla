@@ -1,11 +1,10 @@
 package store_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"strings"
 	"sync"
 	"testing"
 
@@ -14,7 +13,7 @@ import (
 
 // siteFiles builds a deploy's file list out of paths and their content, with
 // each content's digest and size filled in.
-func siteFiles(contents map[string]string) ([]store.SiteFile, func(sha string) (io.Reader, error)) {
+func siteFiles(contents map[string]string) ([]store.SiteFile, store.SiteDeployInput) {
 	byDigest := map[string]string{}
 	files := make([]store.SiteFile, 0, len(contents))
 	for path, content := range contents {
@@ -22,19 +21,25 @@ func siteFiles(contents map[string]string) ([]store.SiteFile, func(sha string) (
 		byDigest[digest] = content
 		files = append(files, store.SiteFile{Path: path, SHA256: digest, Size: int64(len(content))})
 	}
-	return files, func(sha string) (io.Reader, error) {
-		content, ok := byDigest[sha]
-		if !ok {
-			return nil, fmt.Errorf("no content for %s", sha)
-		}
-		return bytes.NewReader([]byte(content)), nil
+	return files, store.SiteDeployInput{
+		Files: files,
+		Bodies: func(yield func(sha string, size int64, body []byte) error) error {
+			for path, content := range contents {
+				digest := store.SiteDigest([]byte(content))
+				if err := yield(digest, int64(len(content)), []byte(content)); err != nil {
+					return err
+				}
+				_ = path
+			}
+			return nil
+		},
 	}
 }
 
 func deploySite(t *testing.T, s *store.Store, actor store.Actor, ref string, contents map[string]string) store.SiteDeploy {
 	t.Helper()
-	files, open := siteFiles(contents)
-	deploy, err := s.DeploySite(context.Background(), actor, ref, store.SiteDeployInput{Files: files, Open: open})
+	_, input := siteFiles(contents)
+	deploy, err := s.DeploySite(context.Background(), actor, ref, input)
 	if err != nil {
 		t.Fatalf("deploy the site: %v", err)
 	}
@@ -116,8 +121,8 @@ func TestConcurrentDeploysTakeOneNumberEach(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			files, open := siteFiles(map[string]string{"index.html": fmt.Sprintf("upload %d", i)})
-			deploy, err := s.DeploySite(ctx, f.actor, project.Ref, store.SiteDeployInput{Files: files, Open: open})
+			_, input := siteFiles(map[string]string{"index.html": fmt.Sprintf("upload %d", i)})
+			deploy, err := s.DeploySite(ctx, f.actor, project.Ref, input)
 			numbers[i], errs[i] = deploy.Number, err
 		}()
 	}
@@ -147,22 +152,22 @@ func TestDeploySiteKeepsOneBodyPerContentAndNeverAnotherProjects(t *testing.T) {
 
 	shared := "the same bytes in both deploys"
 	deploySite(t, s, f.actor, mine.Ref, map[string]string{"index.html": shared, "a.txt": "only in the first"})
-	// The second deploy ships the same index.html: the store must not read it
-	// again, so a reader that refuses everything proves the body is reused.
-	files, open := siteFiles(map[string]string{"index.html": shared})
-	opened := 0
-	_, err := s.DeploySite(ctx, f.actor, mine.Ref, store.SiteDeployInput{
-		Files: files,
-		Open: func(sha string) (io.Reader, error) {
-			opened++
-			return open(sha)
-		},
-	})
+	// The second deploy ships the same index.html: the store must not ask for
+	// it, so a callback that counts what it is asked for proves the body is
+	// reused.
+	files, input := siteFiles(map[string]string{"index.html": shared})
+	input.Files = files
+	asked := 0
+	input.Bodies = func(yield func(sha string, size int64, body []byte) error) error {
+		asked++
+		return yield(store.SiteDigest([]byte(shared)), int64(len(shared)), []byte(shared))
+	}
+	_, err := s.DeploySite(ctx, f.actor, mine.Ref, input)
 	if err != nil {
 		t.Fatalf("the second deploy: %v", err)
 	}
-	if opened != 0 {
-		t.Errorf("the second deploy read %d bodies, want none: the content is stored already", opened)
+	if asked != 0 {
+		t.Errorf("the second deploy asked for the body %d times, want none: the content is stored already", asked)
 	}
 
 	deploySite(t, s, f.actor, other.Ref, map[string]string{"index.html": shared})
@@ -190,16 +195,19 @@ func TestDeploySiteThatFailsHalfwayLeavesNothing(t *testing.T) {
 	deploySite(t, s, f.actor, project.Ref, map[string]string{"index.html": "the first"})
 
 	// The second file's content cannot be read: the whole deploy must go.
-	files, open := siteFiles(map[string]string{"index.html": "the second", "b.txt": "second file"})
-	_, err := s.DeploySite(ctx, f.actor, project.Ref, store.SiteDeployInput{
-		Files: files,
-		Open: func(sha string) (io.Reader, error) {
-			if sha == store.SiteDigest([]byte("second file")) {
-				return nil, errors.New("the reader broke")
+	_, input := siteFiles(map[string]string{"index.html": "the second", "b.txt": "second file"})
+	input.Bodies = func(yield func(sha string, size int64, body []byte) error) error {
+		for _, content := range []string{"the second", "second file"} {
+			if content == "second file" {
+				return errors.New("the reader broke")
 			}
-			return open(sha)
-		},
-	})
+			if err := yield(store.SiteDigest([]byte(content)), int64(len(content)), []byte(content)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	_, err := s.DeploySite(ctx, f.actor, project.Ref, input)
 	if err == nil {
 		t.Fatal("the deploy answered no error")
 	}
@@ -233,7 +241,9 @@ func TestDeploySiteRefusesAPathTwice(t *testing.T) {
 			{Path: "index.html", SHA256: digest, Size: int64(len(content))},
 			{Path: "index.html", SHA256: digest, Size: int64(len(content))},
 		},
-		Open: func(string) (io.Reader, error) { return bytes.NewReader([]byte(content)), nil },
+		Bodies: func(yield func(string, int64, []byte) error) error {
+			return yield(digest, int64(len(content)), []byte(content))
+		},
 	})
 	if !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
@@ -246,8 +256,8 @@ func TestDeploySiteRefusesAZeroActor(t *testing.T) {
 	f := newFixture(t, s, 3)
 	project := healthyProject(t, s, f, "site")
 
-	files, open := siteFiles(map[string]string{"index.html": "one"})
-	_, err := s.DeploySite(ctx, store.Actor{}, project.Ref, store.SiteDeployInput{Files: files, Open: open})
+	_, input := siteFiles(map[string]string{"index.html": "one"})
+	_, err := s.DeploySite(ctx, store.Actor{}, project.Ref, input)
 	if !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
@@ -263,9 +273,8 @@ func TestDeploySiteRefusesAProjectOfAnotherOrganization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create the outsider: %v", err)
 	}
-	files, open := siteFiles(map[string]string{"index.html": "one"})
-	_, err = s.DeploySite(ctx, store.Actor{UserID: outsider.ID}, project.Ref,
-		store.SiteDeployInput{Files: files, Open: open})
+	_, input := siteFiles(map[string]string{"index.html": "one"})
+	_, err = s.DeploySite(ctx, store.Actor{UserID: outsider.ID}, project.Ref, input)
 	if !errors.Is(err, store.ErrNotMember) {
 		t.Fatalf("err = %v, want ErrNotMember", err)
 	}
@@ -314,8 +323,11 @@ func TestRollbackSiteRefusals(t *testing.T) {
 
 	t.Run("nothing is live yet", func(t *testing.T) {
 		_, err := s.RollbackSite(ctx, f.actor, project.Ref, 1)
-		if !errors.Is(err, store.ErrInvalidTransition) {
-			t.Fatalf("err = %v, want ErrInvalidTransition", err)
+		if !errors.Is(err, store.ErrNoLiveDeploy) {
+			t.Fatalf("err = %v, want ErrNoLiveDeploy", err)
+		}
+		if !strings.Contains(err.Error(), "nothing is live yet") {
+			t.Errorf("the message %q does not say what is wrong", err)
 		}
 	})
 
@@ -323,22 +335,31 @@ func TestRollbackSiteRefusals(t *testing.T) {
 
 	t.Run("the live one is live already", func(t *testing.T) {
 		_, err := s.RollbackSite(ctx, f.actor, project.Ref, 1)
-		if !errors.Is(err, store.ErrInvalidTransition) {
-			t.Fatalf("err = %v, want ErrInvalidTransition", err)
+		if !errors.Is(err, store.ErrDeployLive) {
+			t.Fatalf("err = %v, want ErrDeployLive", err)
+		}
+		if !strings.Contains(err.Error(), "deploy 1 is live already") {
+			t.Errorf("the message %q does not name the deploy", err)
 		}
 	})
 
 	t.Run("a deploy that does not exist", func(t *testing.T) {
 		_, err := s.RollbackSite(ctx, f.actor, project.Ref, 7)
-		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("err = %v, want ErrNotFound", err)
+		if !errors.Is(err, store.ErrDeployNotFound) {
+			t.Fatalf("err = %v, want ErrDeployNotFound", err)
+		}
+		if !strings.Contains(err.Error(), "deploy 7 does not exist") {
+			t.Errorf("the message %q does not name the deploy", err)
 		}
 	})
 
 	t.Run("no deploy before the live one", func(t *testing.T) {
 		_, err := s.RollbackSite(ctx, f.actor, project.Ref, 0)
-		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("err = %v, want ErrNotFound", err)
+		if !errors.Is(err, store.ErrDeployNotFound) {
+			t.Fatalf("err = %v, want ErrDeployNotFound", err)
+		}
+		if !strings.Contains(err.Error(), "there is no deploy before 1") {
+			t.Errorf("the message %q does not say which deploy is missing", err)
 		}
 	})
 

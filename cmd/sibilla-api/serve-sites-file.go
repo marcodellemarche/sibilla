@@ -67,10 +67,15 @@ func (s *sitesServer) serveSite(w http.ResponseWriter, r *http.Request, ref stri
 		return
 	}
 	if location != "" {
-		if r.URL.RawQuery != "" {
-			location += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, location, http.StatusPermanentRedirect)
+		// The location is a path, so it is escaped the way a browser sends one
+		// back: a folder named `a?b` or `50% off` must not become a query or a
+		// broken address. A 308 is cached for good by a browser, so it carries
+		// the same revalidation a file does and a later deploy is not stuck
+		// behind it.
+		target := (&url.URL{Path: location, RawQuery: r.URL.RawQuery}).String()
+		w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.Redirect(w, r, target, http.StatusPermanentRedirect)
 		return
 	}
 	s.serveFile(w, r, site, found, status)
@@ -104,6 +109,13 @@ func (s *sitesServer) lookup(ctx context.Context, site store.LiveSite, cleaned s
 			return store.SiteFile{}, 0, "", err
 		}
 	}
+	// A path under .well-known is published or it is not: it never becomes the
+	// app's shell, and the deploy's own 404 page is not what the standard puts
+	// there either.
+	if isWellKnown(cleaned) {
+		return store.SiteFile{}, 0, "", store.ErrNotFound
+	}
+
 	notFound, err := s.store.SiteFileAt(ctx, site.ProjectRef, site.Deploy, notFoundFile)
 	switch {
 	case err == nil:
@@ -132,66 +144,70 @@ func (s *sitesServer) serveFile(w http.ResponseWriter, r *http.Request, site sto
 	header.Set("X-Content-Type-Options", "nosniff")
 
 	content := &siteBody{
+		ctx:     r.Context(),
 		store:   s.store,
 		project: site.ProjectRef,
 		sha:     file.SHA256,
 		size:    file.Size,
 	}
-	// ServeContent writes 200 for a file, and the deploy's own 404 page keeps
-	// its 404 through the writer below.
-	http.ServeContent(&foundStatusWriter{ResponseWriter: w, found: status}, r, file.Path, time.Time{}, content)
-}
-
-// foundStatusWriter writes the status a lookup found instead of the 200
-// http.ServeContent writes for a file it serves.
-type foundStatusWriter struct {
-	http.ResponseWriter
-	found int
-}
-
-func (w *foundStatusWriter) WriteHeader(code int) {
-	if code == http.StatusOK && w.found != http.StatusOK {
-		w.ResponseWriter.WriteHeader(w.found)
+	if status == http.StatusNotFound {
+		// A 404 is always a whole 404: the deploy's own page is sent as it is,
+		// never as a 304 or a 206 of it.
+		header.Del("ETag")
+		header.Set("Content-Length", itoa64(file.Size))
+		w.WriteHeader(http.StatusNotFound)
+		if r.Method != http.MethodHead {
+			_, _ = io.Copy(w, content)
+		}
 		return
 	}
-	w.ResponseWriter.WriteHeader(code)
+	http.ServeContent(w, r, file.Path, time.Time{}, content)
 }
 
 // siteBody is one file's content, read from the store in chunks:
 // http.ServeContent reads and seeks it, so a 25 MiB file never sits in memory
 // whole.
 type siteBody struct {
+	ctx     context.Context
 	store   siteStore
 	project string
 	sha     string
 	size    int64
 	offset  int64
+	// chunk is the part fetched last, of which `kept` bytes are still to be
+	// handed out: io.Copy asks 32 KiB at a time, and one query per 32 KiB of a
+	// 25 MiB file is 800 queries.
+	chunk []byte
+	kept  int
 }
 
 func (b *siteBody) Read(p []byte) (int, error) {
-	if b.offset >= b.size {
-		return 0, io.EOF
+	if b.kept == 0 {
+		if b.offset >= b.size {
+			return 0, io.EOF
+		}
+		want := int64(chunkSize)
+		if b.offset+want > b.size {
+			want = b.size - b.offset
+		}
+		part, err := b.store.SiteBodyAt(b.ctx, b.project, b.sha, b.offset, want)
+		if err != nil {
+			return 0, err
+		}
+		if len(part) == 0 {
+			return 0, io.EOF
+		}
+		b.chunk, b.kept = part, len(part)
 	}
-	want := int64(len(p))
-	if want > chunkSize {
-		want = chunkSize
-	}
-	if b.offset+want > b.size {
-		want = b.size - b.offset
-	}
-	part, err := b.store.SiteBodyAt(context.Background(), b.project, b.sha, b.offset, want)
-	if err != nil {
-		return 0, err
-	}
-	if len(part) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, part)
+	n := copy(p, b.chunk[:b.kept])
+	b.chunk = b.chunk[n:]
+	b.kept -= n
 	b.offset += int64(n)
 	return n, nil
 }
 
 func (b *siteBody) Seek(offset int64, whence int) (int64, error) {
+	b.kept = 0
 	switch whence {
 	case io.SeekStart:
 	case io.SeekCurrent:
@@ -263,6 +279,12 @@ func trailingSlash(cleaned string) string {
 // an image asks for its own type, and gets a 404 rather than the app's shell.
 func isNavigation(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// isWellKnown says whether a path is under .well-known, which is published as
+// the standard says or not at all.
+func isWellKnown(cleaned string) bool {
+	return cleaned == ".well-known" || strings.HasPrefix(cleaned, ".well-known/")
 }
 
 // isReserved says whether a path is under the folder the platform keeps.

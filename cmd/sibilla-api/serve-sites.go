@@ -116,11 +116,21 @@ func newSitesHandler(s siteStore, projectDomain string, logger *log.Logger) http
 func (s *sitesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ref, ok := hostRef(r.Host, siteLabel, s.projectDomain)
 	if !ok {
-		s.handleHealth(w, r)
+		// A host that is not a site's answers the probe and nothing else: a
+		// wildcard certificate or a stray DNS record must not make this server
+		// look like it serves anything there.
+		if r.URL.Path == healthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			s.handleHealth(w, r)
+			return
+		}
+		s.notFound(w, r, "there is no site at this address")
 		return
 	}
 	s.serveSite(w, r, ref)
 }
+
+// healthPath is what the probe asks for.
+const healthPath = "/healthz"
 
 // handleHealth answers ok when the sites tables can be read, so a pod that comes
 // up before the API has migrated is not ready.

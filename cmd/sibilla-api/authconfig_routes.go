@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"sibilla/internal/engine"
@@ -169,17 +168,7 @@ func (r *reconciler) engineAuthSettings(ctx context.Context, ref string) (engine
 	if err != nil {
 		return engine.AuthSettings{}, err
 	}
-	return engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(ref), siteURLOf(r.publicURL, ref))), nil
-}
-
-// siteURLOf is the address a project's site answers on: the reconciler has no
-// api to ask, so the address is built from the same settings the routes use.
-func siteURLOf(u publicURL, ref string) string {
-	host := ref + ".site." + u.Domain
-	if u.Port == 0 {
-		return u.Scheme + "://" + host
-	}
-	return u.Scheme + "://" + host + ":" + strconv.Itoa(u.Port)
+	return engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(ref), r.engine.SiteURL(ref))), nil
 }
 
 // defaultAuthSettings fills in what a project never had: a sign-in from its site
@@ -211,7 +200,7 @@ func (r *reconciler) applyAuthSettings(ctx context.Context, project store.Projec
 
 	// The values and the revision come from one read, so a change that lands
 	// meanwhile stays pending instead of being marked applied.
-	auth := engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(project.Ref), siteURLOf(r.publicURL, project.Ref)))
+	auth := engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(project.Ref), r.engine.SiteURL(project.Ref)))
 	if err := r.engine.ApplyAuthSettings(ctx, project.Ref, auth); err != nil {
 		r.logger.Printf("reconciler: apply the auth settings of %s: %v", project.Ref, err)
 		return

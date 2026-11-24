@@ -154,6 +154,15 @@ func (e *Engine) StudioHost(ref string) string { return ref + ".studio." + e.con
 // project's host and its Studio host, so one wildcard Ingress serves them all.
 func (e *Engine) SiteHost(ref string) string { return ref + ".site." + e.config.ProjectDomain }
 
+// SiteURL is the address a browser uses for a project's site.
+func (e *Engine) SiteURL(ref string) string {
+	host := e.SiteHost(ref)
+	if e.config.PublicURLPort == 0 {
+		return e.config.PublicURLScheme + "://" + host
+	}
+	return fmt.Sprintf("%s://%s:%d", e.config.PublicURLScheme, host, e.config.PublicURLPort)
+}
+
 // IngressTLSSecretName is the Secret cert-manager writes the project's HTTPS
 // certificate into when TLSIssuer is set.
 func (e *Engine) IngressTLSSecretName(ref string) string { return e.fullname(ref) + "-https" }

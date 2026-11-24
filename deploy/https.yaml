@@ -23,7 +23,6 @@ spec:
         transport:
           respondingTimeouts:
             readTimeout: 600s
-            idleTimeout: 180s
 ---
 apiVersion: traefik.io/v1alpha1
 kind: TLSStore
