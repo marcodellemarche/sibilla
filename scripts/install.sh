@@ -23,6 +23,7 @@ owned_marker="$state_dir/owned-by-sibilla-install"
 password_file="$state_dir/admin-password"
 kubeconfig=/etc/rancher/k3s/k3s.yaml
 resolv_conf="$config_dir/resolv.conf"
+host_resolv_conf=/etc/resolv.conf
 namespace=sibilla-system
 operator_namespace=supabase-operator
 
@@ -564,18 +565,24 @@ check_firewall() {
 
 # --- the kubelet's resolv.conf --------------------------------------------------
 
+# usable_resolvers drops what a pod cannot ask: the host's loopback, and
+# Tailscale's MagicDNS, which answers SERVFAIL to a pod.
+usable_resolvers() {
+	grep -vE '^127\.|^100\.100\.100\.100$' | sort -u | head -3
+}
+
 # write_resolv_conf gives the kubelet a resolv.conf without the host's search
 # domains. With them, and ndots:5, every in-cluster lookup from Go also waits on
 # the host's resolvers, seconds per query.
 write_resolv_conf() {
 	local servers server
-	servers=$(awk '$1 == "nameserver" && $2 !~ /^127\./ { print $2 }' /etc/resolv.conf | sort -u | head -3)
+	servers=$(awk '$1 == "nameserver" { print $2 }' "$host_resolv_conf" | usable_resolvers)
 	if [ -z "$servers" ] && command -v resolvectl >/dev/null; then
 		# systemd-resolved keeps the real resolvers per link; the stub
-		# resolv.conf only ever names 127.0.0.53.
-		servers=$(resolvectl dns 2>/dev/null |
-			grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' |
-			grep -v '^127\.' | sort -u | head -3)
+		# resolv.conf only ever names 127.0.0.53. Another link's may be a
+		# tunnel's own, which a pod cannot use.
+		servers=$(resolvectl dns "$(main_device)" 2>/dev/null |
+			grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | usable_resolvers)
 	fi
 	[ -n "$servers" ] ||
 		die "no nameserver to give the kubelet: /etc/resolv.conf has only loopback resolvers and resolvectl named none"

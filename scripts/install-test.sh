@@ -528,6 +528,31 @@ else
 	report pass "a second run of the rules script adds nothing"
 fi
 
+# --- the resolvers ---------------------------------------------------------------
+
+# A host with systemd-resolved's stub and Tailscale: the resolver of the main
+# link is the only one a pod can ask.
+fake_ports "$work/tools-dns" ""
+cat >"$work/tools-dns/resolvectl" <<'EOF'
+#!/bin/sh
+case "$2" in
+enp0s6) echo "Link 2 (enp0s6): 169.254.169.254" ;;
+*) printf 'Link 2 (enp0s6): 169.254.169.254\nLink 3 (tailscale0): 100.100.100.100\n' ;;
+esac
+EOF
+chmod 0755 "$work/tools-dns/resolvectl"
+printf 'nameserver 127.0.0.53\n' >"$work/resolv-stub"
+printf 'nameserver 100.100.100.100\nnameserver 9.9.9.9\n' >"$work/resolv-tailscale"
+for one in "stub 169.254.169.254" "tailscale 9.9.9.9"; do
+	run_install "$work/bundle-host" "PATH=$work/tools-dns:\$PATH; host_resolv_conf=$work/resolv-${one% *}; resolv_conf=$work/resolv-out; config_dir=$work; write_resolv_conf" >/dev/null 2>&1 || true
+	if [ "$(awk '$1 == "nameserver" { print $2 }' "$work/resolv-out")" = "${one#* }" ]; then
+		report pass "a pod's resolver is the main link's (${one% *})"
+	else
+		report fail "a pod's resolver is the main link's (${one% *})"
+		cat "$work/resolv-out"
+	fi
+done
+
 # --- the images -----------------------------------------------------------------
 
 # A k3s whose list of images is longer than a pipe holds, ours first.
