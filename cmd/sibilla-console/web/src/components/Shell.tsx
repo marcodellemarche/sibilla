@@ -3,7 +3,7 @@
 // folds behind one button.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { NavLink, useNavigate } from 'react-router'
+import { Link, NavLink, useNavigate } from 'react-router'
 import { healthy } from '../status.ts'
 import { menu, pagePath, studioPath, type Section } from '../sections.ts'
 import { useProjects, useProject } from '../queries.ts'
@@ -29,10 +29,10 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 		<div className="shell" data-sidebar={projectRef !== undefined ? 'true' : 'false'}>
 			{projectRef === undefined ? (
 				<header className="site-header">
-					<a className="brand" href="/projects">
+					<Link className="brand" to="/projects">
 						<img src="/static/mark.svg" alt="" width="20" height="20" />
 						Sibilla
-					</a>
+					</Link>
 					<nav aria-label="Your account">
 						<span className="email">{session?.email}</span>
 						<a href="/access-tokens">Access tokens</a>
@@ -90,10 +90,10 @@ function ProjectMenu({
 			{/* On a phone the brand and the button share the one row above the menu;
 			    on a wider screen the button is not there at all. */}
 			<div className="sidebar-top">
-				<a className="brand" href="/projects">
+				<Link className="brand" to="/projects">
 					<img src="/static/mark.svg" alt="" width="20" height="20" />
 					<span>Sibilla</span>
-				</a>
+				</Link>
 				<button type="button" className="menu-toggle" aria-expanded={open} onClick={onToggle}>
 					{open ? 'Close the menu' : 'Menu'}
 				</button>

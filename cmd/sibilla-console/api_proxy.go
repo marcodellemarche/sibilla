@@ -288,5 +288,5 @@ func (k key) publishable() bool {
 	if k.SecretJWT != nil && k.SecretJWT.Role == "service_role" {
 		return false
 	}
-	return k.Type == "publishable" || k.Name == "anon"
+	return k.Type == "publishable" || (k.Type == "legacy" && k.Name == "anon")
 }

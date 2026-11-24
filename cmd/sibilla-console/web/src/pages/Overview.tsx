@@ -11,7 +11,7 @@ import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
-import { useProject } from '../queries.ts'
+import { gone, useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
@@ -45,8 +45,8 @@ function Overview({ ref }: { ref: string }): ReactNode {
 	}
 	// A 404 is a project that is not there, or another organization's: a page of
 	// its own, not an error nobody can act on.
+	if (gone(shown.error)) return <UnknownProjectPage />
 	if (shown.data === undefined) {
-		if (shown.error instanceof ApiError && shown.error.status === 404) return <UnknownProjectPage />
 		return (
 			<Shell ref={ref}>
 				<PageHeader title="Something did not work" />
@@ -109,18 +109,20 @@ function Overview({ ref }: { ref: string }): ReactNode {
 								Deploy a built folder with <span className="mono">sibilla deploy ./dist</span>.
 							</p>
 						)}
-						<dl className="facts">
-							<dt>Live deploy</dt>
-							<dd>{live === undefined ? '—' : live.number}</dd>
-							<dt>Deployed</dt>
-							<dd>
-								{live === undefined ? '—' : `${relativeTime(live.created_at, new Date())} by ${live.created_by ?? 'unknown'}`}
-							</dd>
-							<dt>Size</dt>
-							<dd>
-								{live === undefined ? '—' : `${live.files} ${live.files === 1 ? 'file' : 'files'}, ${formatSize(live.bytes)}`}
-							</dd>
-						</dl>
+						{live !== undefined && (
+							<dl className="facts">
+								<dt>Live deploy</dt>
+								<dd>{live.number}</dd>
+								<dt>Deployed</dt>
+								<dd>
+									{`${relativeTime(live.created_at, new Date())} by ${live.created_by ?? 'unknown'}`}
+								</dd>
+								<dt>Size</dt>
+								<dd>
+									{`${live.files} ${live.files === 1 ? 'file' : 'files'}, ${formatSize(live.bytes)}`}
+								</dd>
+							</dl>
+						)}
 					</>
 				)}
 			</section>

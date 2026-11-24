@@ -9,6 +9,11 @@ import { pollUntil } from './queries.ts'
 
 test('a project that is not there is asked about no more', () => {
 	assert.equal(pollUntil({ state: { error: new ApiError(404, 'project not found') } }), false)
+	// The one that was there when the page opened, too.
+	assert.equal(
+		pollUntil({ state: { data: { status: 'GOING_DOWN' }, error: new ApiError(404, 'project not found') } }),
+		false,
+	)
 })
 
 test('a first failure that is not a 404 keeps asking, at the moving interval', () => {

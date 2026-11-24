@@ -18,15 +18,17 @@ export function useVisible(): boolean {
 	return visible
 }
 
+/** gone says a project is not there, or not for this person. */
+export function gone(error: unknown): boolean {
+	return error instanceof ApiError && error.status === 404
+}
+
 /** pollUntil is how often a query of one project asks again; a 404 stops it. */
 export function pollUntil(query: { state: { data?: unknown; error?: unknown } }): number | false {
+	// Also with data: a project that was there and is deleted stops being asked about.
+	if (gone(query.state.error)) return false
 	const status = (query.state.data as { status?: string } | undefined)?.status
-	if (status === undefined) {
-		// Nothing has arrived yet: the first failure decides, not a moving project.
-		if (query.state.error instanceof ApiError && query.state.error.status === 404) return false
-		return pollInterval('COMING_UP', false)
-	}
-	return pollInterval(status, false)
+	return pollInterval(status ?? 'COMING_UP', false)
 }
 
 /** useProject is one project, polled for as long as it is moving. */

@@ -115,15 +115,3 @@ export function Dialog({
 		</dialog>
 	)
 }
-
-/**
- * ServerPage is a link to a page the Go server renders, which the router does not
- * own: it is a full navigation, not a client-side route.
- */
-export function ServerPage({ href, className, children }: { href: string; className?: string; children: ReactNode }): ReactNode {
-	return (
-		<a className={className} href={href}>
-			{children}
-		</a>
-	)
-}

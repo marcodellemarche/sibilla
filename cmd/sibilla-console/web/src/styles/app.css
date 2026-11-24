@@ -359,12 +359,12 @@ input.mono {
 	align-items: flex-end;
 	justify-content: space-between;
 	gap: var(--sib-space-4);
-	padding: var(--sib-space-8) var(--sib-space-6) var(--sib-space-6);
+	/* The ridge runs from edge to edge of the page; its text starts where the
+	   cards under it do. */
+	margin: calc(-1 * var(--sib-space-8)) calc(-1 * var(--sib-space-6)) var(--sib-space-6);
+	padding-block: var(--sib-space-8) var(--sib-space-6);
+	padding-inline: max(var(--sib-space-6), calc((100% - 67.5rem) / 2 + var(--sib-space-6)));
 	border-bottom: 1px solid var(--sib-border);
-	margin-bottom: var(--sib-space-6);
-	max-width: 67.5rem;
-	margin-left: auto;
-	margin-right: auto;
 }
 
 .ridge {
@@ -907,6 +907,7 @@ dialog.dialog::backdrop {
 	}
 
 	.ridge-header {
+		margin: calc(-1 * var(--sib-space-4)) calc(-1 * var(--sib-space-4)) var(--sib-space-4);
 		padding: var(--sib-space-6) var(--sib-space-4);
 	}
 

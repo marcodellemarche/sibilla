@@ -234,7 +234,8 @@ func TestSecretKeys(t *testing.T) {
 		// publishable key, so it is dropped like the secret one.
 		fake.setKeys(`[
 			{"name":"default","type":"publishable","api_key":"sb_publishable_kept"},
-			{"name":"future","type":"some-new-kind","api_key":"sb_future_dropped"}
+			{"name":"future","type":"some-new-kind","api_key":"sb_future_dropped"},
+			{"name":"anon","type":"secret","api_key":"sb_secret_named_anon"}
 		]`)
 		rec := b.json(http.MethodGet, "/api/v1/projects/"+ref+"/api-keys?reveal=true", nil)
 		if rec.Code != http.StatusOK {
@@ -242,6 +243,9 @@ func TestSecretKeys(t *testing.T) {
 		}
 		if strings.Contains(rec.Body.String(), "sb_future_dropped") {
 			t.Fatalf("a key of an unknown type came back:\n%s", rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "sb_secret_named_anon") {
+			t.Fatalf("a secret key came back for its name:\n%s", rec.Body.String())
 		}
 		if !strings.Contains(rec.Body.String(), "sb_publishable_kept") {
 			t.Fatalf("the publishable key is gone:\n%s", rec.Body.String())

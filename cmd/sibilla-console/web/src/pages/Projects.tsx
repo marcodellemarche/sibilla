@@ -2,7 +2,7 @@
 // dialog that creates a project, and the command that signs a machine in.
 
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, createProject, organizations, projectSite, type Project } from '../api.ts'
 import { relativeTime } from '../format.ts'
@@ -131,9 +131,9 @@ function ProjectRow({ project }: { project: Project }): ReactNode {
 	return (
 		<tr>
 			<td>
-				<a className="row-name" href={`/projects/${project.ref}`}>
+				<Link className="row-name" to={`/projects/${project.ref}`}>
 					{project.name}
-				</a>
+				</Link>
 				<div className="mono muted">{project.ref}</div>
 			</td>
 			<td>
