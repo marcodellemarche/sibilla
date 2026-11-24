@@ -16,7 +16,7 @@ export function SiteHeader({ email, onSignOut }: { email: string; onSignOut: () 
         <span className="text-[var(--sib-text-sm)] font-semibold text-[var(--sib-text)]">Sibilla</span>
       </a>
       <div className="ml-auto flex items-center gap-4 text-[var(--sib-text-sm)]">
-        <span className="text-[var(--sib-muted)]">{email}</span>
+        <span className="hidden text-[var(--sib-muted)] sm:inline">{email}</span>
         <button
           type="button"
           onClick={onSignOut}
@@ -31,7 +31,7 @@ export function SiteHeader({ email, onSignOut }: { email: string; onSignOut: () 
 
 export function PageHeader({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
-    <div className="mb-6 flex items-end justify-between gap-4 border-b pb-4">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b pb-4">
       <h1 className="m-0 text-[var(--sib-text-xl)] font-semibold leading-tight text-[var(--sib-text)]">
         {title}
       </h1>
@@ -45,13 +45,13 @@ type MenuGroup = { title: string; items: MenuItem[] }
 
 export function Menu({ groups }: { groups: MenuGroup[] }) {
   return (
-    <nav className="flex flex-col gap-5 p-4">
+    <nav className="flex flex-wrap gap-x-6 gap-y-3 md:flex-col md:gap-5 md:p-4">
       {groups.map((group) => (
         <div key={group.title}>
-          <div className="mb-2 px-2 text-[var(--sib-text-xs)] text-[var(--sib-muted)]">
+          <div className="mb-1 px-2 text-[var(--sib-text-xs)] text-[var(--sib-muted)] md:mb-2">
             {group.title}
           </div>
-          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+          <ul className="m-0 flex list-none flex-wrap gap-0.5 p-0 md:flex-col">
             {group.items.map((item) => (
               <li key={item.to}>
                 <NavLink

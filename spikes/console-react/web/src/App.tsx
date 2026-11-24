@@ -11,9 +11,12 @@ import { SettingsPage } from '@/pages/settings'
 import { AuthenticationPage } from '@/pages/authentication'
 import { DatabasePage } from '@/pages/database'
 
-// The menu Marco approved: a project switcher and three groups.
+// The entries the console does not build itself open the matching self-hosted
+// Studio page. The paths without /project/default in front (/sql/new and the
+// rest) are the hosted dashboard's and answer 404 here.
 const studioPages = {
-  storage: { path: '/project/default/storage/files', label: 'Storage' },
+  site: { path: '/project/default/settings/general', label: 'Site' },
+  storage: { path: '/project/default/storage/buckets', label: 'Storage' },
   functions: { path: '/project/default/functions', label: 'Functions' },
   realtime: { path: '/project/default/realtime/settings', label: 'Realtime' },
 }
@@ -53,7 +56,7 @@ export function App() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <main className="flex-1 overflow-auto p-6">{children}</main>
+  return <main className="flex-1 overflow-auto p-4 md:p-6">{children}</main>
 }
 
 function ProjectRoutes() {
@@ -69,8 +72,10 @@ function ProjectRoutes() {
   }
 
   return (
-    <div className="flex h-full gap-6">
-      <aside className="w-56 shrink-0 border-r pr-4">
+    <div className="flex h-full flex-col gap-4 md:flex-row md:gap-6">
+      {/* Under md the menu is a row above the page: a 224 px sidebar on a 390 px
+          screen leaves nothing for the content. */}
+      <aside className="shrink-0 border-b pb-3 md:w-56 md:border-b-0 md:border-r md:pb-0 md:pr-4">
         <ProjectSwitcher current={project.data?.name ?? ref} />
         <Menu
           groups={[
@@ -98,13 +103,13 @@ function ProjectRoutes() {
           ]}
         />
       </aside>
-      <section className="min-w-0 flex-1">
+      <section className="min-w-0 flex-1 overflow-auto">
         <Routes>
           <Route index element={<OverviewPage project={project.data ?? emptyProject(ref)} />} />
           <Route path="database" element={<DatabasePage ref={ref} />} />
           <Route path="authentication" element={<AuthenticationPage ref={ref} />} />
           <Route path="settings" element={<SettingsPage ref={ref} />} />
-          <Route path="site" element={<StudioInShell ref={ref} path="/project/default/settings/general" label="Site" />} />
+          <Route path="site" element={<StudioInShell ref={ref} {...studioPages.site} />} />
           <Route path="storage" element={<StudioInShell ref={ref} {...studioPages.storage} />} />
           <Route path="functions" element={<StudioInShell ref={ref} {...studioPages.functions} />} />
           <Route path="realtime" element={<StudioInShell ref={ref} {...studioPages.realtime} />} />

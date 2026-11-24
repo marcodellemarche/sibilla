@@ -39,6 +39,13 @@ function note(label, detail = '') {
 const requests = []
 // Every host the browser contacted, by run.
 const hosts = new Map()
+// The bytes transferred, by run and host, and the first page load of all.
+const transferred = new Map()
+const firstPage = []
+let firstPageBytes = 0
+// The first page load ends when the projects list has rendered, which is the
+// point signIn() returns. Nothing counted before it belongs to the shell.
+let countingFirstPage = true
 
 function record(context, run) {
   context.on('request', (request) => {
@@ -50,7 +57,21 @@ function record(context, run) {
     request
       .response()
       .then((response) => {
-        if (response) entry.status = response.status()
+        if (!response) return
+        entry.status = response.status()
+        // The bytes the browser really got: content-length is the transferred
+        // size, and the stand-in console sends nothing compressed.
+        const length = Number(response.headers()['content-length'] ?? 0)
+        if (length) {
+          entry.bytes = length
+          const key = `${run} ${url.host}`
+          transferred.set(key, (transferred.get(key) ?? 0) + length)
+        }
+        if (run === 'chromium' && countingFirstPage && !entry.counted) {
+          entry.counted = true
+          firstPageBytes += length
+          firstPage.push({ path: entry.path, bytes: length })
+        }
       })
       .catch(() => {})
   })
@@ -141,6 +162,7 @@ page.on('console', (message) => {
 
 await signIn(page)
 await page.getByRole('heading', { name: 'Projects' }).waitFor({ timeout: 15000 })
+countingFirstPage = false
 
 // B: the real project list, and the overview of the real project.
 const listText = await page.locator('table').innerText()
@@ -443,9 +465,15 @@ check(leaks.length === 0, 'F: no answer, cookie or storage the browser can read 
 
 // --- the record --------------------------------------------------------------------
 
-writeFileSync(join(screens, 'requests.json'), JSON.stringify({ requests, hosts: Object.fromEntries(hosts) }, null, 2))
+writeFileSync(
+  join(screens, 'requests.json'),
+  JSON.stringify({ requests, hosts: Object.fromEntries(hosts), transferred: Object.fromEntries(transferred), firstPage }, null, 2),
+)
 writeFileSync(join(screens, 'results.json'), JSON.stringify(results, null, 2))
-console.log(`\n   > ${requests.length} requests recorded, ${hosts.size} hosts, screenshots in ${screens}`)
+console.log(
+  `\n   > the first page load transferred ${(firstPageBytes / 1024).toFixed(0)} kB in ${firstPage.length} answers (uncompressed, as the stand-in serves it)`,
+)
+console.log(`   > ${requests.length} requests recorded, ${hosts.size} hosts, screenshots in ${screens}`)
 console.log(`   > hosts: ${[...hosts.entries()].map(([host, count]) => `${host} (${count})`).join(', ')}`)
 if (consoleErrors.length) console.log(`   > console errors: ${consoleErrors.slice(0, 5).join(' | ')}`)
 

@@ -20,7 +20,7 @@ export function OverviewPage({ project }: { project: Project }) {
       <PageHeader title={project.name}>
         <Status status={project.status} />
       </PageHeader>
-      <dl className="grid grid-cols-[160px_1fr] gap-x-4 gap-y-3 text-[var(--sib-text-sm)]">
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-[var(--sib-text-sm)] sm:grid-cols-[160px_1fr]">
         <dt className="text-[var(--sib-muted)]">Ref</dt>
         <dd className="m-0 mono">{project.ref}</dd>
         <dt className="text-[var(--sib-muted)]">Status</dt>

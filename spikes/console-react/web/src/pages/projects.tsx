@@ -15,7 +15,8 @@ export function ProjectsPage() {
         <Notice kind="info">This account has no projects yet.</Notice>
       ) : null}
       {data && data.length > 0 ? (
-        <table className="w-full border-collapse bg-[var(--sib-surface)] text-[var(--sib-text-sm)]">
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[36rem] border-collapse bg-[var(--sib-surface)] text-[var(--sib-text-sm)]">
           <thead>
             <tr className="border-b text-left">
               <th className="px-3 py-2 font-semibold">Name</th>
@@ -30,6 +31,7 @@ export function ProjectsPage() {
             ))}
           </tbody>
         </table>
+        </div>
       ) : null}
     </div>
   )
