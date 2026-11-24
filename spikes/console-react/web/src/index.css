@@ -1,0 +1,152 @@
+/* Sibilla's tokens, copied from docs/design/tokens.css. The spike keeps a copy
+   so web/ builds on its own, and a step of verify.sh fails when the two drift. */
+@import 'tailwindcss';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+:root {
+  color-scheme: dark;
+
+  --sib-bg: #14171a;
+  --sib-surface: #1b1f23;
+  --sib-raised: #23282d;
+  --sib-border: #31383f;
+  --sib-control: #6b7680;
+  --sib-text: #eceae4;
+  --sib-muted: #a3abb2;
+  --sib-primary: #7fb2e5;
+  --sib-on-primary: #14171a;
+  --sib-link: #7fb2e5;
+  --sib-success: #9ccc5a;
+  --sib-info: #7fb2e5;
+  --sib-warning: #e8b83a;
+  --sib-danger: #f0705c;
+
+  --sib-ridge-green: #639036;
+  --sib-ridge-blue: #4a7fb5;
+
+  --sib-font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --sib-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --sib-text-xs: 0.75rem;
+  --sib-text-sm: 0.875rem;
+  --sib-text-base: 1rem;
+  --sib-text-lg: 1.25rem;
+  --sib-text-xl: 1.75rem;
+
+  --sib-leading-tight: 1.25;
+  --sib-leading: 1.5;
+  --sib-weight-normal: 400;
+  --sib-weight-bold: 600;
+
+  --sib-space-1: 4px;
+  --sib-space-2: 8px;
+  --sib-space-3: 12px;
+  --sib-space-4: 16px;
+  --sib-space-5: 20px;
+  --sib-space-6: 24px;
+  --sib-space-8: 32px;
+  --sib-space-10: 40px;
+  --sib-space-12: 48px;
+
+  --sib-radius-sm: 3px;
+  --sib-radius: 6px;
+  --sib-radius-pill: 999px;
+
+  --sib-control-height: 32px;
+  --sib-dot: 8px;
+
+  --sib-focus-width: 2px;
+  --sib-focus-offset: 2px;
+
+  /* What Platform Kit's components read. They are named in shadcn/ui's own
+     vocabulary, so the copied components take our colors without a rewrite. */
+  --background: var(--sib-bg);
+  --foreground: var(--sib-text);
+  --card: var(--sib-surface);
+  --card-foreground: var(--sib-text);
+  --popover: var(--sib-surface);
+  --popover-foreground: var(--sib-text);
+  --primary: var(--sib-primary);
+  --primary-foreground: var(--sib-on-primary);
+  --secondary: var(--sib-raised);
+  --secondary-foreground: var(--sib-text);
+  --muted: var(--sib-raised);
+  --muted-foreground: var(--sib-muted);
+  --accent: var(--sib-raised);
+  --accent-foreground: var(--sib-text);
+  --destructive: var(--sib-danger);
+  --destructive-foreground: var(--sib-on-primary);
+  --border: var(--sib-border);
+  --input: var(--sib-control);
+  --ring: var(--sib-link);
+  --chart-1: var(--sib-primary);
+  --chart-2: var(--sib-success);
+  --chart-3: var(--sib-warning);
+  --chart-4: var(--sib-danger);
+  --chart-5: var(--sib-info);
+  --radius: var(--sib-radius);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: var(--sib-radius-sm);
+  --radius-md: var(--sib-radius);
+  --radius-lg: var(--sib-radius);
+  --font-sans: var(--sib-font-sans);
+  --font-mono: var(--sib-font-mono);
+}
+
+@layer base {
+  * {
+    border-color: var(--sib-border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--sib-bg);
+    color: var(--sib-text);
+    font-family: var(--sib-font-sans);
+    font-size: var(--sib-text-base);
+    line-height: var(--sib-leading);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: var(--sib-focus-width) solid var(--sib-link);
+    outline-offset: var(--sib-focus-offset);
+  }
+  code,
+  kbd,
+  pre,
+  .mono {
+    font-family: var(--sib-font-mono);
+    font-size: var(--sib-text-sm);
+  }
+}

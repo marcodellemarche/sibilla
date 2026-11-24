@@ -1,0 +1,9 @@
+{
+  "name": "sibilla-console-react-spike",
+  "private": true,
+  "type": "module",
+  "description": "Playwright for the console-react spike, pinned. verify.sh installs it here.",
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}
