@@ -569,7 +569,15 @@ main() {
 			apply_own_certificate
 			note "certificate $tls_cert applied"
 		fi
-		printf 'Sibilla is already installed for %s with these arguments: nothing else to do.\n' "$domain"
+		# The manifests are applied again, so an install of an earlier version
+		# picks up what this one added: the sites server, its Ingress and the
+		# read timeout an upload needs. Nothing is recreated, and the database
+		# password stays in its Secret.
+		install_https
+		install_platform
+		wait_api_ready
+		wait_platform_certificate
+		printf 'Sibilla is already installed for %s with these arguments: the platform manifests are applied again.\n' "$domain"
 		print_summary
 		return 0
 	fi
