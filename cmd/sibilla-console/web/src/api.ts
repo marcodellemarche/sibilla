@@ -85,6 +85,11 @@ export async function signOut(): Promise<void> {
 	csrf = ''
 }
 
+/** forgetCSRF drops the token, for a session that has ended. */
+export function forgetCSRF(): void {
+	csrf = ''
+}
+
 // --- the platform API -------------------------------------------------------------
 
 /** project is one element of GET /v1/projects, with the fields the pages show. */

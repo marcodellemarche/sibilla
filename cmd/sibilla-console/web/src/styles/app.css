@@ -44,8 +44,13 @@ a {
 	color: var(--sib-link);
 }
 
+a:hover {
+	color: var(--sib-text);
+}
+
 code,
-pre {
+pre,
+input.mono {
 	font-family: var(--sib-font-mono);
 	font-size: var(--sib-text-sm);
 }
@@ -78,97 +83,135 @@ pre {
 	font-size: var(--sib-text-sm);
 }
 
-/* --- the frame of every signed-in page ---------------------------------------- */
+/* --- the frame ---------------------------------------------------------------- */
 
+/* The sidebar reaches from the top of the page to its bottom, and the page
+   around it is the cave. Without a project there is no sidebar and the top
+   header carries the account instead. */
 .shell {
 	min-height: 100vh;
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto 1fr;
+	background: var(--sib-bg);
+}
+
+.shell[data-sidebar='true'] {
+	grid-template-columns: 14.5rem minmax(0, 1fr);
+	grid-template-rows: 1fr;
+}
+
+.shell-notice {
+	grid-column: 1 / -1;
+	padding: var(--sib-space-3) var(--sib-space-6) 0;
+}
+
+.shell-main {
+	min-width: 0;
+	padding: var(--sib-space-8) var(--sib-space-6);
 }
 
 .site-header {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--sib-space-4);
+	justify-content: space-between;
+	gap: var(--sib-space-3) var(--sib-space-6);
+	padding: var(--sib-space-3) var(--sib-space-6);
 	border-bottom: 1px solid var(--sib-border);
-	padding: var(--sib-space-2) var(--sib-space-6);
-}
-
-.site-header .brand {
-	display: flex;
-	align-items: center;
-	gap: var(--sib-space-2);
-	color: var(--sib-text);
-	text-decoration: none;
-	font-weight: var(--sib-weight-bold);
+	font-size: var(--sib-text-sm);
 }
 
 .site-header nav {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--sib-space-4);
-	margin-left: auto;
-	font-size: var(--sib-text-sm);
+	gap: var(--sib-space-2) var(--sib-space-5);
 }
 
 .site-header .email {
 	color: var(--sib-muted);
 }
 
-.site-header form {
-	margin: 0;
+.brand {
+	display: flex;
+	align-items: center;
+	gap: var(--sib-space-2);
+	color: var(--sib-text);
+	text-decoration: none;
+	font-weight: var(--sib-weight-bold);
+	font-size: var(--sib-text-base);
 }
 
-.shell-body {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	flex: 1;
-	align-items: start;
-}
+/* --- the project's sidebar ---------------------------------------------------- */
 
-/* The menu's own column is there only on a project's pages. */
-.shell-body[data-menu='true'] {
-	grid-template-columns: 16rem minmax(0, 1fr);
-}
-
-.shell-main {
-	padding: var(--sib-space-6);
+.sidebar {
+	background: var(--sib-surface);
+	border-right: 1px solid var(--sib-border);
+	padding: var(--sib-space-4) var(--sib-space-3);
 	min-width: 0;
 }
 
-/* --- the project's menu -------------------------------------------------------- */
-
-.sidebar {
-	border-right: 1px solid var(--sib-border);
-	padding: var(--sib-space-4) var(--sib-space-3);
+.sidebar-body {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sib-space-4);
+	gap: var(--sib-space-5);
 	min-height: 100%;
 }
 
-.switcher {
-	display: flex;
-	flex-direction: column;
-	gap: var(--sib-space-1);
+.menu-toggle {
+	display: none;
 }
 
-.switcher label {
-	font-size: var(--sib-text-xs);
-	color: var(--sib-muted);
+/* The switcher is a native select with a face of its own over it, so the
+   keyboard works the way a select's does. */
+.switcher {
+	position: relative;
 }
 
 .switcher select {
-	font-family: inherit;
-	font-size: var(--sib-text-sm);
-	height: var(--sib-control-height);
-	padding: 0 var(--sib-space-2);
+	position: absolute;
+	inset: 0;
 	width: 100%;
-	background: var(--sib-surface);
+	opacity: 0;
+	cursor: pointer;
+}
+
+.switcher-face {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sib-space-2);
+	min-height: var(--sib-space-12);
+	padding: var(--sib-space-2);
+	background: var(--sib-raised);
+	border: 1px solid var(--sib-border);
+	border-radius: var(--sib-radius);
 	color: var(--sib-text);
-	border: 1px solid var(--sib-control);
-	border-radius: var(--sib-radius-sm);
+}
+
+.switcher-face svg {
+	flex: none;
+	color: var(--sib-muted);
+}
+
+.switcher-name {
+	font-weight: var(--sib-weight-bold);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.switcher-hint {
+	display: block;
+	font-size: var(--sib-text-xs);
+	color: var(--sib-muted);
+	font-weight: var(--sib-weight-normal);
+}
+
+.switcher select:focus-visible + .switcher-face {
+	outline: var(--sib-focus-width) solid var(--sib-link);
+	outline-offset: var(--sib-focus-offset);
 }
 
 .menu-group {
@@ -178,7 +221,8 @@ pre {
 }
 
 .menu-group > p {
-	margin: 0 0 var(--sib-space-1);
+	margin: 0;
+	padding: 0 var(--sib-space-2) var(--sib-space-1);
 	font-size: var(--sib-text-xs);
 	color: var(--sib-muted);
 }
@@ -186,55 +230,100 @@ pre {
 .menu-entry {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
 	gap: var(--sib-space-2);
-	padding: var(--sib-space-2) var(--sib-space-3);
+	min-height: 2.25rem;
+	padding: 0 var(--sib-space-2);
 	border-radius: var(--sib-radius-sm);
-	color: var(--sib-text);
+	color: var(--sib-muted);
 	text-decoration: none;
 	font-size: var(--sib-text-sm);
-	min-height: var(--sib-control-height);
+}
+
+.menu-entry svg {
+	flex: none;
 }
 
 .menu-entry:hover {
 	background: var(--sib-raised);
+	color: var(--sib-text);
 }
 
 .menu-entry[aria-current='page'] {
 	background: var(--sib-raised);
+	color: var(--sib-text);
 	font-weight: var(--sib-weight-bold);
 }
 
 .menu-entry[aria-disabled='true'] {
-	color: var(--sib-muted);
 	cursor: not-allowed;
 }
 
 .menu-entry .new-tab {
+	margin-left: auto;
 	color: var(--sib-muted);
 	font-size: var(--sib-text-xs);
+	font-weight: var(--sib-weight-normal);
 }
 
 .menu-why {
 	margin: 0;
+	padding: 0 var(--sib-space-2);
 	color: var(--sib-muted);
 	font-size: var(--sib-text-xs);
 }
 
-.menu-toggle {
-	display: none;
+.sidebar-account {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--sib-space-2);
+	margin-top: auto;
+	padding-top: var(--sib-space-4);
+	border-top: 1px solid var(--sib-border);
+	font-size: var(--sib-text-sm);
 }
 
-/* --- page header --------------------------------------------------------------- */
+.sidebar-account .email {
+	color: var(--sib-muted);
+	font-size: var(--sib-text-xs);
+	overflow-wrap: anywhere;
+}
+
+/* --- page header -------------------------------------------------------------- */
+
+.page-column {
+	max-width: 67.5rem;
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-6);
+}
 
 .page-header {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--sib-space-3);
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: var(--sib-space-4);
+	padding-bottom: var(--sib-space-5);
 	border-bottom: 1px solid var(--sib-border);
-	padding-bottom: var(--sib-space-3);
-	margin-bottom: var(--sib-space-6);
+}
+
+.page-header h1 {
+	margin: 0;
+}
+
+.page-header-text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-1);
+	min-width: 0;
+}
+
+.page-header .eyebrow {
+	margin: 0 0 var(--sib-space-1);
+	font-size: var(--sib-text-sm);
+	color: var(--sib-muted);
 }
 
 .page-header .actions {
@@ -242,17 +331,67 @@ pre {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--sib-space-2);
+}
+
+/* --- the overview's header, with the ridge ------------------------------------ */
+
+.ridge-header {
+	position: relative;
+	overflow: hidden;
+	min-height: 10.5rem;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: var(--sib-space-4);
+	padding: var(--sib-space-8) var(--sib-space-6) var(--sib-space-6);
+	border-bottom: 1px solid var(--sib-border);
+	margin-bottom: var(--sib-space-6);
+	max-width: 67.5rem;
 	margin-left: auto;
+	margin-right: auto;
 }
 
-.page-header .eyebrow {
-	margin: 0;
+.ridge {
+	position: absolute;
+	inset: 0;
 	width: 100%;
-	font-size: var(--sib-text-sm);
-	color: var(--sib-muted);
+	height: 100%;
 }
 
-/* --- button -------------------------------------------------------------------- */
+/* The two ridges are the mockups' paths, each a step away from the page in the
+   direction the border already goes: darker than the page in the light scheme
+   and lighter in the dark one, so both read. */
+.ridge-back {
+	fill: color-mix(in oklab, var(--sib-border) 45%, var(--sib-bg));
+}
+
+.ridge-front {
+	fill: color-mix(in oklab, var(--sib-border) 80%, var(--sib-bg));
+}
+
+.ridge-text {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-2);
+	min-width: 0;
+}
+
+.ridge-facts {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sib-space-2) var(--sib-space-4);
+	margin: 0;
+	font-size: var(--sib-text-sm);
+}
+
+.ridge-header .button {
+	position: relative;
+}
+
+/* --- button ------------------------------------------------------------------- */
 
 .button {
 	display: inline-flex;
@@ -260,7 +399,7 @@ pre {
 	justify-content: center;
 	font-family: inherit;
 	font-size: var(--sib-text-sm);
-	height: var(--sib-control-height);
+	min-height: var(--sib-control-height);
 	padding: 0 var(--sib-space-3);
 	border-radius: var(--sib-radius-sm);
 	border: 1px solid transparent;
@@ -282,10 +421,19 @@ pre {
 	font-weight: var(--sib-weight-bold);
 }
 
+.button-primary:hover {
+	color: var(--sib-on-primary);
+}
+
 .button-secondary {
 	background: var(--sib-surface);
 	color: var(--sib-text);
 	border-color: var(--sib-control);
+}
+
+.button-secondary:hover {
+	color: var(--sib-text);
+	background: var(--sib-raised);
 }
 
 .button-danger {
@@ -299,10 +447,12 @@ pre {
 	border-color: transparent;
 	color: var(--sib-link);
 	padding: 0;
-	height: auto;
+	min-height: 0;
+	font-weight: var(--sib-weight-normal);
+	text-decoration: underline;
 }
 
-/* --- input --------------------------------------------------------------------- */
+/* --- input -------------------------------------------------------------------- */
 
 .field {
 	display: flex;
@@ -315,12 +465,13 @@ pre {
 	font-size: var(--sib-text-sm);
 }
 
-.field input {
+.field input,
+.field select {
 	font-family: inherit;
 	font-size: var(--sib-text-sm);
-	height: var(--sib-control-height);
+	min-height: var(--sib-control-height);
 	padding: 0 var(--sib-space-2);
-	background: var(--sib-surface);
+	background: var(--sib-bg);
 	color: var(--sib-text);
 	border: 1px solid var(--sib-control);
 	border-radius: var(--sib-radius-sm);
@@ -330,48 +481,65 @@ pre {
 	color: var(--sib-muted);
 }
 
-/* --- table --------------------------------------------------------------------- */
+/* --- table -------------------------------------------------------------------- */
 
 .table-scroll {
 	overflow-x: auto;
+	background: var(--sib-surface);
+	border: 1px solid var(--sib-border);
 	border-radius: var(--sib-radius);
-	margin-bottom: var(--sib-space-4);
 }
 
 table {
 	border-collapse: collapse;
 	width: 100%;
-	background: var(--sib-surface);
+	min-width: 51rem;
+	font-size: var(--sib-text-sm);
+	text-align: left;
 }
 
 th,
 td {
-	text-align: left;
-	font-size: var(--sib-text-sm);
-	padding: var(--sib-space-2) var(--sib-space-3);
-	border-bottom: 1px solid var(--sib-border);
+	padding: var(--sib-space-3) var(--sib-space-4);
 	vertical-align: top;
 }
 
 th {
+	color: var(--sib-muted);
 	font-weight: var(--sib-weight-bold);
+}
+
+tbody tr {
+	border-top: 1px solid var(--sib-border);
 }
 
 tbody tr:hover {
 	background: var(--sib-raised);
 }
 
-td.ref,
-td.key {
-	font-family: var(--sib-font-mono);
-	white-space: nowrap;
+.row-name {
+	color: var(--sib-text);
+	font-size: var(--sib-text-base);
+	font-weight: var(--sib-weight-bold);
+	text-decoration: none;
+}
+
+td .mono {
+	font-size: var(--sib-text-xs);
+	color: var(--sib-muted);
+}
+
+.site-cell {
+	max-width: 22rem;
+	overflow-wrap: anywhere;
 }
 
 td.when {
 	white-space: nowrap;
+	color: var(--sib-muted);
 }
 
-/* --- notice -------------------------------------------------------------------- */
+/* --- notice ------------------------------------------------------------------- */
 
 .notice {
 	background: var(--sib-raised);
@@ -379,7 +547,7 @@ td.when {
 	border-radius: var(--sib-radius-sm);
 	padding: var(--sib-space-3);
 	font-size: var(--sib-text-sm);
-	margin-bottom: var(--sib-space-4);
+	margin: 0 0 var(--sib-space-4);
 }
 
 .notice b {
@@ -402,7 +570,7 @@ td.when {
 	border-color: var(--sib-danger);
 }
 
-/* --- status -------------------------------------------------------------------- */
+/* --- status ------------------------------------------------------------------- */
 
 .status {
 	display: inline-flex;
@@ -439,42 +607,57 @@ td.when {
 	background: var(--sib-muted);
 }
 
-/* --- card ---------------------------------------------------------------------- */
+/* --- card --------------------------------------------------------------------- */
 
 .card {
 	background: var(--sib-surface);
 	border: 1px solid var(--sib-border);
 	border-radius: var(--sib-radius);
-	padding: var(--sib-space-4);
-	margin-bottom: var(--sib-space-4);
+	padding: var(--sib-space-5);
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-4);
 	min-width: 0;
+}
+
+.shell-main > .card,
+.shell-main > .notice,
+.shell-main > .empty {
+	max-width: 67.5rem;
+	margin-left: auto;
+	margin-right: auto;
+}
+
+.shell-main > .card + .card {
+	margin-top: var(--sib-space-6);
+}
+
+.card > .button,
+.card > .notice {
+	align-self: flex-start;
 }
 
 .card-header {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
-	gap: var(--sib-space-2);
-	margin-bottom: var(--sib-space-3);
-}
-
-.card-header h2 {
-	margin-right: auto;
+	justify-content: space-between;
+	gap: var(--sib-space-3);
 }
 
 .card-header a {
 	font-size: var(--sib-text-sm);
 }
 
-.cards {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-	gap: var(--sib-space-4);
+.site-address {
+	margin: 0;
+	font-size: var(--sib-text-base);
+	overflow-wrap: anywhere;
 }
 
 .facts {
 	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr);
+	grid-template-columns: 7rem minmax(0, 1fr);
 	gap: var(--sib-space-2) var(--sib-space-4);
 	margin: 0;
 	font-size: var(--sib-text-sm);
@@ -489,25 +672,61 @@ td.when {
 	min-width: 0;
 }
 
-/* --- a value with a copy button ------------------------------------------------ */
-
-.copy-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--sib-space-2);
-	margin-bottom: var(--sib-space-3);
+.facts dd:first-of-type {
+	font-family: var(--sib-font-mono);
 }
 
-.copy-row .copy-value {
-	flex: 1 1 14rem;
+/* --- connect your app --------------------------------------------------------- */
+
+.connect-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
+	gap: var(--sib-space-4) var(--sib-space-6);
+}
+
+.connect-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-1);
+}
+
+.connect-field label {
+	font-size: var(--sib-text-sm);
+	color: var(--sib-muted);
+}
+
+.input-with-copy {
+	display: flex;
+	gap: var(--sib-space-2);
+}
+
+.input-with-copy input {
+	flex: 1 1 auto;
 	min-width: 0;
-	background: var(--sib-raised);
+	min-height: var(--sib-control-height);
+	padding: 0 var(--sib-space-2);
+	background: var(--sib-bg);
+	border: 1px solid var(--sib-control);
 	border-radius: var(--sib-radius-sm);
-	padding: var(--sib-space-2) var(--sib-space-3);
+	color: var(--sib-text);
 	font-family: var(--sib-font-mono);
 	font-size: var(--sib-text-sm);
-	overflow-wrap: anywhere;
+}
+
+.connect-field > input {
+	min-height: var(--sib-control-height);
+	padding: 0 var(--sib-space-2);
+	background: var(--sib-bg);
+	border: 1px solid var(--sib-border);
+	border-radius: var(--sib-radius-sm);
+	font-family: var(--sib-font-mono);
+	font-size: var(--sib-text-sm);
+}
+
+.command-row {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr));
+	gap: var(--sib-space-3);
 }
 
 .code-block {
@@ -515,45 +734,59 @@ td.when {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--sib-space-2);
+	min-width: 0;
+	padding: var(--sib-space-3) var(--sib-space-4);
 	background: var(--sib-raised);
 	border-radius: var(--sib-radius);
-	padding: var(--sib-space-3) var(--sib-space-4);
-	margin-bottom: var(--sib-space-2);
 	font-family: var(--sib-font-mono);
 	font-size: var(--sib-text-sm);
-	overflow-x: auto;
 }
 
 .code-block span {
-	white-space: pre;
-	/* A command longer than the room wraps instead of pushing its Copy button
-	   out of the card, which is what a phone width does to the login one. */
 	min-width: 0;
 	overflow-wrap: anywhere;
-	white-space: pre-wrap;
 }
 
-/* --- dialog -------------------------------------------------------------------- */
+/* --- the terminal card on Projects ------------------------------------------- */
 
-.dialog-backdrop {
-	position: fixed;
-	inset: 0;
-	background: var(--sib-bg);
-	opacity: 0.8;
+.terminal-card {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sib-space-3) var(--sib-space-6);
+	padding: var(--sib-space-4);
+	background: var(--sib-raised);
+	border-radius: var(--sib-radius);
 }
 
-.dialog {
-	position: fixed;
-	top: 50%;
-	left: 50%;
-	transform: translate(-50%, -50%);
+.terminal-card h2 {
+	font-size: var(--sib-text-sm);
+}
+
+.terminal-card code {
+	flex: 1 1 20rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* --- dialog ------------------------------------------------------------------- */
+
+/* The platform's own modal: it centers itself, dims the page behind it and keeps
+   the focus inside, so there is nothing here about either. */
+dialog.dialog {
 	width: min(28rem, calc(100vw - var(--sib-space-8)));
 	max-height: calc(100vh - var(--sib-space-8));
-	overflow-y: auto;
+	padding: var(--sib-space-5);
 	background: var(--sib-surface);
+	color: var(--sib-text);
 	border: 1px solid var(--sib-border);
 	border-radius: var(--sib-radius);
-	padding: var(--sib-space-5);
+}
+
+dialog.dialog::backdrop {
+	background: var(--sib-bg);
+	opacity: 0.8;
 }
 
 .dialog h2 {
@@ -568,7 +801,7 @@ td.when {
 	margin-top: var(--sib-space-4);
 }
 
-/* --- sign in ------------------------------------------------------------------- */
+/* --- sign in ------------------------------------------------------------------ */
 
 .sign-in {
 	max-width: 24rem;
@@ -577,10 +810,6 @@ td.when {
 }
 
 .sign-in .brand {
-	display: flex;
-	align-items: center;
-	gap: var(--sib-space-2);
-	font-weight: var(--sib-weight-bold);
 	margin-bottom: var(--sib-space-6);
 }
 
@@ -593,7 +822,7 @@ td.when {
 	align-self: flex-start;
 }
 
-/* --- a page that has nothing to show ------------------------------------------- */
+/* --- a page that has nothing to show ----------------------------------------- */
 
 .empty {
 	background: var(--sib-surface);
@@ -610,6 +839,10 @@ td.when {
 /* --- phone width --------------------------------------------------------------- */
 
 @media (max-width: 48rem) {
+	.shell[data-sidebar='true'] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
 	.site-header {
 		padding: var(--sib-space-2) var(--sib-space-4);
 	}
@@ -618,21 +851,21 @@ td.when {
 		display: none;
 	}
 
-	.shell-body,
-	.shell-body[data-menu='true'] {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
 	.shell-main {
 		padding: var(--sib-space-4);
 	}
 
-	/* The menu collapses behind a button, and every target is at least 44 px:
+	/* The menu collapses behind one button, and every target is at least 44 px:
 	   the 48 px step is the smallest one that is. */
+	.sidebar {
+		border-right: 0;
+		border-bottom: 1px solid var(--sib-border);
+		padding: var(--sib-space-3) var(--sib-space-4);
+	}
+
 	.menu-toggle {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: var(--sib-space-2);
 		font-family: inherit;
 		font-size: var(--sib-text-sm);
 		min-height: var(--sib-space-12);
@@ -645,27 +878,22 @@ td.when {
 		cursor: pointer;
 	}
 
-	.sidebar {
-		border-right: 0;
-		border-bottom: 1px solid var(--sib-border);
-		padding: var(--sib-space-3) var(--sib-space-4);
-		min-height: 0;
-	}
-
-	.sidebar[data-open='false'] .switcher,
-	.sidebar[data-open='false'] .menu-group,
-	.sidebar[data-open='false'] .menu-why {
+	.sidebar[data-open='false'] .sidebar-body {
 		display: none;
 	}
 
+	.sidebar[data-open='true'] .sidebar-body {
+		margin-top: var(--sib-space-3);
+	}
+
 	.menu-entry,
-	.switcher select,
+	.switcher-face,
 	.button {
 		min-height: var(--sib-space-12);
 	}
 
-	.cards {
-		grid-template-columns: minmax(0, 1fr);
+	.ridge-header {
+		padding: var(--sib-space-6) var(--sib-space-4);
 	}
 
 	.facts {

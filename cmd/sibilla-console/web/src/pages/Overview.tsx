@@ -1,44 +1,43 @@
 // A project's overview: its status, its site, the key an app is configured with,
 // the commands that carry it, and the way to delete it.
 
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, deleteProject, project as readProject, projectKeys, projectSite, publishableKey } from '../api.ts'
+import { ApiError, deleteProject, projectKeys, projectSite, publishableKey } from '../api.ts'
 import { formatSize, relativeTime } from '../format.ts'
-import { commands, projectURL } from '../platform.ts'
-import { pollInterval } from '../poll.ts'
+import { projectURL } from '../platform.ts'
+import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
+import { useProject } from '../queries.ts'
+import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
-import { CopyButton, CopyRow, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
+import { CopyButton, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
 
-/** useVisible says whether the tab is showing: a hidden one asks for nothing. */
-function useVisible(): boolean {
-	const [visible, setVisible] = useState(!document.hidden)
-	useEffect(() => {
-		const onChange = (): void => setVisible(!document.hidden)
-		document.addEventListener('visibilitychange', onChange)
-		return () => document.removeEventListener('visibilitychange', onChange)
-	}, [])
-	return visible
+/** isARef says whether a path segment is a project's ref: 20 lower case letters and digits. */
+export function isARef(ref: string): boolean {
+	return /^[a-z0-9]{20}$/.test(ref)
 }
 
 export function OverviewPage(): ReactNode {
 	const { ref = '' } = useParams()
+	// A segment that is not a ref is not a project's page, and no request is sent
+	// for it: the proxy would only refuse the path.
+	if (!isARef(ref)) return <UnknownProjectPage />
+	return <Overview ref={ref} />
+}
+
+function Overview({ ref }: { ref: string }): ReactNode {
 	const { session } = useSession()
-	const visible = useVisible()
-	const shown = useQuery({
-		queryKey: ['project', ref],
-		queryFn: () => readProject(ref),
-		refetchInterval: (query) => pollInterval(query.state.data?.status ?? 'COMING_UP', !visible),
-	})
+	const shown = useProject(ref)
 	const status = shown.data?.status ?? ''
 
 	const keys = useQuery({ queryKey: ['keys', ref], queryFn: () => projectKeys(ref), enabled: healthy(status), retry: false })
 	const site = useQuery({ queryKey: ['site', ref], queryFn: () => projectSite(ref), enabled: healthy(status), retry: false })
 	const [deleting, setDeleting] = useState(false)
+	useTitle(shown.data?.name ?? 'Project')
 
 	if (shown.isPending) {
 		return (
@@ -48,15 +47,16 @@ export function OverviewPage(): ReactNode {
 			</Shell>
 		)
 	}
-	if (shown.isError) {
-		const failure = shown.error
-		// A project that does not exist, or that belongs to another organization,
-		// has the page of its own rather than an error nobody can act on.
-		if (failure instanceof ApiError && failure.status === 404) return <UnknownProjectPage />
+	// A 404 is a project that is not there, or another organization's: a page of
+	// its own, not an error nobody can act on.
+	if (shown.data === undefined) {
+		if (shown.error instanceof ApiError && shown.error.status === 404) return <UnknownProjectPage />
 		return (
 			<Shell ref={ref}>
 				<PageHeader title="Something did not work" />
-				<Notice kind="danger">{failure instanceof ApiError ? failure.message : 'the project could not be read'}</Notice>
+				<Notice kind="danger">
+					{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
+				</Notice>
 				<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
 					Try again
 				</button>
@@ -72,82 +72,101 @@ export function OverviewPage(): ReactNode {
 
 	return (
 		<Shell ref={ref}>
-			<PageHeader
-				title={project.name}
-				actions={
-					site.data !== undefined && (
-						<a className="button button-primary" href={site.data.url} target="_blank" rel="noreferrer">
-							Visit site
-						</a>
-					)
-				}
+			<RidgeHeader
+				name={project.name}
+				status={project.status}
+				ref={project.ref}
+				visit={live === undefined ? null : (site.data?.url ?? null)}
 			/>
-			<p className="muted">
-				<Status status={project.status} /> <span className="mono">{project.ref}</span>
-			</p>
 
-			<div className="cards">
-				<section className="card">
-					<div className="card-header">
-						<h2>Site</h2>
-						<Link to={`/projects/${project.ref}/site`}>All deploys</Link>
-					</div>
-					{!healthy(project.status) && <p className="muted">A site shows up once the project is healthy.</p>}
-					{healthy(project.status) && site.isError && <p className="muted">The site could not be read.</p>}
-					{healthy(project.status) && site.data !== undefined && (
-						<>
-							<p>
+			{/* A poll that fails keeps the page it has: the facts are still the last
+			    ones read, and the person is told the refresh did not happen. */}
+			{shown.error !== null && (
+				<Notice kind="warning">
+					The refresh did not happen: {shown.error instanceof ApiError ? shown.error.message : 'the console is not reachable'}.{' '}
+					<button type="button" className="button button-plain" onClick={() => void shown.refetch()}>
+						Try again
+					</button>
+				</Notice>
+			)}
+
+			<section className="card">
+				<div className="card-header">
+					<h2>Site</h2>
+					<a href={`/projects/${project.ref}/site`}>All deploys</a>
+				</div>
+				{!healthy(project.status) && <p className="muted">A site shows up once the project is healthy.</p>}
+				{healthy(project.status) && site.isError && <p className="muted">The site could not be read.</p>}
+				{healthy(project.status) && site.data !== undefined && (
+					<>
+						<p className="site-address">
+							{live === undefined ? (
+								<span className="muted">No site yet</span>
+							) : (
 								<a href={site.data.url} target="_blank" rel="noreferrer">
 									{site.data.url}
 								</a>
-							</p>
-							<dl className="facts">
-								<dt>Live deploy</dt>
-								<dd>{live === undefined ? 'nothing is live' : live.number}</dd>
-								<dt>Deployed</dt>
-								<dd>
-									{live === undefined ? '—' : `${relativeTime(live.created_at, new Date())} by ${live.created_by ?? 'unknown'}`}
-								</dd>
-								<dt>Size</dt>
-								<dd>
-									{live === undefined
-										? '—'
-										: `${live.files} ${live.files === 1 ? 'file' : 'files'}, ${formatSize(live.bytes)}`}
-								</dd>
-							</dl>
-						</>
-					)}
-				</section>
-			</div>
+							)}
+						</p>
+						<dl className="facts">
+							<dt>Live deploy</dt>
+							<dd>{live === undefined ? '—' : live.number}</dd>
+							<dt>Deployed</dt>
+							<dd>
+								{live === undefined ? '—' : `${relativeTime(live.created_at, new Date())} by ${live.created_by ?? 'unknown'}`}
+							</dd>
+							<dt>Size</dt>
+							<dd>
+								{live === undefined ? '—' : `${live.files} ${live.files === 1 ? 'file' : 'files'}, ${formatSize(live.bytes)}`}
+							</dd>
+						</dl>
+					</>
+				)}
+			</section>
 
 			<section className="card">
 				<div className="card-header">
 					<h2>Connect your app</h2>
 				</div>
-				<div className="field">
-					<label htmlFor="project-url">Project URL</label>
-				</div>
-				<CopyRow value={url} label="Copy" />
-				<div className="field">
-					<label htmlFor="publishable-key">Publishable key</label>
-				</div>
-				{key !== null ? (
-					<CopyRow value={key} label="Copy" />
-				) : (
-					<p className="muted">
-						{keys.isError
-							? keys.error instanceof ApiError
-								? keys.error.message
-								: 'the key could not be read'
-							: 'The key is there once the project is healthy.'}
-					</p>
-				)}
-				{commands(address, project.ref).map((command) => (
-					<div className="code-block" key={command}>
-						<span>{command}</span>
-						<CopyButton value={command} label="Copy" />
+				<div className="connect-fields">
+					<div className="connect-field">
+						<label htmlFor="project-url">Project URL</label>
+						<div className="input-with-copy">
+							<input id="project-url" readOnly value={url} />
+							<CopyButton value={url} label="Copy" />
+						</div>
 					</div>
-				))}
+					<div className="connect-field">
+						<label htmlFor="publishable-key">Publishable key</label>
+						{key !== null ? (
+							<div className="input-with-copy">
+								<input id="publishable-key" readOnly value={key} />
+								<CopyButton value={key} label="Copy" />
+							</div>
+						) : (
+							<input
+								id="publishable-key"
+								readOnly
+								value={
+									keys.isError
+										? keys.error instanceof ApiError
+											? keys.error.message
+											: 'the key could not be read'
+										: 'The key is there once the project is healthy.'
+								}
+								className="muted"
+							/>
+						)}
+					</div>
+				</div>
+				<div className="command-row">
+					{commands(project.ref).map((command) => (
+						<div className="code-block" key={command}>
+							<span>{command}</span>
+							<CopyButton value={command} label="Copy" />
+						</div>
+					))}
+				</div>
 			</section>
 
 			<section className="card">
@@ -162,6 +181,42 @@ export function OverviewPage(): ReactNode {
 
 			{deleting && <DeleteDialog project={project.name} ref={project.ref} onClose={() => setDeleting(false)} />}
 		</Shell>
+	)
+}
+
+// RidgeHeader is the page's header: the name, the status and the ref, the way to
+// the site, and the Sibillini ridge behind them. The ridge is decorative, so it
+// never carries a word's contrast.
+function RidgeHeader({
+	name,
+	status,
+	ref,
+	visit,
+}: {
+	name: string
+	status: string
+	ref: string
+	visit: string | null
+}): ReactNode {
+	return (
+		<header className="ridge-header">
+			<svg className="ridge" aria-hidden="true" viewBox="0 0 1040 168" preserveAspectRatio="xMidYMax slice">
+				<path className="ridge-back" d="M0 168 L0 120 L120 84 L210 110 L360 42 L470 96 L560 70 L700 128 L820 88 L930 118 L1040 92 L1040 168 Z" />
+				<path className="ridge-front" d="M420 168 L560 132 L700 60 L760 30 L838 98 L872 78 L980 136 L1040 120 L1040 168 Z" />
+			</svg>
+			<div className="ridge-text">
+				<h1>{name}</h1>
+				<p className="ridge-facts">
+					<Status status={status} />
+					<span className="mono muted">{ref}</span>
+				</p>
+			</div>
+			{visit !== null && (
+				<a className="button button-primary" href={visit} target="_blank" rel="noreferrer">
+					Visit site
+				</a>
+			)}
+		</header>
 	)
 }
 

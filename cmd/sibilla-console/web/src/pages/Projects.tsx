@@ -1,22 +1,25 @@
 // The projects page: one table per organization when there is more than one, a
-// dialog that creates a project, and the commands that sign a machine in.
+// dialog that creates a project, and the command that signs a machine in.
 
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, createProject, organizations, projectSite, type Project } from '../api.ts'
 import { relativeTime } from '../format.ts'
 import { loginCommand } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
-import { Shell, useProjects } from '../components/Shell.tsx'
-import { CopyRow, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
+import { useProjects } from '../queries.ts'
+import { useTitle } from '../useTitle.ts'
+import { Shell } from '../components/Shell.tsx'
+import { CopyButton, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
 
 export function ProjectsPage(): ReactNode {
 	const { session } = useSession()
 	const listed = useProjects()
-	const organizationList = useQuery({ queryKey: ['organizations'], queryFn: organizations })
+	const organizationList = useQuery({ queryKey: ['organizations'], queryFn: organizations, retry: false })
 	const [creating, setCreating] = useState(false)
+	useTitle('Projects')
 
 	const projects = listed.data ?? []
 	const organizationsOf = organizationList.data ?? []
@@ -31,57 +34,83 @@ export function ProjectsPage(): ReactNode {
 
 	return (
 		<Shell>
-			<PageHeader
-				title="Projects"
-				{...(organizationsOf.length === 1 && organizationsOf[0] !== undefined
-					? { eyebrow: organizationsOf[0].name }
-					: {})}
-				actions={
-					<button type="button" className="button button-primary" onClick={() => setCreating(true)}>
-						New project
-					</button>
-				}
-			/>
-			{listed.isError && (
-				<Notice kind="danger">{listed.error instanceof ApiError ? listed.error.message : 'the projects could not be read'}</Notice>
-			)}
-			{listed.isSuccess && projects.length === 0 && (
-				<div className="empty">
-					<p>This organization has no projects yet.</p>
-					<p className="muted">A project is a backend of its own: a database, sign-in, storage and functions.</p>
-				</div>
-			)}
-			{grouped.map(({ organization, projects: rows }) => (
-				<section key={organization.id}>
-					{grouped.length > 1 && <h2>{organization.name}</h2>}
-					{rows.length > 0 && (
-						<div className="table-scroll">
-							<table>
-								<thead>
-									<tr>
-										<th scope="col">Project</th>
-										<th scope="col">Status</th>
-										<th scope="col">Site</th>
-										<th scope="col">Last deploy</th>
-									</tr>
-								</thead>
-								<tbody>
-									{rows.map((project) => (
-										<ProjectRow key={project.ref} project={project} />
-									))}
-								</tbody>
-							</table>
-						</div>
-					)}
-				</section>
-			))}
-			<section className="card">
-				<div className="card-header">
+			<div className="page-column">
+				<PageHeader
+					title="Projects"
+					{...(organizationsOf.length === 1 && organizationsOf[0] !== undefined ? { eyebrow: organizationsOf[0].name } : {})}
+					actions={
+						<button
+							type="button"
+							className="button button-primary"
+							onClick={() => setCreating(true)}
+							disabled={organizationList.isPending || organizationsOf.length === 0}
+						>
+							New project
+						</button>
+					}
+				/>
+				{listed.isError && (
+					<Notice kind="danger">
+						{listed.error instanceof ApiError ? listed.error.message : 'the projects could not be read'}{' '}
+						<button type="button" className="button button-plain" onClick={() => void listed.refetch()}>
+							Try again
+						</button>
+					</Notice>
+				)}
+				{/* The dialog needs to know where the project goes: a failure here is
+				    said, and the button that would post an empty slug is off. */}
+				{organizationList.isError && (
+					<Notice kind="danger">
+						{organizationList.error instanceof ApiError
+							? organizationList.error.message
+							: 'the organizations could not be read'}{' '}
+						<button type="button" className="button button-plain" onClick={() => void organizationList.refetch()}>
+							Try again
+						</button>
+					</Notice>
+				)}
+				{listed.isSuccess && projects.length === 0 && (
+					<div className="empty">
+						<p>This organization has no projects yet.</p>
+						<p className="muted">A project is a backend of its own: a database, sign-in, storage and functions.</p>
+					</div>
+				)}
+				{grouped.map(({ organization, projects: rows }) => (
+					<section key={organization.id}>
+						{grouped.length > 1 && <h2>{organization.name}</h2>}
+						{rows.length > 0 && (
+							<div className="table-scroll">
+								<table>
+									<thead>
+										<tr>
+											<th scope="col">Project</th>
+											<th scope="col">Status</th>
+											<th scope="col">Site</th>
+											<th scope="col">Last deploy</th>
+										</tr>
+									</thead>
+									<tbody>
+										{rows.map((project) => (
+											<ProjectRow key={project.ref} project={project} />
+										))}
+									</tbody>
+								</table>
+							</div>
+						)}
+					</section>
+				))}
+				<section className="terminal-card">
 					<h2>From your terminal</h2>
-				</div>
-				<CopyRow value={loginCommand(session?.platform ?? '')} label="Copy" />
-			</section>
-			{creating && <CreateProjectDialog onClose={() => setCreating(false)} organizationSlug={organizationsOf[0]?.id ?? ''} />}
+					<code>{loginCommand(session?.platform ?? '')}</code>
+					<CopyButton value={loginCommand(session?.platform ?? '')} label="Copy" />
+				</section>
+			</div>
+			{creating && (
+				<CreateProjectDialog
+					organizations={organizationsOf}
+					onClose={() => setCreating(false)}
+				/>
+			)}
 		</Shell>
 	)
 }
@@ -102,19 +131,21 @@ function ProjectRow({ project }: { project: Project }): ReactNode {
 	return (
 		<tr>
 			<td>
-				<Link to={`/projects/${project.ref}`}>{project.name}</Link>
+				<a className="row-name" href={`/projects/${project.ref}`}>
+					{project.name}
+				</a>
 				<div className="mono muted">{project.ref}</div>
 			</td>
 			<td>
 				<Status status={project.status} />
 			</td>
-			<td>
-				{site.data !== undefined ? (
+			<td className="site-cell">
+				{live !== undefined && site.data !== undefined ? (
 					<a href={site.data.url} target="_blank" rel="noreferrer">
 						{hostOf(site.data.url)}
 					</a>
 				) : (
-					<span className="muted">{healthy(project.status) ? '—' : 'No site yet'}</span>
+					<span className="muted">No site yet</span>
 				)}
 			</td>
 			<td className="when">
@@ -133,10 +164,17 @@ function hostOf(address: string): string {
 	}
 }
 
-function CreateProjectDialog({ onClose, organizationSlug }: { onClose: () => void; organizationSlug: string }): ReactNode {
+function CreateProjectDialog({
+	organizations: choices,
+	onClose,
+}: {
+	organizations: { id: string; name: string }[]
+	onClose: () => void
+}): ReactNode {
 	const navigate = useNavigate()
 	const client = useQueryClient()
 	const [name, setName] = useState('')
+	const [organization, setOrganization] = useState(choices[0]?.id ?? '')
 	const [error, setError] = useState<string | null>(null)
 	const [busy, setBusy] = useState(false)
 
@@ -145,7 +183,7 @@ function CreateProjectDialog({ onClose, organizationSlug }: { onClose: () => voi
 		setBusy(true)
 		setError(null)
 		try {
-			const created = await createProject(organizationSlug, name.trim())
+			const created = await createProject(organization, name.trim())
 			await client.invalidateQueries({ queryKey: ['projects'] })
 			navigate(`/projects/${created.ref}`)
 		} catch (failure) {
@@ -166,16 +204,36 @@ function CreateProjectDialog({ onClose, organizationSlug }: { onClose: () => voi
 						type="text"
 						required
 						value={name}
-						placeholder="notes"
 						onChange={(event) => setName(event.target.value)}
 					/>
 				</div>
-				<p className="muted">A name, and the project is installed in about a minute.</p>
+				{/* Which organization it goes in is a question only when there is more
+				    than one answer to it. */}
+				{choices.length > 1 && (
+					<div className="field">
+						<label htmlFor="project-organization">Organization</label>
+						<select
+							id="project-organization"
+							value={organization}
+							onChange={(event) => setOrganization(event.target.value)}
+						>
+							{choices.map((one) => (
+								<option key={one.id} value={one.id}>
+									{one.name}
+								</option>
+							))}
+						</select>
+					</div>
+				)}
 				<div className="dialog-actions">
 					<button type="button" className="button button-secondary" onClick={onClose}>
 						Cancel
 					</button>
-					<button type="submit" className="button button-primary" disabled={busy || name.trim() === ''}>
+					<button
+						type="submit"
+						className="button button-primary"
+						disabled={busy || name.trim() === '' || organization === ''}
+					>
 						{busy ? 'Creating' : 'Create project'}
 					</button>
 				</div>

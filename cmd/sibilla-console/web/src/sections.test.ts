@@ -1,9 +1,9 @@
 // The project's menu: what each entry is called, where it goes, and that a
-// backend entry is a Studio page and an app entry is ours.
+// backend entry hands the browser to the server's Studio route.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { everySection, menu, pagePath, sectionFor, studioPath } from './sections.ts'
+import { everySection, menu, pagePath, studioPath } from './sections.ts'
 
 const ref = 'kxwqnbrmtzvphlgdacfe'
 
@@ -22,34 +22,23 @@ test('the menu is the mockups: App and Backend, in that order', () => {
 	)
 })
 
-test('the app entries are pages of ours and the backend ones open Studio', () => {
-	assert.equal(sectionFor('')?.kind, 'app')
-	assert.equal(sectionFor('site')?.kind, 'server')
-	assert.equal(studioPath(''), null)
-	assert.equal(studioPath('site'), null)
-	for (const slug of ['database', 'authentication', 'storage', 'functions', 'realtime']) {
-		const path = studioPath(slug) ?? ''
-		assert.ok(path !== '', `${slug} opens no Studio page`)
-		assert.ok(path.startsWith('/project/default'), `${slug} opens ${path}, which is not a Studio page`)
-	}
-})
-
-test('every Studio page is one the ticket route accepts', () => {
+test('the backend entries are the server’s section names', () => {
+	// The hand-off takes these names and nothing else: the application keeps no
+	// Studio path of its own, so a name that is not one of the server's is a 400.
+	const server = new Set(['database', 'sql', 'policies', 'users', 'storage', 'functions', 'realtime'])
 	for (const section of everySection()) {
-		if (section.studio === null) continue
-		assert.ok(section.studio.length <= 200, `${section.studio} is over 200 bytes`)
-		assert.match(section.studio, /^\/project\/default(\/[a-z0-9_-]+)*$/)
+		if (section.kind !== 'studio') continue
+		assert.ok(server.has(section.slug), `${section.label} asks for ${section.slug}, which the server does not know`)
 	}
 })
 
-test('a page path names the project and the section', () => {
-	const overview = sectionFor('') ?? { label: '', slug: '', kind: 'app' as const, studio: null }
+test('an entry of ours is a page of the application, a backend one the server’s route', () => {
+	const [overview, site, database] = everySection()
+	assert.ok(overview !== undefined && site !== undefined && database !== undefined)
+	assert.equal(overview.kind, 'overview')
 	assert.equal(pagePath(ref, overview), `/projects/${ref}`)
-	const site = sectionFor('site') ?? { label: '', slug: '', kind: 'app' as const, studio: null }
+	assert.equal(site.kind, 'server')
 	assert.equal(pagePath(ref, site), `/projects/${ref}/site`)
-})
-
-test('a section that is not in the menu has none', () => {
-	assert.equal(sectionFor('settings'), undefined)
-	assert.equal(studioPath('settings'), null)
+	assert.equal(database.kind, 'studio')
+	assert.equal(studioPath(ref, database), `/projects/${ref}/studio?section=database`)
 })

@@ -1,10 +1,15 @@
 // Where a person lands after signing in: the page they were going to, and only
-// a page of this application.
+// a page of the console.
 
-/** The pages of the application, as the router's paths. */
-const pageShapes = [/^\/projects$/, /^\/projects\/[a-z0-9]{20}$/, /^\/projects\/[a-z0-9]{20}\/site$/]
+/** The pages the console serves: the application's own, and the ones it renders. */
+const pageShapes = [
+	/^\/projects$/,
+	/^\/projects\/[a-z0-9]{20}$/,
+	/^\/projects\/[a-z0-9]{20}\/site$/,
+	/^\/access-tokens$/,
+]
 
-/** landingPath is the `next` of a sign-in when it is a page of this application. */
+/** landingPath is the `next` of a sign-in when it is a page of this console. */
 export function landingPath(next: string | null | undefined): string {
 	if (!next) return '/projects'
 	if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '/projects'

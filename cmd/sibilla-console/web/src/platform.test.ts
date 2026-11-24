@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { commands, loginCommand, projectURL, siteURL } from './platform.ts'
+import { commands, loginCommand, projectURL } from './platform.ts'
 
 const ref = 'kxwqnbrmtzvphlgdacfe'
 
@@ -12,16 +12,10 @@ test('a project answers on its own subdomain, with the port the platform has', (
 	assert.equal(projectURL('https://sibilla.example.com', ref), `https://${ref}.sibilla.example.com`)
 })
 
-test('a site answers on site.<domain>', () => {
-	assert.equal(siteURL('https://sibilla.localhost:18443', ref), `https://${ref}.site.sibilla.localhost:18443`)
-	assert.equal(siteURL('https://sibilla.example.com', ref), `https://${ref}.site.sibilla.example.com`)
+test('the login command names the real platform address', () => {
+	assert.equal(loginCommand('https://sibilla.example.com'), 'sibilla login --address https://sibilla.example.com')
 })
 
-test('the commands name the real platform address and the real ref', () => {
-	assert.equal(loginCommand('https://sibilla.example.com'), 'sibilla login --address https://sibilla.example.com')
-	assert.deepEqual(commands('https://sibilla.example.com', ref), [
-		'sibilla login --address https://sibilla.example.com',
-		`sibilla link ${ref}`,
-		'sibilla deploy ./dist',
-	])
+test('a project’s commands name the real ref, and the remote a push needs', () => {
+	assert.deepEqual(commands(ref), [`sibilla link ${ref}`, 'sibilla db push --remote', 'sibilla deploy ./dist'])
 })

@@ -12,6 +12,10 @@ test('a page of the application is where the person was going', () => {
 	assert.equal(landingPath(`/projects/${ref}/site`), `/projects/${ref}/site`)
 })
 
+test('the access tokens page is one of the pages a sign-in can land on', () => {
+	assert.equal(landingPath('/access-tokens'), '/access-tokens')
+})
+
 test('a page with a query keeps it', () => {
 	assert.equal(landingPath(`/projects/${ref}/site?x=1`), `/projects/${ref}/site?x=1`)
 })
@@ -40,7 +44,6 @@ test('a path that is not a page of the application is refused', () => {
 	for (const next of [
 		'/',
 		'/sign-in',
-		'/access-tokens',
 		'/organizations',
 		'/api/v1/projects',
 		'/_console/session',

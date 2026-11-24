@@ -63,14 +63,20 @@ export function CopyRow({ value, label }: { value: string; label: string }): Rea
 export function PageHeader({ title, eyebrow, actions }: { title: string; eyebrow?: string; actions?: ReactNode }): ReactNode {
 	return (
 		<header className="page-header">
-			{eyebrow !== undefined && <p className="eyebrow">{eyebrow}</p>}
-			<h1>{title}</h1>
+			<div className="page-header-text">
+				{eyebrow !== undefined && <p className="eyebrow">{eyebrow}</p>}
+				<h1>{title}</h1>
+			</div>
 			{actions !== undefined && <div className="actions">{actions}</div>}
 		</header>
 	)
 }
 
-/** Dialog traps the focus while it is open, gives it back, and closes on Escape. */
+/**
+ * Dialog is the platform's own modal: `showModal()` gives the focus trap, the
+ * inert page behind it, Escape and the focus back, so there is no keyboard code
+ * here. It is opened once, when it mounts.
+ */
 export function Dialog({
 	title,
 	onClose,
@@ -80,52 +86,44 @@ export function Dialog({
 	onClose: () => void
 	children: ReactNode
 }): ReactNode {
-	const panel = useRef<HTMLDivElement>(null)
+	const panel = useRef<HTMLDialogElement>(null)
 	const titleId = useId()
+	// The cleanup must not depend on the caller's inline onClose, or a render of
+	// the page around the dialog would close and reopen it, taking the focus.
+	const closing = useRef(onClose)
+	closing.current = onClose
 
 	useEffect(() => {
-		const opened = document.activeElement as HTMLElement | null
-		const first = panel.current?.querySelector<HTMLElement>('input, button, select, textarea, a[href]')
-		first?.focus()
-
-		const onKey = (event: KeyboardEvent): void => {
-			if (event.key === 'Escape') {
-				event.preventDefault()
-				onClose()
-				return
-			}
-			if (event.key !== 'Tab' || panel.current === null) return
-			// The focus stays inside: the dialog is the whole page while it is open.
-			const focusable = [...panel.current.querySelectorAll<HTMLElement>('input, button, select, textarea, a[href]')].filter(
-				(element) => !element.hasAttribute('disabled'),
-			)
-			if (focusable.length === 0) return
-			const firstOne = focusable[0]
-			const lastOne = focusable[focusable.length - 1]
-			if (firstOne === undefined || lastOne === undefined) return
-			if (event.shiftKey && document.activeElement === firstOne) {
-				event.preventDefault()
-				lastOne.focus()
-			} else if (!event.shiftKey && document.activeElement === lastOne) {
-				event.preventDefault()
-				firstOne.focus()
-			}
+		const element = panel.current
+		if (element === null) return
+		if (!element.open) element.showModal()
+		const onCancel = (event: Event): void => {
+			event.preventDefault()
+			closing.current()
 		}
-
-		document.addEventListener('keydown', onKey)
+		element.addEventListener('cancel', onCancel)
 		return () => {
-			document.removeEventListener('keydown', onKey)
-			opened?.focus()
+			element.removeEventListener('cancel', onCancel)
+			if (element.open) element.close()
 		}
-	}, [onClose])
+	}, [])
 
 	return (
-		<>
-			<div className="dialog-backdrop" />
-			<div className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={panel}>
-				<h2 id={titleId}>{title}</h2>
-				{children}
-			</div>
-		</>
+		<dialog className="dialog" aria-labelledby={titleId} ref={panel}>
+			<h2 id={titleId}>{title}</h2>
+			{children}
+		</dialog>
+	)
+}
+
+/**
+ * ServerPage is a link to a page the Go server renders, which the router does not
+ * own: it is a full navigation, not a client-side route.
+ */
+export function ServerPage({ href, className, children }: { href: string; className?: string; children: ReactNode }): ReactNode {
+	return (
+		<a className={className} href={href}>
+			{children}
+		</a>
 	)
 }

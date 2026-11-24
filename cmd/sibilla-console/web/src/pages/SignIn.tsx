@@ -5,17 +5,39 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { landingPath } from '../landing.ts'
 import { useSession } from '../session.tsx'
+import { useTitle } from '../useTitle.ts'
 import { Notice } from '../components/ui.tsx'
 
 export function SignInPage(): ReactNode {
-	const { session, loading, error, signIn } = useSession()
+	const { session, loading, error, unreachable, signIn, retry } = useSession()
 	const [params] = useSearchParams()
 	const [email, setEmail] = useState('')
 	const [password, setPassword] = useState('')
 	const [busy, setBusy] = useState(false)
 	const next = landingPath(params.get('next'))
+	useTitle('Sign in')
 
 	if (!loading && session !== null) return <Navigate to={next} replace />
+
+	// A console that cannot be asked is not a console nobody signed in to: saying
+	// so is the difference between "sign in again" and "the platform is down".
+	if (unreachable !== null) {
+		return (
+			<div className="sign-in">
+				<p className="brand">
+					<img src="/static/mark.svg" alt="" width="20" height="20" />
+					Sibilla
+				</p>
+				<div className="page-header">
+					<h1>The console is not reachable</h1>
+				</div>
+				<Notice kind="danger">{unreachable}</Notice>
+				<button type="button" className="button button-secondary" onClick={retry}>
+					Try again
+				</button>
+			</div>
+		)
+	}
 
 	async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
 		event.preventDefault()
@@ -28,7 +50,7 @@ export function SignInPage(): ReactNode {
 	return (
 		<div className="sign-in">
 			<p className="brand">
-				<img src="/static/mark.svg" alt="" width="16" height="16" />
+				<img src="/static/mark.svg" alt="" width="20" height="20" />
 				Sibilla
 			</p>
 			<div className="page-header">
