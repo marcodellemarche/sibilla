@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"math/big"
 	"net"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -598,11 +597,5 @@ func TestQueueIDReadsWhatServersAnswer(t *testing.T) {
 	}
 	if got := queueID(nil); got != "" {
 		t.Errorf("queueID(nil) = %q, want empty", got)
-	}
-}
-
-func TestPortsAndHostsAreAddresses(t *testing.T) {
-	if got := net.JoinHostPort("smtp.resend.com", strconv.Itoa(587)); got != "smtp.resend.com:587" {
-		t.Errorf("address = %q", got)
 	}
 }

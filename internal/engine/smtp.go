@@ -15,7 +15,8 @@ import (
 // code.
 const SMTPSecretName = "sibilla-smtp"
 
-// SMTPCAKey is the Secret's key holding that authority.
+// SMTPCAKey is the Secret's key holding the authority of a mail server no
+// public one signs.
 const SMTPCAKey = "ca.crt"
 
 // SMTPConfigured says whether the platform sends mail with credentials.

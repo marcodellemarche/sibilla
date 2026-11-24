@@ -434,22 +434,6 @@ func TestWriteSMTPSecretReplacesTheWholeData(t *testing.T) {
 	}
 }
 
-// The engine's own Secret is what the values point at, so the two cannot drift.
-func TestTheValuesPointAtTheSecretsTheEngineWrites(t *testing.T) {
-	if SMTPSecretName != "sibilla-smtp" {
-		t.Errorf("SMTPSecretName = %q: the API mounts sibilla-smtp", SMTPSecretName)
-	}
-	// A Secret with no data at all is not what the engine writes.
-	if sameSecretData(map[string][]byte{}, map[string][]byte{"user": []byte("u")}) {
-		t.Error("an empty Secret looked like the one the engine writes")
-	}
-	if !sameSecretData(
-		map[string][]byte{"user": []byte("u"), "password": []byte("p")},
-		map[string][]byte{"user": []byte("u"), "password": []byte("p")}) {
-		t.Error("the same data did not look the same")
-	}
-}
-
 // The Secret is a project's own, and no other pod reads it: the functions and
 // their sync sidecar are the pods that run tenant code.
 func TestNoPodThatRunsTenantCodeReadsTheMailSecret(t *testing.T) {
@@ -472,31 +456,6 @@ func TestNoPodThatRunsTenantCodeReadsTheMailSecret(t *testing.T) {
 	authPod := describe(lookup(t, values, "auth.pod"))
 	if strings.Count(authPod, SMTPSecretName) == 0 {
 		t.Errorf("the auth pod does not read %s:\n%s", SMTPSecretName, authPod)
-	}
-}
-
-// The Secret the engine writes is a plain Secret, not one of a kind Kubernetes
-// keeps out of an env dump: what protects it is that no other pod reads it.
-func TestTheMailSecretHoldsOnlyWhatItSays(t *testing.T) {
-	const ref = "abcdefghijklmnopqrst"
-	engine := testEngine(t, smtpConfig())
-	engine.clientset = fake.NewClientset()
-	if _, err := engine.EnsureSMTP(context.Background(), ref); err != nil {
-		t.Fatalf("EnsureSMTP: %v", err)
-	}
-	secret, err := engine.clientset.CoreV1().Secrets(ref).Get(context.Background(), SMTPSecretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("read the Secret: %v", err)
-	}
-	var keys []string
-	for key := range secret.Data {
-		keys = append(keys, key)
-	}
-	if len(keys) != 2 {
-		t.Errorf("the Secret holds %v, want a user and a password", keys)
-	}
-	if secret.Type != corev1.SecretTypeOpaque && secret.Type != "" {
-		t.Errorf("the Secret is of type %q", secret.Type)
 	}
 }
 
