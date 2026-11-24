@@ -589,3 +589,72 @@ func TestSiteFilesNameABodyTheProjectHolds(t *testing.T) {
 		t.Errorf("the constraint is %q, want site_files_body_fkey", pgErr.ConstraintName)
 	}
 }
+
+// TestSiteBodiesAreNeverReadAcrossProjects is the serving path's version of the
+// same promise: a body is named by a digest within a project, so a project that
+// ships the same bytes as another has a row of its own, and one project's
+// digest never reads the other's content.
+func TestSiteBodiesAreNeverReadAcrossProjects(t *testing.T) {
+	s, url := openWithURL(t)
+	ctx := context.Background()
+	f := newFixture(t, s, 5)
+	mine := healthyProject(t, s, f, "mine")
+	other := healthyProject(t, s, f, "other")
+
+	shared := "the same bytes in both sites"
+	deploySite(t, s, f.actor, mine.Ref, map[string]string{"index.html": shared})
+	deploySite(t, s, f.actor, other.Ref, map[string]string{"index.html": shared})
+
+	digest := store.SiteDigest([]byte(shared))
+	for _, ref := range []string{mine.Ref, other.Ref} {
+		// The serving path reads what the deploy names, and gets it.
+		file, err := s.SiteFileAt(ctx, ref, 1, "index.html")
+		if err != nil {
+			t.Fatalf("read the file of %s: %v", ref, err)
+		}
+		if file.SHA256 != digest {
+			t.Errorf("%s names the body %s, want %s", ref, file.SHA256, digest)
+		}
+		body, err := s.SiteBodyAt(ctx, ref, file.SHA256, 0, file.Size)
+		if err != nil {
+			t.Fatalf("read the body of %s: %v", ref, err)
+		}
+		if string(body) != shared {
+			t.Errorf("the body of %s is %q", ref, body)
+		}
+	}
+
+	// Each project holds a row of its own: the same content is not shared
+	// between tenants.
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, ref := range []string{mine.Ref, other.Ref} {
+		var rows int
+		if err := conn.QueryRow(ctx,
+			"select count(*) from site_bodies where project_ref = $1", ref).Scan(&rows); err != nil {
+			t.Fatalf("count the bodies of %s: %v", ref, err)
+		}
+		if rows != 1 {
+			t.Errorf("%s holds %d bodies, want 1 of its own", ref, rows)
+		}
+	}
+
+	// A project whose own row is gone cannot read another's, even with the
+	// right digest: the lookup is keyed by both.
+	if _, err := conn.Exec(ctx, "delete from site_files where project_ref = $1", other.Ref); err != nil {
+		t.Fatalf("clear the files of the other project: %v", err)
+	}
+	if _, err := conn.Exec(ctx, "delete from site_bodies where project_ref = $1", other.Ref); err != nil {
+		t.Fatalf("clear the bodies of the other project: %v", err)
+	}
+	if _, err := s.SiteBodyAt(ctx, other.Ref, digest, 0, 4); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a project read a body it does not hold: err = %v, want ErrNotFound", err)
+	}
+	// And the first project still reads its own.
+	if _, err := s.SiteBodyAt(ctx, mine.Ref, digest, 0, 4); err != nil {
+		t.Errorf("the first project lost its own body: %v", err)
+	}
+}

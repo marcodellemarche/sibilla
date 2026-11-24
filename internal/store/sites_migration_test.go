@@ -12,8 +12,8 @@ import (
 
 // TestMigrationBumpsEveryProjectNotDeleted is item 6 of the brief: the
 // migration that adds the sites tables makes every project that is not deleted
-// take the new auth default, a project still creating included, so nothing is
-// left pending afterwards and the reconciler applies it on its next pass.
+// take the new auth default, a project still creating included, so the
+// reconciler's next pass applies it. A deleted project is left alone.
 func TestMigrationBumpsEveryProjectNotDeleted(t *testing.T) {
 	ctx := context.Background()
 	url := pgtest.New(t)
