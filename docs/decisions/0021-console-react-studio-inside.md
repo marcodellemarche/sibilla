@@ -19,5 +19,5 @@ The spike (`../../spikes/console-react/FINDINGS.md`) showed that it works in Chr
 - The proxy answers `frame-ancestors https://console.<domain>` on Studio hosts. It never just removes the directive: a project's own site is on the same domain and runs tenant code.
 - The address that opens a Studio page takes a path only, never an address of another host.
 - The stylesheet depends on Studio's markup, so it belongs to the pinned version, and the e2e suite checks that the header and the menu are hidden. A failing check blocks an upgrade of the image.
-- Each section opened loads Studio again, a few seconds the first time.
+- Each section opened loads Studio again: 2.5 to 4 s to a table's rows on a development machine, once the proxy stops reading the Envoy credential on every request (it takes 27 s before that).
 - The container image build gains a Node stage and a lockfile.
