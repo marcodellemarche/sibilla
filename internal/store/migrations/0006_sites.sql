@@ -12,6 +12,19 @@ create table site_deploys (
     primary key (project_ref, number)
 );
 
+-- One row per distinct content within a project, so two deploys that ship the
+-- same file keep one copy. The body is stored out of line: reading a range of
+-- it reads only that range.
+create table site_bodies (
+    project_ref text not null references projects (ref) on delete cascade,
+    sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+    size bigint not null check (size >= 0),
+    body bytea not null,
+    primary key (project_ref, sha256)
+);
+
+alter table site_bodies alter column body set storage external;
+
 create table site_files (
     project_ref text not null,
     deploy_number integer not null,
@@ -25,21 +38,9 @@ create table site_files (
     sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
     size bigint not null check (size >= 0),
     primary key (project_ref, deploy_number, path),
-    foreign key (project_ref, deploy_number) references site_deploys (project_ref, number) on delete cascade
+    foreign key (project_ref, deploy_number) references site_deploys (project_ref, number) on delete cascade,
+    constraint site_files_body_fkey foreign key (project_ref, sha256) references site_bodies (project_ref, sha256)
 );
-
--- One row per distinct content within a project, so two deploys that ship the
--- same file keep one copy. The body is stored out of line: reading a range of
--- it reads only that range.
-create table site_bodies (
-    project_ref text not null references projects (ref) on delete cascade,
-    sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
-    size bigint not null check (size >= 0),
-    body bytea not null,
-    primary key (project_ref, sha256)
-);
-
-alter table site_bodies alter column body set storage external;
 
 -- Which deploy a visitor gets, or none yet.
 create table project_sites (

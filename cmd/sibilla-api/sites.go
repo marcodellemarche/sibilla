@@ -153,7 +153,10 @@ func (a *api) handleSiteRollback(w http.ResponseWriter, r *http.Request, user st
 	case errors.Is(err, store.ErrDeployNotFound):
 		writeError(w, http.StatusNotFound, rollbackMessage(err))
 		return
-	case errors.Is(err, store.ErrNoLiveDeploy), errors.Is(err, store.ErrDeployLive), errors.Is(err, store.ErrProjectNotHealthy):
+	case errors.Is(err, store.ErrProjectNotHealthy):
+		writeError(w, http.StatusConflict, "the project is not ready any more, so nothing was rolled back")
+		return
+	case errors.Is(err, store.ErrNoLiveDeploy), errors.Is(err, store.ErrDeployLive):
 		writeError(w, http.StatusConflict, rollbackMessage(err))
 		return
 	case errors.Is(err, store.ErrInvalidInput):

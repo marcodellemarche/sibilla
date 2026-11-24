@@ -47,7 +47,7 @@ One gzipped tar of the built folder itself: `index.html` has to be at its root. 
 |---|---|
 | the compressed body | 100 MiB |
 | the unpacked archive | 100 MiB |
-| everything else gzip produces: headers, PAX records, padding | 8 MiB on top |
+| everything else gzip produces: headers, PAX records, padding | 24 MiB on top |
 | one file | 25 MiB |
 | files in a deploy | 5000 |
 | a path | 1024 bytes |
