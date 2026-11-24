@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sibilla/internal/store"
 )
@@ -756,5 +759,54 @@ func TestStudioFrameLogsOneLineForAPageWithNoHead(t *testing.T) {
 	}
 	if lines != 1 {
 		t.Fatalf("the log has %d lines about the page:\n%s", lines, logged.String())
+	}
+}
+
+// TestStudioFrameUpgradePassesThrough keeps a WebSocket upgrade out of the
+// page editor: the frame writer wraps the connection, so it has to hand the
+// hijack to the reverse proxy unchanged.
+func TestStudioFrameUpgradePassesThrough(t *testing.T) {
+	_, handler, s, fake := studioFrameAPI(t)
+	ref, _, token := studioProject(t, s, "studio-upgrade@example.com", "studio-upgrade")
+
+	// The upstream answers 101 and then speaks on the connection, which is what
+	// a WebSocket handshake does.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			t.Errorf("upstream saw no Upgrade header")
+		}
+		conn, buffer, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("upstream cannot hijack: %v", err)
+			return
+		}
+		defer conn.Close()
+		_, _ = buffer.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = buffer.Flush()
+	}))
+	t.Cleanup(upstream.Close)
+	fake.setEnvoyURL(upstream.URL)
+
+	cookie := sessionFor(t, handler, ref, token, "/project/default")
+	proxy := httptest.NewServer(handler)
+	t.Cleanup(proxy.Close)
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(proxy.URL, "http://"))
+	if err != nil {
+		t.Fatalf("dial the proxy: %v", err)
+	}
+	defer conn.Close()
+	request := "GET /project/default HTTP/1.1\r\nHost: " + ref + ".studio." + testProjectDomain +
+		"\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-Fetch-Dest: iframe\r\nCookie: " + studioCookie + "=" + cookie + "\r\n\r\n"
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatalf("write the handshake: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	answer, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	if !strings.Contains(answer, "101") {
+		t.Fatalf("the handshake answered %q", strings.TrimSpace(answer))
 	}
 }
