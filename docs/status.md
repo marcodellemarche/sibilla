@@ -75,7 +75,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `29c9d88`, the merge of task 036 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 65 of 65 twice |
 | `66ff886`, the blue as the main action | `make check` |
 | `492d48e`, the merge of task 037 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 74 of 74 twice, plus a third e2e on the kept environment |
-| MERGE_SHA, the merge of task 038 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 81 of 81 twice |
+| `da187ed`, the merge of task 038 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 81 of 81 twice |
 
 ## Open questions
 

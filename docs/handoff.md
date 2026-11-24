@@ -72,6 +72,8 @@ CI: GitHub Actions does not start (billing). Marco answered to push `main` on th
 
 ## Do next
 
+Housekeeping first: the merge of 038 was pushed from its worktree, so the main checkout may be behind `origin/main` (`git pull --ff-only` before reading anything), and `.worktrees/038-sibilla-deploy` (clean, merged) is still there to remove with `git worktree remove`. The local environment is down. Start `env-up` with at least 27 GB free and no other builds.
+
 Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 038:
 
 1. Task 039, the console's Site page (Marco's names: the entry and the page are "Site", the list inside is "Deploys", deploys by number; Go templates, no redesign): address, live deploy, the list with who and when, rollback, how to deploy with `sibilla deploy`. The console on `tokens.css` (only the tokens). It is also where the hard-coded project URL and CLI hint of `cmd/sibilla-console/templates/project.html` get fixed. Its page can replace the hint "run sibilla rollback with no number" for an unknown deploy number.
