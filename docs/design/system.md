@@ -162,18 +162,25 @@ atlas  rtbqwnkzmvlsxhdaepfc  upgrading  https://rtbqwnkzmvlsxhdaepfc.sibilla.exa
 
 ### A step, running and finished
 
-On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result. A site answers on its own host, `<ref>.site.<domain>` (decision 0020), and the CLI prints the address the API answered with:
+On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result. A site answers on its own host, `<ref>.site.<domain>` (decision 0020), and the CLI prints the address the API answered with, next to the project and the number of the deploy that is live:
 
 ```
 ▂▅▂▁▁▁ deploying notes
-✓ notes is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
+✓ notes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
 ```
 
 The finished step uses the UTF-8 check mark when the locale is UTF-8, and `+` otherwise. Off a terminal the same two steps are two plain lines, which is what a CI log should hold:
 
 ```
 deploying notes
-notes is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
+notes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
+```
+
+`sibilla rollback` prints the same one line, with the number it moved to and no step of its own, because a rollback moves one row and is visible at once:
+
+```
+$ sibilla rollback
+✓ notes (deploy 3) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
 ```
 
 ### An error
@@ -182,6 +189,14 @@ notes is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
 $ sibilla deploy .
 error: the project notes (pmvbcrkztlqshdawgxfe) is not ready yet
        run sibilla projects to watch it, or wait a minute and try again
+```
+
+A folder the platform would refuse is refused before anything is sent, and every path is named in one error:
+
+```
+$ sibilla deploy dist
+error: the folder holds 2 paths a deploy cannot take: .env (a path in the archive cannot hold a segment starting with a dot), assets/.git (a path in the archive cannot hold a segment starting with a dot)
+       remove them from the built folder and run sibilla deploy again
 ```
 
 The exit code is 1. Nothing is printed on stdout.

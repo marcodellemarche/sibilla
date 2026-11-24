@@ -1,6 +1,6 @@
 # Sites
 
-A project's static site: the upload, the routes, the lookup and the headers. Decision 0020 is the design; this file is what a client and an operator see.
+A project's static site: the upload, the routes, the lookup and the headers. Decision 0020 is the design; this file is what a client and an operator see. A person deploys with `sibilla deploy <dir>` and goes back with `sibilla rollback [number]`, which build the archive this file describes and check it before sending it: `spec/cli.md`.
 
 ## Where a site answers
 
@@ -52,7 +52,7 @@ One gzipped tar of the built folder itself: `index.html` has to be at its root. 
 | files in a deploy | 5000 |
 | a path | 1024 bytes |
 
-A refusal is 400, or 413 for a size, and its message names the path. The rules:
+A refusal is 400, or 413 for a size, and its message names the path. The rules, which are `internal/siterules` so the API and the CLI apply the same ones:
 
 - directories are skipped; anything else that is not a regular file is refused (a symlink, a device, a hard link);
 - a leading `./` is dropped;
