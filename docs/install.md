@@ -57,11 +57,13 @@ Copy the bundle to the server, unpack it, run the script:
 ```sh
 tar -xzf sibilla-<version>-<arch>.tar.gz
 sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
-  --smtp-host smtp.example.com --smtp-port 587 --smtp-sender Sibilla \
+  --smtp-host smtp.resend.com --smtp-port 587 --smtp-sender Sibilla \
+  --smtp-from noreply@sibilla.example.com \
+  --smtp-user resend --smtp-password-file /root/resend.key \
   --acme-email me@example.com
 ```
 
-For a test install with a mail catcher instead of a real SMTP server, pass `--with-test-mail`: Mailpit answers at `mail.<domain>` and every project's auth sends its mail there.
+For a test install with a mail catcher instead of a real SMTP server, pass `--with-test-mail`: Mailpit answers at `mail.<domain>` and every project's auth sends its mail there, with no credentials.
 
 | Option | Meaning |
 |---|---|
@@ -69,11 +71,48 @@ For a test install with a mail catcher instead of a real SMTP server, pass `--wi
 | `--admin-email <e>` | the first user, and the address its password belongs to |
 | `--with-test-mail` | install Mailpit at `mail.<domain>` |
 | `--smtp-host <h>`, `--smtp-port <p>`, `--smtp-sender <name>` | where a project's auth sends mail, when it is not the test catcher |
+| `--smtp-from <address>` | the sender address mail carries; `admin@<domain>` by default |
+| `--smtp-user <u>`, `--smtp-password-file <file>` | the credentials the mail server asks for, both or neither; the file must not be readable by anybody but you, and it is read once |
 | `--acme-email <e>` | get the certificates from Let's Encrypt; it writes to this address about the account |
 | `--tls-cert <file>`, `--tls-key <file>` | a certificate you bring (PEM, chain included) and its key, instead of Let's Encrypt |
 | `--fix-firewall` | let the pod and service networks through this host's firewall, and keep the rules across a reboot |
 
 Every name under the domain must resolve to the server, at the API, the console, the project hosts, the Studio hosts and the site hosts. A wildcard `*.<domain>` record covers the projects, the Studio hosts and the site hosts; the API and console are two more records, or part of the same wildcard.
+
+### Mail through Resend
+
+Resend is the provider the install is checked against: it takes SMTP with a user and a password, and the password is an API key rather than a mailbox password.
+
+1. Verify the domain mail comes from at `resend.com/domains`, adding the DNS records it shows. The sender address has to be on that domain: `admin@<domain>` is, `noreply@<domain>` is too once you have verified it.
+2. Create an API key with the sending permission alone (`Sending access`), so a leaked key cannot read your contacts or delete the domain.
+3. Write the key to a file only root reads, and install:
+
+```sh
+sudo install -m 600 /dev/null /root/resend.key
+sudo sh -c 'read -r key && printf %s "$key" > /root/resend.key'   # paste the key, then Enter
+sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
+  --smtp-host smtp.resend.com --smtp-port 587 --smtp-sender Sibilla \
+  --smtp-from noreply@sibilla.example.com \
+  --smtp-user resend --smtp-password-file /root/resend.key \
+  --acme-email me@example.com
+```
+
+Port 587 and 2587 speak STARTTLS, 465 and 2465 TLS from the first byte. The install keeps whichever you pass: 587 is the one to use. Port 2465 is not in the pinned GoTrue's list of implicit-TLS ports (only 465 is), so pass it as a STARTTLS port instead, or pass 465.
+
+The password is never in a Helm value, a log, a command line or the install record: it goes into the Secret `sibilla-smtp` in `sibilla-system` on stdin, the API reads it from there, and the engine copies it into each project's own Secret `sibilla-smtp`. The install record in `/var/lib/sibilla/install.env` keeps the host, the port, the user and the address, and nothing else.
+
+After the install, send one message with the platform's own settings:
+
+```sh
+sudo k3s kubectl exec -n sibilla-system deploy/sibilla-api -- \
+  /sibilla-api admin test-mail --to you@example.com
+```
+
+It prints every line the server answered and the queue id it gave the message, or the exact refusal: `535 5.7.8 authentication failed` for a wrong key, `550 5.1.1 ... Recipient address rejected` for an address the domain does not have. The password is in none of those lines. The same command is what a project's auth does, so a message it sends is one a project can send.
+
+To rotate the key, write the new one to the file and run the same install command with the new file: it replaces the Secret, restarts the API, and the reconciler restarts every project's auth with the new credentials within a minute. Running it again with the same file changes nothing.
+
+A mail server whose certificate no public authority signs is not a case the install takes: Resend's is publicly signed, and so is every provider's you would reach from the internet.
 
 ### The architectures
 
@@ -137,9 +176,10 @@ The script:
 3. Checks the host's firewall, and writes the kubelet's resolv.conf, without the host's search domains.
 4. Installs k3s `v1.37.2+k3s1` as a systemd unit and waits for the node. On a cgroup v1 host it also tells the kubelet to accept it.
 5. Imports `images.tar` into k3s's containerd.
-6. Installs the operator chart, then HTTPS (the redirect on port 80, the read timeout an upload needs, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console, the sites server and the router are ready.
-7. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).
-8. Prints the console URL, the API URL and where the password is.
+6. Writes the mail credentials into the Secret `sibilla-smtp`, with a generation the reconciler uses to bring every project to them.
+7. Installs the operator chart, then HTTPS (the redirect on port 80, the read timeout an upload needs, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console, the sites server and the router are ready.
+8. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).
+9. Prints the console URL, the API URL, where the password is, and the `test-mail` command.
 
 Run it a second time with the same arguments and it says the install is already there and changes nothing. Run it with different arguments on a machine that already has Sibilla and it refuses, because changing the domain under a live install would break every project's URLs.
 
@@ -156,6 +196,7 @@ Run it a second time with the same arguments and it says the install is already 
 | The first user's password | `/var/lib/sibilla/admin-password`, root only |
 | Its access token | `/var/lib/sibilla/admin-token`, root only |
 | What the install recorded | `/var/lib/sibilla/install.env` |
+| One test message, through the platform's own mail settings | `k3s kubectl exec -n sibilla-system deploy/sibilla-api -- /sibilla-api admin test-mail --to <address>` |
 
 The console signs in with the first user's address and that password. An access token for the CLI comes from the console's access-token page, or from `sibilla-api admin bootstrap` in the API pod.
 

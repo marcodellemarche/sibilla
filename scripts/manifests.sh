@@ -3,11 +3,12 @@
 # and a server install deploy the same files, with the placeholders filled in.
 
 # What makes Mailpit require STARTTLS and a password: the local environment's
-# SIBILLA_E2E_SMTP_AUTH=1 path, which is the same path a real provider takes.
+# SIBILLA_E2E_SMTP_AUTH=1 path, the same one a real provider takes. The
+# password is in the Secret alone, never in the pod's args.
 MAILPIT_SMTP_USER=${MAILPIT_SMTP_USER:-sibilla}
 MAILPIT_SMTP_PASSWORD=${MAILPIT_SMTP_PASSWORD:-sibilla-test-mail-password}
 MAILPIT_TLS_DIR=${MAILPIT_TLS_DIR:-/etc/smtp-tls}
-MAILPIT_TLS_SECRET=${MAILPIT_TLS_SECRET:-smtp-tls}
+MAILPIT_TLS_SECRET=${MAILPIT_TLS_SECRET:-mailpit-tls}
 
 # escape_replacement makes a value safe on the right side of a sed s||| call.
 escape_replacement() {
@@ -84,16 +85,16 @@ fill_auth_blocks() {
 	' "$template" >"$output"
 }
 
-# mailpit_auth_args is what makes Mailpit require STARTTLS and a password, so
-# the local environment runs the path a real provider does. The certificate is
-# signed by the environment's own authority, mounted from the Secret below.
+# mailpit_auth_args is what makes Mailpit require STARTTLS and a password. The
+# certificate and the password file come from the Secret below, so the password
+# is in no argument and in no pod spec.
 mailpit_auth_args() {
 	printf '            - "--smtp-tls-cert"\n'
 	printf '            - "%s/tls.crt"\n' "$MAILPIT_TLS_DIR"
 	printf '            - "--smtp-tls-key"\n'
 	printf '            - "%s/tls.key"\n' "$MAILPIT_TLS_DIR"
-	printf '            - "--smtp-auth"\n'
-	printf '            - "%s:%s"\n' "$MAILPIT_SMTP_USER" "$MAILPIT_SMTP_PASSWORD"
+	printf '            - "--smtp-auth-file"\n'
+	printf '            - "%s/auth"\n' "$MAILPIT_TLS_DIR"
 }
 
 # mailpit_auth_volumes mounts the certificate Mailpit serves and the authority

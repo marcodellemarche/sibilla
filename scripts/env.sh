@@ -24,7 +24,7 @@ inotify_limit=/proc/sys/fs/inotify/max_user_instances
 # suite runs a magic link through credentials. The default is the open catcher.
 smtp_auth=${SIBILLA_E2E_SMTP_AUTH:-0}
 smtp_credentials_dir=""
-mailpit_tls_secret=smtp-tls
+mailpit_tls_secret=mailpit-tls
 # mailpit_ca is the authority the catcher's certificate is signed with, which
 # the platform hands every project. write_mailpit_tls sets it.
 mailpit_ca=""
@@ -444,10 +444,14 @@ write_mailpit_tls() {
 		die "cannot make the Mailpit certificate"
 	}
 	rm -f "$config" "$cache/mailpit.csr" "$cache/mailpit-ca.srl"
+	# The password is in the Secret alone: Mailpit reads it as a file, so no
+	# pod spec and no argument carries it.
+	local auth="$cache/mailpit-auth"
+	(umask 077 && printf '%s:%s\n' "$MAILPIT_SMTP_USER" "$MAILPIT_SMTP_PASSWORD" >"$auth")
 	kubectl create secret generic -n "$system_ns" "$mailpit_tls_secret" \
-		--from-file=tls.crt="$cert" --from-file=tls.key="$key" \
+		--from-file=tls.crt="$cert" --from-file=tls.key="$key" --from-file=auth="$auth" \
 		--dry-run=client -o yaml | kubectl apply -f - >/dev/null ||
-		die "cannot write the Mailpit certificate"
+		die "cannot write the Mailpit certificate and password"
 	mailpit_ca="$authority"
 }
 
