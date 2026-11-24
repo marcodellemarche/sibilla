@@ -305,6 +305,9 @@ func (c *cli) session() (session, error) {
 	if c.platformURL != "" {
 		client.BaseURL = c.platformURL
 	}
+	if c.tuneClient != nil {
+		c.tuneClient(client)
+	}
 	return session{dir: dir, platform: platform, client: client}, nil
 }
 

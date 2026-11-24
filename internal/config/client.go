@@ -31,6 +31,15 @@ type Client struct {
 	BaseURL string
 	token   string
 	http    *http.Client
+	// site is the client of the site routes: no timeout of its own, because an
+	// upload is watched byte by byte instead, and the same refusal to follow a
+	// redirect.
+	site *http.Client
+	// timeout, stall and answer are the client's three limits, which a test
+	// shrinks: the ordinary request, and the upload's two.
+	timeout time.Duration
+	stall   time.Duration
+	answer  time.Duration
 }
 
 // NewClient builds the client of a platform. caPath, when it is not empty, is a
@@ -58,6 +67,9 @@ func NewClient(address Address, token, caPath string) (*Client, error) {
 		address: address,
 		BaseURL: address.API(),
 		token:   token,
+		timeout: requestTimeout,
+		stall:   uploadStall,
+		answer:  uploadAnswer,
 		http: &http.Client{
 			Transport: transport,
 			Timeout:   requestTimeout,
@@ -65,7 +77,26 @@ func NewClient(address Address, token, caPath string) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		},
+		site: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}, nil
+}
+
+// SetUploadTimeouts replaces the upload's two limits, which is what a test that
+// cannot wait a minute does.
+func (c *Client) SetUploadTimeouts(stall, answer time.Duration) {
+	c.stall, c.answer = stall, answer
+}
+
+// SetRequestTimeout replaces the ordinary request timeout, so a test can prove
+// that an upload is not under it.
+func (c *Client) SetRequestTimeout(timeout time.Duration) {
+	c.timeout = timeout
+	c.http.Timeout = timeout
 }
 
 // Error is a request the platform refused or did not answer. Message is what
@@ -73,6 +104,9 @@ func NewClient(address Address, token, caPath string) (*Client, error) {
 type Error struct {
 	Message string
 	Hint    string
+	// Status is the HTTP status of a refusal the platform sent, and 0 for
+	// everything else, so a caller can tell the kinds of refusal apart.
+	Status int
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -137,10 +171,7 @@ func (c *Client) get(path string, into any) error {
 
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
-		return &Error{
-			Message: "the platform refused the access token",
-			Hint:    "make a new one in the console at " + c.address.AccessTokens() + " and run sibilla login again",
-		}
+		return c.unauthorized()
 	case response.StatusCode >= 300 && response.StatusCode < 400:
 		return c.notAPlatform(fmt.Sprintf("it answered the redirect %s", response.Status))
 	case response.StatusCode == http.StatusNotFound:
@@ -156,6 +187,14 @@ func (c *Client) get(path string, into any) error {
 		return c.notAPlatform("its answer is not JSON: " + firstLine(body))
 	}
 	return nil
+}
+
+// unauthorized is the answer of every route behind the token.
+func (c *Client) unauthorized() error {
+	return &Error{
+		Message: "the platform refused the access token",
+		Hint:    "make a new one in the console at " + c.address.AccessTokens() + " and run sibilla login again",
+	}
 }
 
 // notAPlatform is the answer of a server that is not this platform's API, which

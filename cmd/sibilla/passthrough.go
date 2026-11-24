@@ -274,7 +274,7 @@ func (c *cli) link(args []string) int {
 		return c.fail(err)
 	}
 
-	ref, err := findProject(projects, name)
+	ref, err := findProject(projects, name, "link")
 	if err != nil {
 		return c.fail(err)
 	}
@@ -285,8 +285,9 @@ func (c *cli) link(args []string) int {
 }
 
 // findProject is the exact ref first, then the exact name. A name two projects
-// share is an error that lists the refs, so a person can pick one.
-func findProject(projects []config.Project, wanted string) (string, error) {
+// share is an error that lists the refs, so a person can pick one. command is the
+// one that asked, which is what the hint names.
+func findProject(projects []config.Project, wanted, command string) (string, error) {
 	for _, project := range projects {
 		if project.Ref == wanted {
 			return project.Ref, nil
@@ -311,8 +312,12 @@ func findProject(projects []config.Project, wanted string) (string, error) {
 	for _, project := range named {
 		refs = append(refs, project.Ref)
 	}
+	hint := "run sibilla link with the ref of the one you mean: " + strings.Join(refs, ", ")
+	if command != "link" {
+		hint = "run sibilla " + command + " --project with the ref of the one you mean: " + strings.Join(refs, ", ")
+	}
 	return "", &config.Error{
 		Message: fmt.Sprintf("%d projects are named %q", len(named), wanted),
-		Hint:    "run sibilla link with the ref of the one you mean: " + strings.Join(refs, ", "),
+		Hint:    hint,
 	}
 }

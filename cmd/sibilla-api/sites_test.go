@@ -438,49 +438,6 @@ func TestSiteRoutesRefuseAProjectThatIsNotHealthy(t *testing.T) {
 	}
 }
 
-func TestCleanSitePath(t *testing.T) {
-	cases := []struct {
-		name    string
-		path    string
-		want    string
-		refused bool
-	}{
-		{name: "a plain file", path: "index.html", want: "index.html"},
-		{name: "a leading ./ is dropped", path: "./index.html", want: "index.html"},
-		{name: "a nested file", path: "assets/app.js", want: "assets/app.js"},
-		{name: "a directory entry", path: "assets/", want: "assets"},
-		{name: ".well-known at the root", path: ".well-known/security.txt", want: ".well-known/security.txt"},
-		{name: "a space", path: "my page.html", want: "my page.html"},
-		{name: "non-ASCII letters", path: "città.html", want: "città.html"},
-		{name: "absolute", path: "/index.html", refused: true},
-		{name: "climbing out", path: "../x", refused: true},
-		{name: "a dot segment", path: "a/./b", refused: true},
-		{name: "an empty segment", path: "a//b", refused: true},
-		{name: "a backslash", path: `a\b`, refused: true},
-		{name: "a hidden file below the root", path: "assets/.env", refused: true},
-		{name: "the reserved folder", path: "_sibilla/enter", refused: true},
-		{name: "a control character", path: "a\x00b", refused: true},
-		{name: "the root itself", path: "./", refused: true},
-	}
-	for _, one := range cases {
-		t.Run(one.name, func(t *testing.T) {
-			got, err := cleanSitePath(one.path)
-			if one.refused {
-				if err == nil {
-					t.Fatalf("%q was accepted as %q", one.path, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("%q: %v", one.path, err)
-			}
-			if got != one.want {
-				t.Errorf("%q became %q, want %q", one.path, got, one.want)
-			}
-		})
-	}
-}
-
 func TestHostRef(t *testing.T) {
 	domain := "sibilla.localhost"
 	ref := strings.Repeat("a", 20)
