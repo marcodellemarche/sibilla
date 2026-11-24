@@ -135,6 +135,9 @@ env-down:
 e2e-deps:
 	@$(E2E_DEPS)
 
+# The Studio frame test drives Playwright's Chromium, which the first run
+# downloads into .cache/ms-playwright; run.ts does it, so a clone needs only
+# npm and the network once.
 e2e:
 	@$(MAKE) --no-print-directory env-up
 	@$(E2E_DEPS)

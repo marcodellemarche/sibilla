@@ -62,7 +62,7 @@ These are for the console and live outside `/v1/`, so the Management API surface
 | `GET /platform/access-tokens` | 200 with the caller's own tokens, newest first, revoked and expired ones included; never a plaintext |
 | `POST /platform/access-tokens` | 201 with the token and its plaintext, the only time it exists; `name` is required, `expires_in_hours` is optional (0 means no expiry) |
 | `DELETE /platform/access-tokens/{id}` | 200 when it is the caller's own token; 404 for another user's token, the same as one that does not exist |
-| `POST /platform/projects/{ref}/studio-ticket` | 200 with `ticket` and the `url` the browser takes it to; 404 for a project the user cannot see; 409 while the project is not healthy |
+| `POST /platform/projects/{ref}/studio-ticket` | 200 with `ticket` and the `url` the browser takes it to; 404 for a project the user cannot see; 409 while the project is not healthy; 400 for a `path` that is not a page of a project's Studio |
 
 An unknown email and a wrong password cost the same time (a dummy argon2id verify runs for the unknown email) and answer the same body, so the route says nothing about which accounts exist.
 
@@ -75,18 +75,35 @@ Each project's stock Studio is served on a host of its own, `<ref>.studio.<domai
 The hand-off has three steps.
 
 1. The project page's "Open Studio" link goes to `GET /projects/{ref}/studio` on the console, which calls `POST /platform/projects/{ref}/studio-ticket` with the user's token.
-2. The API makes a one-time ticket (60 seconds, bound to the ref and to the console token that asked for it) and answers the address `https://<ref>.studio.<domain>/_sibilla/enter?ticket=...`; the console redirects the browser there.
-3. The API spends the ticket, sets a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie on the Studio host, and redirects to `/`. From then on the API proxies every request on that host to the project's Envoy, adding the Envoy basic auth credential from `<fullname>-envoy-auth` and dropping any `WWW-Authenticate` from the answer, so the browser never sees the credential and never gets a basic auth prompt.
+2. The API makes a one-time ticket (60 seconds, bound to the ref, to the console token that asked for it and to the page the browser lands on) and answers the address `https://<ref>.studio.<domain>/_sibilla/enter?ticket=...`; the console redirects the browser there.
+3. The API spends the ticket, sets a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie on the Studio host, and redirects to the ticket's page: `/` when it named none. From then on the API proxies every request on that host to the project's Envoy, adding the Envoy basic auth credential from `<fullname>-envoy-auth` and dropping any `WWW-Authenticate` from the answer, so the browser never sees the credential and never gets a basic auth prompt.
 
 A Studio session lives in the API's memory, tied to the user, the project and the console token that asked for the ticket. It ends when its console token is revoked or expires, or when the user leaves the organization: the API checks on a request and caches the answer for at most 30 seconds, so signing out of the console closes Studio within that window. A request for a host, a project or a session that does not check out is `403`, never a redirect, so the answer says nothing about which projects exist. Studio's streaming answers and its WebSocket upgrades are passed through unchanged.
 
 Tickets and Studio sign-ins go in the audit log as `studio.ticket_issued` and `studio.signed_in`, with no ticket, session id or credential in the details.
 
+### The page a ticket asks for
+
+The ticket route takes an optional JSON body, `{"path": "/project/default/editor"}`. The path is kept with the ticket on the server and `/_sibilla/enter` redirects to it, so nothing in the address the browser sees can choose where it goes: a `path` in the query of the ticket route or of the enter changes nothing.
+
+A path is accepted only when it starts with `/project/default`, followed by nothing or by `/` and plain segments of letters, digits, `-` and `_`, at most 200 bytes, with no query, no fragment and no percent sign. Anything else is 400 with a message saying the shape. No body, `{}` or an empty path is `/`, as before.
+
+### In a frame, and in a tab
+
+Every answer of a Studio host, the API's own pages and refusals included, drops `X-Frame-Options` and has its `frame-ancestors` replaced with the console's origin, exactly, with the platform's public port when it has one. An answer with no policy gets one holding that directive alone, and the rest of an upstream policy is kept, several `Content-Security-Policy` headers included. It is replaced and not removed because the console and Studio are on the same site: the cookie is sent in a frame of any host of the domain, a project's own site included, and that site runs tenant code.
+
+When the request carries `Sec-Fetch-Dest: iframe` and the answer is HTML with status 200, the proxy adds two files right after the opening `<head ...>` tag: a script that sets `localStorage.theme` to `dark` when it is not set, and a stylesheet. Both are embedded in the API and served on the Studio host under `/_sibilla/`, with a hash of their bytes in the name, `Cache-Control: public, max-age=31536000, immutable`, and their own `Content-Type`; neither needs a session. Upstream is asked for an uncompressed body for such a request (`Accept-Encoding: identity`) and no conditional header is sent, and `Content-Length`, `ETag` and `Content-Encoding` of the edited answer are dropped. At most the first 64 KiB are read, where the tag has to be: a page whose `<head>` is not there passes through unchanged and one line is logged. Every HTML answer carries `Vary: Sec-Fetch-Dest`. A WebSocket upgrade and a streaming answer are never a page and are passed through as they are.
+
+The stylesheet hides Studio's own header (`header.h-11`), its icon rail (`div.group.peer:has(> div > [data-sidebar="sidebar"])`) and its promotion card (`div.fixed.bottom-4.right-4`); the menu inside a section stays, because it is where a section's pages are. It sets Studio's color variables to the dark values of `docs/design/tokens.css`: `--hue: 248`, `--chroma: .014` and `--surface: .2` give our backgrounds, and `--primary`, `--primary-solid` and its hover and foreground give our blue. A Go test fails when a value in the stylesheet and its token disagree.
+
+The rules depend on Studio's markup, so they belong to the pinned version (`STUDIO` in `deploy/versions.env`): `e2e/test/studio-frame.test.ts` fails when an upgrade moves the header, the rail or the primary button, and an upgrade of the image has to pass it.
+
 ## Limits
 
 - Sign-in has no rate limit and no lockout: a password can be guessed at the speed argon2id allows.
 - Sessions live in the console's memory; an expired one is dropped when it is next used, not before.
-- Every page answers with `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other site can frame it.
+- Every console page answers with `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other site can frame it. A Studio host names the console instead, so the console may frame Studio and nothing else may.
+- The frame's stylesheet reads Studio's markup, so it is tied to the pinned image and an upgrade has to pass the browser test.
 - The notices live in the console's memory with the sessions: a restart forgets them with everything else.
 - Studio sessions and tickets live in the API's memory: an API restart signs everyone out of Studio, like the console.
 - Studio starts with its project and costs its memory whether or not anyone opens it. Starting it on demand is still an option (decision 0003).

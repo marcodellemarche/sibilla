@@ -31,6 +31,7 @@ type Versions struct {
 	MailpitImage            string
 	PlatformPostgresImage   string
 	ProjectPostgresVersion  string
+	StudioImage             string
 	SibillaAPIBuildImage    string
 	SibillaAPIRuntimeImage  string
 	CliShadowPostgresImage  string
@@ -67,6 +68,7 @@ var required = []string{
 	"MAILPIT_IMAGE",
 	"PLATFORM_POSTGRES_IMAGE",
 	"PROJECT_POSTGRES_VERSION",
+	"STUDIO",
 	"SIBILLA_API_BUILD_IMAGE",
 	"SIBILLA_API_RUNTIME_IMAGE",
 	"CLI_SHADOW_POSTGRES_IMAGE",
@@ -130,6 +132,7 @@ func Load() (Versions, error) {
 		SibillaAPIBuildImage:    values["SIBILLA_API_BUILD_IMAGE"],
 		SibillaAPIRuntimeImage:  values["SIBILLA_API_RUNTIME_IMAGE"],
 		CliShadowPostgresImage:  values["CLI_SHADOW_POSTGRES_IMAGE"],
+		StudioImage:             values["STUDIO"],
 		EdgeRuntimeImage:        values["EDGE_RUNTIME_IMAGE"],
 		CliBundlerImage:         values["CLI_BUNDLER_IMAGE"],
 		McpServerVersion:        values["MCP_SERVER_VERSION"],

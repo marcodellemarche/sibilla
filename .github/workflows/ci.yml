@@ -75,6 +75,7 @@ jobs:
             .cache/bin
             .cache/shellcheck-*
             .cache/local-env/bin
+            .cache/ms-playwright
             e2e/node_modules
           key: ci-e2e-${{ hashFiles('e2e/package-lock.json', 'Makefile', 'deploy/versions.env') }}
       - name: Cache the CLI's shadow Postgres and its bundler image
@@ -100,6 +101,12 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           docker image prune -af >/dev/null
           df -h /
+      - name: Install the browser the Studio frame test drives
+        # Playwright's Chromium, the same one run.ts downloads on a laptop, plus
+        # the system libraries it needs. The cache above keeps it between runs.
+        run: |
+          make e2e-deps
+          (cd e2e && PLAYWRIGHT_BROWSERS_PATH="$PWD/../.cache/ms-playwright" node_modules/.bin/playwright install --with-deps chromium)
       - name: make e2e
         run: make e2e
       - name: Collect diagnostics
