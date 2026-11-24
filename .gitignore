@@ -7,3 +7,5 @@ dist/
 bin/
 .worktrees/
 .cache/
+# Binaries a bare go build leaves in the root.
+/sibilla-*
