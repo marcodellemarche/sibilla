@@ -219,14 +219,16 @@ func askForPlainBody(r *http.Request) {
 // <head> tag. At most studioFrameHeadLimit bytes are read; a page with no <head>
 // in reach, and anything that is not HTML with 200, pass through unchanged.
 func framePage(res *http.Response) error {
+	// A stream, an upgrade and a page that is not a page are left whole: only
+	// HTML with 200 has a head to put the tags in.
+	if res.StatusCode != http.StatusOK || !isHTML(res.Header.Get("Content-Type")) {
+		return nil
+	}
 	body, err := plainBody(res)
 	if err != nil {
 		return err
 	}
 	res.Body = body
-	if res.StatusCode != http.StatusOK || !isHTML(res.Header.Get("Content-Type")) {
-		return nil
-	}
 
 	buffered, rest, err := readHead(body)
 	if err != nil {

@@ -135,15 +135,17 @@ func TestStudioFramePath(t *testing.T) {
 	})
 
 	t.Run("a ticket with no path lands on the root", func(t *testing.T) {
-		rec := do(t, handler, http.MethodPost, "/platform/projects/"+ref+"/studio-ticket", token, "{}")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("the ticket route answered %d: %s", rec.Code, rec.Body.String())
-		}
-		answer := decodeJSON[studioTicketResponse](t, rec)
-		entered := httptest.NewRecorder()
-		handler.ServeHTTP(entered, studioRequest(http.MethodGet, ref, studioEnterPath, answer.Ticket, ""))
-		if got := entered.Header().Get("Location"); got != "/" {
-			t.Fatalf("the enter redirected to %q, want /", got)
+		for _, body := range []string{"{}", `{"path": ""}`, `{"path": null}`} {
+			rec := do(t, handler, http.MethodPost, "/platform/projects/"+ref+"/studio-ticket", token, body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("the ticket route answered %d for %q: %s", rec.Code, body, rec.Body.String())
+			}
+			answer := decodeJSON[studioTicketResponse](t, rec)
+			entered := httptest.NewRecorder()
+			handler.ServeHTTP(entered, studioRequest(http.MethodGet, ref, studioEnterPath, answer.Ticket, ""))
+			if got := entered.Header().Get("Location"); got != "/" {
+				t.Fatalf("the enter for %q redirected to %q, want /", body, got)
+			}
 		}
 	})
 
@@ -206,9 +208,11 @@ func TestStudioFramePath(t *testing.T) {
 	})
 
 	t.Run("a body that is not JSON is refused", func(t *testing.T) {
-		rec := do(t, handler, http.MethodPost, "/platform/projects/"+ref+"/studio-ticket", token, "not json")
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("the ticket route answered %d, want 400", rec.Code)
+		for _, body := range []string{"not json", `{"path": 3}`, `{"path": ["/project/default"]}`, strings.Repeat(" ", 1<<17)} {
+			rec := do(t, handler, http.MethodPost, "/platform/projects/"+ref+"/studio-ticket", token, body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("the ticket route answered %d for %q, want 400", rec.Code, body[:min(len(body), 40)])
+			}
 		}
 	})
 
@@ -318,6 +322,36 @@ func TestStudioFrameAncestors(t *testing.T) {
 			if got := frameAncestorsOf(t, policy); got != want {
 				t.Fatalf("a policy's frame-ancestors is %q, want %q: %q", got, want, policy)
 			}
+		}
+	})
+
+	t.Run("every HTML answer says it varies by the frame header", func(t *testing.T) {
+		newFrameUpstream(t, fake, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Vary", "Accept-Encoding")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("<html><head></head><body>no</body></html>"))
+		})
+		cookie := sessionFor(t, handler, ref, token, "/project/default")
+		for _, answer := range []*httptest.ResponseRecorder{
+			tabPage(t, handler, ref, "/project/default", cookie),
+			framedPage(t, handler, ref, "/project/default", cookie),
+		} {
+			vary := answer.Header().Get("Vary")
+			if !strings.Contains(vary, "Accept-Encoding") || !strings.Contains(vary, frameDestHeader) {
+				t.Fatalf("Vary is %q, want the upstream's token and %s", vary, frameDestHeader)
+			}
+		}
+	})
+
+	t.Run("an answer that is not HTML says nothing about the frame header", func(t *testing.T) {
+		newFrameUpstream(t, fake, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte("console.log(1)"))
+		})
+		cookie := sessionFor(t, handler, ref, token, "/project/default")
+		if got := framedPage(t, handler, ref, "/static/app.js", cookie).Header().Get("Vary"); strings.Contains(got, frameDestHeader) {
+			t.Fatalf("a script's answer carries Vary %q", got)
 		}
 	})
 
