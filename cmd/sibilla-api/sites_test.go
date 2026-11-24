@@ -10,8 +10,11 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
+
+	"sibilla/internal/store"
 )
 
 // tarOf builds the archive a client uploads: one entry per path, in the order
@@ -507,3 +510,105 @@ func TestSiteLogsNoRequest(t *testing.T) {
 }
 
 var _ = io.Discard
+
+// TestSiteDeployHoldsOneBodyAtATime proves the upload never keeps the archive:
+// reading it leaves no more of it on the heap than one file, and the store is
+// handed one body at a time.
+func TestSiteDeployHoldsOneBodyAtATime(t *testing.T) {
+	// Twelve MiB of files that compress to almost nothing: keeping the archive
+	// would show up as twelve MiB on the heap.
+	var entries []tarEntry
+	for i := range 3 {
+		entries = append(entries, tarEntry{
+			path: fmt.Sprintf("big/%d.bin", i),
+			body: strings.Repeat(string(rune('a'+i)), 4<<20),
+		})
+	}
+	entries = append(entries, tarEntry{path: "index.html", body: "hi"})
+	packed := tarOf(t, entries...)
+	entries = nil
+	if len(packed) > 64<<10 {
+		t.Fatalf("the archive is %d bytes compressed, which is not the test's", len(packed))
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	request := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(packed))
+	request.Header.Set("Content-Type", "application/gzip")
+	archive, err := readSiteArchive(httptest.NewRecorder(), request)
+	if err != nil {
+		t.Fatalf("read the archive: %v", err)
+	}
+	defer archive.Close()
+
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if grown := int64(after.HeapAlloc) - int64(before.HeapAlloc); grown > 2<<20 {
+		t.Errorf("reading the archive left %d bytes on the heap, want at most one file of 4 MiB", grown)
+	}
+
+	// The bodies come one at a time, in the order the archive holds them.
+	var seen []string
+	err = archive.Bodies(func(sha string, size int64, body []byte) error {
+		if int64(len(body)) != size {
+			t.Errorf("a body of %d bytes was handed over as %d", len(body), size)
+		}
+		if sha != store.SiteDigest(body) {
+			t.Errorf("the body handed over is not the one %s names", sha)
+		}
+		seen = append(seen, sha)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("read the bodies: %v", err)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("%d bodies were handed over, want the four files", len(seen))
+	}
+}
+
+// TestSiteDeployRefusesAnArchiveOfDirectories is the other half of the bound: a
+// walk of entries that are not files is finite, and answers 413 rather than
+// running for as long as the archive can be padded.
+func TestSiteDeployRefusesAnArchiveOfDirectories(t *testing.T) {
+	handler, s, _ := newProjectAPI(t)
+	_, token, org := userWithOrg(t, s, "one@example.com", "one")
+	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
+
+	// Directory entries with a long name each: they compress to almost nothing
+	// and unpack to far more than the limit plus the allowance for headers.
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	if err := writer.WriteHeader(&tar.Header{Name: "index.html", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2}); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	if _, err := writer.Write([]byte("hi")); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	name := strings.Repeat("d", 1000)
+	for i := range 60000 {
+		header := &tar.Header{
+			Name:     fmt.Sprintf("%s/%d/", name, i),
+			Typeflag: tar.TypeDir,
+			Mode:     0o755,
+		}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatalf("write a directory: %v", err)
+		}
+	}
+	_ = writer.Close()
+	packed := gzipOf(t, archive.Bytes())
+	if len(packed) > maxSiteUpload {
+		t.Fatalf("the archive is %d bytes compressed, which is not a bomb", len(packed))
+	}
+
+	rec := uploadSite(t, handler, created.Ref, token, "application/gzip", packed)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("answered %d, want 413: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "MiB") {
+		t.Errorf("the message does not say what the limit is: %s", rec.Body.String())
+	}
+}

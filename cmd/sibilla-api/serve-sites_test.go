@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ type fakeSiteStore struct {
 	fileError error
 	bodyError error
 	// reads counts the bodies read, so a test can prove one request reads one
-	// deploy.
+	// deploy and that a large file is not fetched in pieces of 32 KiB.
 	reads int
 	// liveReads counts the live lookups.
 	liveReads int
@@ -348,8 +349,11 @@ func TestSiteServesALargeFileInChunks(t *testing.T) {
 	if rec.Body.Len() != len(content) {
 		t.Fatalf("body is %d bytes, want %d", rec.Body.Len(), len(content))
 	}
-	if sites.reads < len(content)/chunkSize {
-		t.Errorf("the body was read in %d pieces, want at least %d", sites.reads, len(content)/chunkSize)
+	// io.Copy asks 32 KiB at a time; the reader keeps a 256 KiB chunk, so the
+	// queries are the chunks and not the copies.
+	if want := len(content) / chunkSize; sites.reads > want+2 {
+		t.Errorf("the body was read in %d queries, want about %d (one per %d KiB chunk)",
+			sites.reads, want, chunkSize>>10)
 	}
 }
 
@@ -421,5 +425,123 @@ func TestSiteContentTypes(t *testing.T) {
 		if got := siteContentType(name); got != want {
 			t.Errorf("siteContentType(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// TestSiteRedirectIsEscaped is item 8: a folder whose name holds a character a
+// URL gives a meaning to must redirect to that folder, not to another address.
+func TestSiteRedirectIsEscaped(t *testing.T) {
+	folders := []string{"a?b", "a#b", "50% off", "with space", "città"}
+	files := map[string]string{"index.html": "<h1>home</h1>"}
+	for _, folder := range folders {
+		files[folder+"/index.html"] = "<h1>" + folder + "</h1>"
+	}
+	handler := newTestSitesHandler(newFakeSiteStore(testSiteRef, 1, files))
+
+	for _, folder := range folders {
+		rec := siteAnswers(t, handler, siteRequest(testSiteRef, "/"+url.PathEscape(folder), "*/*"))
+		if rec.Code != http.StatusPermanentRedirect {
+			t.Fatalf("%q answered %d, want 308", folder, rec.Code)
+		}
+		location := rec.Header().Get("Location")
+		// The location names the folder, and it is a path: a `?` or a `#` in
+		// it is escaped, so a browser asks for the folder and not for another
+		// address.
+		want := "/" + url.PathEscape(folder) + "/"
+		if location != want {
+			t.Errorf("%q redirected to %q, want %q", folder, location, want)
+		}
+		// And following it serves the folder's own index.
+		followed := siteAnswers(t, handler, siteRequest(testSiteRef, location, "*/*"))
+		if followed.Code != http.StatusOK || followed.Body.String() != "<h1>"+folder+"</h1>" {
+			t.Errorf("following %q answered %d %q", location, followed.Code, followed.Body.String())
+		}
+	}
+}
+
+// TestSiteRedirectIsRevalidated is item 9: a browser keeps a 308 for good, so
+// the redirect carries the headers a file does and a later deploy is not stuck
+// behind it.
+func TestSiteRedirectIsRevalidated(t *testing.T) {
+	files := map[string]string{"index.html": "<h1>home</h1>", "docs/index.html": "<h1>docs</h1>"}
+	handler := newTestSitesHandler(newFakeSiteStore(testSiteRef, 1, files))
+
+	rec := siteAnswers(t, handler, siteRequest(testSiteRef, "/docs", "*/*"))
+	if rec.Code != http.StatusPermanentRedirect {
+		t.Fatalf("status = %d, want 308", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=0, must-revalidate" {
+		t.Errorf("Cache-Control = %q, want the one a file carries", got)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("X-Content-Type-Options is not nosniff")
+	}
+}
+
+// TestSite404IsAlwaysWhole is item 11: the deploy's own 404.html is a whole 404,
+// never a 304 of it and never a range of it.
+func TestSite404IsAlwaysWhole(t *testing.T) {
+	files := map[string]string{"index.html": "<h1>home</h1>", "404.html": "<h1>gone</h1>"}
+	handler := newTestSitesHandler(newFakeSiteStore(testSiteRef, 1, files))
+
+	// A 404 carries no ETag, so nothing can revalidate it; a range a browser
+	// might still send must not turn it into a 206 either.
+	first := siteAnswers(t, handler, siteRequest(testSiteRef, "/missing", "*/*"))
+	if etag := first.Header().Get("ETag"); etag != "" {
+		t.Fatalf("the 404 carries an ETag %q, which a browser could revalidate it with", etag)
+	}
+
+	req := siteRequest(testSiteRef, "/missing", "*/*")
+	req.Header.Set("If-None-Match", `"`+store.SiteDigest([]byte(files["404.html"]))+`"`)
+	req.Header.Set("Range", "bytes=0-3")
+	rec := siteAnswers(t, handler, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404: a conditional request turned the 404 into something else", rec.Code)
+	}
+	if rec.Body.String() != files["404.html"] {
+		t.Errorf("body = %q, want the whole 404.html", rec.Body.String())
+	}
+}
+
+// TestSiteHealthOnlyOnItsPath is item 13: a host that is not a site's answers
+// the probe and nothing else, so a stray record does not make the server look
+// like it serves something there.
+func TestSiteHealthOnlyOnItsPath(t *testing.T) {
+	handler := newTestSitesHandler(newFakeSiteStore(testSiteRef, 1, map[string]string{"index.html": "hi"}))
+
+	for _, path := range []string{"/", "/index.html", "/anything"} {
+		rec := siteAnswers(t, handler, httptest.NewRequest(http.MethodGet, "http://api."+testProjectDomain+path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s on a host that is not a site's answered %d, want 404", path, rec.Code)
+		}
+	}
+	rec := siteAnswers(t, handler, httptest.NewRequest(http.MethodGet, "http://api."+testProjectDomain+"/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /healthz answered %d, want 200", rec.Code)
+	}
+}
+
+// TestSiteServesAProjectThatIsUpgrading is item 6: only a project that is going
+// away or gone is a 404, so an upgrade does not take a site down.
+func TestSiteServesAProjectThatIsUpgrading(t *testing.T) {
+	handler, s, _ := newProjectAPI(t)
+	ctx := context.Background()
+	_, token, org := userWithOrg(t, s, "one@example.com", "one")
+	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
+
+	rec := uploadSite(t, handler, created.Ref, token, "application/gzip", tarOf(t, tarEntry{path: "index.html", body: "hi"}))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("the deploy answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := s.SetProjectStatus(ctx, store.SystemActor, created.Ref, store.ProjectUpgrading); err != nil {
+		t.Fatalf("move to upgrading: %v", err)
+	}
+
+	site, err := s.LiveSiteFor(ctx, created.Ref)
+	if err != nil {
+		t.Fatalf("an upgrading project is not served: %v", err)
+	}
+	if site.Deploy != 1 {
+		t.Errorf("deploy = %d, want 1", site.Deploy)
 	}
 }

@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"sibilla/internal/store"
 )
 
@@ -496,5 +499,93 @@ func TestSiteAuditNamesTheNumberFilesAndBytes(t *testing.T) {
 	}
 	if rolled["from"] != float64(2) || rolled["to"] != float64(1) {
 		t.Errorf("rollback event = %v, want from 2 to 1", rolled)
+	}
+}
+
+// TestDeploySiteRefusesAProjectThatMovedOn is item 4: the route checks the
+// status before an upload that can take minutes, and the store checks it again
+// under the lock, or a deploy lands on a project that is going away and leaves
+// bodies nobody removes.
+func TestDeploySiteRefusesAProjectThatMovedOn(t *testing.T) {
+	for _, status := range []store.ProjectStatus{store.ProjectDeleting, store.ProjectDeleted, store.ProjectCreating} {
+		t.Run(string(status), func(t *testing.T) {
+			s := open(t)
+			ctx := context.Background()
+			f := newFixture(t, s, 3)
+			project := healthyProject(t, s, f, "site")
+
+			if status == store.ProjectDeleting {
+				if _, err := s.SetProjectStatus(ctx, f.actor, project.Ref, store.ProjectDeleting); err != nil {
+					t.Fatalf("move to deleting: %v", err)
+				}
+			} else {
+				deleteProject(t, s, f.actor, project.Ref)
+			}
+
+			_, input := siteFiles(map[string]string{"index.html": "one"})
+			_, err := s.DeploySite(ctx, f.actor, project.Ref, input)
+			if !errors.Is(err, store.ErrProjectNotHealthy) {
+				t.Fatalf("err = %v, want ErrProjectNotHealthy", err)
+			}
+
+			// Nothing was stored, so nothing is left behind.
+			site, err := s.ProjectSite(ctx, project.Ref)
+			if err != nil {
+				t.Fatalf("read the site: %v", err)
+			}
+			if site.LiveDeploy != nil || len(site.Deploys) != 0 {
+				t.Fatalf("the refused deploy left a site: %+v", site)
+			}
+		})
+	}
+}
+
+// TestRollbackSiteRefusesAProjectThatMovedOn is the same check on the other
+// write: a rollback of a project that is going away changes nothing.
+func TestRollbackSiteRefusesAProjectThatMovedOn(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	f := newFixture(t, s, 3)
+	project := healthyProject(t, s, f, "site")
+	deploySite(t, s, f.actor, project.Ref, map[string]string{"index.html": "one"})
+	deploySite(t, s, f.actor, project.Ref, map[string]string{"index.html": "two"})
+
+	if _, err := s.SetProjectStatus(ctx, f.actor, project.Ref, store.ProjectDeleting); err != nil {
+		t.Fatalf("move to deleting: %v", err)
+	}
+	if _, err := s.RollbackSite(ctx, f.actor, project.Ref, 1); !errors.Is(err, store.ErrProjectNotHealthy) {
+		t.Fatalf("err = %v, want ErrProjectNotHealthy", err)
+	}
+}
+
+// TestSiteFilesNameABodyTheProjectHolds is item 5: the foreign key on
+// (project_ref, sha256) refuses a file whose content the project does not have,
+// so the serving path can never look for a body that is not there.
+func TestSiteFilesNameABodyTheProjectHolds(t *testing.T) {
+	s, url := openWithURL(t)
+	ctx := context.Background()
+	f := newFixture(t, s, 3)
+	project := healthyProject(t, s, f, "site")
+	deploySite(t, s, f.actor, project.Ref, map[string]string{"index.html": "one"})
+
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	missing := strings.Repeat("0", 64)
+	_, err = conn.Exec(ctx,
+		`insert into site_files (project_ref, deploy_number, path, sha256, size)
+		 values ($1, 1, 'orphan.txt', $2, 1)`, project.Ref, missing)
+	if err == nil {
+		t.Fatal("a file naming a body the project does not hold was accepted")
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		t.Fatalf("err = %v, want a foreign key violation", err)
+	}
+	if pgErr.ConstraintName != "site_files_body_fkey" {
+		t.Errorf("the constraint is %q, want site_files_body_fkey", pgErr.ConstraintName)
 	}
 }
