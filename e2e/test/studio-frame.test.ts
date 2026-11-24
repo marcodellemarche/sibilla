@@ -23,11 +23,11 @@ const platformToken = target().platformToken()
 // holds: Studio's own menu names every section, so a word of the menu would
 // pass on every page.
 const pages: { path: string; word: string }[] = [
-	{ path: '/project/default/editor', word: 'Table Editor' },
+	{ path: '/project/default/editor', word: 'Search tables' },
 	{ path: '/project/default/sql/new', word: 'Search queries' },
 	{ path: '/project/default/database/policies', word: 'Automatically enable Row Level Security' },
-	{ path: '/project/default/auth/users', word: 'No users in your project' },
-	{ path: '/project/default/storage/files', word: 'Create a file bucket' },
+	{ path: '/project/default/auth/users', word: 'Add user' },
+	{ path: '/project/default/storage/files', word: 'New bucket' },
 	{ path: '/project/default/functions', word: 'Run server-side logic' },
 	{ path: '/project/default/realtime/inspector', word: 'Join a channel' },
 ]
