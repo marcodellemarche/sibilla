@@ -48,6 +48,10 @@ const errors: string[] = []
 // signed in to, so those are expected and counted apart from the page's errors.
 const notices: string[] = []
 let refusedSessions = 0
+// broken counts the answers this run broke on purpose, which the browser notices
+// like any other: the failed poll, the refused sign-out and the unreachable
+// console of the tests below.
+let broken = 0
 // bodies is every answer the browser read, so the run can prove no access token
 // and no secret key is in one.
 const bodies: string[] = []
@@ -340,6 +344,68 @@ test('a sign-in lands on the access tokens page when that is where the person wa
 	assert.match((await page.textContent('body')) ?? '', /Create an access token/, 'the sign-in did not land on the access tokens page')
 })
 
+test('a poll that fails keeps the page and says the refresh did not happen', async () => {
+	const one = await aHealthyProject()
+	await page.goto(`${platform.consolePublicUrl}/projects/${one}`)
+	await page.waitForSelector('h1')
+	const name = (await page.textContent('h1')) ?? ''
+
+	// The next polls of this project fail: the page keeps what it read and says
+	// so, with a way to try again, rather than replacing itself with an error.
+	broken++
+	await context.route(`**/api/v1/projects/${one}`, (route) =>
+		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform is having a bad day' }) }),
+	)
+	try {
+		await page.waitForSelector('.notice-warning:has-text("did not happen")', { timeout: 40_000 })
+		assert.match((await page.textContent('body')) ?? '', /the platform is having a bad day/, 'the notice is not the API’s message')
+		assert.equal(await page.textContent('h1'), name, 'the page lost its project when a poll failed')
+		assert.equal(await page.locator('.notice-warning button:has-text("Try again")').count(), 1, 'the notice offers no way to try again')
+	} finally {
+		await context.unroute(`**/api/v1/projects/${one}`)
+	}
+})
+
+test('a sign-out the console refuses leaves the person signed in', async () => {
+	const { email, password } = consoleCredentials()
+	await signIn(page, email, password)
+	await page.waitForSelector('h1:has-text("Projects")')
+
+	broken++
+	await context.route('**/_console/sign-out', (route) =>
+		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform API is not reachable' }) }),
+	)
+	try {
+		await page.click('.site-header button:has-text("Sign out")')
+		await page.waitForSelector('.notice-danger:has-text("still signed in")', { timeout: 30_000 })
+		assert.match((await page.textContent('body')) ?? '', /still signed in/, 'the page does not say the sign-out did not happen')
+		assert.equal(new URL(page.url()).pathname, '/projects', `a refused sign-out landed on ${page.url()}`)
+		// The session and its token are still there, which is what the message says.
+		await page.reload()
+		await page.waitForSelector('h1:has-text("Projects")')
+	} finally {
+		await context.unroute('**/_console/sign-out')
+	}
+})
+
+test('a console that cannot be asked says so instead of showing the sign-in form', async () => {
+	broken++
+	await context.route('**/_console/session', (route) =>
+		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the console is not reachable' }) }),
+	)
+	try {
+		await page.goto(`${platform.consolePublicUrl}/projects`)
+		await page.waitForSelector('h1:has-text("The console is not reachable")', { timeout: 30_000 })
+		assert.match((await page.textContent('body')) ?? '', /the console is not reachable/, 'the page does not say what is wrong')
+		assert.equal(await page.locator('button:has-text("Try again")').count(), 1, 'the page offers no way to try again')
+	} finally {
+		await context.unroute('**/_console/session')
+	}
+	// With the console back, the retry lands on the page the person asked for.
+	await page.click('button:has-text("Try again")')
+	await page.waitForSelector('h1:has-text("Projects")', { timeout: 30_000 })
+})
+
 test('at 390 px no page scrolls sideways and the menu opens and closes', async () => {
 	const { email, password } = consoleCredentials()
 	await page.setViewportSize({ width: 390, height: 844 })
@@ -432,10 +498,13 @@ test('the run reached no host but the console’s and the project’s Studio, an
 		}
 	}
 	// The browser writes a notice of its own for every answer outside 2xx, and
-	// two of them are the answers this run asked for: the session route's 401 to
-	// a page nobody signed in to, and the 404 of a project that is not there.
+	// they are the answers this run asked for: the session route's 401 to a page
+	// nobody signed in to, the 404 of a project that is not there, and the three
+	// failures the last tests break on purpose.
 	assert.ok(refusedSessions > 0, 'no page asked for a session it did not have, so the notices were never checked')
-	for (const notice of notices) {
-		assert.match(notice, /status of (401|404)/, `the browser complained about something else: ${notice}`)
-	}
+	const unexpected = notices.filter((notice) => !/status of (401|404|502)/.test(notice))
+	assert.deepEqual(unexpected, [], `the browser complained about something else:\n${unexpected.join('\n')}`)
+	const refused = notices.filter((notice) => /status of 502/.test(notice))
+	assert.ok(refused.length >= 3, `only ${refused.length} of the ${broken} answers this run broke were noticed`)
+	assert.equal(broken, 3, `the run broke ${broken} answers, and the count above is written for 3`)
 })
