@@ -60,32 +60,69 @@ function projectName(): string {
 	return `e2e-${stamp}-${process.pid}`
 }
 
-// runTests runs the files one at a time, in the order above. Each file is its own
-// `node --test` run because the runner sorts a list of files itself, and the order
-// matters: `sites.test.ts` starts from a project with no deploys, and the files
-// after it count from where it left the site.
+// fileResult is one file's run: whether it passed, and how many tests it ran.
+type fileResult = { file: string; passed: boolean; tests: number; passedTests: number }
+
+// runTests runs every file, in the order above, even after one fails, so a broken
+// file hides no other. Each is its own `node --test` run because the runner sorts a
+// list itself and the order matters. A signal stops at once.
 async function runTests(env: NodeJS.ProcessEnv): Promise<number> {
+	const results: fileResult[] = []
 	for (const file of testFiles) {
-		const code = await new Promise<number>((resolve) => {
-			const child = spawn(process.execPath, ['--test', '--test-reporter=spec', file], {
-				cwd: e2eRoot,
-				env,
-				stdio: 'inherit',
-			})
-			running = child
-			child.once('exit', (exitCode, signal) => {
-				running = null
-				if (signal !== null) {
-					console.error(`the test runner was killed by ${signal}`)
-					resolve(1)
-					return
-				}
-				resolve(exitCode ?? 1)
-			})
-		})
-		if (code !== 0) return code
+		const result = await runFile(file, env)
+		results.push(result)
+		if (result.interrupted) return 1
 	}
-	return 0
+	return summarise(results)
+}
+
+// runFile is one `node --test` run of one file, with its counts read from the
+// spec reporter's own lines.
+async function runFile(file: string, env: NodeJS.ProcessEnv): Promise<fileResult & { interrupted?: boolean }> {
+	return await new Promise((resolve) => {
+		const child = spawn(process.execPath, ['--test', '--test-reporter=spec', file], {
+			cwd: e2eRoot,
+			env,
+			stdio: ['ignore', 'pipe', 'inherit'],
+		})
+		running = child
+		let output = ''
+		child.stdout?.on('data', (chunk: Buffer) => {
+			output += chunk.toString()
+			process.stdout.write(chunk)
+		})
+		child.once('exit', (exitCode, signal) => {
+			running = null
+			if (signal !== null) {
+				console.error(`\nthe test runner was killed by ${signal}`)
+				resolve({ file, passed: false, tests: 0, passedTests: 0, interrupted: true })
+				return
+			}
+			const tests = countOf(output, /^\u2139 tests (\d+)$/m)
+			const passedTests = countOf(output, /^\u2139 pass (\d+)$/m)
+			resolve({ file, passed: exitCode === 0, tests, passedTests })
+		})
+	})
+}
+
+function countOf(output: string, pattern: RegExp): number {
+	const match = pattern.exec(output)
+	return match?.[1] === undefined ? 0 : Number(match[1])
+}
+
+// summarise is the one line a run ends with: which files failed, or that all of
+// them passed, and how many tests ran and passed in all.
+function summarise(results: fileResult[]): number {
+	const failed = results.filter((result) => !result.passed).map((result) => result.file)
+	const tests = results.reduce((sum, result) => sum + result.tests, 0)
+	const passedTests = results.reduce((sum, result) => sum + result.passedTests, 0)
+	console.log('')
+	if (failed.length === 0) {
+		console.log(`e2e: all ${results.length} files passed, ${passedTests} of ${tests} tests`)
+		return 0
+	}
+	console.log(`e2e: ${failed.length} of ${results.length} files failed (${failed.join(', ')}), ${passedTests} of ${tests} tests passed`)
+	return 1
 }
 
 let running: ChildProcess | null = null

@@ -153,6 +153,25 @@ function newBrowser(landingUrl: string): Browser {
 				allowed === location.origin || allowed === '*',
 				`the preflight for ${requestUrl} allows ${JSON.stringify(allowed)}, not ${location.origin}`,
 			)
+			// A browser also checks that the method and every header the request
+			// really carries are allowed, and refuses the request if one is not.
+			const methods = (preflight.headers.get('access-control-allow-methods') ?? '').split(',').map((one) => one.trim().toUpperCase())
+			assert.ok(
+				methods.includes(method) || methods.includes('*'),
+				`the preflight for ${requestUrl} allows ${JSON.stringify(methods)}, not ${method}`,
+			)
+			const allowedHeaders = (preflight.headers.get('access-control-allow-headers') ?? '')
+				.split(',')
+				.map((one) => one.trim().toLowerCase())
+			const sent = [...headers.keys()].filter((name) => name !== 'origin')
+			if (!allowedHeaders.includes('*')) {
+				for (const name of sent) {
+					assert.ok(
+						allowedHeaders.includes(name),
+						`the preflight for ${requestUrl} allows ${JSON.stringify(allowedHeaders)}, not ${name}`,
+					)
+				}
+			}
 		}
 
 		const response = await fetch(requestUrl, { ...init, headers, signal: AbortSignal.timeout(30000) })
@@ -200,10 +219,12 @@ class Element {
 }
 
 // runApp fetches the site's own files and runs them at one address, then answers
-// the elements, so a test reads what the app says and submits its forms.
-async function runApp(landingUrl: string) {
-	const html = await siteBody('/')
-	assert.equal(html.status, 200, `the site answered ${html.status} at /`)
+// the elements, so a test reads what the app says and submits its forms. The page
+// is the one the address serves, which is what a browser does: the landing page of
+// a link is not always the root.
+async function runApp(landingUrl: string, atPath = '/') {
+	const html = await siteBody(atPath)
+	assert.equal(html.status, 200, `the site answered ${html.status} at ${atPath}`)
 
 	const scripts: string[] = []
 	for (const match of html.body.matchAll(/<script src="([^"]+)"><\/script>/g)) {
@@ -223,6 +244,10 @@ async function runApp(landingUrl: string) {
 		getElementById: (id: string) => elements.get(id) ?? null,
 		createElement: (tag: string) => new Element(tag),
 		addEventListener: () => {},
+		removeEventListener: () => {},
+		// The library starts and stops its refresh timer with the page's
+		// visibility, and a page of this stand-in is always visible.
+		visibilityState: 'visible',
 	}
 
 	// window and the global object are the same thing in a page, which is what
@@ -293,10 +318,11 @@ test('a linked directory deploys the built app with no --project', async () => {
 	const site = await siteOf()
 	firstApp = site.live ?? 0
 	assert.equal(firstApp, deployCount + 1, `the deploy is ${firstApp}, want ${deployCount + 1}`)
-	// The step's last line is the result, so it is on stderr with the step and
-	// stdout stays empty for a pipe.
-	assert.ok(
-		deployed.stderr.includes(`${projectName} (deploy ${firstApp}) is live at ${sitePublicOrigin}`),
+	// Off a terminal a deploy is exactly two plain lines on stderr, the step and
+	// its result, and nothing on stdout, which is what a CI log holds.
+	assert.deepEqual(
+		deployed.stderr.trimEnd().split('\n'),
+		[`deploying ${projectName}`, `${projectName} (deploy ${firstApp}) is live at ${sitePublicOrigin}`],
 		`stderr is ${JSON.stringify(deployed.stderr)}`,
 	)
 	assert.equal(deployed.stdout, '', `a deploy wrote on stdout: ${JSON.stringify(deployed.stdout)}`)
@@ -343,7 +369,8 @@ async function signInFromTheSite(email: string): Promise<Map<string, Element>> {
 	assert.ok(landing.startsWith(sitePublicOrigin), `the link lands on ${landing}, want ${sitePublicOrigin}`)
 	assert.match(landing, /[#&]access_token=/, `the redirect to ${landing} carries no access_token`)
 
-	return (await runApp(target().hostUrl(landing))).elements
+	const landed = new URL(landing)
+	return (await runApp(target().hostUrl(landing), `${landed.pathname}${landed.search}`)).elements
 }
 
 test('the deployed app signs in with a magic link and reads its own row', async () => {
@@ -365,9 +392,19 @@ test('the deployed app signs in with a magic link and reads its own row', async 
 	}
 	assert.ok(saved, `the app never saved the note: ${elements.get('status')?.textContent}`)
 
+	// "note saved" is said after the list is read back, so the list is what the
+	// app has already shown.
 	const shown = elements.get('notes')?.children.map((child) => child.textContent) ?? []
 	assert.equal(shown.length, 1, `the app shows ${shown.length} notes, want its own one`)
 	assert.match(shown[0] ?? '', /hello from the site/, 'the note the app shows is not the one it saved')
+
+	// Row-level security from the site's own origin: another user signed in
+	// through the same app sees its own notes and never this one.
+	const other = `e2e-site-other-${Date.now()}-${Math.random().toString(16).slice(2, 10)}@example.com`
+	const theirs = await signInFromTheSite(other)
+	assert.ok((theirs.get('who')?.textContent ?? '').includes(other), 'the second user does not sign in')
+	const theirNotes = theirs.get('notes')?.children.map((child) => child.textContent) ?? []
+	assert.deepEqual(theirNotes, [], `the second user sees ${JSON.stringify(theirNotes)}, which are not its notes`)
 })
 
 test('a rollback serves the earlier deploy on the next request and its sign-in still works', async () => {
@@ -411,14 +448,26 @@ test('the refusals leave the live site and the deploys as they were', async () =
 	const noIndex = privateDirectory('sibilla-e2e-noindex-')
 	writeFileSync(join(noIndex, 'home.html'), '<!doctype html>no index\n')
 
+	// Every refusal is given a folder that is fine, so each one fails for its own
+	// reason and not for the first thing the CLI looks at.
+	const good = builtFolder('good')
 	const cases = [
-		{ name: 'a dot file', args: ['deploy', dotFile, '--project', projectName], says: '.env' },
-		{ name: 'a symlink', args: ['deploy', withSymlink, '--project', projectName], says: 'link' },
-		{ name: 'a folder without index.html', args: ['deploy', noIndex, '--project', projectName], says: 'index.html' },
-		{ name: 'an unlinked directory', args: ['deploy', dotFile], says: 'sibilla link', workdir: privateDirectory('sibilla-e2e-elsewhere-') },
+		{
+			name: 'a dot file',
+			args: ['deploy', dotFile, '--project', projectName],
+			says: '.env: a deploy cannot hold a file or a folder whose name starts with a dot',
+		},
+		{ name: 'a symlink', args: ['deploy', withSymlink, '--project', projectName], says: 'link: only regular files can be deployed' },
+		{ name: 'a folder without index.html', args: ['deploy', noIndex, '--project', projectName], says: 'index.html is missing' },
+		{ name: 'an unlinked directory', args: ['deploy', good], says: 'this directory is not linked to a project', workdir: privateDirectory('sibilla-e2e-elsewhere-') },
 		// The ref of another organization's project is not among this token's,
 		// so the platform never hears about it.
-		{ name: 'a project of another organization', args: ['deploy', dotFile, '--project', projectRef], says: 'no project', token: 'outsider' },
+		{
+			name: 'a project of another organization',
+			args: ['deploy', good, '--project', projectRef],
+			says: `no project is named or has the ref ${JSON.stringify(projectRef)}`,
+			token: 'outsider',
+		},
 	]
 	const outsider = target().bootstrapUser({
 		email: `sibilla-site-outsider-${Date.now()}@${target().domain}`,

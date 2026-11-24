@@ -3,15 +3,9 @@
 // supabase-js bundle next to it.
 ;(function () {
 	const config = window.SIBILLA_SITE
-	const client = window.supabase.createClient(config.url, config.key, {
-		auth: {
-			// The app reads the session out of the address it lands on, below,
-			// so nothing has to guess at the URL's shape.
-			detectSessionInUrl: false,
-			persistSession: true,
-			autoRefreshToken: true,
-		},
-	})
+	// The library's own defaults, which is what a real app gets: it reads the
+	// session out of the address it lands on and keeps it.
+	const client = window.supabase.createClient(config.url, config.key)
 
 	function element(id) {
 		return document.getElementById(id)
@@ -22,13 +16,21 @@
 		if (found !== null) found.textContent = text
 	}
 
-	async function showWho() {
-		const { data } = await client.auth.getUser()
-		if (data !== null && data.user !== null && data.user !== undefined) {
-			say('who', 'signed in as ' + data.user.email)
-			return data.user
-		}
+	function signedInAs(user) {
+		say('who', 'signed in as ' + user.email)
+	}
+
+	function signedOut() {
 		say('who', 'nobody is signed in')
+	}
+
+	async function showWho() {
+		const { data } = await client.auth.getSession()
+		if (data !== null && data.session !== null && data.session.user !== null) {
+			signedInAs(data.session.user)
+			return data.session.user
+		}
+		signedOut()
 		return null
 	}
 
@@ -47,23 +49,6 @@
 			item.textContent = note.body
 			list.appendChild(item)
 		}
-	}
-
-	// The magic link lands on the site with the session in the fragment, so the
-	// app takes it from there and clears it, which is what a browser app does.
-	async function takeSessionFromTheAddress() {
-		const fragment = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash
-		if (fragment === '') return
-		const params = new URLSearchParams(fragment)
-		const accessToken = params.get('access_token')
-		const refreshToken = params.get('refresh_token')
-		if (accessToken === null || refreshToken === null) return
-		const { error } = await client.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
-		if (error !== null) {
-			say('status', 'the link could not be used: ' + error.message)
-			return
-		}
-		history.replaceState(null, '', location.pathname + location.search)
 	}
 
 	async function signIn(email) {
@@ -86,15 +71,16 @@
 			say('status', 'the note was not saved: ' + error.message)
 			return
 		}
-		say('status', 'note saved')
+		// The list comes first, so "note saved" is said once what was saved is
+		// already on the page.
 		await showNotes()
+		say('status', 'note saved')
 	}
 
 	element('sign-in').addEventListener('submit', function (event) {
 		event.preventDefault()
-		const email = element('email').value
 		say('status', 'asking for a link')
-		signIn(email)
+		signIn(element('email').value)
 	})
 
 	element('note').addEventListener('submit', function (event) {
@@ -102,10 +88,20 @@
 		saveNote(element('body').value)
 	})
 
+	// A session the library found in the address, or one it kept, says who is
+	// signed in and shows that user's notes.
+	client.auth.onAuthStateChange(function (_event, session) {
+		if (session !== null && session.user !== null) {
+			signedInAs(session.user)
+			showNotes()
+			return
+		}
+		signedOut()
+	})
+
 	// What the suite waits for: the address has been read and the app has said
 	// who is signed in.
 	window.sibillaAppReady = (async function () {
-		await takeSessionFromTheAddress()
 		const user = await showWho()
 		if (user !== null) await showNotes()
 		return true
