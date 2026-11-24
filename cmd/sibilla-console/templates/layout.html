@@ -4,31 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Sibilla</title>
-<style>
-  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 52rem; padding: 1.5rem; color: #1b1b1b; line-height: 1.5; }
-  header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #ddd; padding-bottom: .5rem; margin-bottom: 1.5rem; }
-  header a { color: #1b1b1b; text-decoration: none; font-weight: 600; }
-  nav a, nav form { margin-left: 1rem; font-weight: 400; }
-  nav form { display: inline; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #eee; vertical-align: top; }
-  code, pre { background: #f5f5f5; padding: .15rem .35rem; border-radius: 3px; }
-  pre { padding: .75rem; overflow-x: auto; }
-  label { display: block; margin: .75rem 0 .25rem; }
-  input[type=text], input[type=email], input[type=password] { padding: .4rem; width: 20rem; max-width: 100%; }
-  button { padding: .4rem .9rem; margin-top: .75rem; cursor: pointer; }
-  .error { background: #fdecea; border: 1px solid #f5c6c2; padding: .6rem .8rem; margin-bottom: 1rem; }
-  .notice { background: #eaf5ea; border: 1px solid #c6e0c6; padding: .6rem .8rem; margin-bottom: 1rem; }
-  .muted { color: #666; font-size: .9rem; }
-  .token { word-break: break-all; }
-</style>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/console.css">
 </head>
 <body>
-<header>
-  <a href="/organizations">Sibilla</a>
+<header class="site-header">
+  <a class="brand" href="/organizations"><img src="/static/mark.svg" alt="" width="16" height="16">Sibilla</a>
   {{if .Email}}
   <nav>
-    <span class="muted">{{.Email}}</span>
+    <span class="email">{{.Email}}</span>
     <a href="/access-tokens">Access tokens</a>
     <form method="post" action="/sign-out">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -37,9 +21,16 @@
   </nav>
   {{end}}
 </header>
-{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
-{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+{{if .Error}}<div class="notice notice-danger"><b>Error.</b> {{.Error}}</div>{{end}}
+{{if .Notice}}<div class="notice notice-{{if .NoticeKind}}{{.NoticeKind}}{{else}}info{{end}}"><b>{{noticeWord .NoticeKind}}</b> {{.Notice}}</div>{{end}}
 {{end}}
 
 {{define "foot"}}</body>
 </html>{{end}}
+
+{{define "project-menu"}}
+<nav class="menu" aria-label="The project">
+  <a href="/projects/{{.Ref}}"{{if eq .Current "project"}} aria-current="page"{{end}}>Project</a>
+  <a href="/projects/{{.Ref}}/site"{{if eq .Current "site"}} aria-current="page"{{end}}>Site</a>
+</nav>
+{{end}}

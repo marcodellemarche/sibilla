@@ -73,6 +73,7 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 | Word | Color | Means |
 |---|---|---|
 | `healthy` | `success` | serving |
+| `live` | `success` | a deploy that is serving |
 | `coming up` | `info` | being installed, doing what it should |
 | `upgrading` | `info` | being changed, doing what it should |
 | `going down` | `info` | being deleted, doing what it should |

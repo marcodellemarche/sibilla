@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -10,21 +14,29 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"sibilla/docs/design"
+	platformconfig "sibilla/internal/config"
 )
 
 //go:embed templates/*.html
 var templateFiles embed.FS
 
+//go:embed static/console.css
+var staticFiles embed.FS
+
 // page is what every template receives.
 type page struct {
-	Title   string
-	Email   string
-	CSRF    string
-	Error   string
-	Notice  string
-	Data    any
-	Path    string
-	Console string
+	Title  string
+	Email  string
+	CSRF   string
+	Error  string
+	Notice string
+	// NoticeKind is the notice's kind: info, success, warning or danger.
+	NoticeKind string
+	Data       any
+	Path       string
+	Console    string
 }
 
 // sessionCookie is the host-only cookie holding the session id. The access
@@ -43,24 +55,39 @@ type server struct {
 	logger   *log.Logger
 	// secureCookies is nil to decide per request from the scheme.
 	secureCookies *bool
-	// consoleURL is where the CLI profile sends a user, shown on a project page.
+	// consoleURL is the console's own public URL, from SIBILLA_CONSOLE_URL.
 	consoleURL string
+	// platform is where the platform answers, derived from consoleURL.
+	platform platformconfig.Address
 }
 
 func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL string) (*server, error) {
+	platform, err := parseConsoleURL(consoleURL)
+	if err != nil {
+		return nil, err
+	}
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"when":       formatTime,
 		"statusText": statusText,
+		"statusKind": statusKind,
+		"size":       formatSize,
+		"noticeWord": noticeWord,
+		"dict":       dict,
+		"plural":     plural,
 	}).ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
-	return &server{api: api, sessions: sessions, tmpl: tmpl, logger: logger, secureCookies: secureCookies, consoleURL: consoleURL}, nil
+	return &server{
+		api: api, sessions: sessions, tmpl: tmpl, logger: logger,
+		secureCookies: secureCookies, consoleURL: strings.TrimRight(consoleURL, "/"), platform: platform,
+	}, nil
 }
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /static/{name}", s.handleStatic)
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /sign-in", s.handleSignInForm)
 	mux.HandleFunc("POST /sign-in", s.handleSignIn)
@@ -71,6 +98,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /organizations/{slug}/projects/{ref}/delete", s.withSession(s.handleProjectDeleteConfirm))
 	mux.HandleFunc("POST /organizations/{slug}/projects/{ref}/delete", s.withSession(s.handleProjectDelete))
 	mux.HandleFunc("GET /projects/{ref}", s.withSession(s.handleProject))
+	mux.HandleFunc("GET /projects/{ref}/site", s.withSession(s.handleSite))
+	mux.HandleFunc("POST /projects/{ref}/site/rollback", s.withSession(s.handleSiteRollback))
 	mux.HandleFunc("GET /projects/{ref}/studio", s.withSession(s.handleStudio))
 	mux.HandleFunc("GET /access-tokens", s.withSession(s.handleAccessTokens))
 	mux.HandleFunc("POST /access-tokens", s.withSession(s.handleAccessTokenCreate))
@@ -81,6 +110,54 @@ func (s *server) routes() http.Handler {
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok"))
+}
+
+// staticFile is one file the console serves itself: the design system's tokens
+// and mark, and its own stylesheet.
+type staticFile struct {
+	body        []byte
+	contentType string
+	etag        string
+}
+
+// static is what /static/ serves, by name. The bodies come from the design
+// system's own files, embedded at build time, so there is no copy to drift.
+var static = map[string]staticFile{
+	"tokens.css":  newStaticFile(design.TokensCSS, "text/css; charset=utf-8"),
+	"mark.svg":    newStaticFile(design.MarkSVG, "image/svg+xml"),
+	"console.css": newStaticFile(mustReadStatic("static/console.css"), "text/css; charset=utf-8"),
+}
+
+func mustReadStatic(name string) []byte {
+	body, err := staticFiles.ReadFile(name)
+	if err != nil {
+		panic("the console embeds no " + name + ": " + err.Error())
+	}
+	return body
+}
+
+func newStaticFile(body []byte, contentType string) staticFile {
+	sum := sha256.Sum256(body)
+	return staticFile{body: body, contentType: contentType, etag: `"` + hex.EncodeToString(sum[:16]) + `"`}
+}
+
+// handleStatic serves one of those files without a session: a stylesheet is
+// fetched before there is one. Every use revalidates, so a deploy of a new
+// console is visible at once.
+func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	file, ok := static[r.PathValue("name")]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", file.contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	w.Header().Set("ETag", file.etag)
+	// ServeContent answers the If-None-Match against the tag above, and a HEAD
+	// as well as a GET. A zero time is no modification time, so no
+	// Last-Modified is sent.
+	http.ServeContent(w, r, r.PathValue("name"), time.Time{}, bytes.NewReader(file.body))
 }
 
 func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -251,17 +328,26 @@ func (s *server) handleProjects(w http.ResponseWriter, r *http.Request, session 
 		Data: struct {
 			Slug     string
 			Projects []project
-			Error    string
-			Notice   string
-		}{Slug: slug, Projects: visible, Error: r.URL.Query().Get("error"), Notice: r.URL.Query().Get("notice")},
+			URLs     map[string]string
+		}{Slug: slug, Projects: visible, URLs: s.projectURLs(visible)},
 	})
+}
+
+// projectURLs is every project's own URL, from the platform's address.
+func (s *server) projectURLs(projects []project) map[string]string {
+	urls := make(map[string]string, len(projects))
+	for _, p := range projects {
+		urls[p.Ref] = s.platform.Project(p.Ref)
+	}
+	return urls
 }
 
 func (s *server) handleProjectCreate(w http.ResponseWriter, r *http.Request, session *session) {
 	slug := r.PathValue("slug")
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if name == "" {
-		http.Redirect(w, r, "/organizations/"+url.PathEscape(slug)+"/projects?error="+url.QueryEscape("a project needs a name"), http.StatusSeeOther)
+		session.keepNotice("danger", "a project needs a name")
+		http.Redirect(w, r, "/organizations/"+url.PathEscape(slug)+"/projects", http.StatusSeeOther)
 		return
 	}
 	created, err := s.api.createProject(r.Context(), session.token, slug, name)
@@ -294,7 +380,8 @@ func (s *server) handleProjectDelete(w http.ResponseWriter, r *http.Request, ses
 		s.apiFailure(w, r, session, err, "the project")
 		return
 	}
-	http.Redirect(w, r, "/organizations/"+url.PathEscape(slug)+"/projects?notice="+url.QueryEscape("project "+ref+" is being deleted"), http.StatusSeeOther)
+	session.keepNotice("success", "project "+ref+" is being deleted")
+	http.Redirect(w, r, "/organizations/"+url.PathEscape(slug)+"/projects", http.StatusSeeOther)
 }
 
 func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *session) {
@@ -305,7 +392,7 @@ func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *
 		return
 	}
 	// The key is only there once the project is healthy; the API's refusal is
-	// the message the page shows.
+	// the message the page shows in its place.
 	publishableKey, keyErr := s.api.publishableKey(r.Context(), session.token, ref)
 	keyMessage := ""
 	if keyErr != nil {
@@ -317,13 +404,131 @@ func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *
 		}
 	}
 	s.render(w, r, session, http.StatusOK, "project.html", page{
+		Title: shown.Name,
 		Data: struct {
 			Project        project
+			ProjectURL     string
+			Platform       string
 			PublishableKey string
 			KeyMessage     string
-			APIURL         string
-		}{Project: shown, PublishableKey: publishableKey, KeyMessage: keyMessage, APIURL: s.consoleURL},
+		}{Project: shown, ProjectURL: s.platform.Project(shown.Ref), Platform: s.platform.String(),
+			PublishableKey: publishableKey, KeyMessage: keyMessage},
 	})
+}
+
+// sitePage is what site.html receives.
+type sitePage struct {
+	Project  project
+	Platform string
+	URL      string
+	// Live is the number of the deploy that is serving, nil when none is.
+	Live *int
+	// LiveDeploy is the live deploy when it is among the listed ones.
+	LiveDeploy *siteDeploy
+	Rows       []deployRow
+	// Truncated says the API listed only its newest deploys.
+	Truncated bool
+	// Healthy says the site can be changed: a project that is not healthy
+	// answers 409 on both routes.
+	Healthy bool
+}
+
+// deployRow is one deploy of the list and the button that moves to it, empty on
+// the deploy that is live.
+type deployRow struct {
+	Deploy siteDeploy
+	Button string
+}
+
+// handleSite shows a project's site: where it answers, which deploy is live and
+// the list of its deploys.
+func (s *server) handleSite(w http.ResponseWriter, r *http.Request, session *session) {
+	ref := r.PathValue("ref")
+	shown, err := s.api.project(r.Context(), session.token, ref)
+	if err != nil {
+		s.apiFailure(w, r, session, err, "the project")
+		return
+	}
+	view := sitePage{
+		Project:  shown,
+		Platform: s.platform.String(),
+		Healthy:  shown.Status == "ACTIVE_HEALTHY",
+	}
+	if !view.Healthy {
+		// Both site routes answer 409 before that, so the page offers no
+		// command that would only fail.
+		s.render(w, r, session, http.StatusOK, "site.html", page{Data: view})
+		return
+	}
+	shownSite, err := s.api.site(r.Context(), session.token, ref)
+	if err != nil {
+		s.apiFailure(w, r, session, err, "the site")
+		return
+	}
+	view.URL = shownSite.URL
+	view.Live = shownSite.Live
+	view.Truncated = len(shownSite.Deploys) >= siteLimit
+	view.Rows = make([]deployRow, 0, len(shownSite.Deploys))
+	for _, deploy := range shownSite.Deploys {
+		row := deployRow{Deploy: deploy}
+		switch {
+		case deploy.Live:
+			live := deploy
+			view.LiveDeploy = &live
+		case shownSite.Live != nil && deploy.Number < *shownSite.Live:
+			row.Button = fmt.Sprintf("Roll back to deploy %d", deploy.Number)
+		default:
+			row.Button = fmt.Sprintf("Make deploy %d live", deploy.Number)
+		}
+		view.Rows = append(view.Rows, row)
+	}
+	s.render(w, r, session, http.StatusOK, "site.html", page{Data: view})
+}
+
+// unconfirmedRollback is what the Site page says when the platform did not
+// confirm the rollback: a 5xx, no answer, or an answer about another deploy.
+const unconfirmedRollback = "the platform did not confirm the rollback, so it may have happened: the list below says which deploy is live"
+
+// handleSiteRollback makes a deploy live. No confirmation is asked: a rollback
+// is undone by a rollback. Both a success and a refusal land on the Site page,
+// which says what happened once.
+func (s *server) handleSiteRollback(w http.ResponseWriter, r *http.Request, session *session) {
+	ref := r.PathValue("ref")
+	target := "/projects/" + url.PathEscape(ref) + "/site"
+
+	number, err := deployNumber(r.PostFormValue("number"))
+	if err != nil {
+		session.keepNotice("danger", err.Error())
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+
+	deployed, err := s.api.rollbackSite(r.Context(), session.token, ref, number)
+	if err != nil {
+		var refused *apiError
+		switch {
+		case errors.As(err, &refused) && refused.unauthorized():
+			s.apiFailure(w, r, session, err, "the rollback")
+			return
+		case errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500:
+			session.keepNotice("danger", refused.Message)
+		default:
+			s.logger.Printf("roll back the site of %q: %v", ref, err)
+			session.keepNotice("warning", unconfirmedRollback)
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	// A 2xx that does not name the deploy asked for leaves the same doubt as
+	// no answer at all: something moved, but not what the form said.
+	if deployed.Number != number {
+		s.logger.Printf("roll back the site of %q: the answer names deploy %d, not %d", ref, deployed.Number, number)
+		session.keepNotice("warning", unconfirmedRollback)
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	session.keepNotice("success", fmt.Sprintf("deploy %d is live", deployed.Number))
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 // handleStudio hands the browser to the project's Studio: the API makes a
@@ -356,14 +561,10 @@ func (s *server) handleAccessTokens(w http.ResponseWriter, r *http.Request, sess
 			Tokens   []accessToken
 			NewToken string
 			NewName  string
-			Error    string
-			Notice   string
 		}{
 			Tokens:   tokens,
 			NewToken: plaintext,
 			NewName:  name,
-			Error:    r.URL.Query().Get("error"),
-			Notice:   r.URL.Query().Get("notice"),
 		},
 	})
 }
@@ -371,7 +572,8 @@ func (s *server) handleAccessTokens(w http.ResponseWriter, r *http.Request, sess
 func (s *server) handleAccessTokenCreate(w http.ResponseWriter, r *http.Request, session *session) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if name == "" {
-		http.Redirect(w, r, "/access-tokens?error="+url.QueryEscape("a token needs a name"), http.StatusSeeOther)
+		session.keepNotice("danger", "a token needs a name")
+		http.Redirect(w, r, "/access-tokens", http.StatusSeeOther)
 		return
 	}
 	_, plaintext, err := s.api.createAccessToken(r.Context(), session.token, name)
@@ -389,7 +591,8 @@ func (s *server) handleAccessTokenRevoke(w http.ResponseWriter, r *http.Request,
 		s.apiFailure(w, r, session, err, "the access token")
 		return
 	}
-	http.Redirect(w, r, "/access-tokens?notice="+url.QueryEscape("the access token is revoked"), http.StatusSeeOther)
+	session.keepNotice("success", "the access token is revoked")
+	http.Redirect(w, r, "/access-tokens", http.StatusSeeOther)
 }
 
 // --- rendering ------------------------------------------------------------------
@@ -415,9 +618,20 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, session *session
 	if session != nil {
 		p.CSRF = session.csrf
 		p.Email = session.email
+		// A notice is shown once, on the next page this session renders.
+		kept := session.takeNotice()
+		p.Notice, p.NoticeKind = kept.Message, kept.Kind
 	}
 	if p.Console == "" {
 		p.Console = s.consoleURL
+	}
+	if p.Title == "" {
+		p.Title = pageTitle(name)
+	}
+	if name == "site.html" {
+		if data, ok := p.Data.(sitePage); ok {
+			p.Title = "Site of " + data.Project.Name
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -489,11 +703,129 @@ func (w *statusWriter) WriteHeader(status int) {
 
 // --- template helpers -----------------------------------------------------------
 
+// formatTime is a time as a person reads it: in UTC, saying so, so the same
+// deploy reads the same in every browser and every log.
 func formatTime(at *time.Time) string {
 	if at == nil {
 		return ""
 	}
-	return at.Local().Format("2006-01-02 15:04")
+	return at.UTC().Format("2006-01-02 15:04") + " UTC"
+}
+
+// formatSize is a byte count in B, KiB or MiB, with one decimal at most.
+func formatSize(bytes int64) string {
+	const (
+		kib = 1024
+		mib = 1024 * kib
+	)
+	switch {
+	case bytes >= mib:
+		return trimZero(fmt.Sprintf("%.1f", float64(bytes)/mib)) + " MiB"
+	case bytes >= kib:
+		return trimZero(fmt.Sprintf("%.1f", float64(bytes)/kib)) + " KiB"
+	default:
+		return strconv.FormatInt(bytes, 10) + " B"
+	}
+}
+
+// trimZero drops a decimal that says nothing: 12.0 MiB is 12 MiB.
+func trimZero(value string) string {
+	return strings.TrimSuffix(value, ".0")
+}
+
+// deployNumber reads the number a rollback form named: digits only, from 1.
+func deployNumber(raw string) (int, error) {
+	number, err := strconv.Atoi(raw)
+	if raw == "" || err != nil || number < 1 || strings.TrimLeft(raw, "0123456789") != "" {
+		return 0, fmt.Errorf("%q is not a deploy number: a deploy is a whole number from 1", raw)
+	}
+	return number, nil
+}
+
+// statusKind is the design system's class for a status' color, from the word
+// the page shows. Every kind it can answer is a rule in console.css, which the
+// design step of make check holds the stylesheet to.
+func statusKind(status string) string {
+	switch status {
+	case "ACTIVE_HEALTHY":
+		return "healthy"
+	case "COMING_UP":
+		return "coming-up"
+	case "UPGRADING":
+		return "upgrading"
+	case "GOING_DOWN":
+		return "going-down"
+	case "INIT_FAILED":
+		return "failed"
+	case "REMOVED":
+		return "removed"
+	default:
+		return "removed"
+	}
+}
+
+// plural is the word that agrees with a count: one file, three files.
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
+}
+
+// dict builds a value for a template that needs a few fields, which is how the
+// project menu is rendered from both of the pages that carry it.
+func dict(fields ...any) (map[string]any, error) {
+	if len(fields)%2 != 0 {
+		return nil, fmt.Errorf("dict needs a name and a value for each field")
+	}
+	built := make(map[string]any, len(fields)/2)
+	for i := 0; i < len(fields); i += 2 {
+		name, ok := fields[i].(string)
+		if !ok {
+			return nil, fmt.Errorf("dict got a field name that is not a string")
+		}
+		built[name] = fields[i+1]
+	}
+	return built, nil
+}
+
+// noticeWord is the kind's word, in bold before the message, so the color is
+// never the only thing that says which kind a notice is.
+func noticeWord(kind string) string {
+	switch kind {
+	case "success":
+		return "Success."
+	case "warning":
+		return "Warning."
+	case "danger":
+		return "Error."
+	default:
+		return "Info."
+	}
+}
+
+// pageTitle is the page's title in the browser's tab, from the template's name.
+func pageTitle(templateName string) string {
+	switch templateName {
+	case "site.html":
+		return "Site"
+	case "project.html":
+		return "Project"
+	case "projects.html":
+		return "Projects"
+	case "organizations.html":
+		return "Organizations"
+	case "access-tokens.html":
+		return "Access tokens"
+	case "sign-in.html":
+		return "Sign in"
+	case "project-delete.html":
+		return "Delete"
+	case "error.html":
+		return "Error"
+	default:
+		return "Sibilla"
+	}
 }
 
 // statusText is the project status as a person reads it.

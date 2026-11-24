@@ -6,11 +6,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+// testConsoleURL is the console's own public URL in the tests: the shape a real
+// one has, on the port the local environment serves it on.
+const testConsoleURL = "https://console.sibilla.localhost:18443"
 
 // fakeAPI is the platform API the console tests run against: enough of it to
 // sign in, list and create projects and tokens, and to refuse what it should.
@@ -27,6 +32,21 @@ type fakeAPI struct {
 	// failNext makes the next request to a path answer with a status and a
 	// message, for the error paths.
 	failNext map[string]fakeFailure
+	// sites is each project's site, by ref.
+	sites map[string]*site
+	// paths is the escaped path of every request the fake received, so a test
+	// can prove a ref is escaped.
+	paths []string
+	// rollbacks is every rollback the fake was asked for, in order.
+	rollbacks []fakeRollback
+	// rollbackFailures makes the next rollback answer with a status and a
+	// message, or with no answer at all when status is zero.
+	rollbackFailures []fakeFailure
+	// rollbackAnswers makes the next rollback answer 200 with this body, so a
+	// test can send an answer that is not the deploy it asked for.
+	rollbackAnswers []string
+	// rollbackRedirects makes the next rollback answer 307 to this address.
+	rollbackRedirects []string
 	// server is the httptest server the console talks to.
 	server *httptest.Server
 }
@@ -43,6 +63,12 @@ type fakeFailure struct {
 	message string
 }
 
+// fakeRollback is one rollback the fake was asked for.
+type fakeRollback struct {
+	ref    string
+	number int
+}
+
 func newFakeAPI(t *testing.T, email, password string) *fakeAPI {
 	t.Helper()
 	fake := &fakeAPI{
@@ -51,6 +77,7 @@ func newFakeAPI(t *testing.T, email, password string) *fakeAPI {
 		tokens:   map[string]*fakeToken{},
 		projects: map[string]*project{},
 		failNext: map[string]fakeFailure{},
+		sites:    map[string]*site{},
 	}
 	fake.server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.server.Close)
@@ -86,6 +113,7 @@ func (f *fakeAPI) userOf(r *http.Request) (string, bool) {
 
 func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
+	f.paths = append(f.paths, r.URL.EscapedPath())
 	if failure, ok := f.failNext[r.Method+" "+r.URL.Path]; ok {
 		delete(f.failNext, r.Method+" "+r.URL.Path)
 		f.mu.Unlock()
@@ -160,6 +188,99 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			"ticket": "ticket-for-" + ref,
 			"url":    "http://" + ref + ".studio.sibilla.localhost:18000/_sibilla/enter?ticket=ticket-for-" + ref,
 		})
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site"):
+		if _, ok := f.userOf(r); !ok {
+			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+			return
+		}
+		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/site")
+		f.mu.Lock()
+		known, ok := f.projects[ref]
+		shownSite := f.sites[ref]
+		f.mu.Unlock()
+		switch {
+		case !ok:
+			writeFakeError(w, http.StatusNotFound, "project not found")
+		case known.Status != "ACTIVE_HEALTHY":
+			writeFakeError(w, http.StatusConflict, "project "+ref+" is "+known.Status+", its site cannot be changed")
+		case shownSite == nil:
+			writeFakeJSON(w, http.StatusOK, site{URL: "https://" + ref + ".site.sibilla.localhost:18443"})
+		default:
+			writeFakeJSON(w, http.StatusOK, shownSite)
+		}
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site/rollback"):
+		if _, ok := f.userOf(r); !ok {
+			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+			return
+		}
+		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/site/rollback")
+		var body struct {
+			Number int `json:"number"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.rollbacks = append(f.rollbacks, fakeRollback{ref: ref, number: body.Number})
+		if len(f.rollbackFailures) > 0 {
+			failure := f.rollbackFailures[0]
+			f.rollbackFailures = f.rollbackFailures[1:]
+			f.mu.Unlock()
+			if failure.status == 0 {
+				// No answer at all: the connection dies with nothing written.
+				hijacked, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					_ = hijacked.Close()
+				}
+				return
+			}
+			writeFakeError(w, failure.status, failure.message)
+			return
+		}
+		if len(f.rollbackRedirects) > 0 {
+			target := f.rollbackRedirects[0]
+			f.rollbackRedirects = f.rollbackRedirects[1:]
+			f.mu.Unlock()
+			w.Header().Set("Location", target)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		if len(f.rollbackAnswers) > 0 {
+			answer := f.rollbackAnswers[0]
+			f.rollbackAnswers = f.rollbackAnswers[1:]
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(answer))
+			return
+		}
+		known, ok := f.projects[ref]
+		shownSite := f.sites[ref]
+		f.mu.Unlock()
+		switch {
+		case !ok:
+			writeFakeError(w, http.StatusNotFound, "project not found")
+			return
+		case known.Status != "ACTIVE_HEALTHY":
+			writeFakeError(w, http.StatusConflict, "project "+ref+" is "+known.Status+", its site cannot be changed")
+			return
+		case shownSite == nil:
+			writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
+			return
+		}
+		found := false
+		for i := range shownSite.Deploys {
+			deploy := &shownSite.Deploys[i]
+			if deploy.Number != body.Number {
+				deploy.Live = false
+				continue
+			}
+			deploy.Live = true
+			found = true
+			shownSite.Live = &deploy.Number
+			writeFakeJSON(w, http.StatusOK, deploy)
+		}
+		if !found {
+			writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
+		}
 	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/api-keys"):
 		if _, ok := f.userOf(r); !ok {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
@@ -294,7 +415,7 @@ func consoleFor(t *testing.T, fake *fakeAPI) (http.Handler, *sessionStore, *sync
 	t.Helper()
 	logs := &syncBuffer{}
 	sessions := newSessionStore(time.Hour)
-	srv, err := newServer(newClient(fake.server.URL), sessions, log.New(logs, "", 0), nil, "http://console.sibilla.localhost:18000")
+	srv, err := newServer(newClient(fake.server.URL), sessions, log.New(logs, "", 0), nil, testConsoleURL)
 	if err != nil {
 		t.Fatalf("build the console: %v", err)
 	}
@@ -389,4 +510,60 @@ func (b *browser) signIn(email, password string) *httptest.ResponseRecorder {
 	csrf := csrfFrom(b.t, form.Body.String())
 	rec := b.post("/sign-in", url.Values{"csrf": {csrf}, "email": {email}, "password": {password}})
 	return rec
+}
+
+// deploySite records a site for a project, with the deploys given newest first,
+// the way the API lists them. live is the number of the deploy that is serving,
+// nil when none is.
+func (f *fakeAPI) deploySite(ref string, live *int, deploys ...siteDeploy) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range deploys {
+		deploys[i].Live = live != nil && deploys[i].Number == *live
+	}
+	f.sites[ref] = &site{
+		URL:     "https://" + ref + ".site.sibilla.localhost:18443",
+		Live:    live,
+		Deploys: deploys,
+	}
+}
+
+// healthiest marks every project of the fake healthy.
+func (f *fakeAPI) healthiest() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.projects {
+		p.Status = "ACTIVE_HEALTHY"
+	}
+}
+
+// escapedPaths is the escaped path of every request the fake received.
+func (f *fakeAPI) escapedPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
+}
+
+// rollbacksMade is how many rollbacks the fake was asked for.
+func (f *fakeAPI) rollbacksMade() []fakeRollback {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeRollback(nil), f.rollbacks...)
+}
+
+// aDeploy is one deploy of a fake site, with the fields the page shows.
+func aDeploy(number int, by string, at time.Time, files int, bytes int64) siteDeploy {
+	deploy := siteDeploy{Number: number, CreatedAt: at, Files: files, Bytes: bytes}
+	if by != "" {
+		deploy.CreatedBy = &by
+	}
+	return deploy
+}
+
+// newRequestWithHeader builds a GET with one header set, for the revalidation
+// and cache tests.
+func newRequestWithHeader(method, path, name, value string) *http.Request {
+	req := httptest.NewRequest(method, path, nil)
+	req.Header.Set(name, value)
+	return req
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -59,7 +60,12 @@ type client struct {
 }
 
 func newClient(baseURL string) *client {
-	return &client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 30 * time.Second}}
+	return &client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{
+		Timeout: 30 * time.Second,
+		// The API answers no redirect, and Go's client would follow a 307 or a
+		// 308 by sending the body again: a rollback must never be sent twice.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // do sends one request and decodes its JSON answer into out when out is not
@@ -101,6 +107,9 @@ func (c *client) do(ctx context.Context, method, path, token string, body, out a
 		message := strings.TrimSpace(string(payload))
 		if json.Unmarshal(payload, &failure) == nil && failure.Message != "" {
 			message = failure.Message
+		}
+		if message == "" && response.StatusCode >= 300 && response.StatusCode < 400 {
+			message = "it answered a redirect to " + response.Header.Get("Location") + ", and the console follows none"
 		}
 		return &apiError{Status: response.StatusCode, Message: message}
 	}
@@ -147,7 +156,7 @@ func (c *client) projects(ctx context.Context, token string) ([]project, error) 
 
 func (c *client) project(ctx context.Context, token, ref string) (project, error) {
 	var answer project
-	err := c.do(ctx, http.MethodGet, "/v1/projects/"+ref, token, nil, &answer)
+	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref), token, nil, &answer)
 	return answer, err
 }
 
@@ -159,7 +168,7 @@ func (c *client) createProject(ctx context.Context, token, organizationSlug, nam
 }
 
 func (c *client) deleteProject(ctx context.Context, token, ref string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/projects/"+ref, token, nil, nil)
+	return c.do(ctx, http.MethodDelete, "/v1/projects/"+url.PathEscape(ref), token, nil, nil)
 }
 
 // publishableKey reads the project's publishable key. The route answers 409
@@ -169,7 +178,7 @@ func (c *client) publishableKey(ctx context.Context, token, ref string) (string,
 		APIKey *string `json:"api_key"`
 		Type   string  `json:"type"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/v1/projects/"+ref+"/api-keys?reveal=true", token, nil, &answer); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref)+"/api-keys?reveal=true", token, nil, &answer); err != nil {
 		return "", err
 	}
 	for _, key := range answer {
@@ -187,7 +196,7 @@ func (c *client) studioTicket(ctx context.Context, token, ref string) (string, e
 		Ticket string `json:"ticket"`
 		URL    string `json:"url"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/platform/projects/"+ref+"/studio-ticket", token, nil, &answer); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/platform/projects/"+url.PathEscape(ref)+"/studio-ticket", token, nil, &answer); err != nil {
 		return "", err
 	}
 	if answer.URL == "" {
@@ -217,5 +226,40 @@ func (c *client) createAccessToken(ctx context.Context, token, name string) (acc
 }
 
 func (c *client) revokeAccessToken(ctx context.Context, token, id string) error {
-	return c.do(ctx, http.MethodDelete, "/platform/access-tokens/"+id, token, nil, nil)
+	return c.do(ctx, http.MethodDelete, "/platform/access-tokens/"+url.PathEscape(id), token, nil, nil)
+}
+
+// site is the answer of GET /platform/projects/{ref}/site: where the site is,
+// which deploy is live and the latest deploys, newest first.
+type site struct {
+	URL     string       `json:"url"`
+	Live    *int         `json:"live"`
+	Deploys []siteDeploy `json:"deploys"`
+}
+
+// siteDeploy is one deploy of that list.
+type siteDeploy struct {
+	Number    int       `json:"number"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy *string   `json:"created_by"`
+	Files     int       `json:"files"`
+	Bytes     int64     `json:"bytes"`
+	Live      bool      `json:"live"`
+}
+
+// siteLimit is how many deploys the API lists: the newest ones only.
+const siteLimit = 100
+
+func (c *client) site(ctx context.Context, token, ref string) (site, error) {
+	var answer site
+	err := c.do(ctx, http.MethodGet, "/platform/projects/"+url.PathEscape(ref)+"/site", token, nil, &answer)
+	return answer, err
+}
+
+// rollbackSite makes a deploy live and answers it.
+func (c *client) rollbackSite(ctx context.Context, token, ref string, number int) (siteDeploy, error) {
+	var answer siteDeploy
+	err := c.do(ctx, http.MethodPost, "/platform/projects/"+url.PathEscape(ref)+"/site/rollback", token,
+		map[string]int{"number": number}, &answer)
+	return answer, err
 }

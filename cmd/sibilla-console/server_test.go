@@ -218,7 +218,7 @@ func TestOrganizationsAndProjectsPages(t *testing.T) {
 		}
 	})
 
-	t.Run("a project that is not healthy shows the API's message instead of a key", func(t *testing.T) {
+	t.Run("a project that is not healthy shows the API's message in the key's place", func(t *testing.T) {
 		page := b.get("/organizations/personal/projects")
 		rec := b.post("/organizations/personal/projects", url.Values{
 			"csrf": {csrfFrom(t, page.Body.String())},
@@ -227,6 +227,9 @@ func TestOrganizationsAndProjectsPages(t *testing.T) {
 		rec = b.get(rec.Header().Get("Location"))
 		if !strings.Contains(rec.Body.String(), "its keys are not ready") {
 			t.Fatalf("the page does not show why there is no key:\n%s", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "coming up</span> (COMING_UP)") {
+			t.Fatalf("the page does not show the status word and the API's own:\n%s", rec.Body.String())
 		}
 	})
 
@@ -247,7 +250,10 @@ func TestOrganizationsAndProjectsPages(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), "sb_publishable_test") {
 			t.Fatalf("the project page does not show the publishable key:\n%s", rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "supabase --profile sibilla-local link --project-ref "+ref) {
+		if !strings.Contains(rec.Body.String(), "sibilla login --address https://sibilla.localhost:18443") {
+			t.Fatalf("the project page does not show the real platform address:\n%s", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "sibilla link "+ref) {
 			t.Fatalf("the project page does not show how to link it:\n%s", rec.Body.String())
 		}
 	})
@@ -396,8 +402,11 @@ func TestAccessTokensPages(t *testing.T) {
 	t.Run("a name is required", func(t *testing.T) {
 		page := b.get("/access-tokens")
 		rec := b.post("/access-tokens", url.Values{"csrf": {csrfFrom(t, page.Body.String())}, "name": {"  "}})
-		if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "error=") {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/access-tokens" {
 			t.Fatalf("an empty name = %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		if !strings.Contains(b.get("/access-tokens").Body.String(), "a token needs a name") {
+			t.Fatalf("the page does not say why the token was not made")
 		}
 	})
 }

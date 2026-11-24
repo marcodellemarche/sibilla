@@ -1,13 +1,16 @@
 {{template "head" .}}
 {{with .Data}}
-<h1>Access tokens</h1>
+<div class="page-header">
+  <h1>Access tokens</h1>
+</div>
 {{if .NewToken}}
-<div class="notice">
-  <p>Copy this token now, it is shown once:</p>
+<div class="notice notice-warning">
+  <p><b>Copy this token now, it is shown once:</b></p>
   <p class="token"><code>{{.NewToken}}</code></p>
 </div>
 {{end}}
 {{if .Tokens}}
+<div class="table-scroll">
 <table>
   <thead><tr><th>Name</th><th>Created</th><th>Last used</th><th>Expires</th><th>State</th><th></th></tr></thead>
   <tbody>
@@ -17,12 +20,12 @@
       <td>{{when .CreatedAt}}</td>
       <td>{{when .LastUsedAt}}</td>
       <td>{{when .ExpiresAt}}</td>
-      <td>{{if .RevokedAt}}revoked{{else}}valid{{end}}</td>
+      <td>{{if .RevokedAt}}<span class="status status-removed"><i></i>revoked</span>{{else}}<span class="status status-healthy"><i></i>valid</span>{{end}}</td>
       <td>
         {{if not .RevokedAt}}
         <form method="post" action="/access-tokens/{{.ID}}/revoke">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <button type="submit">Revoke</button>
+          <button class="button button-danger" type="submit">Revoke</button>
         </form>
         {{end}}
       </td>
@@ -30,6 +33,7 @@
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}
 <p>You have no access tokens.</p>
 {{end}}
@@ -37,9 +41,11 @@
 <h2>Create an access token</h2>
 <form method="post" action="/access-tokens">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-  <label for="name">Name</label>
-  <input id="name" type="text" name="name" required>
-  <button type="submit">Create</button>
+  <div class="field">
+    <label for="name">Name</label>
+    <input id="name" type="text" name="name" required>
+  </div>
+  <button class="button button-primary" type="submit">Create token</button>
 </form>
 {{end}}
 {{template "foot" .}}

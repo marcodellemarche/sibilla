@@ -1,21 +1,25 @@
 {{template "head" .}}
 {{with .Data}}
-<h1>Projects in <code>{{.Slug}}</code></h1>
+<div class="page-header">
+  <h1>Projects in {{.Slug}}</h1>
+</div>
 {{if .Projects}}
+<div class="table-scroll">
 <table>
   <thead><tr><th>Name</th><th>Ref</th><th>Status</th><th>URL</th><th></th></tr></thead>
   <tbody>
   {{range .Projects}}
     <tr>
       <td><a href="/projects/{{.Ref}}">{{.Name}}</a></td>
-      <td><code>{{.Ref}}</code></td>
-      <td>{{statusText .Status}}</td>
-      <td><a href="http://{{.Ref}}.sibilla.localhost:18000">http://{{.Ref}}.sibilla.localhost:18000</a></td>
+      <td class="ref">{{.Ref}}</td>
+      <td><span class="status status-{{statusKind .Status}}"><i></i>{{statusText .Status}}</span></td>
+      <td class="url"><a href="{{index $.Data.URLs .Ref}}">{{index $.Data.URLs .Ref}}</a></td>
       <td><a href="/organizations/{{$.Data.Slug}}/projects/{{.Ref}}/delete">Delete</a></td>
     </tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}
 <p>This organization has no projects.</p>
 {{end}}
@@ -23,9 +27,11 @@
 <h2>Create a project</h2>
 <form method="post" action="/organizations/{{.Slug}}/projects">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-  <label for="name">Name</label>
-  <input id="name" type="text" name="name" required>
-  <button type="submit">Create</button>
+  <div class="field">
+    <label for="name">Name</label>
+    <input id="name" type="text" name="name" required>
+  </div>
+  <button class="button button-primary" type="submit">Create project</button>
 </form>
 {{end}}
 {{template "foot" .}}

@@ -1,10 +1,12 @@
 {{template "head" .}}
 {{with .Data}}
-<h1>Delete {{.Project.Name}}?</h1>
+<div class="page-header">
+  <h1>Delete {{.Project.Name}}?</h1>
+</div>
 <p>The project <code>{{.Project.Ref}}</code> and everything in it is removed. This cannot be undone.</p>
 <form method="post" action="/organizations/{{.Slug}}/projects/{{.Project.Ref}}/delete">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-  <button type="submit">Delete the project</button>
+  <button class="button button-danger" type="submit">Delete project {{.Project.Name}}</button>
 </form>
 <p><a href="/projects/{{.Project.Ref}}">Keep it</a></p>
 {{end}}

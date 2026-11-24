@@ -143,7 +143,7 @@ func (c *cli) rollbackSite(args []string) int {
 
 	deploy, err := signedIn.client.RollbackSite(project.Ref, number)
 	if err != nil {
-		return c.fail(withRollbackHint(notReady(err, project)))
+		return c.fail(withRollbackHint(notReady(err, project), signedIn, project))
 	}
 
 	if c.json() {
@@ -192,7 +192,7 @@ func deployNumber(arg string) (int, error) {
 
 // withRollbackHint adds what to do next to the refusals that have something to
 // do about them.
-func withRollbackHint(err error) error {
+func withRollbackHint(err error, signedIn session, project config.Project) error {
 	var refusal *config.Error
 	if !errors.As(err, &refusal) {
 		return err
@@ -204,9 +204,15 @@ func withRollbackHint(err error) error {
 			Hint:    "deploy something first with sibilla deploy <dir>",
 		}
 	case strings.Contains(refusal.Message, "does not exist"):
+		// The console's Site page lists the deploys there are, which is
+		// faster than trying numbers one at a time.
+		address, err := config.ParseAddress(signedIn.platform.Address)
+		if err != nil {
+			return err
+		}
 		return &config.Error{
 			Message: refusal.Message,
-			Hint:    "run sibilla rollback with no number to go back one deploy",
+			Hint:    "see the project's deploys on " + address.Console() + "/projects/" + project.Ref + "/site",
 		}
 	case strings.Contains(refusal.Message, "is live already"):
 		return &config.Error{

@@ -1,5 +1,5 @@
 // Command sibilla-console renders the console: sign-in, organizations,
-// projects and access tokens, all through the platform API.
+// projects, their site and access tokens, all through the platform API.
 package main
 
 import (
@@ -19,7 +19,7 @@ type config struct {
 	ListenAddr string
 	// APIURL is the platform API's base URL, without a trailing slash.
 	APIURL string
-	// ConsoleURL is the console's own public URL, shown on a project page.
+	// ConsoleURL is the console's own public URL, https://console.<domain>[:port].
 	ConsoleURL string
 	// SessionTTL is how long a session lives; it never outlives the token.
 	SessionTTL time.Duration
@@ -42,8 +42,14 @@ func configFromEnv() (config, error) {
 	if c.APIURL == "" {
 		missing = append(missing, "SIBILLA_API_URL")
 	}
+	if c.ConsoleURL == "" {
+		missing = append(missing, "SIBILLA_CONSOLE_URL")
+	}
 	if len(missing) > 0 {
 		return config{}, errors.New("the console reads its settings from the environment; missing: " + strings.Join(missing, ", "))
+	}
+	if _, err := parseConsoleURL(c.ConsoleURL); err != nil {
+		return config{}, err
 	}
 	return c, nil
 }

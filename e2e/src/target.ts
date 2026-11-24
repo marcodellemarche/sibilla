@@ -41,6 +41,8 @@ export type Target = {
 	// cliProfile writes the CLI profile of this platform and returns its path.
 	cliProfile(directory: string): string
 	projectUrl(ref: string): string
+	// projectPublicUrl is the same host as the platform prints it.
+	projectPublicUrl(ref: string): string
 	databaseHost(ref: string): string
 	// studioOrigin is the address the suite reaches a project's Studio on.
 	studioOrigin(ref: string): string
@@ -169,6 +171,11 @@ abstract class BaseTarget implements Target {
 
 	projectUrl(ref: string): string {
 		return `https://${ref}.${this.domain}:${this.httpsPort}`
+	}
+
+	// projectPublicUrl is the same host as the platform prints it.
+	projectPublicUrl(ref: string): string {
+		return `https://${ref}.${this.domain}${this.publicHttpsPort === null ? '' : `:${this.publicHttpsPort}`}`
 	}
 
 	databaseHost(ref: string): string {
