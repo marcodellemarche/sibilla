@@ -93,6 +93,19 @@ async function noSidewaysScroll(one: Page, where: string): Promise<void> {
 	assert.ok(overflow <= 0, `${where} scrolls sideways by ${overflow} px`)
 }
 
+// aHealthyProject is the suite's own project, which lives for the whole run: the
+// one this file made is deleted before the shots.
+async function aHealthyProject(): Promise<string> {
+	const answer = await fetch(`${platform.apiUrl}/v1/projects`, {
+		headers: { Authorization: `Bearer ${platform.platformToken()}` },
+		signal: AbortSignal.timeout(30000),
+	})
+	const listed = (await answer.json()) as { ref: string; status: string }[]
+	const healthy = listed.find((project) => project.status === 'ACTIVE_HEALTHY')
+	assert.ok(healthy !== undefined, `the suite has no healthy project to open:\n${JSON.stringify(listed)}`)
+	return healthy.ref
+}
+
 // settled waits until a page has read what it shows: the overview says it is
 // reading until the project arrives, and a shot of that is a shot of nothing.
 async function settled(one: Page): Promise<void> {
@@ -224,21 +237,14 @@ test('at 390 px no page scrolls sideways and the menu opens and closes', async (
 	await page.setViewportSize({ width: 390, height: 844 })
 	await signIn(page, email, password)
 
-	const projects = await fetch(`${platform.apiUrl}/v1/projects`, {
-		headers: { Authorization: `Bearer ${platform.platformToken()}` },
-		signal: AbortSignal.timeout(30000),
-	})
-	const listed = (await projects.json()) as { ref: string }[]
-	const one = listed[0]
-	assert.ok(one !== undefined, 'the suite has no project to open at phone width')
-
-	for (const path of ['/projects', `/projects/${one.ref}`, `/projects/${one.ref}/site`, '/access-tokens']) {
+	const one = await aHealthyProject()
+	for (const path of ['/projects', `/projects/${one}`, `/projects/${one}/site`, '/access-tokens']) {
 		await page.goto(`${platform.consolePublicUrl}${path}`)
 		await page.waitForSelector('h1')
 		await noSidewaysScroll(page, `${path} at 390 px`)
 	}
 
-	await page.goto(`${platform.consolePublicUrl}/projects/${one.ref}`)
+	await page.goto(`${platform.consolePublicUrl}/projects/${one}`)
 	await page.waitForSelector('h1')
 	const toggle = page.locator('.menu-toggle')
 	assert.equal(await toggle.isVisible(), true, 'the menu button is not there at 390 px')
@@ -258,12 +264,7 @@ test('every page is shot at both widths and both schemes, and no page is wider t
 	const { email, password } = consoleCredentials()
 	await signIn(page, email, password)
 
-	const projects = await fetch(`${platform.apiUrl}/v1/projects`, {
-		headers: { Authorization: `Bearer ${platform.platformToken()}` },
-		signal: AbortSignal.timeout(30000),
-	})
-	const listed = (await projects.json()) as { ref: string }[]
-	const sample = listed[0]?.ref ?? ''
+	const sample = await aHealthyProject()
 	const pages = [
 		{ path: '/sign-in', file: 'sign-in' },
 		{ path: '/projects', file: 'projects' },
