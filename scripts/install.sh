@@ -35,6 +35,19 @@ with_test_mail=false
 acme_email=""
 tls_cert=""
 tls_key=""
+fix_firewall=false
+
+# The architecture the bundle was built for, from bundle.env. A bundle built
+# before the architecture was recorded held amd64 binaries only.
+# shellcheck disable=SC2154 # SIBILLA_BUNDLE_ARCH comes from bundle.env
+bundle_arch=${SIBILLA_BUNDLE_ARCH:-amd64}
+# The kubelet configuration a cgroup v1 host needs, written only there.
+kubelet_cgroup_v1_file=/etc/rancher/k3s/kubelet-cgroup-v1.yaml
+# The pod and service networks k3s uses, which the host firewall has to let
+# through, and where the rules that let them through are kept.
+pod_network=10.42.0.0/16
+service_network=10.43.0.0/16
+systemd_dir=/etc/systemd/system
 
 # The image tags the bundle carries, from bundle.env, and the URLs the summary
 # prints; main sets them.
@@ -68,6 +81,8 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --tls-cert <file>     a certificate (PEM, with its chain) for *.<d>,
   --tls-key <file>      *.studio.<d> and *.site.<d>, and its key, instead of
                         Let's Encrypt
+  --fix-firewall        let the pod and service networks through this host's
+                        firewall, and keep the rules across a reboot
   -h, --help            this text
 
 Every host answers on HTTPS (443); port 80 only redirects. Pass --acme-email,
@@ -89,6 +104,7 @@ parse_args() {
 		--acme-email) acme_email=${2:-}; shift 2 || die "--acme-email needs a value" ;;
 		--tls-cert) tls_cert=${2:-}; shift 2 || die "--tls-cert needs a value" ;;
 		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
+		--fix-firewall) fix_firewall=true; shift ;;
 		-h | --help) usage; exit 0 ;;
 		*) usage >&2; die "unknown argument: $1" ;;
 		esac
@@ -145,7 +161,13 @@ require_root() {
 }
 
 require_arch() {
-	[ "$(uname -m)" = x86_64 ] || die "the bundle holds amd64 binaries; this machine is $(uname -m)"
+	local host
+	host=$(uname -m)
+	case "$bundle_arch" in
+	amd64) [ "$host" = x86_64 ] || die "this is the amd64 bundle, and this machine is $host" ;;
+	arm64) [ "$host" = aarch64 ] || die "this is the arm64 bundle, and this machine is $host" ;;
+	*) die "the bundle names the architecture '$bundle_arch', which is neither amd64 nor arm64" ;;
+	esac
 	command -v systemctl >/dev/null || die "this install needs systemd"
 	command -v curl >/dev/null || die "this install needs curl (apt-get install curl)"
 }
@@ -161,13 +183,25 @@ verify_bundle() {
 	[ -f "$bundle/SHA256SUMS" ] || die "the bundle has no SHA256SUMS"
 	(cd "$bundle" && sha256sum -c --quiet SHA256SUMS) ||
 		die "the bundle does not match its SHA256SUMS: copy it again"
-	want=$K3S_SHA256_AMD64
-	[ "$(sha256sum "$bundle/k3s" | cut -d' ' -f1)" = "$want" ] ||
-		die "$bundle/k3s is not the pinned k3s $K3S_VERSION (sha256 $want)"
-	want=$HELM_SHA256_AMD64
-	[ "$(sha256sum "$bundle/helm" | cut -d' ' -f1)" = "$want" ] ||
-		die "$bundle/helm is not the pinned helm $HELM_VERSION (sha256 $want)"
-	note "k3s $K3S_VERSION, helm $HELM_VERSION and the chart are the pinned ones"
+	case "$bundle_arch" in
+	amd64)
+		want=$K3S_SHA256_AMD64
+		[ "$(sha256sum "$bundle/k3s" | cut -d' ' -f1)" = "$want" ] ||
+			die "$bundle/k3s is not the pinned k3s $K3S_VERSION for amd64 (sha256 $want)"
+		want=$HELM_SHA256_AMD64
+		[ "$(sha256sum "$bundle/helm" | cut -d' ' -f1)" = "$want" ] ||
+			die "$bundle/helm is not the pinned helm $HELM_VERSION for amd64 (sha256 $want)"
+		;;
+	arm64)
+		want=$K3S_SHA256_ARM64
+		[ "$(sha256sum "$bundle/k3s" | cut -d' ' -f1)" = "$want" ] ||
+			die "$bundle/k3s is not the pinned k3s $K3S_VERSION for arm64 (sha256 $want)"
+		want=$HELM_SHA256_ARM64
+		[ "$(sha256sum "$bundle/helm" | cut -d' ' -f1)" = "$want" ] ||
+			die "$bundle/helm is not the pinned helm $HELM_VERSION for arm64 (sha256 $want)"
+		;;
+	esac
+	note "k3s $K3S_VERSION, helm $HELM_VERSION and the chart are the pinned $bundle_arch ones"
 }
 
 # state_value <key>: one value out of the install record, empty when there is none.
@@ -206,12 +240,36 @@ refuse_foreign_k3s() {
 	fi
 }
 
+# host_listeners <port>: the sockets that would fight the platform for a port. One
+# bound to another interface, as Tailscale's are, keeps its port there.
+host_listeners() {
+	ss -Hltnp "sport = :$1" 2>/dev/null | awk -v main="$(main_device)" '
+		match($4, /%[^:]+/) {
+			device = substr($4, RSTART + 1, RLENGTH - 1)
+			if (device != main && device != "lo") next
+		}
+		{ print }'
+}
+
+# device_listeners <port>: the other interfaces something listens on.
+device_listeners() {
+	ss -Hltn "sport = :$1" 2>/dev/null | awk -v main="$(main_device)" '
+		match($4, /%[^:]+/) {
+			device = substr($4, RSTART + 1, RLENGTH - 1)
+			if (device != main && device != "lo" && !seen[device]++) print device
+		}'
+}
+
+main_device() {
+	ip route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
+}
+
 port_free() { # port
-	! ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+	[ -z "$(host_listeners "$1")" ]
 }
 
 port_listener() { # port
-	ss -Hltnp "sport = :$1" 2>/dev/null | tail -1
+	host_listeners "$1" | tail -1
 }
 
 # our_k3s_running says whether the k3s holding the ports is the one this
@@ -231,6 +289,228 @@ refuse_taken_ports() {
 		port_free "$port" ||
 			die "port $port is taken, and the platform needs it. What listens: $(port_listener "$port")"
 	done
+}
+
+# --- the host's cgroup version --------------------------------------------------
+
+# host_on_cgroup_v1 says whether the host mounts cgroup v1, as Ubuntu 20.04 does.
+# k3s 1.37's kubelet refuses such a host unless its configuration file says
+# failCgroupV1: false, and there is no flag for it.
+host_on_cgroup_v1() {
+	[ "$(stat -fc %T /sys/fs/cgroup/)" != cgroup2fs ]
+}
+
+write_kubelet_cgroup_v1_config() {
+	mkdir -p "$(dirname "$kubelet_cgroup_v1_file")"
+	cat >"$kubelet_cgroup_v1_file" <<-'EOF'
+		apiVersion: kubelet.config.k8s.io/v1beta1
+		kind: KubeletConfiguration
+		failCgroupV1: false
+	EOF
+}
+
+# --- the firewall ---------------------------------------------------------------
+
+# firewall_blockers prints the lines of `iptables -S` that would drop what the
+# pods and the host send each other, before anything lets them through.
+firewall_blockers() {
+	awk -v nets="$pod_network $service_network" '
+		BEGIN {
+			count = split(nets, net, " ")
+			for (i = 1; i <= count; i++) {
+				net_first[i] = address_of(net[i])
+				net_size[i] = size_of(net[i])
+			}
+			chains = 0
+			rules = 0
+		}
+
+		function address_of(cidr,   octet) {
+			split(cidr, octet, /[.\/]/)
+			return octet[1] * 16777216 + octet[2] * 65536 + octet[3] * 256 + octet[4]
+		}
+
+		function size_of(cidr,   octet) {
+			split(cidr, octet, /[.\/]/)
+			if (octet[5] == "")
+				return 1
+			return 2 ^ (32 - octet[5])
+		}
+
+		function overlaps_our_networks(value,   i, first, size) {
+			if (value == "" || value == "!")
+				return 0
+			for (i = 1; i <= count; i++) {
+				if (value == net[i])
+					return 1
+				if (value !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/)
+					continue
+				first = address_of(value)
+				size = size_of(value)
+				if (first <= net_first[i] && net_first[i] < first + size)
+					return 1
+				if (net_first[i] <= first && first < net_first[i] + net_size[i])
+					return 1
+			}
+			return 0
+		}
+
+		function drops_everything(name, seen,   i) {
+			if (seen[name])
+				return 0
+			seen[name] = 1
+			for (i = 1; i <= rules; i++) {
+				if (rule_chain[i] != name || rule_narrowed[i])
+					continue
+				if (rule_target[i] == "DROP" || rule_target[i] == "REJECT")
+					return 1
+				if (drops_everything(rule_target[i], seen))
+					return 1
+			}
+			return 0
+		}
+
+		/^-P / {
+			chains++
+			chain_name[chains] = $2
+			chain_policy[chains] = $3
+			next
+		}
+
+		/^-A / {
+			rules++
+			rule_chain[rules] = $2
+			rule_text[rules] = $0
+			rule_target[rules] = ""
+			rule_narrowed[rules] = 0
+			rule_names_nets[rules] = 0
+			for (i = 3; i <= NF; i++) {
+				if ($i == "-j" || $i == "-g") {
+					rule_target[rules] = $(i + 1)
+					i++
+					continue
+				}
+				if ($i == "--reject-with") {
+					i++
+					continue
+				}
+				if ($i == "-s" || $i == "-d") {
+					if (overlaps_our_networks($(i + 1)))
+						rule_names_nets[rules] = 1
+					else
+						rule_narrowed[rules] = 1
+					i++
+					continue
+				}
+				if ($i ~ /^-/ || $i == "!")
+					rule_narrowed[rules] = 1
+			}
+		}
+
+		END {
+			for (i = 1; i <= rules; i++) {
+				if (!rule_names_nets[i] || printed[i])
+					continue
+				if (rule_target[i] == "DROP" || rule_target[i] == "REJECT" ||
+					drops_everything(rule_target[i], seen)) {
+					print rule_text[i]
+					printed[i] = 1
+				}
+			}
+			for (c = 1; c <= 2; c++) {
+				name = (c == 1) ? "INPUT" : "FORWARD"
+				reached = 1
+				for (i = 1; i <= rules; i++) {
+					if (rule_chain[i] != name || printed[i] || !reached)
+						continue
+					if (rule_names_nets[i] && rule_target[i] == "ACCEPT")
+						reached = 0
+					else if (!rule_narrowed[i] &&
+						(rule_target[i] == "DROP" || rule_target[i] == "REJECT" ||
+						 drops_everything(rule_target[i], seen)))
+						print rule_text[i]
+				}
+				if (!reached)
+					continue
+				for (i = 1; i <= chains; i++)
+					if (chain_name[i] == name && chain_policy[i] == "DROP")
+						print "-P " name " DROP"
+			}
+		}
+	'
+}
+
+# firewall_fix_commands is the script that lets the pod and service networks
+# through, at the top of the chains: what they send, the replies to it, and what
+# the ingress and the router hand them, which the kernel marks as DNAT. A port
+# another service listens on, on an interface of its own, stays that service's:
+# the ingress would otherwise take it on every address of the host.
+firewall_fix_commands() {
+	local net device port
+	printf '#!/bin/sh\n# Written by the Sibilla install.\n'
+	for net in "$pod_network" "$service_network"; do
+		firewall_rule "" INPUT "-s $net"
+		firewall_rule "" FORWARD "-s $net"
+	done
+	firewall_rule "" FORWARD "-d $pod_network -m conntrack --ctstate RELATED,ESTABLISHED,DNAT"
+	for port in 80 443 5432; do
+		device_listeners "$port" | while read -r device; do
+			firewall_rule "-t nat " PREROUTING "-i $device -p tcp --dport $port"
+		done
+	done
+}
+
+firewall_rule() { # table chain match
+	printf 'iptables %s-C %s %s -j ACCEPT 2>/dev/null || iptables %s-I %s 1 %s -j ACCEPT\n' \
+		"$1" "$2" "$3" "$1" "$2" "$3"
+}
+
+# firewall_survives_reboot installs the rules script and the unit that runs it
+# at boot, so the rules are back after the machine restarts.
+firewall_survives_reboot() {
+	local script="$config_dir/firewall.sh"
+	local unit="$systemd_dir/sibilla-firewall.service"
+	mkdir -p "$config_dir" "$(dirname "$unit")"
+	firewall_fix_commands >"$script"
+	chmod 0755 "$script"
+	cat >"$unit" <<EOF
+[Unit]
+Description=Sibilla firewall rules
+After=network-online.target netfilter-persistent.service
+Wants=network-online.target
+Before=k3s.service
+
+[Install]
+WantedBy=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$script
+EOF
+	systemctl daemon-reload
+	systemctl enable sibilla-firewall.service >/dev/null 2>&1 || true
+}
+
+# check_firewall refuses a host whose firewall would drop what the pods and the
+# host send each other. With --fix-firewall it adds the rules instead, and makes
+# them survive a reboot.
+check_firewall() {
+	local text blockers
+	command -v iptables >/dev/null || return 0
+	text=$(iptables -S 2>/dev/null) || die "cannot read the firewall rules: iptables -S failed"
+	blockers=$(printf '%s\n' "$text" | firewall_blockers)
+	[ -n "$blockers" ] || return 0
+	if [ "$fix_firewall" != true ]; then
+		printf 'install: this firewall drops what the pods and the host send each other:\n' >&2
+		printf '  %s\n' "$blockers" >&2
+		printf 'install: run the install again with --fix-firewall, or run this as root and keep it across a reboot:\n' >&2
+		firewall_fix_commands >&2
+		die "the firewall is closed to the pod and service networks ($pod_network, $service_network)"
+	fi
+	note "opening the firewall to the pod and service networks, and keeping that across a reboot"
+	firewall_survives_reboot
+	bash "$config_dir/firewall.sh" || die "cannot add the firewall rules"
 }
 
 # --- the kubelet's resolv.conf --------------------------------------------------
@@ -285,6 +565,11 @@ install_k3s() {
 # Written by the Sibilla install.
 resolv-conf: $resolv_conf
 EOF
+	if host_on_cgroup_v1; then
+		write_kubelet_cgroup_v1_config
+		printf 'kubelet-arg:\n  - config=%s\n' "$kubelet_cgroup_v1_file" >>/etc/rancher/k3s/config.yaml
+		note "this host mounts cgroup v1, which the kubelet refuses unless told to accept it: wrote $kubelet_cgroup_v1_file. A host on cgroup v2 (Ubuntu 22.04 and later) needs none of this"
+	fi
 	cat >/etc/systemd/system/k3s.service <<'EOF'
 [Unit]
 Description=Lightweight Kubernetes
@@ -583,6 +868,7 @@ main() {
 		die "this machine already has Sibilla installed for $(state_value DOMAIN); uninstall it first, or run with the arguments it was installed with"
 	fi
 	refuse_taken_ports
+	check_firewall
 	mkdir -p "$state_dir"
 	: >"$owned_marker"
 	chmod 600 "$owned_marker"

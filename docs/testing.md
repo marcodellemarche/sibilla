@@ -99,6 +99,7 @@ The engine's permissions are two ClusterRoles plus an admission policy (decision
 | `go vet` | `go vet ./...` | suspicious constructs, including code that does not compile |
 | `staticcheck` | `staticcheck ./...`, pinned | static analysis `go vet` does not do |
 | `shellcheck` | every tracked `*.sh` outside `spikes/`, pinned | shell scripts |
+| `install preflight` | `scripts/install-test.sh` | the install's architecture refusal, its pins, the cgroup decision and the firewall reading, all without root |
 | `go test` | `go test ./...` | unit tests |
 | `e2e typecheck` | `tsc --noEmit` over `e2e/` | the types of the end-to-end suite |
 | `design tokens` | `node docs/design/check.mjs` | the design system's contrast rules, its hue distance from Supabase's green, and that `tokens.css`, `system.md` and `preview.html` agree |
@@ -131,16 +132,16 @@ To bump the charts:
 
 | Target | What it does |
 |---|---|
-| `make dist` | Builds our three images and writes `dist/sibilla-<git describe>.tar.gz`. |
+| `make dist` | Builds our three images and writes `dist/sibilla-<git describe>-<arch>.tar.gz` for this host's architecture, or for `ARCH=amd64` / `ARCH=arm64`. |
 | `make vm-up` | Creates the VM and waits for SSH. Idempotent: when it is already running it says so. |
-| `make vm-install` | Makes a CA and a wildcard certificate for `*.vm.sibilla.localhost` and `*.studio.vm.sibilla.localhost` in `.cache/vm` (once per VM), copies them and the newest bundle to the VM and runs `install.sh --tls-cert --tls-key` on it, the bring-your-own path. The second run changes nothing. |
+| `make vm-install` | Makes a CA and a wildcard certificate for `*.vm.sibilla.localhost` and `*.studio.vm.sibilla.localhost` in `.cache/vm` (once per VM), copies them and the newest amd64 bundle to the VM and runs `install.sh --tls-cert --tls-key` on it, the bring-your-own path. The second run changes nothing. |
 | `make vm-smoke` | From this machine through the VM's forwarded ports: reads the install's token, creates a project through the API, waits for `ACTIVE_HEALTHY`, checks the publishable key answers the project's auth health, checks Mailpit, links the project with the pinned CLI and pushes a migration through the 5432 router, then deletes the project. One `PASS`/`FAIL` line per step. |
 | `make vm-status` | What is running, what the install recorded, and the node. |
 | `make vm-kubeconfig` | Copies the VM's k3s kubeconfig to `.cache/vm/kubeconfig` with its server on the forwarded port 6443, for the suite and for kubectl by hand. |
 | `make vm-down` | Stops the VM and removes `.cache/vm`. The pinned Ubuntu image stays in `.cache/vm-base`. |
-| `make vm-e2e` | The whole end-to-end suite against the VM: `dist`, `vm-up`, `vm-install`, then the suite with `SIBILLA_E2E_TARGET=vm`. The VM goes away at the end also when the suite fails; `VM_KEEP=1` keeps it. |
+| `make vm-e2e` | The whole end-to-end suite against the VM: `dist ARCH=amd64`, `vm-up`, `vm-install`, then the suite with `SIBILLA_E2E_TARGET=vm`. The VM goes away at the end also when the suite fails; `VM_KEEP=1` keeps it. |
 
-The VM is Ubuntu 24.04 (the dated cloud image pinned in `deploy/versions.env`, checked by SHA-256), 4 CPUs and 8 GiB of RAM, with QEMU from one pinned nixpkgs revision and user-mode networking. The host forwards 2222 to the VM's SSH, 18443 to its port 443, 18080 to its port 80, 5432 to the router and 6443 to the Kubernetes API. A per-VM SSH key and a cloud-init seed are generated under `.cache/vm`.
+The VM is Ubuntu 24.04 (the dated cloud image pinned in `deploy/versions.env`, checked by SHA-256, amd64), 4 CPUs and 8 GiB of RAM, with QEMU from one pinned nixpkgs revision and user-mode networking. The host forwards 2222 to the VM's SSH, 18443 to its port 443, 18080 to its port 80, 5432 to the router and 6443 to the Kubernetes API. A per-VM SSH key and a cloud-init seed are generated under `.cache/vm`.
 
 The domain is `vm.sibilla.localhost`. Every name under `.localhost` resolves to loopback on the host with no DNS server involved, so this machine reaches the VM without a hosts-file edit and without depending on a public resolver: one smoke run failed when a lookup through the home router briefly gave no IPv4 answer and the CLI took the database host for an IPv6-only one (`DbConfigIpv6Error`).
 
@@ -151,6 +152,8 @@ The pinned Ubuntu image is kept in `.cache/vm-base`, outside the VM's own direct
 The local environment and the VM both use host port 5432: never run both at once.
 
 To add a step, add a block to the `check` recipe in the `Makefile`: print a header, run the tool so its own output reaches the terminal, then call `record <step name> <exit code>`. The summary line and the exit code follow from that. A tool that has to be downloaded goes in `.cache/` with its version at the top of the `Makefile`.
+
+`make install-test` runs the install's preflight alone, which `make check` runs too. It sources the functions of `scripts/install.sh` out of a copy with `main` cut off, against bundles it makes in a temporary directory: the architecture refusal both ways, a bundle that records none, the two pins of each architecture and a wrong one of each, the two architectures swapped in `bundle.env`, a bundle that does not match its `SHA256SUMS`, the cgroup decision against the kernel, and the firewall reading of `iptables -S` on the chains of a clean Ubuntu server, of the arm64 test machine this was written for, of a host with ufw on and of one with Docker. It also checks that `--fix-firewall` writes four `INSERT`s and no other change, that a second run adds nothing, and that the refusal changes no rule. The last three cases are breaks: a firewall check that always passes, a pin check that reads the amd64 pin for arm64, and an architecture check that trusts `bundle.env` over the machine. Each must make its case fail, which is how the cases are shown to be able to fail.
 
 `make check-selftest` proves the checks can fail. It copies the repository into a temporary directory, checks that `make check` passes on the unchanged copy, then applies one break at a time to a fresh copy: wrong formatting, a wrong `Printf` verb, an unused function, a failing test, an unquoted variable in a shell script, a file that does not compile, a test file in `e2e/` with a type error, and a design token that stops being readable. For each it asserts that `make check` exits non-zero, that the summary marks the expected step `FAIL`, and that the output names the broken file. It prints one `PASS` or `FAIL` line per case, prints the whole `make check` output of a failing case, removes its temporary directories on exit, and exits non-zero if any case failed. Each copy links the real `e2e/node_modules`, so the self-test typechecks without the network.
 

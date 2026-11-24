@@ -23,6 +23,6 @@ A fresh server installs from a bundle `make dist` builds: one tarball holding th
 ## Consequences
 
 - Two environment-specific values in one manifest: the public URL port (18000 locally, none on a server) and the image pull policy (`Always` for a mutable local tag, `IfNotPresent` for a versioned bundle image).
-- The install is HTTP only. TLS, ARM, upgrades and uninstall are not part of it.
+- A bundle is one architecture, and the install refuses the other one. `make dist` builds this host's unless `ARCH=amd64` or `ARCH=arm64` says otherwise; the images are cross-compiled by Go, so one host builds both, and each architecture's k3s and helm are pinned by their own SHA-256. Upgrades and uninstall are still not part of it.
 - The install refuses a machine whose k3s it did not make and a taken port 80 or 5432, and it records what it installed in `/var/lib/sibilla/install.env`. A second run with the same arguments changes nothing; one with different arguments refuses, because the domain is in every project's URLs.
 - The VM and the local environment both use host port 5432, so they cannot run at the same time.

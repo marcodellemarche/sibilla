@@ -1,0 +1,591 @@
+#!/usr/bin/env bash
+# Proves the install's preflight without root and without a server: the
+# architecture refusal, the pins, the cgroup decision and the firewall reading.
+# One PASS or FAIL line per case, and a non-zero exit if any case failed.
+set -euo pipefail
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+report() {
+	if [ "$1" = pass ]; then
+		printf 'PASS %s\n' "$2"
+	else
+		printf 'FAIL %s\n' "$2"
+		failures=$((failures + 1))
+	fi
+}
+
+# expect_fails <name> <expected text> <command...>: the command must exit
+# non-zero and print the text.
+expect_fails() {
+	local name=$1 want=$2
+	shift 2
+	local output rc
+	set +e
+	output=$("$@" 2>&1)
+	rc=$?
+	set -e
+	if [ "$rc" -eq 0 ]; then
+		report fail "$name (exited 0)"
+		return
+	fi
+	if ! printf '%s\n' "$output" | grep -qF "$want"; then
+		report fail "$name (output does not name '$want')"
+		printf '%s\n' "$output"
+		return
+	fi
+	report pass "$name"
+}
+
+# expect_passes <name> <command...>: the command must exit 0.
+expect_passes() {
+	local name=$1
+	shift
+	local output rc
+	set +e
+	output=$("$@" 2>&1)
+	rc=$?
+	set -e
+	if [ "$rc" -ne 0 ]; then
+		report fail "$name (exited $rc)"
+		printf '%s\n' "$output"
+		return
+	fi
+	report pass "$name"
+}
+
+# the_install <script> <dir>: the script's functions, without the shell options
+# and without the call to main at the end, so a case can run one of them against
+# a bundle that is a directory of this test's own.
+the_install() {
+	local script=$1 dir=$2
+	mkdir -p "$dir"
+	sed -e '/^set -euo pipefail$/d' -e '/^main "\$@"$/d' "$script" >"$dir/install-functions.sh"
+}
+
+# run_install <bundle dir> <shell snippet>: sources the bundle's install
+# functions and runs the snippet in a subshell, so a die ends only that. The
+# four paths are what the install would write to, here in the test's directory.
+run_install() {
+	local dir=$1 snippet=$2
+	# shellcheck disable=SC2034 # the sourced functions read the four
+	(
+		cd "$dir"
+		# shellcheck disable=SC1091
+		. ./install-functions.sh
+		state_dir=$dir/state
+		config_dir=$dir/config
+		systemd_dir=$dir/systemd
+		eval "$snippet"
+	)
+}
+
+# fake_versions <file> <k3s amd64> <k3s arm64> <helm amd64> <helm arm64>: the
+# real versions.env with the four binary pins replaced by the checksums of the
+# files the test makes, so the pin check can be exercised with no download.
+fake_versions() {
+	local file=$1
+	sed -e "s/^K3S_SHA256_AMD64=.*/K3S_SHA256_AMD64=$2/" \
+		-e "s/^K3S_SHA256_ARM64=.*/K3S_SHA256_ARM64=$3/" \
+		-e "s/^HELM_SHA256_AMD64=.*/HELM_SHA256_AMD64=$4/" \
+		-e "s/^HELM_SHA256_ARM64=.*/HELM_SHA256_ARM64=$5/" \
+		"$repo/deploy/versions.env" >"$file"
+}
+
+# sha <text>: the SHA-256 of the text, which is what a bundle file holds here.
+sha() { printf '%s\n' "$1" | sha256sum | cut -d' ' -f1; }
+
+k3s_amd64_sha=$(sha 'k3s amd64')
+k3s_arm64_sha=$(sha 'k3s arm64')
+helm_amd64_sha=$(sha 'helm amd64')
+helm_arm64_sha=$(sha 'helm arm64')
+
+# bundle <dir> <arch>: a directory shaped like a bundle of that architecture.
+# The k3s and the helm are a line of text each, pinned as versions.env pins the
+# real ones, so verify_bundle can run with no download.
+bundle() {
+	local dir=$1 arch=$2
+	mkdir -p "$dir/charts" "$dir/cli"
+	printf 'k3s %s\n' "$arch" >"$dir/k3s"
+	printf 'helm %s\n' "$arch" >"$dir/helm"
+	printf 'images\n' >"$dir/images.tar"
+	printf 'operator\n' >"$dir/charts/supabase-operator.tgz"
+	printf 'cert-manager\n' >"$dir/charts/cert-manager.tgz"
+	install -m 0644 "$repo/scripts/manifests.sh" "$dir/manifests.sh"
+	fake_versions "$dir/versions.env" "$k3s_amd64_sha" "$k3s_arm64_sha" "$helm_amd64_sha" "$helm_arm64_sha"
+	printf 'SIBILLA_BUNDLE_VERSION=test\nSIBILLA_BUNDLE_ARCH=%s\n' "$arch" >"$dir/bundle.env"
+	the_install "$repo/scripts/install.sh" "$dir"
+	sums "$dir"
+}
+
+# sums <dir>: the bundle's own SHA256SUMS, written the way make dist writes it.
+sums() {
+	(cd "$1" && sha256sum k3s helm images.tar charts/*.tgz >SHA256SUMS)
+}
+
+# host_arch is the name the bundle uses for this machine's architecture.
+host_arch() {
+	case "$(uname -m)" in
+	x86_64) printf amd64 ;;
+	aarch64) printf arm64 ;;
+	*) printf other ;;
+	esac
+}
+
+other_arch() {
+	if [ "$(host_arch)" = amd64 ]; then printf arm64; else printf amd64; fi
+}
+
+# --- the architecture -----------------------------------------------------------
+
+bundle "$work/bundle-other" "$(other_arch)"
+expect_fails "a bundle of the other architecture is refused, naming both" \
+	"this is the $(other_arch) bundle, and this machine is $(uname -m)" \
+	run_install "$work/bundle-other" require_arch
+
+bundle "$work/bundle-host" "$(host_arch)"
+expect_passes "a bundle of this machine's architecture is accepted" \
+	run_install "$work/bundle-host" require_arch
+
+# A bundle built before bundle.env recorded the architecture held amd64 only.
+bundle "$work/bundle-nothing" "$(host_arch)"
+sed -i '/^SIBILLA_BUNDLE_ARCH=/d' "$work/bundle-nothing/bundle.env"
+if [ "$(host_arch)" = amd64 ]; then
+	expect_passes "a bundle that records no architecture is taken for amd64" \
+		run_install "$work/bundle-nothing" require_arch
+else
+	expect_fails "a bundle that records no architecture is taken for amd64" \
+		"this is the amd64 bundle, and this machine is $(uname -m)" \
+		run_install "$work/bundle-nothing" require_arch
+fi
+
+bundle "$work/bundle-nonsense" "$(host_arch)"
+sed -i 's/^SIBILLA_BUNDLE_ARCH=.*/SIBILLA_BUNDLE_ARCH=riscv64/' "$work/bundle-nonsense/bundle.env"
+expect_fails "a bundle that names an architecture we do not build is refused" \
+	"which is neither amd64 nor arm64" \
+	run_install "$work/bundle-nonsense" require_arch
+
+# --- the pins -------------------------------------------------------------------
+
+for arch in amd64 arm64; do
+	bundle "$work/pins-$arch" "$arch"
+	expect_passes "the pinned k3s and helm of an $arch bundle are accepted" \
+		run_install "$work/pins-$arch" verify_bundle
+
+	# The pin that would ship a k3s the wrong CPU cannot run.
+	cp -r "$work/pins-$arch" "$work/pins-$arch-wrong-k3s"
+	printf 'a k3s that is not the pinned one\n' >"$work/pins-$arch-wrong-k3s/k3s"
+	sums "$work/pins-$arch-wrong-k3s"
+	expect_fails "a wrong $arch k3s pin is caught" \
+		"is not the pinned k3s" \
+		run_install "$work/pins-$arch-wrong-k3s" verify_bundle
+
+	cp -r "$work/pins-$arch" "$work/pins-$arch-wrong-helm"
+	printf 'a helm that is not the pinned one\n' >"$work/pins-$arch-wrong-helm/helm"
+	sums "$work/pins-$arch-wrong-helm"
+	expect_fails "a wrong $arch helm pin is caught" \
+		"is not the pinned helm" \
+		run_install "$work/pins-$arch-wrong-helm" verify_bundle
+done
+
+# The two architectures swapped in bundle.env: the files are the arm64 ones and
+# the bundle says amd64, which is the mistake that installs a k3s this machine
+# cannot run.
+cp -r "$work/pins-arm64" "$work/pins-swapped"
+sed -i 's/^SIBILLA_BUNDLE_ARCH=.*/SIBILLA_BUNDLE_ARCH=amd64/' "$work/pins-swapped/bundle.env"
+expect_fails "the two architectures swapped in bundle.env are caught" \
+	"is not the pinned k3s" \
+	run_install "$work/pins-swapped" verify_bundle
+
+# A bundle that does not match its own SHA256SUMS is refused before the pins.
+cp -r "$work/pins-amd64" "$work/pins-tampered"
+printf 'changed after the sums were written\n' >>"$work/pins-tampered/images.tar"
+expect_fails "a bundle that does not match its SHA256SUMS is refused" \
+	"does not match its SHA256SUMS" \
+	run_install "$work/pins-tampered" verify_bundle
+
+# --- the cgroup decision --------------------------------------------------------
+
+# host_on_cgroup_v1 reads the kernel, so this case says what this host is and
+# checks the answer against it.
+want_cgroup=$(if [ "$(stat -fc %T /sys/fs/cgroup/)" = cgroup2fs ]; then printf v2; else printf v1; fi)
+got_cgroup=$(run_install "$work/bundle-host" 'if host_on_cgroup_v1; then printf v1; else printf v2; fi')
+if [ "$got_cgroup" = "$want_cgroup" ]; then
+	report pass "the cgroup decision reads the kernel (cgroup $got_cgroup here)"
+else
+	report fail "the cgroup decision reads the kernel (said $got_cgroup, the host is $want_cgroup)"
+fi
+
+# shellcheck disable=SC2016 # the snippet runs inside run_install's subshell
+cgroup_config=$(run_install "$work/bundle-host" 'kubelet_cgroup_v1_file=$config_dir/kubelet.yaml && write_kubelet_cgroup_v1_config && cat $kubelet_cgroup_v1_file')
+if printf '%s\n' "$cgroup_config" | grep -qx 'failCgroupV1: false'; then
+	report pass "the kubelet configuration a cgroup v1 host needs sets failCgroupV1: false"
+else
+	report fail "the kubelet configuration a cgroup v1 host needs sets failCgroupV1: false"
+	printf '%s\n' "$cgroup_config"
+fi
+
+# --- the firewall ---------------------------------------------------------------
+
+# The chains as a clean Ubuntu server has them: nothing dropped.
+cat >"$work/iptables-clean" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-P OUTPUT ACCEPT
+EOF
+
+# The the test server Ampere server this task is for: Tailscale, Docker, and a REJECT at
+# the end of INPUT and of FORWARD.
+cat >"$work/iptables-oracle" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD DROP
+-A INPUT -j ts-input
+-A INPUT -p tcp -m tcp --dport 443 -j ACCEPT
+-A INPUT -p tcp -m tcp --dport 80 -j ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p icmp -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited
+-A FORWARD -j ts-forward
+-A FORWARD -j DOCKER-USER
+-A FORWARD -j DOCKER-FORWARD
+-A FORWARD -j REJECT --reject-with icmp-host-prohibited
+EOF
+
+# ufw on: the policies drop, and so do its own chains.
+cat >"$work/iptables-ufw" <<'EOF'
+-P INPUT DROP
+-P FORWARD DROP
+-P OUTPUT ACCEPT
+-A INPUT -j ufw-before-logging-input
+-A INPUT -j ufw-before-input
+-A INPUT -j ufw-reject-input
+-A FORWARD -j ufw-before-forward
+-A FORWARD -j ufw-reject-forward
+-A ufw-before-input -i lo -j ACCEPT
+-A ufw-before-input -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw-after-input -p udp -m udp --dport 137 -j ufw-skip-to-policy-input
+-A ufw-reject-input -j DROP
+EOF
+
+# Docker, with the policies a server running it has: its own chains are its
+# business and must not be reported.
+cat >"$work/iptables-docker" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD DROP
+-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited
+-A FORWARD -j DOCKER-USER
+-A FORWARD -j DOCKER-FORWARD
+-A FORWARD -j REJECT --reject-with icmp-host-prohibited
+-A DOCKER-USER -j RETURN
+-A DOCKER-FORWARD -j DOCKER-BRIDGE
+-A DOCKER-BRIDGE -o docker0 -j DOCKER
+-A DOCKER -d 172.17.0.2/32 ! -i docker0 -o docker0 -p tcp -m tcp --dport 80 -j ACCEPT
+EOF
+
+# A rule that names the pod or service network drops it wherever it sits.
+cat >"$work/iptables-named" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-A INPUT -s 10.42.0.0/16 -j DROP
+-A FORWARD -d 10.43.0.0/16 -j REJECT
+-A INPUT -d 10.42.7.9 -j DROP
+EOF
+
+# A rule on another network is not ours.
+cat >"$work/iptables-other" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-A INPUT -s 192.168.1.0/24 -j DROP
+-A INPUT -d 10.44.0.0/16 -j DROP
+-A INPUT -d 172.17.0.0/16 -j REJECT
+EOF
+
+blockers() { run_install "$work/bundle-host" "firewall_blockers <$1"; }
+
+# expect_blockers <name> <file> <expected line>...
+expect_blockers() {
+	local name=$1 file=$2
+	shift 2
+	local output line
+	output=$(blockers "$file")
+	for line in "$@"; do
+		if ! printf '%s\n' "$output" | grep -qxF -- "$line"; then
+			report fail "$name (no '$line')"
+			printf '%s\n' "$output"
+			return
+		fi
+	done
+	report pass "$name"
+}
+
+expect_no_blockers() {
+	local name=$1 file=$2 output
+	output=$(blockers "$file")
+	if [ -n "$output" ]; then
+		report fail "$name (printed '$output')"
+		return
+	fi
+	report pass "$name"
+}
+
+expect_no_blockers "a clean Ubuntu server's chains are not a blocker" "$work/iptables-clean"
+expect_blockers "the test server's REJECT in INPUT is a blocker" "$work/iptables-oracle" \
+	"-A INPUT -j REJECT --reject-with icmp-host-prohibited"
+expect_blockers "the test server's REJECT in FORWARD is a blocker" "$work/iptables-oracle" \
+	"-A FORWARD -j REJECT --reject-with icmp-host-prohibited"
+expect_blockers "the test server's FORWARD policy is a blocker" "$work/iptables-oracle" \
+	"-P FORWARD DROP"
+if [ "$(blockers "$work/iptables-oracle" | wc -l)" -eq 3 ]; then
+	report pass "the test server has three blockers and no more"
+else
+	report fail "the test server has three blockers and no more"
+	blockers "$work/iptables-oracle"
+fi
+expect_blockers "ufw's two DROP policies are blockers" "$work/iptables-ufw" \
+	"-P INPUT DROP" "-P FORWARD DROP"
+expect_blockers "the jump into ufw's own reject chain is a blocker" "$work/iptables-ufw" \
+	"-A INPUT -j ufw-reject-input"
+expect_blockers "Docker's FORWARD policy and its REJECT are blockers" "$work/iptables-docker" \
+	"-P FORWARD DROP" "-A FORWARD -j REJECT --reject-with icmp-host-prohibited"
+if blockers "$work/iptables-docker" | grep -q 'DOCKER'; then
+	report fail "Docker's own chains are not reported"
+	blockers "$work/iptables-docker"
+else
+	report pass "Docker's own chains are not reported"
+fi
+expect_blockers "a DROP on the pod network is a blocker" "$work/iptables-named" \
+	"-A INPUT -s 10.42.0.0/16 -j DROP"
+expect_blockers "a REJECT for the service network is a blocker" "$work/iptables-named" \
+	"-A FORWARD -d 10.43.0.0/16 -j REJECT"
+expect_blockers "a DROP on one pod address is a blocker" "$work/iptables-named" \
+	"-A INPUT -d 10.42.7.9 -j DROP"
+expect_no_blockers "a DROP on another network is not a blocker" "$work/iptables-other"
+
+# --- the fix --------------------------------------------------------------------
+
+# fake_ports <dir> <listener>: an ss that answers one listener for any port, and
+# an ip whose default route is on enp0s6.
+fake_ports() {
+	mkdir -p "$1"
+	printf '#!/bin/sh\n[ -z "%s" ] || echo "LISTEN 0 4096 %s 0.0.0.0:*"\n' "$2" "$2" >"$1/ss"
+	printf '#!/bin/sh\necho "default via 10.0.0.1 dev enp0s6 proto dhcp src 10.0.0.202 metric 100"\n' >"$1/ip"
+	chmod 0755 "$1/ss" "$1/ip"
+}
+
+fake_ports "$work/ports-none" ""
+
+fix=$(run_install "$work/bundle-host" "PATH=$work/ports-none:\$PATH && firewall_fix_commands")
+for want in \
+	"iptables -I INPUT 1 -s 10.42.0.0/16 -j ACCEPT" \
+	"iptables -I FORWARD 1 -s 10.42.0.0/16 -j ACCEPT" \
+	"iptables -I FORWARD 1 -d 10.42.0.0/16 -m conntrack --ctstate RELATED,ESTABLISHED,DNAT -j ACCEPT" \
+	"iptables -I INPUT 1 -s 10.43.0.0/16 -j ACCEPT" \
+	"iptables -I FORWARD 1 -s 10.43.0.0/16 -j ACCEPT"; do
+	if printf '%s\n' "$fix" | grep -qF -- "$want"; then
+		report pass "the fix adds '$want'"
+	else
+		report fail "the fix adds '$want'"
+		printf '%s\n' "$fix"
+	fi
+done
+if printf '%s\n' "$fix" | grep -qE -- '--dport|-D |-F |-X |-R |-P |iptables -A'; then
+	report fail "the fix opens no port and removes no rule"
+	printf '%s\n' "$fix"
+else
+	report pass "the fix opens no port and removes no rule"
+fi
+
+if printf '%s\n' "$fix" | grep -qE 'iptables-save|netfilter-persistent'; then
+	report fail "the fix saves no rule of somebody else's"
+else
+	report pass "the fix saves no rule of somebody else's"
+fi
+
+# --- the ports ------------------------------------------------------------------
+
+
+fake_ports "$work/ports-wildcard" "0.0.0.0:443"
+fake_ports "$work/ports-main" "10.0.0.202%enp0s6:443"
+fake_ports "$work/ports-address" "10.0.0.202:443"
+fake_ports "$work/ports-tailscale" "100.64.0.7%tailscale0:443"
+fake_ports "$work/ports-tailscale6" "[fd7a:115c:a1e0::ac36:f96e]%tailscale0:443"
+for one in none tailscale tailscale6; do
+	expect_passes "port 443 is free with this listener: $one" \
+		run_install "$work/bundle-host" "PATH=$work/ports-$one:\$PATH && port_free 443"
+done
+for one in wildcard main address; do
+	expect_passes "port 443 is taken with this listener: $one" \
+		run_install "$work/bundle-host" "PATH=$work/ports-$one:\$PATH && ! port_free 443"
+done
+kept=$(run_install "$work/bundle-host" "PATH=$work/ports-tailscale:\$PATH && firewall_fix_commands")
+if printf '%s\n' "$kept" | grep -qF 'iptables -t nat -I PREROUTING 1 -i tailscale0 -p tcp --dport 443 -j ACCEPT'; then
+	report pass "a port of another interface stays its own"
+else
+	report fail "a port of another interface stays its own"
+	printf '%s\n' "$kept"
+fi
+
+# --- check_firewall -------------------------------------------------------------
+
+# fake_tools <dir> <iptables text> <record file>: an iptables that prints the
+# chains and records what it is asked to change, and a systemctl that does
+# nothing.
+fake_tools() {
+	local dir=$1 text=$2 record=$3
+	mkdir -p "$dir"
+	cat >"$dir/iptables" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+-S) cat "$text" ;;
+-C) exit 1 ;;
+*) printf '%s\n' "\$*" >>"$record" ;;
+esac
+EOF
+	printf '#!/usr/bin/env bash\nexit 0\n' >"$dir/systemctl"
+	chmod 0755 "$dir/iptables" "$dir/systemctl"
+	fake_ports "$dir" ""
+}
+
+fake_tools "$work/tools-refused" "$work/iptables-oracle" "$work/refused.calls"
+expect_fails "the install refuses a firewall closed to the pod networks" \
+	"the firewall is closed to the pod and service networks (10.42.0.0/16, 10.43.0.0/16)" \
+	run_install "$work/bundle-host" "PATH=$work/tools-refused:\$PATH && check_firewall"
+# The refusal prints the commands and changes nothing.
+refusal=$(run_install "$work/bundle-host" "PATH=$work/tools-refused:\$PATH && check_firewall" 2>&1 || true)
+for want in \
+	"iptables -I INPUT 1 -s 10.42.0.0/16 -j ACCEPT" \
+	"iptables -I FORWARD 1 -s 10.43.0.0/16 -j ACCEPT"; do
+	if printf '%s\n' "$refusal" | grep -qF -- "$want"; then
+		report pass "the refusal prints '$want'"
+	else
+		report fail "the refusal prints '$want'"
+		printf '%s\n' "$refusal"
+	fi
+done
+if [ -s "$work/refused.calls" ]; then
+	report fail "the refusal changes no rule"
+	cat "$work/refused.calls"
+else
+	report pass "the refusal changes no rule"
+fi
+
+# A host where the install's own rules are in place has nothing left to refuse.
+cat >"$work/iptables-opened" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD DROP
+-A INPUT -s 10.42.0.0/16 -j ACCEPT
+-A INPUT -s 10.43.0.0/16 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited
+-A FORWARD -s 10.42.0.0/16 -j ACCEPT
+-A FORWARD -s 10.43.0.0/16 -j ACCEPT
+-A FORWARD -j REJECT --reject-with icmp-host-prohibited
+EOF
+fake_tools "$work/tools-opened" "$work/iptables-opened" "$work/opened.calls"
+expect_passes "a firewall the install already opened is not a blocker" \
+	run_install "$work/bundle-host" "PATH=$work/tools-opened:\$PATH && check_firewall"
+
+fake_tools "$work/tools-fixed" "$work/iptables-oracle" "$work/fixed.calls"
+
+expect_passes "--fix-firewall opens the firewall and keeps it across a reboot" \
+	run_install "$work/bundle-host" "PATH=$work/tools-fixed:\$PATH && fix_firewall=true && check_firewall"
+
+if [ -x "$work/bundle-host/config/firewall.sh" ] &&
+	grep -qF 'iptables -I FORWARD 1 -s 10.43.0.0/16 -j ACCEPT' "$work/bundle-host/config/firewall.sh"; then
+	report pass "--fix-firewall writes the rules script"
+else
+	report fail "--fix-firewall writes the rules script"
+	ls -la "$work/bundle-host/config" 2>/dev/null || true
+fi
+
+if [ "$(grep -c '^-I ' "$work/fixed.calls" 2>/dev/null || true)" = 5 ] &&
+	! grep -qE '^-(D|F|X|R|P) ' "$work/fixed.calls"; then
+	report pass "the rules script inserts its five rules and changes nothing else"
+else
+	report fail "the rules script inserts its five rules and changes nothing else"
+	cat "$work/fixed.calls" 2>/dev/null || true
+fi
+
+# Running the script twice adds nothing the second time: it asks iptables -C
+# first, and this fake answers that the rule is there.
+cat >"$work/tools-fixed/iptables" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+-C) exit 0 ;;
+*) printf '%s\n' "\$*" >>"$work/second.calls" ;;
+esac
+EOF
+PATH="$work/tools-fixed:$PATH" bash "$work/bundle-host/config/firewall.sh" >/dev/null 2>&1 || true
+if [ -s "$work/second.calls" ]; then
+	report fail "a second run of the rules script adds nothing"
+	cat "$work/second.calls"
+else
+	report pass "a second run of the rules script adds nothing"
+fi
+
+# --- the breaks this suite is here to catch -------------------------------------
+
+# A break that makes a case fail has to make it fail here too, or the case
+# proves nothing. Each one is applied to a copy of the install, and the case it
+# is meant to break is run against that copy.
+broken_install() { # <name> <sed expression>
+	local dir="$work/broken-$1"
+	cp -r "$work/bundle-host" "$dir"
+	sed -e '/^set -euo pipefail$/d' -e '/^main "\$@"$/d' -e "$2" "$repo/scripts/install.sh" >"$dir/install-functions.sh"
+	printf '%s' "$dir"
+}
+
+# A firewall check that always passes: the case for the test server must then
+# find no blocker.
+broken=$(broken_install always-passes 's|^firewall_blockers() {$|firewall_blockers() { return 0;|')
+# shellcheck disable=SC1091 # the copy of the install is made by this script
+broken_blockers=$(cd "$work/bundle-host" && (set +e; . "$broken/install-functions.sh"; firewall_blockers <"$work/iptables-oracle"))
+if [ -z "$broken_blockers" ]; then
+	report pass "a firewall check that always passes is caught (the Oracle chains look clean to it)"
+else
+	report fail "a firewall check that always passes is caught"
+	printf '%s\n' "$broken_blockers"
+fi
+
+# A pin check that reads the amd64 pins for both architectures: a bundle of
+# amd64 binaries that says arm64 must then be accepted.
+cp -r "$work/pins-amd64" "$work/pins-says-arm64"
+sed -i 's/^SIBILLA_BUNDLE_ARCH=.*/SIBILLA_BUNDLE_ARCH=arm64/' "$work/pins-says-arm64/bundle.env"
+expect_fails "an amd64 bundle that says arm64 is refused" \
+	"is not the pinned k3s" \
+	run_install "$work/pins-says-arm64" verify_bundle
+cp -r "$work/pins-says-arm64" "$work/pins-says-arm64-broken"
+# shellcheck disable=SC2016 # the sed reads the install's own text
+sed -e '/^set -euo pipefail$/d' -e '/^main "\$@"$/d' \
+	-e 's|want=\$K3S_SHA256_ARM64|want=$K3S_SHA256_AMD64|' \
+	-e 's|want=\$HELM_SHA256_ARM64|want=$HELM_SHA256_AMD64|' \
+	"$repo/scripts/install.sh" >"$work/pins-says-arm64-broken/install-functions.sh"
+broken_rc=0
+run_install "$work/pins-says-arm64-broken" verify_bundle >/dev/null 2>&1 || broken_rc=$?
+if [ "$broken_rc" -eq 0 ]; then
+	report pass "a pin check that reads the amd64 pins for arm64 is caught (the amd64 bundle saying arm64 is accepted)"
+else
+	report fail "a pin check that reads the amd64 pins for arm64 is caught"
+fi
+
+# An architecture check that trusts bundle.env: the other bundle is accepted.
+# shellcheck disable=SC2016 # the sed reads the install's own text
+broken=$(broken_install no-arch-check 's|^\thost=\$(uname -m)$|\thost=$bundle_arch|; s|amd64) \[ "\$host" = x86_64 \]|amd64) [ "$host" = amd64 ]|; s|arm64) \[ "\$host" = aarch64 \]|arm64) [ "$host" = arm64 ]|')
+broken_rc=0
+# shellcheck disable=SC1091 # the copy of the install is made by this script
+(cd "$work/bundle-other" && . "$broken/install-functions.sh" && require_arch >/dev/null 2>&1) || broken_rc=$?
+if [ "$broken_rc" -eq 0 ]; then
+	report pass "an architecture check that reads the bundle instead of the machine is caught"
+else
+	report fail "an architecture check that reads the bundle instead of the machine is caught"
+fi
+
+if [ "$failures" -ne 0 ]; then
+	printf '\n%d install preflight case(s) failed\n' "$failures"
+	exit 1
+fi

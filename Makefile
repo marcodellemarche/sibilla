@@ -15,13 +15,19 @@ TOOLS := $(CACHE)/bin
 # path below never holds a binary of another architecture.
 HOST_MACHINE := $(shell uname -m)
 ifeq ($(HOST_MACHINE),x86_64)
-SHELLCHECK_SUFFIX := linux.x86_64
-SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_X86_64)
+ARCH := amd64
 else ifeq ($(HOST_MACHINE),aarch64)
-SHELLCHECK_SUFFIX := linux.aarch64
-SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_AARCH64)
+ARCH := arm64
 else
 $(error unsupported architecture $(HOST_MACHINE): shellcheck is downloaded for x86_64 and aarch64 only)
+endif
+
+ifeq ($(ARCH),amd64)
+SHELLCHECK_SUFFIX := linux.x86_64
+SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_X86_64)
+else
+SHELLCHECK_SUFFIX := linux.aarch64
+SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_AARCH64)
 endif
 
 SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)-$(SHELLCHECK_SUFFIX)/shellcheck
@@ -40,7 +46,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
+.PHONY: check check-selftest install-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -78,6 +84,10 @@ check:
 		for script in $$($(SHELL_SOURCES)); do "$(SHELLCHECK)" "$$script" || shellcheck_rc=1; done; \
 	fi; \
 	record shellcheck $$shellcheck_rc; \
+	printf '\n==> install preflight\n'; \
+	install_rc=1; \
+	if scripts/install-test.sh; then install_rc=0; fi; \
+	record 'install preflight' $$install_rc; \
 	printf '\n==> go test\n'; \
 	$(GO) test ./...; record 'go test' $$?; \
 	printf '\n==> e2e typecheck\n'; \
@@ -95,6 +105,11 @@ check:
 
 check-selftest:
 	@scripts/check-selftest.sh
+
+# The install's preflight, without root and without a server. make check runs it
+# too; this target is for running it alone while working on install.sh.
+install-test:
+	@scripts/install-test.sh
 
 env-up:
 	@scripts/env.sh up
@@ -155,8 +170,8 @@ cli:
 	@scripts/cli.sh
 
 # The bundle a fresh server installs from, and the throwaway VM that plays the
-# fresh server. The VM's ports are 2222 (SSH), 18080 (HTTP) and 5432 (the
-# router): the last one is the local environment's too, so never run both.
+# fresh server. The bundle is this host's architecture unless ARCH says so; the
+# VM's 5432 is the local environment's port too, so never run both.
 dist:
 	@scripts/dist.sh
 

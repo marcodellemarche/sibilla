@@ -23,7 +23,9 @@ if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^k3d-sibilla-dev-serve
 	die "the local environment is up and the VM needs its port 5432: make env-down first"
 fi
 
-make -C "$here" --no-print-directory dist
+# The VM boots the pinned amd64 image, so it installs the amd64 bundle whatever
+# this host is.
+make -C "$here" --no-print-directory dist ARCH=amd64
 make -C "$here" --no-print-directory vm-up
 make -C "$here" --no-print-directory vm-install
 make -C "$here" --no-print-directory e2e-deps
