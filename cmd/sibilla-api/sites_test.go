@@ -232,22 +232,30 @@ func TestSiteDeployRefusesACompressedBodyOverTheLimit(t *testing.T) {
 	}
 }
 
-func TestSiteDeployRefusesABombBeforeUnpackingIt(t *testing.T) {
+func TestSiteDeployRefusesTooMuchUnpacked(t *testing.T) {
 	handler, s, _ := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
 
-	// One file of zeros compresses to almost nothing: the limit on the unpacked
-	// size is what stops it, and it stops while reading, not after.
+	// Zeros compress to almost nothing. Every file is within its own limit and
+	// the whole is one byte over the limit on the unpacked size, well within what
+	// headers and padding are allowed on top of it.
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
-	body := make([]byte, 200<<20)
-	if err := writer.WriteHeader(&tar.Header{Name: "index.html", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
-		t.Fatalf("write the header: %v", err)
+	body := make([]byte, maxSiteFile)
+	writeEntry := func(name string, content []byte) {
+		t.Helper()
+		if err := writer.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatalf("write the header of %s: %v", name, err)
+		}
+		if _, err := writer.Write(content); err != nil {
+			t.Fatalf("write the body of %s: %v", name, err)
+		}
 	}
-	if _, err := writer.Write(body); err != nil {
-		t.Fatalf("write the body: %v", err)
+	for i := range maxSiteUnpacked / maxSiteFile {
+		writeEntry(fmt.Sprintf("f%d.bin", i), body)
 	}
+	writeEntry("index.html", []byte("x"))
 	_ = writer.Close()
 	packed := gzipOf(t, archive.Bytes())
 	if len(packed) > maxSiteUpload {
@@ -257,6 +265,9 @@ func TestSiteDeployRefusesABombBeforeUnpackingIt(t *testing.T) {
 	rec := uploadSite(t, handler, created.Ref, token, "application/gzip", packed)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("answered %d, want 413: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "unpacks to more than 100 MiB") {
+		t.Errorf("the message does not name the limit: %s", rec.Body.String())
 	}
 }
 

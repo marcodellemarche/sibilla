@@ -347,8 +347,8 @@ func cleanSitePath(name string) (string, error) {
 		case ".", "..":
 			return "", refuseSiteUpload(cleaned + ": a path in the archive cannot climb out of it")
 		}
-		// A dot file is the owner's business, except at the root, where
-		// .well-known is how a site publishes what the standard puts there.
+		// A dot file in a built folder is a leftover (.env, .git). Only
+		// .well-known at the root is meant to be public.
 		if strings.HasPrefix(segment, ".") && !(i == 0 && segment == ".well-known") {
 			return "", refuseSiteUpload(cleaned + ": a path in the archive cannot hold a segment starting with a dot")
 		}

@@ -216,6 +216,7 @@ test('a reader never sees a version that is neither of the two', async () => {
 	// what may never happen is a body that is neither, or an error.
 	let stop = false
 	const failures: string[] = []
+	const seen = new Set<string>()
 	const reader = (async () => {
 		while (!stop) {
 			for (const path of ['/index.html', '/marker.txt']) {
@@ -223,18 +224,19 @@ test('a reader never sees a version that is neither of the two', async () => {
 				if (answer.status !== 200) failures.push(`${path} answered ${answer.status}`)
 				else if (answer.body !== one && answer.body !== two) {
 					failures.push(`${path} answered ${answer.body.length} bytes that are neither version`)
-				}
+				} else seen.add(answer.body)
 			}
 		}
 	})()
 
-	for (let i = 0; i < 6; i++) {
+	for (let i = 0; i < 40; i++) {
 		const moved = await rollback(JSON.stringify({ number: i % 2 === 0 ? firstNumber : secondNumber }))
 		assert.equal(moved.status, 200, `a rollback during the reads answered ${moved.status}`)
 	}
 	stop = true
 	await reader
 	assert.deepEqual(failures, [], `the reader saw: ${failures.slice(0, 5).join(', ')}`)
+	assert.equal(seen.size, 2, 'the reader never saw one of the two versions, so it proves nothing')
 })
 
 test('an archive with ../x, one with a symlink and one without index.html are each 400 and change nothing', async () => {
