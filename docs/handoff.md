@@ -8,7 +8,7 @@ On the server: nginx and Notes Master are off (dump in `~/backups/notes-master/`
 
 Do next:
 
-1. Task 041, the React shell: branch `task/041-console-shell`, worktree `.worktrees/041-console-shell`, rebased on `main` locally and cleaned of a 15 MB binary, so the pushed branch is the old history. The frame test failed because the console's new policy refuses a `style` attribute: the iframe of the test stayed at 300 by 150 and Studio showed its phone layout. Fixed in the test; `make e2e` from scratch passed (100 of 101, the one left is the mail credentials test, off by default). The planner's review has 23 points, with pi (session `sib-041`, files in `.cache/runs/`).
+1. Task 041 is merged. Its pushed branch is the old history with a 15 MB binary in it (`origin/task/041-console-shell`): it can go, with Marco's yes. The frame test failed because the console's policy refuses a `style` attribute: the test's iframe stayed at 300 by 150 and Studio showed its phone layout.
 2. Tasks 042 to 044, briefs in `docs/tasks/`. The upgrade of an install comes before the new console can reach the server.
 
 Marco's preferences met today: no VM on the PC (it is loaded, the check moved to the test server), explain names before using them, the PC may suspend and cut a local pi run.
