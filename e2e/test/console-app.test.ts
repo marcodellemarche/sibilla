@@ -1,6 +1,7 @@
 // The console's application in a real browser: signing in, creating a project
-// and watching it become healthy, copying the key, Studio in a new tab,
-// deleting by typing the name, signing out, and the menu at phone width.
+// and watching it become healthy, copying the key, every backend entry of the
+// menu, deleting by typing the name, signing out, the menu at phone width, the
+// titles, the dialog's focus, and the pages the server renders being reached.
 
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
@@ -9,8 +10,7 @@ import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { ensureChromium } from '../src/browser.ts'
 import { consoleCredentials } from '../src/console.ts'
-import { suiteContext } from '../src/env.ts'
-import { repoRoot } from '../src/env.ts'
+import { repoRoot, suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
 // The few globals the callbacks a page evaluates touch. The suite compiles
@@ -26,6 +26,16 @@ const shots = join(repoRoot, '.cache', 'console-app')
 
 // The project this file makes and deletes, so two runs never collide.
 const projectName = `app-${Date.now()}`
+
+// The Studio page each backend entry of the menu lands on, by its label. The
+// names are the server's and the paths are the ones self-hosted Studio answers.
+const backendEntries: { label: string; path: string }[] = [
+	{ label: 'Database', path: '/project/default/editor' },
+	{ label: 'Authentication', path: '/project/default/auth/users' },
+	{ label: 'Storage', path: '/project/default/storage/files' },
+	{ label: 'Functions', path: '/project/default/functions' },
+	{ label: 'Realtime', path: '/project/default/realtime/inspector' },
+]
 
 let browser: Browser
 let context: BrowserContext
@@ -130,6 +140,12 @@ async function navigationCount(one: Page): Promise<number> {
 	return await one.evaluate(() => window.performance.getEntriesByType('navigation').length)
 }
 
+// title is the browser tab's title of a page once it has one.
+async function title(one: Page): Promise<string> {
+	await one.waitForFunction(() => document.title !== '' && document.title !== 'Sibilla', undefined, { timeout: 30_000 })
+	return await one.title()
+}
+
 // signIn signs a page in through the form and lands on the project list, or
 // finds it already signed in, which is where a session left by an earlier test
 // sends it.
@@ -162,70 +178,103 @@ test('the application creates a project and watches it become healthy', async ()
 	const { email, password } = consoleCredentials()
 	await signIn(page, email, password)
 	assert.equal(new URL(page.url()).pathname, '/projects', `signing in landed on ${page.url()}`)
+	assert.equal(await title(page), 'Projects · Sibilla', 'the project list has no title of its own')
 
 	await page.click('button:has-text("New project")')
-	await page.waitForSelector('[role="dialog"]')
+	await page.waitForSelector('dialog[open]')
 	await page.fill('#project-name', projectName)
-	await page.click('[role="dialog"] button[type="submit"]')
+	await page.click('dialog[open] button[type="submit"]')
 
 	await page.waitForURL(/\/projects\/[a-z0-9]{20}$/, { timeout: 60_000 })
 	projectRef = new URL(page.url()).pathname.split('/').at(-1) ?? ''
 	assert.equal(projectRef.length, 20, `the overview is at ${page.url()}`)
 	// The overview reads the project first and names it once it has it.
 	await page.waitForSelector(`h1:has-text("${projectName}")`)
+	assert.equal(await title(page), `${projectName} · Sibilla`, 'the overview has no title of its own')
 
-	// The page polls: the status changes with no reload of its own.
+	// The page polls: the status changes with no reload of its own, and the
+	// menu's backend entry turns from a disabled span into a link with it,
+	// because both read the same query.
 	await page.waitForSelector('.status:has-text("coming up")', { timeout: 60_000 })
+	assert.equal(await page.locator('span.menu-entry:has-text("Database")').count(), 1, 'the menu is not disabled while the project comes up')
 	assert.equal(await navigationCount(page), 1, 'the page reloaded instead of polling')
 	await page.waitForSelector('.status:has-text("healthy")', { timeout: 20 * 60 * 1000 })
 	assert.equal(await navigationCount(page), 1, 'the page reloaded to see the project become healthy')
+	await page.waitForSelector('a.menu-entry:has-text("Database")', { timeout: 10_000 })
+	assert.equal(await page.locator('span.menu-entry:has-text("Database")').count(), 0, 'the menu is still disabled after the project became healthy')
 
 	// The key is there, it copies, and the button says it did.
-	await page.waitForSelector('.copy-value:has-text("sb_publishable_")')
-	const row = page.locator('.copy-row', { has: page.locator('.copy-value:text-matches("^sb_publishable_")') })
-	await row.locator('button').click()
-	await page.waitForSelector('.copy-row button:has-text("Copied")')
+	await page.waitForSelector('#publishable-key[value^="sb_publishable_"]')
+	await page.locator('.connect-field:has(#publishable-key) button:has-text("Copy")').click()
+	await page.waitForSelector('.connect-field:has(#publishable-key) button:has-text("Copied")')
 	const copied = String(await page.evaluate(() => window.navigator.clipboard.readText()))
 	assert.match(copied, /^sb_publishable_/, `the copied value is ${copied}`)
 	assert.ok(!copied.includes('sb_secret_'), 'a secret key reached the browser')
 
-	// The commands name the real platform and the real ref.
+	// The commands name the real ref, and the push names its remote.
 	const text = await page.textContent('body')
 	assert.match(text ?? '', new RegExp(`sibilla link ${projectRef}`), 'the commands do not name the project')
-	assert.match(text ?? '', /sibilla login --address https:\/\/[a-z.]+/, 'the commands do not name the platform')
+	assert.match(text ?? '', /sibilla db push --remote/, 'the push does not name its remote')
 	assert.match(text ?? '', /sibilla deploy \.\/dist/, 'the commands do not show the deploy')
+	// The login is on the project list, where a machine is signed in once.
+	assert.ok(!(text ?? '').includes('sibilla login'), 'the overview repeats the login command')
 })
 
-test('the menu opens Studio on the policies in a tab of its own', async () => {
-	const { email, password } = consoleCredentials()
-	await signIn(page, email, password)
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
-	// The backend opens once the project is healthy, which is what the menu says
-	// while it is not.
-	await page.waitForSelector('a.menu-entry:has-text("Database")', { timeout: 20 * 60 * 1000 })
+test('every backend entry of the menu opens its own Studio page in a tab', async () => {
+	for (const entry of backendEntries) {
+		const [tab] = await Promise.all([
+			context.waitForEvent('page'),
+			page.click(`a.menu-entry:has-text("${entry.label}")`),
+		])
+		await tab.waitForURL(new RegExp(`${entry.path.replaceAll('/', '\\/')}$`), { timeout: 120_000 })
+		assert.match(tab.url(), studioHost, `the ${entry.label} tab is at ${tab.url()}`)
+		assert.equal(new URL(tab.url()).pathname, entry.path, `the ${entry.label} entry landed on ${new URL(tab.url()).pathname}`)
+		await tab.close()
+	}
+})
 
-	// The menu's Database entry opens Studio in a tab, which is what a person
-	// does; the policies page is a section of the console's own route.
-	const [fromMenu] = await Promise.all([context.waitForEvent('page'), page.click('a.menu-entry:has-text("Database")')])
-	await fromMenu.waitForURL(/\/project\/default\//, { timeout: 120_000 })
-	assert.match(fromMenu.url(), studioHost, `the tab is at ${fromMenu.url()}`)
-	await fromMenu.close()
+test('the pages the server renders are reached, and the tab lands on them', async () => {
+	// A client-side link to a page the server renders ends on the not-found page,
+	// so these are full navigations, and the person ends on the page they asked.
+	const allDeploys = page.locator('a:has-text("All deploys")')
+	assert.equal(await allDeploys.count(), 1, 'the overview has no link to the deploys')
+	await allDeploys.click()
+	await page.waitForURL(/\/projects\/[a-z0-9]{20}\/site$/, { timeout: 60_000 })
+	assert.match((await page.textContent('body')) ?? '', /Deploys|deploy/, 'the site page did not render')
+	await page.goBack()
+	await page.waitForSelector(`h1:has-text("${projectName}")`)
 
-	const [policies] = await Promise.all([
-		context.waitForEvent('page'),
-		page.evaluate((ref) => window.open(`/projects/${ref}/studio?section=policies`, '_blank'), projectRef),
-	])
-	await policies.waitForURL(/\/project\/default\/database\/policies$/, { timeout: 120_000 })
-	assert.match(policies.url(), studioHost, `the policies tab is at ${policies.url()}`)
-	await policies.close()
+	// The access tokens page, from the sidebar's account block.
+	await page.click('.sidebar-account a:has-text("Access tokens")')
+	await page.waitForURL(/\/access-tokens$/, { timeout: 60_000 })
+	assert.match((await page.textContent('body')) ?? '', /Create an access token/, 'the access tokens page did not render')
+	await page.goBack()
+	await page.waitForSelector(`h1:has-text("${projectName}")`)
+})
+
+test('the delete dialog keeps the focus it was given while the page polls', async () => {
+	await page.click(`button:has-text("Delete ${projectName}")`)
+	await page.waitForSelector('dialog[open]')
+	// The second button of the dialog takes the focus; two polls of the page
+	// behind it must not take it away again.
+	await page.focus('dialog[open] button[type="submit"]')
+	const before = await page.evaluate(() => document.activeElement?.textContent ?? '')
+	await page.waitForTimeout(7000)
+	const after = await page.evaluate(() => document.activeElement?.textContent ?? '')
+	assert.equal(after, before, `the focus moved from ${before} to ${after} while the page polled`)
+	assert.equal(await page.evaluate(() => document.querySelector('dialog')?.matches(':modal') ?? false), true, 'the dialog is not modal')
+
+	// Escape closes it, and the focus goes back to the button that opened it.
+	await page.keyboard.press('Escape')
+	await page.waitForSelector('dialog[open]', { state: 'detached', timeout: 10_000 })
+	const back = await page.evaluate(() => document.activeElement?.textContent ?? '')
+	assert.match(back, new RegExp(`Delete ${projectName}`), `the focus went to ${back} instead of the button that opened the dialog`)
 })
 
 test('deleting asks for the name, and a wrong one does nothing', async () => {
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
-	await page.waitForSelector(`h1:has-text("${projectName}")`)
 	await page.click(`button:has-text("Delete ${projectName}")`)
-	await page.waitForSelector('[role="dialog"]')
-	const submit = page.locator('[role="dialog"] button[type="submit"]')
+	await page.waitForSelector('dialog[open]')
+	const submit = page.locator('dialog[open] button[type="submit"]')
 	assert.equal(await submit.isDisabled(), true, 'the delete is enabled with nothing typed')
 	await page.fill('#confirm-name', 'not the name')
 	assert.equal(await submit.isDisabled(), true, 'the delete is enabled with another name')
@@ -233,14 +282,62 @@ test('deleting asks for the name, and a wrong one does nothing', async () => {
 	await submit.click()
 	await page.waitForURL(/\/projects$/, { timeout: 60_000 })
 	await page.waitForSelector('h1:has-text("Projects")')
+	// The list follows the delete with no reload: the row goes.
+	await page.waitForFunction(
+		(name) => !(document.body?.innerText ?? '').includes(name),
+		projectName,
+		{ timeout: 60_000 },
+	)
 })
 
-test('signing out closes the pages', async () => {
-	await page.click('button:has-text("Sign out")')
+test('a ref that is not one is the unknown project page, and no request is sent', async () => {
+	const before = requests.filter((url) => url.includes('/api/v1/projects/')).length
+	await page.goto(`${platform.consolePublicUrl}/projects/notaref`)
+	await page.waitForSelector('h1:has-text("No such project")')
+	const after = requests.filter((url) => url.includes('/api/v1/projects/')).length
+	assert.equal(after, before, 'a ref that is not one was sent to the API')
+
+	// A project's own address with anything after it is a page that does not
+	// exist, not a project that does not.
+	const one = await aHealthyProject()
+	await page.goto(`${platform.consolePublicUrl}/projects/${one}/nothing-here`)
+	await page.waitForSelector('h1:has-text("This page does not exist")')
+})
+
+test('signing out closes the pages and forgets what the first person read', async () => {
+	// The list is where a person is after a delete, and its header is the one
+	// with the account.
+	await page.click('.site-header button:has-text("Sign out")')
 	await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
 	await page.goto(`${platform.consolePublicUrl}/projects`)
 	await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
 	await page.waitForSelector('h1:has-text("Sign in")')
+
+	// The projects of the session that just ended are not in the cache the next
+	// person's page reads.
+	const { email, password } = consoleCredentials()
+	await signIn(page, email, password)
+	await page.waitForSelector('h1:has-text("Projects")')
+	assert.ok(
+		!(await page.textContent('body'))?.includes(projectName),
+		'the list still shows the project the deleted session had',
+	)
+})
+
+test('a sign-in lands on the access tokens page when that is where the person was going', async () => {
+	const { email, password } = consoleCredentials()
+	// Signed out first: a page of the server sends nobody to the sign-in form.
+	await page.goto(`${platform.consolePublicUrl}/projects`)
+	await page.waitForSelector('h1:has-text("Projects")')
+	await page.click('.site-header button:has-text("Sign out")')
+	await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
+	await page.goto(`${platform.consolePublicUrl}/access-tokens`)
+	await page.waitForURL(/\/sign-in\?next=/, { timeout: 30_000 })
+	await page.fill('#email', email)
+	await page.fill('#password', password)
+	await page.click('button[type="submit"]')
+	await page.waitForURL(/\/access-tokens$/, { timeout: 60_000 })
+	assert.match((await page.textContent('body')) ?? '', /Create an access token/, 'the sign-in did not land on the access tokens page')
 })
 
 test('at 390 px no page scrolls sideways and the menu opens and closes', async () => {
@@ -277,16 +374,26 @@ test('every page is shot at both widths and both schemes, and no page is wider t
 
 	const sample = await aHealthyProject()
 	const pages = [
-		{ path: '/sign-in', file: 'sign-in' },
-		{ path: '/projects', file: 'projects' },
-		{ path: `/projects/${sample}`, file: 'overview' },
-		{ path: `/projects/${sample}/site`, file: 'site' },
-		{ path: '/access-tokens', file: 'access-tokens' },
-		{ path: '/projects/aaaaaaaaaaaaaaaaaaaa', file: 'unknown-project' },
-		{ path: '/nowhere', file: 'not-found' },
+		{ path: '/sign-in', file: 'sign-in', title: 'Sign in · Sibilla' },
+		{ path: '/projects', file: 'projects', title: 'Projects · Sibilla' },
+		{ path: `/projects/${sample}`, file: 'overview', title: null },
+		{ path: `/projects/${sample}/site`, file: 'site', title: null },
+		{ path: '/access-tokens', file: 'access-tokens', title: null },
+		{ path: '/projects/aaaaaaaaaaaaaaaaaaaa', file: 'unknown-project', title: 'No such project · Sibilla' },
+		{ path: '/nowhere', file: 'not-found', title: 'Not found · Sibilla' },
 	]
 
 	for (const one of pages) {
+		// The sign-in page is the one nobody signed in sees: a session sends it on
+		// to the projects.
+		if (one.path === '/sign-in') {
+			await page.goto(`${platform.consolePublicUrl}/projects`)
+			await page.waitForSelector('h1:has-text("Projects")')
+			await page.click('.site-header button:has-text("Sign out")')
+			await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
+		} else if (await page.locator('#email').isVisible()) {
+			await signIn(page, email, password)
+		}
 		for (const width of [1440, 390]) {
 			for (const scheme of ['dark', 'light'] as const) {
 				await page.setViewportSize({ width, height: 900 })
@@ -294,6 +401,10 @@ test('every page is shot at both widths and both schemes, and no page is wider t
 				await page.goto(`${platform.consolePublicUrl}${one.path}`)
 				await page.waitForSelector('h1')
 				await settled(page)
+				// Every page has a title of its own.
+				const shown = await title(page)
+				assert.match(shown, / · Sibilla$/, `${one.path} has the title ${shown}`)
+				if (one.title !== null) assert.equal(shown, one.title, `${one.path} has the title ${shown}`)
 				await noSidewaysScroll(page, `${one.path} at ${width} px`)
 				await page.screenshot({ path: join(shots, `${one.file}-${width}-${scheme}.png`), fullPage: true })
 			}

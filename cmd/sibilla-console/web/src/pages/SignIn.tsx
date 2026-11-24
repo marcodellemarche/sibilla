@@ -3,7 +3,7 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
-import { landingPath } from '../landing.ts'
+import { isServerPage, landingPath } from '../landing.ts'
 import { useSession } from '../session.tsx'
 import { useTitle } from '../useTitle.ts'
 import { Notice } from '../components/ui.tsx'
@@ -17,7 +17,15 @@ export function SignInPage(): ReactNode {
 	const next = landingPath(params.get('next'))
 	useTitle('Sign in')
 
-	if (!loading && session !== null) return <Navigate to={next} replace />
+	// A page the server renders is a full navigation: the router does not own it,
+	// and a client-side route to it would end on the not-found page.
+	if (!loading && session !== null) {
+		if (isServerPage(next)) {
+			window.location.replace(next)
+			return <p className="shell-main muted">Loading…</p>
+		}
+		return <Navigate to={next} replace />
+	}
 
 	// A console that cannot be asked is not a console nobody signed in to: saying
 	// so is the difference between "sign in again" and "the platform is down".

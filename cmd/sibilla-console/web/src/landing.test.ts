@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { landingPath } from './landing.ts'
+import { isServerPage, landingPath } from './landing.ts'
 
 const ref = 'kxwqnbrmtzvphlgdacfe'
 
@@ -61,4 +61,13 @@ test('an escape or a backslash anywhere is refused', () => {
 	assert.equal(landingPath(`/projects/${ref}%2f..%2f`), '/projects')
 	assert.equal(landingPath('/projects/%2e%2e'), '/projects')
 	assert.equal(landingPath(`/projects/${ref}\\x`), '/projects')
+})
+
+test('the pages the server renders are told apart from the ones the router owns', () => {
+	for (const path of ['/access-tokens', `/projects/${ref}/site`, `/projects/${ref}/site?x=1`]) {
+		assert.equal(isServerPage(path), true, `${path} is not the server's`)
+	}
+	for (const path of ['/projects', `/projects/${ref}`, '/sign-in', '/nowhere']) {
+		assert.equal(isServerPage(path), false, `${path} is the server's`)
+	}
 })

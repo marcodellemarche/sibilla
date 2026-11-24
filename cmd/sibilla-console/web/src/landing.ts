@@ -9,6 +9,15 @@ const pageShapes = [
 	/^\/access-tokens$/,
 ]
 
+/**
+ * isServerPage says whether the console's Go server renders the page, which the
+ * router does not own: landing there is a full navigation, not a route.
+ */
+export function isServerPage(path: string): boolean {
+	const only = path.split('?')[0] ?? ''
+	return only === '/access-tokens' || /^\/projects\/[a-z0-9]{20}\/site$/.test(only)
+}
+
 /** landingPath is the `next` of a sign-in when it is a page of this console. */
 export function landingPath(next: string | null | undefined): string {
 	if (!next) return '/projects'
