@@ -43,7 +43,9 @@ Before the upload, `GET /platform/projects/{ref}/site` is asked, so a project th
 
 `deploy` prints one step on stderr, `deploying <name>`, whose last line is the result, `<name> (deploy <n>) is live at <url>`: on a terminal the result replaces the spinner, off one it is the second plain line, and stdout stays empty for a pipe. A refusal before the upload prints the error only. With `--json` there is no step line: one document on stdout, or one error document on stderr.
 
-The platform's own refusals (400, 404, 409, 413) are shown with the platform's message. Control characters are stripped from whatever the platform sends, in `--json` too.
+The platform's own refusals (400, 404, 409, 413) are shown with the platform's message, except the 409 of a project that is not healthy, which reads `the project <name> (<ref>) is not ready yet` with a hint to watch it. A 404 on the site route that is not one of our documents is a platform older than site deploys, and says so. Control characters are stripped from whatever the platform sends, in `--json` too.
+
+The order is what a person can fix first: signed in, then the folder's own checks, then the project (from `--project` or the link on disk), then the platform. A folder the CLI refuses costs no request at all.
 
 `rollback [number]` makes an earlier deploy live: without a number it is the highest deploy below the live one, with one it is that deploy, so the same command goes back and forward. A number is a whole number from 1, and anything else is exit 2 before anything is sent. One line on stdout, `<name> (deploy <n>) is live at <url>`, or the platform's refusal with a hint where there is something to do. No confirmation is asked: a rollback is undone by a rollback.
 

@@ -89,6 +89,13 @@ func scanSiteFolder(folder string) (*siteFolder, error) {
 				continue
 			}
 
+			// A directory entry already says what a path is, so a symlink, a
+			// socket and a FIFO are refused here, without being opened at all.
+			if !child.Type().IsRegular() {
+				refused.add(cleaned + ": only regular files can be deployed")
+				continue
+			}
+
 			file, info, err := openSiteFile(filepath.Join(dir, name), cleaned)
 			if err != nil {
 				var refusal *config.Error
@@ -216,6 +223,12 @@ func itoa(value int) string { return strconv.Itoa(value) }
 func openSiteFile(full, shown string) (*os.File, os.FileInfo, error) {
 	file, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, nil, &config.Error{
+				Message: shown + ": only regular files can be deployed",
+				Status:  refusedFileStatus,
+			}
+		}
 		return nil, nil, &config.Error{
 			Message: fmt.Sprintf("cannot read %s", shown),
 			Hint:    "check the permissions of the built folder",

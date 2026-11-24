@@ -1313,7 +1313,7 @@ func TestArchiveRefusesAPathThatChangedAfterTheScan(t *testing.T) {
 	}{
 		// A symlink to a file of exactly the scanned size, so the size check
 		// cannot be what catches it: only the refusal to follow one can.
-		{"a symlink", "cannot read", func(t *testing.T, path string) {
+		{"a symlink", "only regular files", func(t *testing.T, path string) {
 			t.Helper()
 			other := filepath.Join(t.TempDir(), "elsewhere")
 			if err := os.WriteFile(other, []byte("console.log(1)"), 0o644); err != nil {
