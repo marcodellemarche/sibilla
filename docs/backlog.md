@@ -16,7 +16,6 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | `database/query` takes one statement per call | milestone 2 run, in the handoff |
 | The database calls the project's functions by an internal gateway name in the local setups; check the public URL on a real server | experiment B |
 | `env-up` does not check the free space: the image import takes about 19 GB at its peak, and a run started with 19 to 24 GB free hit the kubelet's disk pressure (the API stops answering) | task 036, in the handoff |
-| A first real install with Let's Encrypt on a public domain (needs Marco's domain and server) | task 033 |
 | A CI job for the VM, if a runner has KVM | milestone 1 |
 | Nothing limits how many site deploys a project keeps, nor deletes one | decision 0020 |
 | `serve-sites` logs in as the platform's own database user: the read-only session is a guard against mistakes, not a boundary. A role that reads only the sites tables would be one | task 037 |
@@ -24,4 +23,8 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | A readable site address instead of `<ref>.site.<domain>`: unique names, and what happens when one changes | Marco, 2026-11-24 |
 | `GET /platform/projects/{ref}/site` answers 409 "its site cannot be changed" while a project is not healthy, also to who only reads it | milestone 3 review |
 | Nothing limits the uploads a user runs at the same time, so the API's temporary space can fill | milestone 3 review |
-| `install.sh` and the bundle are amd64 only; the local environment and the suite already run on arm64 | Marco's search for a server, 2026-11-24 |
+| On a slow disk the first project can take k3s down for 10 s: the kubelet pulls the project's images in parallel (`serializeImagePulls` is false in k3s), the disk stalls, the compaction of k3s's SQLite database passes its deadline and k3s exits (`Transaction commit failed: sql: transaction has already been committed or rolled back`). systemd restarts it, the pods stay up, an install in progress goes on. Serial pulls in the kubelet configuration, or the project's images in the bundle, are the candidates | the first project on the test server, 2026-11-24 |
+| The first project of an install waits for about 2 GB of images, 7 minutes on the test server, and the console only says "coming up" | the first project on the test server, 2026-11-24 |
+| The disk needs about 12 GB for k3s, the platform and the images of one project, and `install.sh` checks nothing | the first project on the test server, 2026-11-24 |
+| `sibilla db push` without `--remote` is the official CLI's push to a local stack, and fails with "Make sure Docker is running" in a linked folder | the first project on the test server, 2026-11-24 |
+| GoTrue logs on every mail that the project's host is not in `GOTRUE_MAILER_EXTERNAL_HOSTS`; the links are right all the same | the first project on the test server, 2026-11-24 |
