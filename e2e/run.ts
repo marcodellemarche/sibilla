@@ -5,6 +5,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ensureChromium } from './src/browser.ts'
 import { sibillaPath } from './src/cli.ts'
 import { createProject, deleteProject } from './src/project.ts'
 import { e2eRoot, repoRoot } from './src/env.ts'
@@ -31,6 +32,7 @@ const testFiles = [
 	'test/sites.test.ts',
 	'test/sibilla-deploy.test.ts',
 	'test/console-site.test.ts',
+	'test/studio-frame.test.ts',
 	'test/realtime.test.ts',
 ]
 
@@ -174,6 +176,7 @@ async function main(): Promise<number> {
 	let status = 1
 	try {
 		buildCLI()
+		ensureChromium()
 		console.log(`target: ${platform.name} (${platform.apiUrl})`)
 		console.log(`creating project ${name} through the platform API`)
 		const keys = await createProject(name)

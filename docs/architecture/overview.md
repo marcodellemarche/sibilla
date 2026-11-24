@@ -36,6 +36,7 @@ flowchart LR
 | Sites server | ours, `sibilla-api serve-sites` | Serves each project's static site on `<ref>.site.<host>`: a Deployment of its own from the API's image, with no Kubernetes account and a read-only database session, so public traffic does not go through the process that drives the cluster. See `../spec/sites.md` |
 | Engine | upstream community operator on k3s, our config | Turns "project X should exist" into running containers, one namespace per project. See `../decisions/0008-engine-k3s-with-community-operator.md` |
 | Project stack | upstream | The official self-hosted services, one set per project |
+| Studio proxy | ours, in the platform API | The project's stock Studio on `<ref>.studio.<host>`: the ticket hand-off, the Envoy credential added server side, the console's look on a page in a frame, and `frame-ancestors` naming the console alone. See `../spec/console.md` |
 
 ## Tenancy
 

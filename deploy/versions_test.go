@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,6 +46,11 @@ func TestLoadSetsEveryKeyTheEngineNeeds(t *testing.T) {
 	if len(versions.PreloadImages) == 0 {
 		t.Error("PRELOAD_IMAGES is empty")
 	}
+	// The frame's stylesheet reads this image's markup, and env-up preloads it,
+	// so the two lines have to name the same tag.
+	if !slices.Contains(versions.PreloadImages, versions.StudioImage) {
+		t.Errorf("STUDIO is %q and PRELOAD_IMAGES holds no such image: %v", versions.StudioImage, versions.PreloadImages)
+	}
 }
 
 func TestLoadPinsNoMovingTag(t *testing.T) {
@@ -53,7 +59,7 @@ func TestLoadPinsNoMovingTag(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage, versions.SibillaAPIBuildImage, versions.CliShadowPostgresImage}, versions.PreloadImages...)
+	images := append([]string{versions.K3SImage, versions.MailpitImage, versions.PlatformPostgresImage, versions.SibillaAPIBuildImage, versions.CliShadowPostgresImage, versions.StudioImage}, versions.PreloadImages...)
 	for _, image := range images {
 		if image == "latest" || len(image) > 7 && image[len(image)-7:] == ":latest" {
 			t.Errorf("image %q uses the latest tag, every version is pinned", image)

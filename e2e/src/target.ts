@@ -33,6 +33,9 @@ export type Target = {
 	// the port the platform answers on.
 	readonly platformAddress: string
 	readonly consoleUrl: string
+	// consolePublicUrl is the console as the platform prints it.
+	readonly consolePublicUrl: string
+	readonly browserArgs: string[]
 	readonly mailpitApi: string
 	// kubeconfigPath is the kubeconfig of the cluster the platform runs in.
 	kubeconfigPath(): string
@@ -131,6 +134,17 @@ abstract class BaseTarget implements Target {
 
 	get consoleUrl(): string {
 		return `https://console.${this.domain}:${this.httpsPort}`
+	}
+
+	get consolePublicUrl(): string {
+		return `https://console.${this.domain}${this.publicHttpsPort === null ? '' : `:${this.publicHttpsPort}`}`
+	}
+
+	// browserArgs makes a browser reach the addresses the platform prints: an
+	// origin is compared with its port, so a page cannot be opened on another.
+	get browserArgs(): string[] {
+		if (this.publicHttpsPort !== null) return []
+		return [`--host-resolver-rules=MAP *.${this.domain}:443 127.0.0.1:${this.httpsPort}`]
 	}
 
 	get mailpitApi(): string {

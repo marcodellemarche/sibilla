@@ -31,20 +31,23 @@ type Versions struct {
 	MailpitImage            string
 	PlatformPostgresImage   string
 	ProjectPostgresVersion  string
-	SibillaAPIBuildImage    string
-	SibillaAPIRuntimeImage  string
-	CliShadowPostgresImage  string
-	EdgeRuntimeImage        string
-	CliBundlerImage         string
-	McpServerVersion        string
-	SupabaseCliVersion      string
-	SupabaseCliSHA256       map[string]string
-	InotifyWanted           int
-	PreloadImages           []string
-	UbuntuImageURL          string
-	UbuntuImageSHA256       string
-	QemuNixpkgs             string
-	QemuVersion             string
+	// StudioImage is the stock Studio a project serves; the API's frame
+	// stylesheet reads its markup.
+	StudioImage            string
+	SibillaAPIBuildImage   string
+	SibillaAPIRuntimeImage string
+	CliShadowPostgresImage string
+	EdgeRuntimeImage       string
+	CliBundlerImage        string
+	McpServerVersion       string
+	SupabaseCliVersion     string
+	SupabaseCliSHA256      map[string]string
+	InotifyWanted          int
+	PreloadImages          []string
+	UbuntuImageURL         string
+	UbuntuImageSHA256      string
+	QemuNixpkgs            string
+	QemuVersion            string
 }
 
 // required lists the keys Load refuses to go without, so a missing pin is an
@@ -67,6 +70,7 @@ var required = []string{
 	"MAILPIT_IMAGE",
 	"PLATFORM_POSTGRES_IMAGE",
 	"PROJECT_POSTGRES_VERSION",
+	"STUDIO",
 	"SIBILLA_API_BUILD_IMAGE",
 	"SIBILLA_API_RUNTIME_IMAGE",
 	"CLI_SHADOW_POSTGRES_IMAGE",
@@ -130,6 +134,7 @@ func Load() (Versions, error) {
 		SibillaAPIBuildImage:    values["SIBILLA_API_BUILD_IMAGE"],
 		SibillaAPIRuntimeImage:  values["SIBILLA_API_RUNTIME_IMAGE"],
 		CliShadowPostgresImage:  values["CLI_SHADOW_POSTGRES_IMAGE"],
+		StudioImage:             values["STUDIO"],
 		EdgeRuntimeImage:        values["EDGE_RUNTIME_IMAGE"],
 		CliBundlerImage:         values["CLI_BUNDLER_IMAGE"],
 		McpServerVersion:        values["MCP_SERVER_VERSION"],
