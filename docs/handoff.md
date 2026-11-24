@@ -1,5 +1,20 @@
 # Handoff
 
+## Where the session of 2026-11-24 stopped
+
+Sibilla runs on a test server since 2026-11-24, 20:55 UTC: `https://console.sibilla.example.com`, Let's Encrypt certificate, mail through Resend (the server accepted a test mail), bundle `9a657a1` (arm64) in `/opt/sibilla-9a657a1`. It is for trying: no backups, no upgrade, so Notes stays out (Marco, 2026-11-24). The admin user is `sibilla@example.com`, its password in `/var/lib/sibilla/admin-password` on the server (root only), the Resend key in `~/resend-key`. Rules saved before the install: `~/backups/host/`. Not tried there yet: creating a project, its certificate, a sign-in mail, a site, `sibilla db push` from outside (5432 is open in the security list).
+
+On the server: nginx and Notes Master are off (dump in `~/backups/notes-master/`), cv-studio, Hermes, opencode and the Cloudflare tunnel work. Tailscale keeps 443 on `tailscale0` (a rule in `nat PREROUTING`). `ntfy` over the tailnet was broken before: `tailscale serve` is set for the old machine name. The host is Ubuntu 20.04 on cgroup v1. Longruns and `env-up` do not go on that server any more: 5432 and the memory are the platform's. Remote commands go through `bash -s`, its login shell is zsh.
+
+Do next:
+
+1. On the server, as a person would: create a project, sign in from a site with a magic link, deploy, roll back, `db push`. Check the disk (20 GB free, the kubelet evicts under 10 %).
+2. Task 041, the React shell: branch `task/041-console-shell` (pushed, not merged), worktree `.worktrees/041-console-shell`, pi session `sib-041`, run stopped by the network before its report. `make e2e` there had 95 of 99: the frame test of task 040 fails (Studio's editor shows its empty page, the header present). It passed in 040, so find out why and do not accept an excuse. Then the review: rerun from scratch, the breaks, look at the screenshots in `.cache/console-app/`.
+3. Tasks 042 to 044 (`roadmap.md`, milestone 4). The upgrade of an install comes before the new console can reach the server.
+4. `ARCH=arm64 make dist` (the variable in the environment) wrote an amd64 bundle once; `make dist ARCH=arm64` works. Check which it is.
+
+Marco's preferences met today: no VM on the PC (it is loaded, the check moved to the test server), explain names before using them, the PC may suspend and cut a local pi run.
+
 ## After the longrun (2026-11-24, on Marco's amd64 machine)
 
 Milestone 3 is closed: `make vm-e2e` passes 82 of 82 on a fresh VM, `make e2e` 82 of 82 locally, both on `c60edf9`. The first VM run failed 4 of 19 files, all in the suite: three followed the platform's printed addresses without going through `target().hostUrl`, one copied a `.temp` folder an earlier run had left in `e2e/supabase`.

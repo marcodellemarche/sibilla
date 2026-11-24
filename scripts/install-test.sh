@@ -544,7 +544,9 @@ chmod 0755 "$work/tools-dns/resolvectl"
 printf 'nameserver 127.0.0.53\n' >"$work/resolv-stub"
 printf 'nameserver 100.100.100.100\nnameserver 9.9.9.9\n' >"$work/resolv-tailscale"
 for one in "stub 169.254.169.254" "tailscale 9.9.9.9"; do
-	run_install "$work/bundle-host" "set -euo pipefail; PATH=$work/tools-dns:\$PATH; host_resolv_conf=$work/resolv-${one% *}; resolv_conf=$work/resolv-out; config_dir=$work; write_resolv_conf" >/dev/null 2>&1 || true
+	: >"$work/resolv-out"
+	# A child shell, because errexit is off in a command whose failure is handled.
+	PATH="$work/tools-dns:$PATH" bash -c "set -euo pipefail; cd '$work/bundle-host'; . ./install-functions.sh; host_resolv_conf='$work/resolv-${one% *}'; resolv_conf='$work/resolv-out'; config_dir='$work'; write_resolv_conf" >/dev/null 2>&1 || true
 	if [ "$(awk '$1 == "nameserver" { print $2 }' "$work/resolv-out")" = "${one#* }" ]; then
 		report pass "a pod's resolver is the main link's (${one% *})"
 	else

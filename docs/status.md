@@ -56,13 +56,16 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 3, task 038: `sibilla deploy` and `sibilla rollback` | done: the folder is checked whole before anything is sent (path rules and limits shared with the API in `internal/siterules`, dot files and symlinks refused, at most ten paths named in one error), packed into the same bytes each time, uploaded with a watchdog instead of a timeout; the project is `--project` or the linked one, found as the pinned CLI finds it; spec `docs/spec/cli.md`; 81 e2e tests, with a single-page app deployed, a magic link sign-in from it and a rollback, the end-to-end part of the milestone's exit |
 | Milestone 3, task 039: the console's Site page | done: `/projects/{ref}/site` with the address, the live deploy, the list of deploys and one button per row that makes it live, the commands to deploy; notices kept in the session instead of the address; the console on `docs/design/tokens.css`, embedded, with a `design tokens` check on its stylesheet and templates; every address on its pages from `SIBILLA_CONSOLE_URL`, now required; spec `docs/spec/console.md`; 82 e2e tests. Not run on the VM |
 | Milestone 4, task 040: Studio in a frame | done: only the console may frame a project's Studio, the page is kept with the ticket, and inside the frame Studio has our colors and none of its own header, icon menu and logo (`cmd/sibilla-api/studio-frame.go`). The suite drives a real Chromium. Ten deliberate breaks each fail a named test. Found on the way: Studio's WebSockets did not pass the request logger |
+| Task 045: install on arm64 | done: one bundle per architecture, cgroup v1, the firewall preflight and `--fix-firewall`. Found by the real install on the test server and fixed: the image check cut its own pipe, a tunnel's resolver reached the pods |
+| Task 046: mail with credentials | done: user and password in Secrets only, `--smtp-user`, `--smtp-password-file`, `--smtp-from`, `admin test-mail`; `make e2e` 90 of 90 on arm64 with credentials |
+| Sibilla on a test server | installed on 2026-11-24, for trying: see `handoff.md` |
 
 ## Next
 
 Milestone 3 is closed. Its exit was met on 2026-11-24 on a fresh Ubuntu 24.04 VM installed with one command: `make vm-e2e`, 82 of 82 tests.
 
 1. The React console with Studio inside it (decision 0021, spike in `../spikes/console-react/FINDINGS.md`). Marco wants it before backups and upgrades (2026-11-24).
-2. Sibilla on a test server (arm64, Ubuntu 20.04, 2 OCPU, 12 GB): task 045 makes the install work on arm64, then a window agreed with Marco. Cv-studio stays as it is there; Notes Master is off.
+2. Trying Sibilla on a test server, where it is installed (`handoff.md`).
 3. Backups with a tested restore, and upgrading an install to a newer bundle: both before a real app like Notes moves in.
 
 Everything else that is open is in `backlog.md`.
@@ -83,6 +86,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `8a43851`, the merge of the Studio credential cache | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82 once (81 of 81 on the `main` before task 039); Studio shows a table's rows in 2.5 to 4 s instead of 27 |
 | `c60edf9`, the merge of the site path fix and of the suite's fixes for a VM | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82, `make vm-e2e` 82 of 82 on a fresh VM |
 | `c47e4b7`, the merge of task 040 | amd64 machine, from scratch: `make check`, `make e2e` 88 of 88; not on a VM (Marco moved that check to the test server) |
+| `ca2572e`, the merges of tasks 045 and 046, and the install fixes after it | `make check`; arm64, from scratch: `make e2e` 90 of 90 with mail credentials; the fixes by the real install |
 
 ## Open questions
 
