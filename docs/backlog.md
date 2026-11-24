@@ -16,7 +16,7 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | Projects created before task 030 have no sync token and no Edge Runtime | milestone 2 run, in the handoff |
 | `database/query` takes one statement per call | milestone 2 run, in the handoff |
 | The database calls the project's functions by an internal gateway name in the local setups; check the public URL on a real server | experiment B |
-| `env-up` does not check the free space: the image import takes about 19 GB at its peak, and a run started with 19 to 21 GB free hit the kubelet's disk pressure (the API stops answering) | task 036, in the handoff |
+| `env-up` does not check the free space: the image import takes about 19 GB at its peak, and a run started with 19 to 24 GB free hit the kubelet's disk pressure (the API stops answering) | task 036, in the handoff |
 | A first real install with Let's Encrypt on a public domain (needs Marco's domain and server) | task 033 |
 | A CI job for the VM, if a runner has KVM | milestone 1 |
 | Nothing limits how many site deploys a project keeps, nor deletes one | decision 0020 |
