@@ -46,6 +46,9 @@ type backend interface {
 	DeployFunctionSources(ctx context.Context, actor store.Actor, projectRef string, sources store.FunctionSources) (store.Function, error)
 	UpdateFunctionMetadata(ctx context.Context, actor store.Actor, projectRef string, items []store.FunctionMetadata) ([]store.Function, error)
 	DeleteFunction(ctx context.Context, actor store.Actor, projectRef, slug string) (store.Function, error)
+	ProjectSite(ctx context.Context, projectRef string) (store.ProjectSite, error)
+	DeploySite(ctx context.Context, actor store.Actor, projectRef string, input store.SiteDeployInput) (store.SiteDeploy, error)
+	RollbackSite(ctx context.Context, actor store.Actor, projectRef string, number int) (store.SiteDeploy, error)
 	RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error
 	PasswordHash(ctx context.Context, email string) (store.User, string, error)
 	SetPassword(ctx context.Context, actor store.Actor, userID uuid.UUID, hash string) error
@@ -147,6 +150,9 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("POST /platform/access-tokens", a.withToken(a.handleAccessTokenCreate))
 	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
 	mux.Handle("POST /platform/projects/{ref}/studio-ticket", a.withToken(a.handleStudioTicket))
+	mux.Handle("GET /platform/projects/{ref}/site", a.withToken(a.handleSiteGet))
+	mux.Handle("POST /platform/projects/{ref}/site/deploys", a.withToken(a.handleSiteDeploy))
+	mux.Handle("POST /platform/projects/{ref}/site/rollback", a.withToken(a.handleSiteRollback))
 	// The sidecar is infrastructure, not a user: these take the project's sync
 	// token, which the user routes refuse by shape and these refuse everything
 	// else for.

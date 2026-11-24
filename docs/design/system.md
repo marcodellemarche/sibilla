@@ -162,18 +162,18 @@ atlas  rtbqwnkzmvlsxhdaepfc  upgrading  https://rtbqwnkzmvlsxhdaepfc.sibilla.exa
 
 ### A step, running and finished
 
-On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result. Where a project's site is served is not decided yet, so its address reads `<site address>` here:
+On a terminal, `sibilla deploy` overwrites one line while it works and replaces it with the result. A site answers on its own host, `<ref>.site.<domain>` (decision 0020), and the CLI prints the address the API answered with:
 
 ```
 ▂▅▂▁▁▁ deploying notes
-✓ notes is live at https://<site address>
+✓ notes is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
 ```
 
 The finished step uses the UTF-8 check mark when the locale is UTF-8, and `+` otherwise. Off a terminal the same two steps are two plain lines, which is what a CI log should hold:
 
 ```
 deploying notes
-notes is live at https://<site address>
+notes is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example
 ```
 
 ### An error

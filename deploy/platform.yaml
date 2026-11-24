@@ -377,6 +377,118 @@ spec:
                 port:
                   number: 80
 ---
+# Each project's site on a host of its own: <ref>.site.<domain>. It is a
+# Deployment of its own, with no Kubernetes account and a read-only database
+# session, so public traffic never goes through the process that drives the
+# cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sibilla-sites
+  namespace: sibilla-system
+  labels:
+    app: sibilla-sites
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sibilla-sites
+  template:
+    metadata:
+      labels:
+        app: sibilla-sites
+    spec:
+      # Nothing here touches the cluster: no token, no account.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sites
+          image: __API_IMAGE__
+          imagePullPolicy: __IMAGE_PULL_POLICY__
+          args: ["serve-sites"]
+          env:
+            - name: SIBILLA_LISTEN_ADDR
+              value: 0.0.0.0:8080
+            - name: SIBILLA_PROJECT_DOMAIN
+              value: __DOMAIN__
+            - name: SIBILLA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sibilla-db
+                  key: password
+            # Read-only sessions and a bounded pool: this is the only process of
+            # the platform that answers a stranger, so it holds nothing else.
+            - name: SIBILLA_DATABASE_URL
+              value: postgres://sibilla:$(SIBILLA_PASSWORD)@sibilla-db:5432/sibilla?sslmode=disable
+          ports:
+            - containerPort: 8080
+              name: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sibilla-sites
+  namespace: sibilla-system
+  labels:
+    app: sibilla-sites
+spec:
+  selector:
+    app: sibilla-sites
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Traefik compresses what the sites server sends: every file is revalidated on
+# each use, so compressing it on the way out costs nothing but the CPU.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sibilla-sites-compress
+  namespace: sibilla-system
+spec:
+  compress: {}
+---
+# One wildcard for every project's site: the sites server routes by the Host
+# header. The tenant hosts <ref>.<domain> and the Studio hosts are not covered.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sibilla-sites
+  namespace: sibilla-system
+  labels:
+    app: sibilla-sites
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: sibilla-system-sibilla-sites-compress@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: "*.site.__DOMAIN__"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sibilla-sites
+                port:
+                  number: 80
+---
 # The console: server-rendered pages over the API, at console.<domain>.
 apiVersion: apps/v1
 kind: Deployment

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
@@ -24,7 +26,7 @@ func healthyProjectWithToken(t *testing.T, handler http.Handler, s *store.Store,
 	return created
 }
 
-func TestAuthConfigGetAnswersTheProjectURLBeforeAnyChange(t *testing.T) {
+func TestAuthConfigGetAnswersTheSiteURLBeforeAnyChange(t *testing.T) {
 	handler, s, _ := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
@@ -35,12 +37,15 @@ func TestAuthConfigGetAnswersTheProjectURLBeforeAnyChange(t *testing.T) {
 	}
 	body := decodeJSON[map[string]any](t, rec)
 
-	own := "https://" + created.Ref + "." + testProjectDomain // the engine's PublicURL, which the install renders
-	if body["site_url"] != own {
-		t.Errorf("site_url = %v, want the project URL %q", body["site_url"], own)
+	// A project whose owner set nothing signs in from its site and lands back
+	// on it; the project URL may finish a sign-in too.
+	site := "https://" + created.Ref + ".site." + testProjectDomain
+	project := "https://" + created.Ref + "." + testProjectDomain
+	if body["site_url"] != site {
+		t.Errorf("site_url = %v, want the site URL %q", body["site_url"], site)
 	}
-	if body["uri_allow_list"] != own {
-		t.Errorf("uri_allow_list = %v, want the project URL %q", body["uri_allow_list"], own)
+	if want := site + "/**," + project; body["uri_allow_list"] != want {
+		t.Errorf("uri_allow_list = %v, want %q", body["uri_allow_list"], want)
 	}
 
 	// The fixed settings the values template gives every project, with the
@@ -454,7 +459,7 @@ func TestReconcilerDoesNotMarkARevisionItDidNotApply(t *testing.T) {
 	}
 }
 
-func TestReconcilerCreateCarriesTheProjectURL(t *testing.T) {
+func TestReconcilerCreateCarriesTheAuthDefault(t *testing.T) {
 	handler, s, fake := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "first")
@@ -463,7 +468,7 @@ func TestReconcilerCreateCarriesTheProjectURL(t *testing.T) {
 	r.reconcile(context.Background())
 
 	// A project created without settings has nothing stored and is installed
-	// with its own URL for both, which is what the values template renders.
+	// with the auth default, which is what the values template renders.
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
 	if err != nil {
 		t.Fatalf("read the settings: %v", err)
@@ -476,9 +481,13 @@ func TestReconcilerCreateCarriesTheProjectURL(t *testing.T) {
 	if len(created0) != 1 {
 		t.Fatalf("Create ran %d times, want once", len(created0))
 	}
-	want := "https://" + created.Ref + "." + testProjectDomain
-	if created0[0].params.Auth.SiteURL != want || created0[0].params.Auth.URIAllowList != want {
-		t.Errorf("Create was given %+v, want %q for both", created0[0].params.Auth, want)
+	site := "https://" + created.Ref + ".site." + testProjectDomain
+	project := "https://" + created.Ref + "." + testProjectDomain
+	if created0[0].params.Auth.SiteURL != site {
+		t.Errorf("Create was given site_url %q, want %q", created0[0].params.Auth.SiteURL, site)
+	}
+	if want := site + "/**," + project; created0[0].params.Auth.URIAllowList != want {
+		t.Errorf("Create was given uri_allow_list %q, want %q", created0[0].params.Auth.URIAllowList, want)
 	}
 }
 
@@ -504,4 +513,67 @@ func TestReconcilerInstallCarriesSettingsSetBeforeTheInstall(t *testing.T) {
 	if params[0].params.Auth.SiteURL != "https://app.example.test" {
 		t.Errorf("Create was given %+v, want the settings the owner set", params[0].params.Auth)
 	}
+}
+
+// TestReconcilerLeavesNothingPendingForAProjectCreatingDuringTheMigration is the
+// last clause of item 6: a project that is in `creating` when the migration
+// bumps every revision is installed with the new auth default and ends with
+// nothing pending, so a later pass does not roll its auth again for nothing.
+func TestReconcilerLeavesNothingPendingForAProjectCreatingDuringTheMigration(t *testing.T) {
+	handler, s, fake, url := newProjectAPIWithURL(t)
+	_, token, org := userWithOrg(t, s, "one@example.com", "one")
+	created := createProject(t, handler, token, org.Slug, "first")
+
+	// The migration bumps the revision of every project that is not deleted.
+	// This project is created after it ran, so the bump is made here with the
+	// statement the migration makes.
+	ctx := context.Background()
+	if err := bumpAuthRevisions(t, url); err != nil {
+		t.Fatalf("bump the revisions: %v", err)
+	}
+	before, err := s.ProjectAuthSettings(ctx, created.Ref)
+	if err != nil {
+		t.Fatalf("read the settings: %v", err)
+	}
+	if !before.Pending() {
+		t.Fatalf("a project creating during the migration has nothing pending: %+v", before)
+	}
+
+	fake.setStatus(created.Ref, engine.Status{State: engine.StateReady})
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	// The install carries the new default; the pass after it records that the
+	// cluster has that revision.
+	r.reconcile(ctx)
+	r.reconcile(ctx)
+
+	after, err := s.ProjectAuthSettings(ctx, created.Ref)
+	if err != nil {
+		t.Fatalf("read the settings: %v", err)
+	}
+	if after.Pending() {
+		t.Fatalf("after the install %s is still pending: revision %d, applied %d",
+			created.Ref, after.Revision, after.AppliedRevision)
+	}
+	// The install carried the new default, not the old one.
+	created0 := fake.createParamsFor(created.Ref)
+	if len(created0) != 1 {
+		t.Fatalf("Create ran %d times, want once", len(created0))
+	}
+	if want := "https://" + created.Ref + ".site." + testProjectDomain; created0[0].params.Auth.SiteURL != want {
+		t.Errorf("the install was given site_url %q, want %q", created0[0].params.Auth.SiteURL, want)
+	}
+}
+
+// bumpAuthRevisions runs the statement the sites migration makes: every project
+// that is not deleted takes the auth default again.
+func bumpAuthRevisions(t *testing.T, url string) error {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	_, err = conn.Exec(ctx, "update projects set auth_revision = auth_revision + 1 where status <> 'deleted'")
+	return err
 }

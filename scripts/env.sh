@@ -363,9 +363,11 @@ install_https() {
 	kubectl create secret tls sibilla-local-ca -n cert-manager --cert "$ca_cert" --key "$ca_key" \
 		--dry-run=client -o yaml | kubectl apply -f - >/dev/null || die "cannot write the local CA secret"
 	kubectl apply -f "$here/deploy/dev/local-ca-issuer.yaml" >/dev/null || die "cannot apply the local CA issuer"
-	# k3s installs Traefik's CRDs a little after the node is ready.
-	kubectl wait --for=condition=Established crd/tlsstores.traefik.io --timeout=300s >/dev/null ||
-		die "Traefik's TLSStore CRD did not appear"
+	# k3s installs Traefik's CRDs a little after the node is ready. The platform
+	# uses two of them: the TLSStore holding the default certificate and the
+	# compress middleware of every project's site.
+	kubectl wait --for=condition=Established crd/tlsstores.traefik.io crd/middlewares.traefik.io --timeout=300s >/dev/null ||
+		die "Traefik's TLSStore and Middleware CRDs did not appear"
 	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
 	render_https "$here" "$cache" "$domain" sibilla-local-ca "api.$domain, console.$domain, mail.$domain" ||
 		die "cannot render the HTTPS manifests"
@@ -412,7 +414,7 @@ cmd_up() {
 	download_k3d
 	if cluster_exists; then
 		write_kubeconfig
-		if cluster_healthy && operator_healthy && https_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy && console_healthy; then
+		if cluster_healthy && operator_healthy && https_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy && console_healthy && sites_healthy; then
 			raise_inotify_limit
 			# The registry can be missing while everything else is up: a deleted
 			# registry would only surface at the next env-api push.
@@ -484,6 +486,10 @@ api_healthy() {
 	[ "$(kubectl get deployment -n "$system_ns" sibilla-api -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
 }
 
+sites_healthy() {
+	[ "$(kubectl get deployment -n "$system_ns" sibilla-sites -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
+}
+
 router_healthy() {
 	[ "$(kubectl get deployment -n "$system_ns" sibilla-router -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
 }
@@ -551,6 +557,8 @@ install_platform() {
 		die "the router deployment did not become available"
 	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-console --timeout=300s >/dev/null ||
 		die "the console deployment did not become available"
+	kubectl wait -n "$system_ns" --for=condition=Available deployment/sibilla-sites --timeout=300s >/dev/null ||
+		die "the sites deployment did not become available"
 	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
 	note "platform ready: $(api_url)"
 }
@@ -728,6 +736,9 @@ cmd_status() {
 		if console_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
 		printf 'console: %s, %s\n' "$line_value" "$(console_url)"
 
+		if sites_healthy; then line_value=ready; else line_value="not ready"; failed=1; fi
+		printf 'sites: %s, <ref>.site.%s:%s\n' "$line_value" "$domain" "$host_https_port"
+
 		local tmp
 		tmp=$(mktemp)
 		if project_token && api_request 200 "$(api_url)/v1/projects" >"$tmp"; then
@@ -749,6 +760,7 @@ for p in json.load(open(sys.argv[1])): print(p["ref"], p["status"], p["name"])' 
 		printf 'platform API: unknown\n'
 		printf 'Postgres router: unknown\n'
 		printf 'console: unknown\n'
+		printf 'sites: unknown\n'
 		failed=1
 	fi
 	[ "$failed" -eq 0 ]
@@ -764,8 +776,10 @@ cmd_api() {
 	cluster_exists || die "no cluster $cluster; run: make env-up"
 	write_kubeconfig
 	build_api_image
-	kubectl rollout restart deployment/sibilla-api -n "$system_ns" >/dev/null || die "cannot restart the API"
+	# The sites server runs the API's own image, so it is rolled with it.
+	kubectl rollout restart deployment/sibilla-api deployment/sibilla-sites -n "$system_ns" >/dev/null || die "cannot restart the API"
 	kubectl rollout status deployment/sibilla-api -n "$system_ns" --timeout=300s >/dev/null || die "the API did not come back"
+	kubectl rollout status deployment/sibilla-sites -n "$system_ns" --timeout=300s >/dev/null || die "the sites server did not come back"
 	wait_api_ready || die "the API did not answer /healthz within 5 minutes"
 	printf 'api redeployed: %s\n' "$(api_url)"
 }

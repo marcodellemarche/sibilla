@@ -15,6 +15,7 @@ ingress:
       hosts:
         - "__NAME__.sibilla.localhost"
         - "__NAME__.studio.sibilla.localhost"
+        - "__NAME__.site.sibilla.localhost"
 
 # Postgres serves TLS so the 5432 router can route by the server name. The
 # overlay is a strategic merge: containers merge by name, but args has no merge

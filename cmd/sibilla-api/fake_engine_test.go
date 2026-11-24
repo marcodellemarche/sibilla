@@ -485,6 +485,12 @@ func (f *fakeEngine) PublicURL(ref string) string {
 	return "https://" + ref + "." + f.publicDomain
 }
 
+func (f *fakeEngine) SiteURL(ref string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return "https://" + ref + ".site." + f.publicDomain
+}
+
 // setAuthApplyError makes ApplyAuthSettings fail for every ref.
 func (f *fakeEngine) setAuthApplyError(err error) {
 	f.mu.Lock()

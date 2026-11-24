@@ -1,6 +1,18 @@
 # Handoff
 
-Written 2026-11-23 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 036. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034, 035 and 036 are done, 037 (static site deploys) is next.
+Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 037. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 to 037 are done, 038 (`sibilla deploy` and `sibilla rollback`) is next.
+
+## Task 037, site deploys on the platform (closed 2026-11-24)
+
+Decision 0020, brief `docs/tasks/done/037-site-deploys.md`, spec `docs/spec/sites.md`. Built by `model-b` through pi (session `sibilla-037`), one review round of 22 points, finished by the planner over two cycles. Code: `internal/store/sites.go` and migration `0006_sites.sql`; `cmd/sibilla-api/sites.go` and `site-upload.go` (routes, upload rules); `serve-sites.go` and `serve-sites-file.go` (the server of `<ref>.site.<domain>`).
+
+Verified by the planner on the arm64 server: `make check` and `check-selftest` all PASS, `make e2e` 74 of 74 twice, each on an environment created from nothing, and a third time on the kept one after the last test change. By hand on a project of its own: the 308s, an escaped folder name, the single-page fallback with and without `Accept: text/html`, `.well-known`, paths that try to leave, gzip with equal bytes, a range, a 304, a 405, an upload of 73 s (201), a rollback and its refusal, and the pod without a token. Seven deliberate breaks (the fallback for every request, a symlink accepted, the unpacked total not checked, headers not counted, the status not checked again under the lock, the auth default at the project URL, the foreign key to the bodies dropped) each fail a named Go test; the third one did not until the planner rewrote `TestSiteDeployRefusesTooMuchUnpacked`, whose archive was refused for another limit.
+
+Not verified: `make vm-e2e` (no KVM here; the VM's certificate and `install.sh`'s check gained `*.site.<domain>`); a project created before the migration getting its site host on a real cluster (the engine upgrades with the full values and a Go test runs the migration's statement, nothing else).
+
+Choices made alone (reversible): the order of the lookup puts the deploy's own `404.html` before the single-page fallback, so an app that ships one gets no fallback; dot files are refused rather than skipped (038 has to skip or name them on the client); 24 MiB allowed on top of the 100 for headers and padding; ten database connections for the sites server.
+
+Marco's answers of 2026-11-24 (in `ANSWERS.md`): the ref in the site address is fine for now; in the console the entry and the page are called "Site", the list inside is titled "Deploys", deploys are shown by number; the console keeps its Go templates on `tokens.css` in milestone 3; a React spike runs on Marco's machine under `spikes/`, task numbers from 038 are ours.
 
 ## Task 036, the `sibilla` CLI (closed 2026-11-23)
 
@@ -42,10 +54,10 @@ CI: GitHub Actions does not start (billing). Marco answered to push `main` on th
 
 ## Do next
 
-Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 037:
+Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 038:
 
-1. Static site deploys: a decision first (where deploys are stored, which host serves a project's site, how a deploy goes live atomically, rollback, single-page app fallback, size limits, and the site's address as the auth `site_url` default, now that task 034 stores `site_url`), then the API routes, `sibilla deploy <dir>` and `sibilla rollback`, and the e2e exit of milestone 3.
-2. The console's deploys page, and the console on `tokens.css` (only the tokens, no redesign).
+1. Task 038, `sibilla deploy <dir>` and `sibilla rollback [number]` on the routes of `docs/spec/sites.md`: the linked project or `--project`, the tar built by the CLI (no `._*` files of macOS, dot files named and refused before the upload, the limits checked first), `--json`, the terminal parts of `internal/terminal`, and the milestone's exit in the e2e suite: a built single-page app deployed with `sibilla deploy`, a magic link sign-in from it, a rollback.
+2. Task 039, the console's Site page (Marco's names above), and the console on `tokens.css` (only the tokens, no redesign). It is also where the hard-coded project URL and CLI hint of `cmd/sibilla-console/templates/project.html` get fixed.
 
 ## Product direction (2026-11-23)
 

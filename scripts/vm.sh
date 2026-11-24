@@ -205,8 +205,8 @@ bundle_archive() {
 }
 
 # make_certificate plays the operator who brings a certificate: a CA of the
-# VM's own, which the suite trusts, signs a wildcard for the two names
-# install.sh asks for.
+# VM's own, which the suite trusts, signs a wildcard for the names install.sh
+# asks for.
 make_certificate() {
 	[ -s "$vm_dir/tls.crt" ] && return 0
 	note "making a CA and a wildcard certificate for $domain"
@@ -218,7 +218,7 @@ make_certificate() {
 			-keyout "$vm_dir/tls.key" -out "$vm_dir/tls.csr" -subj "/CN=*.$domain" &&
 		openssl x509 -req -in "$vm_dir/tls.csr" -CA "$vm_dir/ca.crt" -CAkey "$vm_dir/ca.key" \
 			-CAcreateserial -days 30 -out "$vm_dir/tls.crt" \
-			-extfile <(printf 'subjectAltName=DNS:*.%s,DNS:*.studio.%s\nextendedKeyUsage=serverAuth\n' "$domain" "$domain")) \
+			-extfile <(printf 'subjectAltName=DNS:*.%s,DNS:*.studio.%s,DNS:*.site.%s\nextendedKeyUsage=serverAuth\n' "$domain" "$domain" "$domain")) \
 		>/dev/null 2>&1 || die "cannot make the VM's certificate"
 	rm -f "$vm_dir/tls.csr"
 }

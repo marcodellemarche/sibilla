@@ -1,0 +1,100 @@
+# Sites
+
+A project's static site: the upload, the routes, the lookup and the headers. Decision 0020 is the design; this file is what a client and an operator see.
+
+## Where a site answers
+
+`https://<ref>.site.<domain>`, next to the project's API on `<ref>.<domain>` and its Studio on `<ref>.studio.<domain>`. One wildcard Ingress for `*.site.<domain>` sends every site to `sibilla-sites`, a Deployment of its own that runs the API's image with `serve-sites`. It has no Kubernetes account, no mounted service account token, a read-only root file system and a read-only database session with a pool of ten connections.
+
+The server is `sibilla-api serve-sites`, which takes `SIBILLA_DATABASE_URL`, `SIBILLA_LISTEN_ADDR` and `SIBILLA_PROJECT_DOMAIN` and nothing else. Its readiness probe is `GET /healthz`: that path, on a host that is not a site's, answers `ok` once the sites tables can be read and 503 before, so the pod is not ready before the API has migrated. Every other path on such a host is the platform's 404, so a stray record or a wildcard certificate cannot make the server look like it serves something there. There is no liveness probe: a database outage restarts nothing.
+
+## What is stored
+
+Four tables in the platform database (decision 0010), all keyed by the project's ref.
+
+| Table | What it holds |
+|---|---|
+| `site_deploys` | one row per deploy: its `number` (from 1, never repeating), `created_at`, `created_by` (a user, or null), `files` and `bytes` |
+| `site_files` | one row per file of a deploy: its `path`, the SHA-256 of its content and its size, with a foreign key to the body it names |
+| `site_bodies` | one row per distinct content within the project, `bytea` stored out of line, so a range read fetches only the range |
+| `project_sites` | one row per project: which deploy is live, or null |
+
+The bodies are content-addressed: two deploys that ship the same file keep one copy. A body is never shared between projects, and a file always names a body its own project holds. A deploy is stored in one transaction with the move of the live pointer, so a visitor sees all of one deploy or all of the other, and an upload that fails halfway leaves nothing. Every deploy is kept; nothing limits how many. A deleted project's site rows and bodies go with it, in the transaction that marks it deleted.
+
+## Routes
+
+Every route is behind the access token and the organization check of `spec/projects.md`: another organization's project and an unknown ref are 404. Every route also needs the project to be `healthy` and answers 409 otherwise.
+
+| Route | Answer |
+|---|---|
+| `GET /platform/projects/{ref}/site` | 200 `{"url", "live": <number or null>, "deploys": [...]}`, newest first, at most 100 deploys |
+| `POST /platform/projects/{ref}/site/deploys` | the body is a gzipped tar, `Content-Type: application/gzip`; 201 with the deploy and `"url"` |
+| `POST /platform/projects/{ref}/site/rollback` | body empty, `{}` or `{"number": n}`; 200 with the deploy now live and `"url"` |
+
+A deploy in a list is `{"number", "created_at"` (RFC 3339), `"created_by"` (an email or null), `"files", "bytes", "live"}`.
+
+`rollback` without a number moves to the highest deploy below the live one. It is 404 when the deploy does not exist ("deploy 7 does not exist", "there is no deploy before 1"), and 409 when the named deploy is live already ("deploy 2 is live already") or when nothing is live ("nothing is live yet"). A rollback moves one row: nothing is copied and nothing is rebuilt, so it is visible on the next request.
+
+Both writes check the project's status again inside the transaction, under the project's lock: the route checked it when the request arrived, and an upload takes minutes, so a deploy that would land on a project that became `deleting` or `deleted` is refused with 409 instead of leaving bodies nobody removes.
+
+The audit log gets `site.deployed` with the number, the files and the bytes, and `site.rolled_back` with `from` and `to`. Nothing else about a deploy reaches the log.
+
+## What an upload may hold
+
+One gzipped tar of the built folder itself: `index.html` has to be at its root. The limits are ours, and keep the platform database in proportion to a handful of apps:
+
+| Limit | Value |
+|---|---|
+| the compressed body | 100 MiB |
+| the unpacked archive | 100 MiB |
+| everything else gzip produces: headers, PAX records, padding | 24 MiB on top |
+| one file | 25 MiB |
+| files in a deploy | 5000 |
+| a path | 1024 bytes |
+
+A refusal is 400, or 413 for a size, and its message names the path. The rules:
+
+- directories are skipped; anything else that is not a regular file is refused (a symlink, a device, a hard link);
+- a leading `./` is dropped;
+- a path that is absolute, not valid UTF-8, longer than 1024 bytes, holds a backslash or a control character, or has an empty, `.` or `..` segment is refused;
+- so is a segment starting with `.` other than a first segment `.well-known`, the top-level folder `_sibilla` (the platform's own), and a path that appears twice;
+- a truncated or corrupt archive is refused, and so is data after its end beyond the padding tar writes.
+
+The body is spooled to a temporary file, which is removed always, before the database transaction starts: a slow client holds no connection, and a spool that cannot be written is our 500, not the client's 400.
+
+The archive is then walked twice, from the spool. The first walk checks every entry and takes each file's digest, holding one file at a time. The second is the store asking for the bodies it does not hold yet, one at a time, in archive order: nothing keeps the whole archive in memory. Every byte that comes out of gzip is counted, so an archive of directory entries or long headers, which compresses a thousand times, stops at the limit with 413 rather than being walked for as long as it can be padded. The compressed body is bounded separately as it arrives, so a client cannot fill the disk with it either.
+
+## How a path is found
+
+In order, and nothing to configure:
+
+1. the file itself;
+2. `path/index.html`, answered with a 308 to the trailing slash and the query kept, so a relative link inside the page resolves inside it;
+3. `path.html`;
+4. the deploy's own `404.html`, with status 404, when the deploy has one;
+5. for a navigation, `/index.html` with status 200, so a single-page app answers its own routes;
+6. otherwise the platform's own 404 page.
+
+A navigation is a request whose `Accept` header contains `text/html`. A script, an image or a fetch that finds nothing gets a 404 rather than the app's shell. A path under `_sibilla` is never served out of a deploy and never falls back. A path under `.well-known` is served when the deploy holds it and is a 404 when it does not: it never becomes the app's shell nor the deploy's own `404.html`.
+
+The redirect can never leave the host: the path is cleaned before it is used, so `//evil.example/..` is a path on this host and not a `Location` a browser reads as another host. The `Location` is the escaped path, so a folder named `a?b`, `a#b` or `50% off` redirects to that folder and not to another address. A 308 is cached for good by a browser, so it carries the same `Cache-Control` and `X-Content-Type-Options` a file does and a later deploy is not stuck behind it. A percent-encoded slash, a backslash and a NUL find nothing rather than erring. A percent-encoded path, a name with spaces and a name with non-ASCII letters work.
+
+The same 404 answers a ref that does not exist, a project with no live deploy and a project that is `deleting` or `deleted`: one small HTML page, `Cache-Control: no-store`. Every other status is served, `upgrading` included, so an upgrade does not take a site down.
+
+## The response
+
+| Header | Value |
+|---|---|
+| `Content-Type` | from a table of our own, since the image has no system table: web types, fonts, images, media, `webmanifest`, `wasm`, `map`; text types carry `charset=utf-8`; `application/octet-stream` otherwise |
+| `ETag` | the quoted SHA-256 of the file |
+| `Cache-Control` | `public, max-age=0, must-revalidate` (`no-store` on the platform's own 404) |
+| `X-Content-Type-Options` | `nosniff` |
+| `Content-Length` | the file's size, or the range's |
+
+`If-None-Match` is answered with 304, and `Range` is honoured. A body is fetched 256 KiB at a time and the reader keeps that chunk for the smaller reads `io.Copy` makes, so a 25 MiB file costs one chunk of memory and about a hundred queries, not eight hundred. A client that goes away stops the queries, which carry the request's context. A 404 is always a whole 404: the deploy's own `404.html` is never a 304 and never a range of it, and the answer carries no `ETag`. Every file is revalidated on each use, so a rollback is visible on the next request. Traefik compresses.
+
+`GET` and `HEAD` only: anything else is 405 with `Allow: GET, HEAD`. Errors are logged; requests are not.
+
+## The auth default
+
+A project whose owner set no auth URLs has its site address as `site_url`, and the site and the project URL in the allow list (`<site>/**`, `<project URL>`), so a sign-in link from the site lands back on it with nothing to set. Stored settings are untouched. The migration that adds the tables bumps the auth revision of every project that is not deleted, so the reconciler brings each existing project to the new default, and the same upgrade gives its Ingress the site host.

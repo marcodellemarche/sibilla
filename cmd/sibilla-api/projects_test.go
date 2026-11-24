@@ -22,13 +22,22 @@ import (
 // returns the handler, the store and the fake.
 func newProjectAPI(t *testing.T) (http.Handler, *store.Store, *fakeEngine) {
 	t.Helper()
-	s, err := store.Open(context.Background(), pgtest.New(t))
+	handler, s, fake, _ := newProjectAPIWithURL(t)
+	return handler, s, fake
+}
+
+// newProjectAPIWithURL is newProjectAPI with the database's own URL, for a test
+// that runs a statement of a migration against it.
+func newProjectAPIWithURL(t *testing.T) (http.Handler, *store.Store, *fakeEngine, string) {
+	t.Helper()
+	url := pgtest.New(t)
+	s, err := store.Open(context.Background(), url)
 	if err != nil {
 		t.Fatalf("open the store: %v", err)
 	}
 	t.Cleanup(s.Close)
 	fake := newFakeEngine()
-	return newAPIHandler(storeBackend{s}, fake, testVersions, testProjectDomain, log.New(io.Discard, "", 0)), s, fake
+	return newAPIHandler(storeBackend{s}, fake, testVersions, testProjectDomain, log.New(io.Discard, "", 0)), s, fake, url
 }
 
 // do runs one request against the handler with a token, or none when the token

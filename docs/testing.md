@@ -33,6 +33,18 @@ A project's database is reachable from the host at `db.<ref>.sibilla.localhost:5
 
 Each project's Studio answers at `https://<ref>.studio.sibilla.localhost:18443`: a wildcard Ingress for `*.studio.sibilla.localhost` sends those hosts to the API, which routes them by the `Host` header. The tenant hosts `<ref>.sibilla.localhost` do not match it.
 
+Each project's site answers at `https://<ref>.site.sibilla.localhost:18443`: a wildcard Ingress for `*.site.sibilla.localhost` sends those hosts to `sibilla-sites`, the `sibilla-api` image with the `serve-sites` argument. It reads the platform database with a read-only session, has no Kubernetes account, and `GET /healthz` on any other host says whether the sites tables can be read, so its line in `make env-status` is green only after the API has migrated. `make env-api` rebuilds the image and rolls both Deployments. The routes, the limits and the lookup are in `spec/sites.md`; a site is deployed with one gzipped tar:
+
+```bash
+tar -czf site.tar.gz -C dist .
+curl --cacert .cache/local-env/ca.crt -X POST -H 'Content-Type: application/gzip' \
+  -H "Authorization: Bearer $(cat .cache/local-env/platform-token)" \
+  --data-binary @site.tar.gz \
+  "https://api.sibilla.localhost:18443/platform/projects/<ref>/site/deploys"
+```
+
+Traefik reads a whole request, body included, within its entrypoint's read timeout, 60 seconds by default; `deploy/https.yaml` sets `websecure`'s to ten minutes so a slow upload is not cut. The site tests are `go test ./cmd/sibilla-api -run 'TestSite|TestCleanSitePath|TestHostRef'`: they run the routes against a real store and a fake engine, and the serving against a fake site store, covering every refusal, the lookup table, the headers, a range, a 304, the redirect that cannot leave the host and the host parsing. The store's own are `go test ./internal/store -run 'TestDeploySite|TestRollbackSite|TestSite'`.
+
 The environment exists for `make e2e` (below) and local development; the ingress is a convenience until the front proxy exists. `env-up` takes about 10 minutes with the images already in the host's Docker, and about a minute more otherwise, most of it image import.
 
 ## The console
