@@ -266,7 +266,6 @@ func (c *Client) platformRefusal(status int, answer []byte) error {
 	return &Error{Message: refusal.Message, Status: status}
 }
 
-
 // noSiteDeploys is a platform whose API answered, but which has no site routes:
 // it is older than site deploys.
 func (c *Client) noSiteDeploys() error {

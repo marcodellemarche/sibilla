@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,8 +38,19 @@ type siteHarness struct {
 	refusals map[string]siteRefusal
 	// delays slows one route down, by "METHOD /path".
 	delays map[string]time.Duration
-	// redirects answers a route with a 307 to a path of the same server.
-	redirects map[string]string
+	// redirects answers a route with a 307 to a path of the same server, and
+	// redirectTo with a 307 to an address of another one.
+	redirects  map[string]string
+	redirectTo map[string]string
+	// slowReads and slowEvery make the server read a body in pieces, so the
+	// transfer itself takes a while with bytes moving all along.
+	slowReads  int
+	slowEvery  time.Duration
+	readSlowly int
+	// stallUploads makes the server stop reading a body and never answer, until
+	// stalled is closed at the end of the test.
+	stallUploads bool
+	stalled      chan struct{}
 }
 
 type recordedRequest struct {
@@ -68,10 +81,11 @@ const testProjectRef = "kxwqnbrmtzvphlgdacfe"
 func newSiteHarness(t *testing.T) *siteHarness {
 	t.Helper()
 	h := &siteHarness{
-		harness:   newHarness(t),
-		refusals:  map[string]siteRefusal{},
-		delays:    map[string]time.Duration{},
-		redirects: map[string]string{},
+		harness:    newHarness(t),
+		refusals:   map[string]siteRefusal{},
+		delays:     map[string]time.Duration{},
+		redirects:  map[string]string{},
+		redirectTo: map[string]string{},
 	}
 	h.signIn()
 
@@ -84,7 +98,40 @@ func newSiteHarness(t *testing.T) *siteHarness {
 // serve is the fake platform: the project list, the site, its deploys and its
 // rollbacks.
 func (h *siteHarness) serve(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
+	h.mu.Lock()
+	slow, every, stall := h.slowReads, h.slowEvery, h.stallUploads
+	// Only the upload is read this way: the two reads before it answer at once,
+	// so a stall here is the body's and nothing else's.
+	if strings.HasSuffix(r.URL.Path, "/deploys") {
+		if slow > 0 {
+			h.readSlowly++
+		}
+	} else {
+		slow, every, stall = 0, 0, false
+	}
+	h.mu.Unlock()
+
+	var body []byte
+	switch {
+	case stall:
+		// Read nothing and answer nothing: the client has bytes left to send and
+		// no one to take them. The handler leaves when the test is over, so the
+		// server can close.
+		<-h.stalled
+		return
+	case slow > 0:
+		chunk := make([]byte, slow)
+		for {
+			n, err := r.Body.Read(chunk)
+			body = append(body, chunk[:n]...)
+			if err != nil {
+				break
+			}
+			time.Sleep(every)
+		}
+	default:
+		body, _ = io.ReadAll(r.Body)
+	}
 	h.mu.Lock()
 	h.requests = append(h.requests, recordedRequest{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: body})
 	key := r.Method + " " + r.URL.Path
@@ -92,6 +139,11 @@ func (h *siteHarness) serve(w http.ResponseWriter, r *http.Request) {
 	delay := h.delays[key]
 	h.mu.Unlock()
 
+	if target, redirected := h.redirectTo[key]; redirected {
+		w.Header().Set("Location", target)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
 	if target, redirected := h.redirects[key]; redirected {
 		w.Header().Set("Location", target)
 		w.WriteHeader(http.StatusTemporaryRedirect)
@@ -484,8 +536,10 @@ func TestDeployRefusesBeforeTheUpload(t *testing.T) {
 			if !strings.Contains(h.stderr(), test.want) {
 				t.Errorf("the error does not name %q: %s", test.want, h.stderr())
 			}
-			if h.requestsWithBody() != 0 {
-				t.Errorf("a refused folder still sent a body: %v", h.requestPaths())
+			// Nothing at all reaches the platform: not the upload, and not the
+			// project list either.
+			if paths := h.requestPaths(); len(paths) != 0 {
+				t.Errorf("a refused folder still reached the platform: %v", paths)
 			}
 		})
 	}
@@ -692,14 +746,64 @@ func TestDeployCleansControlCharactersOutOfThePlatformsMessage(t *testing.T) {
 }
 
 func TestDeployUploadsPastTheOrdinaryRequestTimeout(t *testing.T) {
+	// The server reads the body slowly, so the transfer itself takes longer than
+	// the ordinary timeout and longer than the stall limit, with bytes moving the
+	// whole time: only the progress of the body can let it through.
 	h := newSiteHarness(t)
 	h.tuneClient = func(client *config.Client) {
-		client.Timeout = 20 * time.Millisecond
+		client.Timeout = 30 * time.Millisecond
+		client.Stall = 60 * time.Millisecond
+		client.Answer = 2 * time.Second
 	}
-	h.delays["POST /platform/projects/"+testProjectRef+"/site/deploys"] = 150 * time.Millisecond
-	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
+	// Random bytes do not compress, so the archive really is megabytes and the
+	// transfer really takes a while: read in pieces of 16 KiB every 25 ms, about
+	// a second, over both limits and never still.
+	body := make([]byte, 1<<20)
+	if _, err := rand.Read(body); err != nil {
+		t.Fatalf("make the body: %v", err)
+	}
+	folder := siteFolderAt(t, map[string]string{"index.html": string(body)})
+	h.slowReads = 16 << 10
+	h.slowEvery = 25 * time.Millisecond
+
 	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitOK {
 		t.Fatalf("exit = %d, want 0: %s", code, h.stderr())
+	}
+	if h.readSlowly != 1 {
+		t.Fatalf("the server read %d bodies slowly, want the upload", h.readSlowly)
+	}
+}
+
+func TestDeployFailsOnAnUploadThatStopsMoving(t *testing.T) {
+	// The server stops reading the body and never answers. The body is larger than
+	// the socket buffers, so the client really has bytes left to send and the only
+	// way out is the stall limit.
+	h := newSiteHarness(t)
+	h.stalled = make(chan struct{})
+	t.Cleanup(func() { close(h.stalled) })
+	h.tuneClient = func(client *config.Client) {
+		client.Timeout = 5 * time.Second
+		client.Stall = 80 * time.Millisecond
+		client.Answer = 5 * time.Second
+	}
+	// Random bytes do not compress, so the archive really is megabytes and cannot
+	// fit in the socket buffers: the client has more to send and no one to take it.
+	body := make([]byte, 16<<20)
+	if _, err := rand.Read(body); err != nil {
+		t.Fatalf("make the body: %v", err)
+	}
+	folder := siteFolderAt(t, map[string]string{"index.html": string(body)})
+	h.stallUploads = true
+
+	started := time.Now()
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("a stalled upload took %s to fail", elapsed)
+	}
+	if !strings.Contains(h.stderr(), "made no progress") {
+		t.Fatalf("the error is not about a stalled upload: %s", h.stderr())
 	}
 }
 
@@ -724,21 +828,52 @@ func TestDeployFailsWhenTheAnswerNeverComes(t *testing.T) {
 }
 
 func TestARedirectIsNotFollowedAndDoesNotSeeTheToken(t *testing.T) {
-	// A rollback's body is small enough for the client to send again, so a
-	// client that follows a redirect really does reach the target.
-	h := newSiteHarness(t)
-	h.redirects["POST /platform/projects/"+testProjectRef+"/site/rollback"] = "/elsewhere"
+	// A second server records whether a redirect carried anything at all to it,
+	// so a client that follows one is caught even when it sends no body.
+	var reached int
+	var tokenSeen string
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached++
+		tokenSeen = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(other.Close)
 
-	if code := h.run("rollback", "1", "--project", testProjectRef); code != exitFailure {
-		t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+	cases := []struct {
+		name string
+		// route is the request whose answer is a redirect.
+		route string
+		run   func(h *siteHarness) int
+	}{
+		{"the site read", "GET /platform/projects/" + testProjectRef + "/site", func(h *siteHarness) int {
+			return h.run("deploy", siteFolderAt(t, map[string]string{"index.html": "x"}), "--project", testProjectRef)
+		}},
+		{"the deploy", "POST /platform/projects/" + testProjectRef + "/site/deploys", func(h *siteHarness) int {
+			return h.run("deploy", siteFolderAt(t, map[string]string{"index.html": "x"}), "--project", testProjectRef)
+		}},
+		{"the rollback", "POST /platform/projects/" + testProjectRef + "/site/rollback", func(h *siteHarness) int {
+			return h.run("rollback", "1", "--project", testProjectRef)
+		}},
 	}
-	for _, path := range h.requestPaths() {
-		if strings.HasSuffix(path, " /elsewhere") {
-			t.Fatalf("the redirect was followed: %v", h.requestPaths())
-		}
-	}
-	if !strings.Contains(h.stderr(), "redirect") {
-		t.Fatalf("the error does not say the platform answered a redirect: %s", h.stderr())
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			reached, tokenSeen = 0, ""
+			h := newSiteHarness(t)
+			h.redirectTo = map[string]string{test.route: other.URL + "/elsewhere"}
+
+			if code := test.run(h); code != exitFailure {
+				t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+			}
+			if reached != 0 {
+				t.Fatalf("the redirect reached the other server %d times", reached)
+			}
+			if tokenSeen != "" {
+				t.Fatalf("the token reached the redirect's target: %q", tokenSeen)
+			}
+			if !strings.Contains(h.stderr(), "redirect") {
+				t.Fatalf("the error does not say the platform answered a redirect: %s", h.stderr())
+			}
+		})
 	}
 }
 
@@ -928,9 +1063,10 @@ func TestDeploySignedOut(t *testing.T) {
 }
 
 func TestDeployLeavesNoTemporaryFileBehind(t *testing.T) {
-	// Every temporary file the CLI makes is named sibilla-site-*.tar.gz, so a
-	// file of that name in the temporary directory after a run is one it left.
-	before := siteTemporaries(t)
+	// A temporary directory of this test's own: the API's tests make files with
+	// the same prefix in the shared one, in parallel with this package.
+	os.Setenv("TMPDIR", t.TempDir())
+	t.Cleanup(func() { os.Unsetenv("TMPDIR") })
 
 	h := newSiteHarness(t)
 	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
@@ -949,9 +1085,8 @@ func TestDeployLeavesNoTemporaryFileBehind(t *testing.T) {
 		t.Fatalf("a failed upload exited %d", code)
 	}
 
-	after := siteTemporaries(t)
-	if len(after) != len(before) {
-		t.Fatalf("the CLI left temporary files behind: %v", after)
+	if left := siteTemporaries(t); len(left) != 0 {
+		t.Fatalf("the CLI left temporary files behind: %v", left)
 	}
 }
 
@@ -1114,5 +1249,203 @@ func TestArchiveRefusesAFileThatChangesWhileItIsRead(t *testing.T) {
 				t.Fatalf("the error does not name the file: %v", err)
 			}
 		})
+	}
+}
+
+func TestDeployRefusesMoreThanTenPathsAndCountsTheRest(t *testing.T) {
+	h := newSiteHarness(t)
+	files := map[string]string{"index.html": "x"}
+	// Names that sort the way they are numbered, so "the first ten" is clear.
+	for i := range 14 {
+		files[fmt.Sprintf(".hidden%02d", i)] = "x"
+	}
+	folder := siteFolderAt(t, files)
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	message := h.stderr()
+	if !strings.Contains(message, "the folder holds 14 paths a deploy cannot take") {
+		t.Fatalf("the error does not count the paths: %s", message)
+	}
+	if !strings.Contains(message, ".hidden09") {
+		t.Errorf("the tenth path is missing: %s", message)
+	}
+	if strings.Contains(message, ".hidden10") {
+		t.Errorf("the error lists an eleventh path: %s", message)
+	}
+	if !strings.Contains(message, ", and 4 more") {
+		t.Errorf("the error does not say how many more: %s", message)
+	}
+	if paths := h.requestPaths(); len(paths) != 0 {
+		t.Errorf("a refused folder still reached the platform: %v", paths)
+	}
+}
+
+func TestDeployRefusesAnUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 0000")
+	}
+	h := newSiteHarness(t)
+	folder := siteFolderAt(t, map[string]string{"index.html": "x", "secret.txt": "x"})
+	if err := os.Chmod(filepath.Join(folder, "secret.txt"), 0o000); err != nil {
+		t.Fatalf("make the file unreadable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(folder, "secret.txt"), 0o644) })
+
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+	}
+	if !strings.Contains(h.stderr(), "secret.txt") {
+		t.Fatalf("the error does not name the file: %s", h.stderr())
+	}
+	if !strings.Contains(h.stderr(), "cannot read") {
+		t.Fatalf("the error does not say the file could not be read: %s", h.stderr())
+	}
+}
+
+// The scan and the archive are two passes, so a file can become something else in
+// between: a symlink to a file outside the folder, or a FIFO that would block.
+func TestArchiveRefusesAPathThatChangedAfterTheScan(t *testing.T) {
+	cases := []struct {
+		name   string
+		says   string
+		change func(t *testing.T, path string)
+	}{
+		// A symlink to a file of exactly the scanned size, so the size check
+		// cannot be what catches it: only the refusal to follow one can.
+		{"a symlink", "cannot read", func(t *testing.T, path string) {
+			t.Helper()
+			other := filepath.Join(t.TempDir(), "elsewhere")
+			if err := os.WriteFile(other, []byte("console.log(1)"), 0o644); err != nil {
+				t.Fatalf("write the other file: %v", err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatalf("remove the file: %v", err)
+			}
+			if err := os.Symlink(other, path); err != nil {
+				t.Fatalf("make the symlink: %v", err)
+			}
+		}},
+		{"a FIFO", "only regular files", func(t *testing.T, path string) {
+			t.Helper()
+			if err := os.Remove(path); err != nil {
+				t.Fatalf("remove the file: %v", err)
+			}
+			if err := syscall.Mkfifo(path, 0o644); err != nil {
+				t.Fatalf("make the FIFO: %v", err)
+			}
+		}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			folder := siteFolderAt(t, map[string]string{"index.html": "x", "app.js": "console.log(1)"})
+			files, err := scanSiteFolder(folder)
+			if err != nil {
+				t.Fatalf("scan the folder: %v", err)
+			}
+			test.change(t, filepath.Join(folder, "app.js"))
+
+			done := make(chan error, 1)
+			go func() {
+				archive, _, err := files.archive()
+				if archive != nil {
+					archive.Close()
+				}
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("an archive of a path that changed was written")
+				}
+				if !strings.Contains(err.Error(), "app.js") {
+					t.Fatalf("the error does not name the file: %v", err)
+				}
+				if !strings.Contains(err.Error(), test.says) {
+					t.Fatalf("the error is %q, want it to say %q", err.Error(), test.says)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the archive hung on the path that changed")
+			}
+		})
+	}
+}
+
+// A FIFO the scan itself meets is refused without being opened, so the run does
+// not wait on a writer that will never come.
+func TestDeployRefusesAFIFOTheScanMeets(t *testing.T) {
+	h := newSiteHarness(t)
+	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
+	if err := syscall.Mkfifo(filepath.Join(folder, "pipe"), 0o644); err != nil {
+		t.Fatalf("make the FIFO: %v", err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- h.run("deploy", folder, "--project", testProjectRef) }()
+	select {
+	case code := <-done:
+		if code != exitFailure {
+			t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("deploy hung on a FIFO")
+	}
+	if !strings.Contains(h.stderr(), "pipe") {
+		t.Fatalf("the error does not name the FIFO: %s", h.stderr())
+	}
+}
+
+// A dot folder is one entry, not its whole tree: .git holds thousands of files.
+func TestDeployNamesADotFolderOnce(t *testing.T) {
+	h := newSiteHarness(t)
+	files := map[string]string{"index.html": "x"}
+	for i := range 50 {
+		files[fmt.Sprintf(".git/objects/%02d/abcdef", i)] = "x"
+	}
+	folder := siteFolderAt(t, files)
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(h.stderr(), "the folder holds 1 path a deploy cannot take: .git:") {
+		t.Fatalf("the error does not name the folder once: %s", h.stderr())
+	}
+}
+
+// A folder named like the Finder's leftovers is not one of them: only a regular
+// file of that name is left out in silence.
+func TestDeployRefusesAMacNameThatIsNotAFile(t *testing.T) {
+	h := newSiteHarness(t)
+	folder := siteFolderAt(t, map[string]string{"index.html": "x", ".DS_Store/inside.txt": "x"})
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+	}
+	if !strings.Contains(h.stderr(), ".DS_Store") {
+		t.Fatalf("the error does not name the folder: %s", h.stderr())
+	}
+}
+
+// A file over its own limit is one entry of the list, not the end of it: the
+// person fixes the folder once.
+func TestDeployListsAFileOverItsLimitWithTheRest(t *testing.T) {
+	h := newSiteHarness(t)
+	folder := siteFolderAt(t, map[string]string{"index.html": "x", ".env": "x"})
+	big := filepath.Join(folder, "big.bin")
+	if err := os.WriteFile(big, nil, 0o644); err != nil {
+		t.Fatalf("create the big file: %v", err)
+	}
+	if err := os.Truncate(big, siterules.MaxFile+1); err != nil {
+		t.Fatalf("grow the big file: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Truncate(big, 0) })
+
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1: %s", code, h.stderr())
+	}
+	for _, want := range []string{"big.bin", "25.0 MiB", ".env"} {
+		if !strings.Contains(h.stderr(), want) {
+			t.Errorf("the error does not name %q: %s", want, h.stderr())
+		}
+	}
+	if !strings.Contains(h.stderr(), "2 paths") {
+		t.Errorf("the error does not count both: %s", h.stderr())
 	}
 }
