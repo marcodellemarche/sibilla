@@ -1,6 +1,6 @@
 # 0020: How a project serves its site
 
-Date: 2026-11-24. Status: accepted by the planner; Marco to review.
+Date: 2026-11-24. Status: accepted by the planner; Marco confirmed the host on 2026-11-24 (a readable name instead of the ref is a later task).
 
 ## Decision
 
