@@ -374,7 +374,7 @@ func TestRollbackSiteRefusals(t *testing.T) {
 	})
 }
 
-func TestLiveSiteForServesOnlyAHealthyProjectWithALiveDeploy(t *testing.T) {
+func TestLiveSiteForServesEveryProjectThatIsNotGoingAway(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	f := newFixture(t, s, 3)
@@ -391,6 +391,14 @@ func TestLiveSiteForServesOnlyAHealthyProjectWithALiveDeploy(t *testing.T) {
 	}
 	if site.ProjectRef != project.Ref || site.Deploy != 1 {
 		t.Errorf("live site = %+v, want %s deploy 1", site, project.Ref)
+	}
+
+	// An upgrade is served: only a project going away or gone is a 404.
+	if _, err := s.SetProjectStatus(ctx, store.SystemActor, project.Ref, store.ProjectUpgrading); err != nil {
+		t.Fatalf("move to upgrading: %v", err)
+	}
+	if _, err := s.LiveSiteFor(ctx, project.Ref); err != nil {
+		t.Fatalf("an upgrading project is not served: %v", err)
 	}
 
 	if _, err := s.SetProjectStatus(ctx, store.SystemActor, project.Ref, store.ProjectDeleting); err != nil {
