@@ -3,7 +3,7 @@
 // distance from Supabase's brand green, the agreement of tokens.css' blocks, the
 // palette table of system.md, and that preview.html holds no color of its own.
 // No dependency: it reads the files and exits 1 with what failed.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -383,6 +383,40 @@ for (const [what, pattern] of [...COLOR_WRITINGS, ['a named color', namedColor]]
 if (/<script/i.test(html)) fail(`${shown('preview.html')}: it has a <script>`)
 if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
 	fail(`${shown('preview.html')}: it loads an asset from outside the repository`)
+}
+
+// --- the console ----------------------------------------------------------
+
+// The console is the second place with a look of its own: its stylesheet reads
+// the tokens and nothing else, and no template carries a color or a style.
+
+const consoleDir = join(repoRoot, 'cmd', 'sibilla-console')
+const templatesDir = join(consoleDir, 'templates')
+
+function reportColors(where, text) {
+	const stray = outsideAllowed(text)
+	for (const [what, pattern] of [...COLOR_WRITINGS, ['a named color', namedColor]]) {
+		for (const match of stray.matchAll(pattern)) {
+			const line = stray.slice(0, match.index).split('\n').length
+			fail(`${relative(repoRoot, where)}: line ${line} has ${what} ${match[0].trim()}, only tokens.css may hold one`)
+		}
+	}
+}
+
+const consoleCSS = join(consoleDir, 'static', 'console.css')
+reportColors(consoleCSS, readFileSync(consoleCSS, 'utf8'))
+
+// A template holds no style of its own: no <style> block, no style attribute,
+// and no color either, since a color there is one tokens.css does not know.
+for (const name of readdirSync(templatesDir)) {
+	if (!name.endsWith('.html')) continue
+	const where = join(templatesDir, name)
+	const text = readFileSync(where, 'utf8')
+	text.split('\n').forEach((line, index) => {
+		if (/<style/i.test(line)) fail(`${relative(repoRoot, where)}: line ${index + 1} has a <style> block, the console's stylesheet is /static/console.css`)
+		if (/\sstyle\s*=/i.test(line)) fail(`${relative(repoRoot, where)}: line ${index + 1} has a style attribute, the console's stylesheet is /static/console.css`)
+	})
+	reportColors(where, text)
 }
 // --- result ---------------------------------------------------------------
 
