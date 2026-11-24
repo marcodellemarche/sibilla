@@ -15,14 +15,14 @@ TOOLS := $(CACHE)/bin
 # path below never holds a binary of another architecture.
 HOST_MACHINE := $(shell uname -m)
 ifeq ($(HOST_MACHINE),x86_64)
-ARCH := amd64
+HOST_ARCH := amd64
 else ifeq ($(HOST_MACHINE),aarch64)
-ARCH := arm64
+HOST_ARCH := arm64
 else
 $(error unsupported architecture $(HOST_MACHINE): shellcheck is downloaded for x86_64 and aarch64 only)
 endif
 
-ifeq ($(ARCH),amd64)
+ifeq ($(HOST_ARCH),amd64)
 SHELLCHECK_SUFFIX := linux.x86_64
 SHELLCHECK_SHA256 := $(SHELLCHECK_SHA256_X86_64)
 else
