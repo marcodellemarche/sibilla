@@ -1,6 +1,18 @@
 # Handoff
 
-Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 038. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 to 038 are done, 039 (the console's Site page) is next and is the last one that does not need the VM.
+Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 039. Milestones 1 and 2 and HTTPS are closed and on `main`. Every task of milestone 3 (apps) is done, 034 to 039. What is left is the milestone's exit on a fresh server, which needs the VM on Marco's amd64 machine.
+
+## Task 039, the console's Site page (closed 2026-11-24)
+
+Brief `docs/tasks/done/039-console-site-page.md`, spec `docs/spec/console.md`. Built by `model-b` through pi (session `sibilla-039`), one review round of 25 points, finished by the planner. Code: `cmd/sibilla-console` (`handleSite` and `handleSiteRollback` in `server.go`, `address.go`, notices in `session.go`, `static/console.css`, `templates/site.html`), `docs/design/design.go` (embeds the tokens and the mark), `docs/design/check.mjs`. End to end: `e2e/test/console-site.test.ts`.
+
+Verified by the planner on the arm64 server: `make check` and `check-selftest` all PASS, `make e2e` 82 of 82 twice, each on an environment created from nothing. By hand in a real Chromium, dark and light, on a project with three deploys: the menu, both buttons, the notice once and gone after a reload, the dot's computed color, no sideways scroll at 380 px. Thirteen deliberate breaks, rerun by the planner, each fail a named test or the `design tokens` check: the forgery check off, a notice kept, a 5xx as a plain refusal, the labels the same, a redirect followed, two refs unescaped, the time not in UTC, a 401 on the rollback not ending the session, the project's name unescaped, a color, a `style` attribute, a status without a dot.
+
+Not verified: `make vm-e2e` (no KVM here). The end-to-end file compares the addresses as the platform prints them (`projectPublicUrl`, `sitePublicOrigin`), so it should pass where the platform prints no port, but it never ran there.
+
+Seen once, not explained: right after `make env-console` the first page load in Chromium timed out after 30 s, and the request is not in the new pod's log; the next one was instant. The console has one replica, so the rollout is the suspect, not proven.
+
+Choices made alone (reversible): "Roll back to deploy 3" below the live one, "Make deploy 5 live" above it; no confirmation; the console's client follows no redirect; a page that fails keeps answering 502 with the API's message, as before; the console's markup kept its structure, only the components of `system.md` it already had.
 
 ## Task 038, `sibilla deploy` and `sibilla rollback` (closed 2026-11-24)
 
@@ -72,14 +84,11 @@ CI: GitHub Actions does not start (billing). Marco answered to push `main` on th
 
 ## Do next
 
-Housekeeping first: the merge of 038 was pushed from its worktree, so the main checkout may be behind `origin/main` (`git pull --ff-only` before reading anything), and `.worktrees/038-sibilla-deploy` (clean, merged) is still there to remove with `git worktree remove`. The local environment is down. Start `env-up` with at least 27 GB free and no other builds.
+Housekeeping first: the merge of 039 was pushed from its worktree, so the main checkout may be behind `origin/main` (`git pull --ff-only` before reading anything), and `.worktrees/039-console-site-page` (clean, merged) may still be there to remove with `git worktree remove`. The local environment is down. Start `env-up` with at least 27 GB free and no other builds.
 
-Task 039 is built, reviewed and fixed on `task/039-console-site-page` (worktree `.worktrees/039-console-site-page`, pushed at `a478d7b`), and waits for its verification from scratch, started 2026-11-24 11:03 UTC by `~/.local/state/longrun/m3/runs/039-verify.sh`: results in `039-v.log` next to it, done when `039-v.done` exists (about 13:00 UTC, run nothing heavy meanwhile). If every step exits 0: in the worktree merge `origin/main`, run `python3 ~/.local/state/longrun/m3/runs/close039.py <number of e2e tests>` (it writes the status and this file), `git mv` the brief to `docs/tasks/done/`, commit, merge into `main` with a merge commit, put its hash in place of `MERGE_SHA` in the status, push, `make env-down`. The notes of the run are in `NOTES.md` there.
-
-Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 038:
-
-1. Task 039, the console's Site page (Marco's names: the entry and the page are "Site", the list inside is "Deploys", deploys by number; Go templates, no redesign): address, live deploy, the list with who and when, rollback, how to deploy with `sibilla deploy`. The console on `tokens.css` (only the tokens). It is also where the hard-coded project URL and CLI hint of `cmd/sibilla-console/templates/project.html` get fixed. Its page can replace the hint "run sibilla rollback with no number" for an unknown deploy number.
-2. Then everything left of the milestone needs the VM (`make vm-e2e` on Marco's amd64 machine): the run ends with `LONGRUN: DONE`.
+1. The exit of milestone 3, by the planner on Marco's amd64 machine: `make vm-e2e` on `main`. It is the first VM run since task 033, so it also covers `make dist` with the `cli/` folder (036), the VM's certificate and `install.sh`'s check with `*.site.<domain>` and Traefik's read timeout (037), `sibilla deploy` (038) and the console's required `SIBILLA_CONSOLE_URL` (039). Run the `sibilla` macOS binary once if a Mac is at hand. If it is green, close the milestone in `docs/roadmap.md` and the status.
+2. When GitHub Actions runs again, a CI run on `main` covers the list in `docs/status.md`, "Pushed without CI".
+3. Then the next milestone, Marco's choice from "Later" in `docs/roadmap.md` (the console redesign and the Platform Kit question, whose spike runs on Marco's machine) and `docs/backlog.md`.
 
 ## Product direction (2026-11-23)
 
