@@ -27,6 +27,7 @@ const testFiles = [
 	'test/router.test.ts',
 	'test/api.test.ts',
 	'test/auth.test.ts',
+	'test/smtp-credentials.test.ts',
 	'test/rest.test.ts',
 	'test/storage.test.ts',
 	'test/sites.test.ts',

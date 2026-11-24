@@ -34,6 +34,14 @@ type valuesData struct {
 	SMTPHost       string
 	SMTPPort       int
 	SMTPSender     string
+	// SMTPUser is empty when the platform sends mail with no credentials, and
+	// the values are then what they were before there were any.
+	SMTPUser       string
+	SMTPSecretName string
+	// SMTPCA says the mail server's certificate is signed by the authority in
+	// SMTPCASecretName rather than by a public one.
+	SMTPCA           bool
+	SMTPCASecretName string
 	// The two auth URL settings, rendered as YAML strings.
 	SiteURL      string
 	URIAllowList string
@@ -74,10 +82,13 @@ func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
 		IngressClass:           e.config.IngressClass,
 		TLSIssuer:              e.config.TLSIssuer,
 		IngressTLS:             e.IngressTLSSecretName(ref),
-		SMTPAdminEmail:         "admin@" + e.config.ProjectDomain,
+		SMTPAdminEmail:         e.SMTPFrom(),
 		SMTPHost:               e.config.SMTPHost,
 		SMTPPort:               e.config.SMTPPort,
 		SMTPSender:             e.config.SMTPSender,
+		SMTPUser:               e.config.SMTPUser,
+		SMTPSecretName:         SMTPSecretName,
+		SMTPCA:                 e.config.SMTPCAPEM != "",
 	}
 	var rendered bytes.Buffer
 	if err := tmpl.Execute(&rendered, data); err != nil {

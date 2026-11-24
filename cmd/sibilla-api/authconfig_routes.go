@@ -185,27 +185,47 @@ func defaultAuthSettings(stored store.ProjectAuthSettings, projectURL, siteURL s
 	return settings
 }
 
-// applyAuthSettings hands a healthy project's new settings to the engine and
-// records that the cluster has that revision. A failure is logged and left
-// pending: the next pass tries again, and the project stays healthy.
-func (r *reconciler) applyAuthSettings(ctx context.Context, project store.Project) {
+// applySettings hands a healthy project the platform's current settings in one
+// upgrade and records the revisions it brought. A failure stays pending and
+// the project stays healthy.
+func (r *reconciler) applySettings(ctx context.Context, project store.Project) {
 	stored, err := r.backend.ProjectAuthSettings(ctx, project.Ref)
 	if err != nil {
 		r.logger.Printf("reconciler: auth settings of %s: %v", project.Ref, err)
 		return
 	}
-	if !stored.Pending() {
+	smtpRevision, smtpApplied, err := r.backend.SMTPRevisions(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: mail settings of %s: %v", project.Ref, err)
+		return
+	}
+	if !stored.Pending() && smtpApplied >= smtpRevision {
 		return
 	}
 
-	// The values and the revision come from one read, so a change that lands
-	// meanwhile stays pending instead of being marked applied.
-	auth := engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(project.Ref), r.engine.SiteURL(project.Ref)))
-	if err := r.engine.ApplyAuthSettings(ctx, project.Ref, auth); err != nil {
-		r.logger.Printf("reconciler: apply the auth settings of %s: %v", project.Ref, err)
+	// The Secret comes before the upgrade: the auth pod reads it at start, and
+	// the upgrade is what rolls it.
+	if _, err := r.engine.EnsureSMTP(ctx, project.Ref); err != nil {
+		r.logger.Printf("reconciler: mail credentials of %s: %v", project.Ref, err)
 		return
 	}
-	if _, err := r.backend.MarkAuthSettingsApplied(ctx, project.Ref, stored.Revision); err != nil {
-		r.logger.Printf("reconciler: mark the auth settings of %s applied: %v", project.Ref, err)
+
+	// The values and the revisions come from one read each, so a change that
+	// lands meanwhile stays pending instead of being marked applied.
+	auth := engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(project.Ref), r.engine.SiteURL(project.Ref)))
+	if err := r.engine.ApplySettings(ctx, project.Ref, auth); err != nil {
+		r.logger.Printf("reconciler: apply the settings of %s: %v", project.Ref, err)
+		return
+	}
+	if stored.Pending() {
+		if _, err := r.backend.MarkAuthSettingsApplied(ctx, project.Ref, stored.Revision); err != nil {
+			r.logger.Printf("reconciler: mark the auth settings of %s applied: %v", project.Ref, err)
+			return
+		}
+	}
+	if smtpApplied < smtpRevision {
+		if err := r.backend.MarkSMTPSettingsApplied(ctx, project.Ref, smtpRevision); err != nil {
+			r.logger.Printf("reconciler: mark the mail settings of %s applied: %v", project.Ref, err)
+		}
 	}
 }

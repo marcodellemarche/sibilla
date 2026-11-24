@@ -71,10 +71,19 @@ type Config struct {
 	// its certificate. Empty means the ingress's default certificate covers
 	// every project (decision 0018).
 	TLSIssuer string
-	// SMTPHost, SMTPPort and SMTPSender are how a project's auth sends mail.
-	SMTPHost   string
-	SMTPPort   int
-	SMTPSender string
+	// How a project's auth sends mail. SMTPFrom defaults to admin@<domain>, and
+	// with no SMTPUser no credentials are sent. SMTPCAPEM signs a server no
+	// public authority does.
+	SMTPHost     string
+	SMTPPort     int
+	SMTPSender   string
+	SMTPFrom     string
+	SMTPUser     string
+	SMTPPassword string
+	SMTPCAPEM    string
+	// SMTPGeneration is a value the install draws when it writes the
+	// credentials, so a project can tell a rotated password from the same one.
+	SMTPGeneration string
 	// ServiceAccountName and ServiceAccountNamespace are who the engine acts
 	// as inside the cluster; each project namespace gets a RoleBinding for
 	// this account. Empty skips the RoleBinding, which suits an admin kubeconfig.
@@ -110,7 +119,12 @@ func New(config Config) (*Engine, error) {
 	if config.IngressClass == "" {
 		return nil, errors.New("engine: Config.IngressClass is empty")
 	}
-
+	if config.SMTPUser != "" && config.SMTPPassword == "" {
+		return nil, errors.New("engine: Config.SMTPUser is set and Config.SMTPPassword is empty")
+	}
+	if config.SMTPPassword != "" && config.SMTPUser == "" {
+		return nil, errors.New("engine: Config.SMTPPassword is set and Config.SMTPUser is empty")
+	}
 	versions, err := deploy.Load()
 	if err != nil {
 		return nil, err
@@ -141,6 +155,15 @@ func New(config Config) (*Engine, error) {
 		dynamic:    dynamicClient,
 		installTTL: 10 * time.Minute,
 	}, nil
+}
+
+// SMTPFrom is the sender address mail carries: the one the operator chose, or
+// admin@<domain>.
+func (e *Engine) SMTPFrom() string {
+	if e.config.SMTPFrom != "" {
+		return e.config.SMTPFrom
+	}
+	return "admin@" + e.config.ProjectDomain
 }
 
 // Host is the host name a project answers on.
@@ -238,6 +261,9 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 	if err := e.ensureSyncSecret(ctx, ref, params.SyncToken); err != nil {
 		return err
 	}
+	if _, err := e.EnsureSMTP(ctx, ref); err != nil {
+		return err
+	}
 	if err := e.ensureFunctionsMainConfigMap(ctx, ref); err != nil {
 		return err
 	}
@@ -281,11 +307,10 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 	return nil
 }
 
-// ApplyAuthSettings puts new auth URL settings on a deployed project through a
-// Helm upgrade, which makes the operator roll the auth Deployment. An upgrade
-// a dead process left pending is rolled back first (see upgradeDecision). A
-// project with no deployed release is ErrNotDeployed: nothing here creates one.
-func (e *Engine) ApplyAuthSettings(ctx context.Context, ref string, auth AuthSettings) error {
+// ApplySettings brings a deployed project to the platform's current settings in
+// one Helm upgrade, rolling back an abandoned one first (upgradeDecision). A
+// project with no deployed release is ErrNotDeployed.
+func (e *Engine) ApplySettings(ctx context.Context, ref string, auth AuthSettings) error {
 	if err := ValidateRef(ref); err != nil {
 		return err
 	}
@@ -330,7 +355,7 @@ func (e *Engine) ApplyAuthSettings(ctx context.Context, ref string, auth AuthSet
 	upgrade.WaitStrategy = kube.StatusWatcherStrategy
 	upgrade.Timeout = e.installTTL
 	upgrade.RollbackOnFailure = true
-	upgrade.Description = "sibilla engine auth settings"
+	upgrade.Description = "sibilla engine settings"
 	if _, err := upgrade.RunWithContext(ctx, ref, loaded, values); err != nil {
 		return fmt.Errorf("engine: apply the auth settings of %s: %w", ref, err)
 	}

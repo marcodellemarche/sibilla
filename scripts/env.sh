@@ -20,6 +20,14 @@ api_image="localhost:$registry_port/sibilla-api:dev"
 router_image="localhost:$registry_port/sibilla-router:dev"
 console_image="localhost:$registry_port/sibilla-console:dev"
 inotify_limit=/proc/sys/fs/inotify/max_user_instances
+# SIBILLA_E2E_SMTP_AUTH=1 makes Mailpit require STARTTLS and a password, so the
+# suite runs a magic link through credentials. The default is the open catcher.
+smtp_auth=${SIBILLA_E2E_SMTP_AUTH:-0}
+smtp_credentials_dir=""
+mailpit_tls_secret=mailpit-tls
+# mailpit_ca is the authority the catcher's certificate is signed with, which
+# the platform hands every project. write_mailpit_tls sets it.
+mailpit_ca=""
 
 # shellcheck disable=SC1091
 # the versions file is part of the repository
@@ -385,14 +393,86 @@ https_healthy() {
 install_mailpit() {
 	note "installing Mailpit"
 	local manifest="$cache/mailpit.yaml"
-	render_manifest "$here/deploy/mailpit.yaml" "$manifest" \
-		"DOMAIN=$domain" "MAILPIT_IMAGE=$MAILPIT_IMAGE" ||
-		die "cannot render the Mailpit manifest"
 	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
+	if [ "$smtp_auth" = 1 ]; then
+		write_mailpit_tls
+		fill_auth_blocks "$here/deploy/mailpit.yaml" "$cache/mailpit-with-auth.yaml" ||
+			die "cannot render the Mailpit manifest"
+		render_manifest "$cache/mailpit-with-auth.yaml" "$manifest" \
+			"DOMAIN=$domain" "MAILPIT_IMAGE=$MAILPIT_IMAGE" ||
+			die "cannot render the Mailpit manifest"
+	else
+		render_manifest "$here/deploy/mailpit.yaml" "$manifest" \
+			"DOMAIN=$domain" "MAILPIT_IMAGE=$MAILPIT_IMAGE" \
+			"MAILPIT_AUTH_ARGS=" "MAILPIT_AUTH_VOLUMES=" ||
+			die "cannot render the Mailpit manifest"
+	fi
 	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the Mailpit manifest"
 	kubectl wait -n "$system_ns" --for=condition=Available deployment/mailpit --timeout=300s >/dev/null ||
 		die "Mailpit did not become ready"
 }
+
+# write_mailpit_tls makes the certificate Mailpit serves and the Secret it comes
+# from. Its authority is what the platform hands every project, so a project's
+# auth verifies the catcher the way it verifies a real provider.
+write_mailpit_tls() {
+	note "giving Mailpit a certificate and a password"
+	local authority="$cache/mailpit-ca.crt" authority_key="$cache/mailpit-ca.key"
+	local cert="$cache/mailpit-tls.crt" key="$cache/mailpit-tls.key"
+	local config
+	config=$(mktemp)
+	cat >"$config" <<-'EOF'
+		[req]
+		distinguished_name=dn
+		x509_extensions=ca
+		[dn]
+		[ca]
+		basicConstraints=critical,CA:TRUE
+		keyUsage=critical,keyCertSign,cRLSign
+	EOF
+	(umask 077 &&
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+			-keyout "$authority_key" -out "$authority" -days 365 -subj "/CN=Sibilla Mailpit CA" \
+			-config "$config" >/dev/null 2>&1 &&
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+			-keyout "$key" -out "$cache/mailpit.csr" -subj "/CN=$(smtp_host)" >/dev/null 2>&1 &&
+		openssl x509 -req -in "$cache/mailpit.csr" -CA "$authority" -CAkey "$authority_key" -CAcreateserial \
+			-out "$cert" -days 365 \
+			-extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$(smtp_host)") \
+			>/dev/null 2>&1) || {
+		rm -f "$config"
+		die "cannot make the Mailpit certificate"
+	}
+	rm -f "$config" "$cache/mailpit.csr" "$cache/mailpit-ca.srl"
+	# The password is in the Secret alone: Mailpit reads it as a file, so no
+	# pod spec and no argument carries it.
+	local auth="$cache/mailpit-auth"
+	(umask 077 && printf '%s:%s\n' "$MAILPIT_SMTP_USER" "$MAILPIT_SMTP_PASSWORD" >"$auth")
+	kubectl create secret generic -n "$system_ns" "$mailpit_tls_secret" \
+		--from-file=tls.crt="$cert" --from-file=tls.key="$key" --from-file=auth="$auth" \
+		--dry-run=client -o yaml | kubectl apply -f - >/dev/null ||
+		die "cannot write the Mailpit certificate and password"
+	mailpit_ca="$authority"
+}
+
+# write_platform_smtp_credentials writes the Secret the API reads its mail
+# settings from: the catcher's user and password, a generation, and the
+# authority its certificate is signed with.
+write_platform_smtp_credentials() {
+	[ "$smtp_auth" = 1 ] || return 0
+	local generation
+	generation=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+	kubectl create secret generic -n "$system_ns" sibilla-smtp \
+		--from-literal=user="$MAILPIT_SMTP_USER" \
+		--from-literal=generation="$generation" \
+		--from-literal=password="$MAILPIT_SMTP_PASSWORD" \
+		--from-file=ca.crt="$mailpit_ca" \
+		--dry-run=client -o yaml | kubectl apply -f - >/dev/null ||
+		die "cannot write the platform's mail credentials"
+}
+
+# smtp_host is where a project's auth sends mail.
+smtp_host() { printf 'mailpit.%s.svc' "$system_ns"; }
 
 # --- env-up ---------------------------------------------------------------------
 
@@ -531,6 +611,12 @@ install_platform() {
 		kubectl create secret generic -n "$system_ns" sibilla-db --from-literal=password="$password" >/dev/null ||
 			die "cannot create the database password secret"
 	fi
+	# With the catcher requiring a password, the platform's own Secret is what a
+	# project's auth reads: written here, before the API starts.
+	if [ "$smtp_auth" = 1 ]; then
+		smtp_credentials_dir=/etc/sibilla-smtp
+		write_platform_smtp_credentials
+	fi
 	manifest="$cache/platform.yaml"
 	render_platform "$here" "$cache" \
 		"DOMAIN=$domain" \
@@ -538,9 +624,11 @@ install_platform() {
 		"TLS_ISSUER=sibilla-local-ca" \
 		"CONSOLE_URL=$(console_url)" \
 		"API_URL=http://sibilla-api.$system_ns.svc" \
-		"SMTP_HOST=mailpit.$system_ns.svc" \
+		"SMTP_HOST=$(smtp_host)" \
 		"SMTP_PORT=25" \
 		"SMTP_SENDER=Sibilla dev" \
+		"SMTP_FROM=" \
+		"SMTP_CREDENTIALS_DIR=$smtp_credentials_dir" \
 		"IMAGE_PULL_POLICY=Always" \
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
 		"API_IMAGE=$(cluster_api_image)" \

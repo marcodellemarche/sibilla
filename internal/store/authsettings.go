@@ -120,34 +120,6 @@ func sameOptional(a, b *string) bool {
 	return *a == *b
 }
 
-// ProjectsWithPendingAuthSettings lists the healthy projects whose cluster has
-// an older auth revision than the one their owner asked for, oldest first.
-func (s *Store) ProjectsWithPendingAuthSettings(ctx context.Context) ([]Project, error) {
-	rows, err := s.pool.Query(ctx,
-		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at
-		 from projects
-		 where status = $1 and auth_applied_revision < auth_revision
-		 order by created_at, ref`, ProjectHealthy)
-	if err != nil {
-		return nil, fmt.Errorf("list the projects with pending auth settings: %w", err)
-	}
-	defer rows.Close()
-
-	var projects []Project
-	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.Ref, &p.OrganizationID, &p.Name, &p.Region, &p.Status,
-			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt); err != nil {
-			return nil, fmt.Errorf("list the projects with pending auth settings: %w", err)
-		}
-		projects = append(projects, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list the projects with pending auth settings: %w", err)
-	}
-	return projects, nil
-}
-
 // MarkAuthSettingsApplied records that the cluster has revision. A revision
 // that moved on while the change was applied stays pending: the row keeps the
 // higher one.

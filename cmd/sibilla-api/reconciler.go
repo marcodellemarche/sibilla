@@ -84,23 +84,23 @@ func (r *reconciler) dispatch(ctx context.Context) {
 		r.start(ctx, project)
 	}
 
-	pending, err := r.backend.ProjectsWithPendingAuthSettings(ctx)
+	pending, err := r.backend.ProjectsWithPendingSettings(ctx)
 	if err != nil {
-		r.logger.Printf("reconciler: list the projects whose auth settings are pending: %v", err)
+		r.logger.Printf("reconciler: list the projects whose settings are pending: %v", err)
 		return
 	}
 	for _, project := range pending {
 		if ctx.Err() != nil {
 			return
 		}
-		r.startAuthSettings(ctx, project)
+		r.startSettings(ctx, project)
 	}
 }
 
-// startAuthSettings hands one project's pending auth settings to a goroutine of
-// its own, under the same claim create and delete take, so two passes never run
-// Helm on the same release at once.
-func (r *reconciler) startAuthSettings(ctx context.Context, project store.Project) {
+// startSettings hands one project's pending settings to a goroutine of its own,
+// under the same claim create and delete take, so two passes never run Helm on
+// the same release at once.
+func (r *reconciler) startSettings(ctx context.Context, project store.Project) {
 	if !r.claim(project.Ref) {
 		return
 	}
@@ -108,7 +108,7 @@ func (r *reconciler) startAuthSettings(ctx context.Context, project store.Projec
 	go func() {
 		defer r.wg.Done()
 		defer r.release(project.Ref)
-		r.applyAuthSettings(ctx, project)
+		r.applySettings(ctx, project)
 	}()
 }
 

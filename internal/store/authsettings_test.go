@@ -140,7 +140,7 @@ func TestPendingAuthSettingsFollowTheAppliedRevision(t *testing.T) {
 	f := newFixture(t, s, 3)
 	project := healthyProject(t, s, f, "auth-pending")
 
-	if pending, err := s.ProjectsWithPendingAuthSettings(ctx); err != nil || len(pending) != 0 {
+	if pending, err := s.ProjectsWithPendingSettings(ctx); err != nil || len(pending) != 0 {
 		t.Fatalf("a project nobody changed is pending: %+v, %v", pending, err)
 	}
 
@@ -150,7 +150,7 @@ func TestPendingAuthSettingsFollowTheAppliedRevision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write the settings: %v", err)
 	}
-	pending, err := s.ProjectsWithPendingAuthSettings(ctx)
+	pending, err := s.ProjectsWithPendingSettings(ctx)
 	if err != nil {
 		t.Fatalf("list the pending projects: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestPendingAuthSettingsFollowTheAppliedRevision(t *testing.T) {
 	if _, err := s.MarkAuthSettingsApplied(ctx, project.Ref, written.Revision); err != nil {
 		t.Fatalf("mark applied: %v", err)
 	}
-	if pending, err := s.ProjectsWithPendingAuthSettings(ctx); err != nil || len(pending) != 0 {
+	if pending, err := s.ProjectsWithPendingSettings(ctx); err != nil || len(pending) != 0 {
 		t.Errorf("still pending after applying: %+v, %v", pending, err)
 	}
 	again, err := s.MarkAuthSettingsApplied(ctx, project.Ref, written.Revision-1)
@@ -187,7 +187,7 @@ func TestPendingAuthSettingsFollowTheAppliedRevision(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write the settings of the creating project: %v", err)
 	}
-	pending, err = s.ProjectsWithPendingAuthSettings(ctx)
+	pending, err = s.ProjectsWithPendingSettings(ctx)
 	if err != nil {
 		t.Fatalf("list the pending projects: %v", err)
 	}

@@ -150,6 +150,29 @@ A project's secrets live in one Secret in the project's namespace, `sibilla-secr
 
 A name starting with `SUPABASE_` is refused with 400, the same rule the CLI applies on its side, because the platform sets those variables itself. A name that is not a variable name (letters, digits and underscores, not starting with a digit) is 400 as well. Each write is audited as `secrets.set` or `secrets.deleted` with the names only.
 
+### Mail
+
+A project's auth sends mail through the platform's one SMTP server, with the platform's one set of credentials. They live in the Secret `sibilla-smtp` in `sibilla-system`, which the API mounts read-only and never copies into a value, a log or a command line. The install writes it on stdin; `sibilla-api admin test-mail --to <address>` sends one message with exactly those settings, which is what a person runs after an install (`docs/install.md`).
+
+The engine copies them into the project's own Secret `sibilla-smtp`, with two keys, `user` and `password`, and the values reference it: `GOTRUE_SMTP_USER` and `GOTRUE_SMTP_PASS` are `valueFrom.secretKeyRef`, not values. A project with no credentials configured gets neither, and its values are what they were before there were any, which is what an open relay and the test catcher take.
+
+`install.env` keeps the host, the port, the user and the sender address, never the password and never a hash of it. A generation, a random value the install draws when it writes the credentials, is in the same Secret and in the `platform_settings` table: a new one moves every live project to a new `smtp_revision`, and the reconciler brings them to it in the same Helm upgrade as the auth URL settings, so a project's auth restarts once for both. A project created before the credentials existed picks them up on the reconciler's next pass, without being touched by hand.
+
+The engine's own values and the local environment's are kept equal by a test, so what a project's auth gets in the local environment is what it gets on a server.
+
+### What a project's owner can read
+
+The mail Secret is in the project's namespace, whose code a project's owner runs: their functions run there, in the Edge Runtime. So the question is not the namespace, it is the pods.
+
+Checked on the local environment with `SIBILLA_E2E_SMTP_AUTH=1` (`kubectl get pods -n <ref> -o json`, `kubectl auth can-i`):
+
+- Only the `auth` container names `sibilla-smtp`: as `GOTRUE_SMTP_USER` and `GOTRUE_SMTP_PASS` from the Secret, and, when the mail server's certificate is signed by no public authority, as a read-only mount of its `ca.crt`.
+- The Edge Runtime, which is where the tenant's functions run, has no volume, no environment and no mount of it: `kubectl get pods -n <ref> -o yaml | grep sibilla-smtp` finds the `auth` pod and nothing else.
+- Every pod of a project, the Edge Runtime included, runs as the namespace's `default` ServiceAccount, and that account may read no Secret: `kubectl auth can-i get secrets --as=system:serviceaccount:<ref>:default -n <ref>` answers `no`, and `-n sibilla-system` answers `no`. The only binding in the namespace is `<ref>-engine`, which gives the API's own account the `sibilla-project` role.
+- A function therefore cannot read the password from the cluster. It can still be in the environment of a function the owner writes only if the owner puts it there, which is their choice and their own Secret (`sibilla-secrets`), not this one.
+
+What a function could still do, and this is not verified: call the Kubernetes API with the `default` account's token, which every pod has mounted. The account has no permission on Secrets, so the call is refused; the check above is that permission, and it is the whole of what decides it.
+
 ### Types
 
 `GET /v1/projects/{ref}/types/typescript` forwards to the project's own postgres-meta and answers `{"types": "..."}`. The CLI decodes that object; a plain body is a decode error on its side.
@@ -158,14 +181,14 @@ The call is `GET http://<fullname>-meta.<ref>.svc.cluster.local:8080/generators/
 
 ## The reconciler
 
-A loop in the API process, started at boot, every five seconds. It keeps no state: it reads the projects in `creating` and `deleting`, and the healthy ones whose auth settings revision is ahead of the applied one, from the store and works on them in goroutines of their own, so a slow install does not hold up the others. One project's error is logged and does not stop the loop. A project already being worked on is not started twice.
+A loop in the API process, started at boot, every five seconds. It keeps no state: it reads the projects in `creating` and `deleting`, and the healthy ones whose auth settings revision or mail revision is ahead of the applied one, from the store and works on them in goroutines of their own, so a slow install does not hold up the others. One project's error is logged and does not stop the loop. A project already being worked on is not started twice.
 
 | Status | Step |
 |---|---|
 | `creating` | `engine.Create`, then `engine.Status`: `Ready` moves it to `healthy`, `Failed` or `ErrInstallFailed` to `failed`, otherwise wait |
 | `creating`, an install that died | `engine.Status`: `Ready` moves it to `healthy`; otherwise `engine.Delete` and the next pass installs it from scratch |
 | `deleting` | `engine.Delete`, then `MarkProjectDeleted`; a failed delete stays `deleting` and is retried on the next pass |
-| `healthy`, auth revision ahead of the applied one | `engine.ApplyAuthSettings` (a Helm upgrade), then the applied revision moves up; a failure is logged, the revision stays pending and the project stays `healthy` |
+| `healthy`, the auth revision or the mail revision ahead of the applied one | `engine.EnsureSMTP`, then `engine.ApplySettings` (a Helm upgrade), then both applied revisions move up; a failure is logged, the revisions stay pending and the project stays `healthy` |
 
 A release that never finished installing (`pending-install`) is what a process killed mid-install leaves behind, and nothing else will ever finish it. So the reconciler removes that project and lets the next pass install it again, which is also what makes a restart of the API mid-install safe.
 
