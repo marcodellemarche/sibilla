@@ -60,7 +60,12 @@ type client struct {
 }
 
 func newClient(baseURL string) *client {
-	return &client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 30 * time.Second}}
+	return &client{baseURL: strings.TrimRight(baseURL, "/"), http: &http.Client{
+		Timeout: 30 * time.Second,
+		// The API answers no redirect, and Go's client would follow a 307 or a
+		// 308 by sending the body again: a rollback must never be sent twice.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // do sends one request and decodes its JSON answer into out when out is not
@@ -102,6 +107,9 @@ func (c *client) do(ctx context.Context, method, path, token string, body, out a
 		message := strings.TrimSpace(string(payload))
 		if json.Unmarshal(payload, &failure) == nil && failure.Message != "" {
 			message = failure.Message
+		}
+		if message == "" && response.StatusCode >= 300 && response.StatusCode < 400 {
+			message = "it answered a redirect to " + response.Header.Get("Location") + ", and the console follows none"
 		}
 		return &apiError{Status: response.StatusCode, Message: message}
 	}

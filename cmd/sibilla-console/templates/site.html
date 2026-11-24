@@ -5,7 +5,12 @@
 </div>
 {{template "project-menu" (dict "Ref" .Project.Ref "Current" "site")}}
 {{if not .Healthy}}
-<p>The project is {{.Status}}, and a site shows up once the project is healthy. Reload this page when it is.</p>
+<table class="facts">
+  <tbody>
+    <tr><th>Status</th><td><span class="status status-{{statusKind .Project.Status}}"><i></i>{{statusText .Project.Status}}</span></td></tr>
+  </tbody>
+</table>
+<div class="notice notice-info"><b>Info.</b> A site shows up once the project is healthy, so there is nothing to deploy to yet.</div>
 {{else}}
 <table class="facts">
   <tbody>
@@ -17,7 +22,7 @@
       <th>Live</th>
       <td>
         {{if .Live}}
-        <span class="status status-live"><i></i>live</span> deploy {{.Live}}{{with .LiveDeploy}}, deployed {{when .CreatedAt}} by {{if .CreatedBy}}{{.CreatedBy}}{{else}}unknown{{end}}, {{.Files}} files, {{size .Bytes}}{{end}}
+        <span class="status status-live"><i></i>live</span> deploy {{.Live}}{{with .LiveDeploy}}, deployed {{when .CreatedAt}} by {{if .CreatedBy}}{{.CreatedBy}}{{else}}unknown{{end}}, {{.Files}} {{plural .Files "file" "files"}}, {{size .Bytes}}{{end}}
         {{else}}
         nothing is live
         {{end}}
@@ -27,25 +32,25 @@
 </table>
 
 <h2>Deploys</h2>
-{{if .Deploys}}
+{{if .Rows}}
 <div class="table-scroll">
 <table>
   <thead><tr><th>Deploy</th><th>Deployed</th><th>By</th><th>Files</th><th>Size</th><th>State</th><th></th></tr></thead>
   <tbody>
-  {{range $deploy := .Deploys}}
+  {{range $row := .Rows}}
     <tr>
-      <td class="number">{{$deploy.Number}}</td>
-      <td>{{when $deploy.CreatedAt}}</td>
-      <td>{{if $deploy.CreatedBy}}{{$deploy.CreatedBy}}{{else}}unknown{{end}}</td>
-      <td>{{$deploy.Files}}</td>
-      <td>{{size $deploy.Bytes}}</td>
-      <td>{{if $deploy.Live}}<span class="status status-live"><i></i>live</span>{{else}}<span class="muted">not live</span>{{end}}</td>
+      <td class="number">{{$row.Deploy.Number}}</td>
+      <td>{{when $row.Deploy.CreatedAt}}</td>
+      <td>{{if $row.Deploy.CreatedBy}}{{$row.Deploy.CreatedBy}}{{else}}unknown{{end}}</td>
+      <td>{{$row.Deploy.Files}}</td>
+      <td>{{size $row.Deploy.Bytes}}</td>
+      <td>{{if $row.Deploy.Live}}<span class="status status-live"><i></i>live</span>{{end}}</td>
       <td>
-        {{with index $.Data.Rollback $deploy.Number}}
+        {{with $row.Button}}
         <form method="post" action="/projects/{{$.Data.Project.Ref}}/site/rollback">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="number" value="{{$deploy.Number}}">
-          <button class="button button-secondary" type="submit">{{.Label}}</button>
+          <input type="hidden" name="number" value="{{$row.Deploy.Number}}">
+          <button class="button button-secondary" type="submit">{{.}}</button>
         </form>
         {{end}}
       </td>
@@ -55,7 +60,7 @@
 </table>
 </div>
 {{if .Truncated}}
-<p class="muted">Only the latest {{len .Deploys}} deploys are listed.</p>
+<p class="muted">Only the latest {{len .Rows}} deploys are listed.</p>
 {{end}}
 {{else}}
 <p>Nothing is deployed yet.</p>

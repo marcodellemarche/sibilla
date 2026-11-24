@@ -16,8 +16,8 @@ const credentials = consoleCredentials()
 const sitePath = `/projects/${projectRef}/site`
 const siteOrigin = target().siteOrigin(projectRef)
 
-// deployFolder writes a folder with the marker in its index.html, which is how a
-// test tells which deploy the site is serving, and deploys it with the CLI.
+// deployFolder writes a folder whose index.html carries the marker, which is how
+// a test tells which deploy the site serves, and deploys it with the CLI.
 function deployFolder(marker: string): void {
 	const folder = privateDirectory('sibilla-e2e-console-site-')
 	writeFileSync(join(folder, 'index.html'), `<!doctype html><html><body><h1>${marker}</h1></body></html>`)
@@ -36,22 +36,48 @@ async function servedMarker(): Promise<string> {
 }
 
 // deploysOnPage reads the deploy numbers the Site page lists, newest first, and
-// the ones it marks live.
+// the one it marks live.
 function deploysOnPage(body: string): { numbers: number[]; live: number | null } {
 	const numbers = [...body.matchAll(/<td class="number">(\d+)<\/td>/g)].map((match) => Number(match[1]))
 	const live = /<span class="status status-live"><i><\/i>live<\/span> deploy (\d+)/.exec(body)
 	return { numbers, live: live === null ? null : Number(live[1]) }
 }
 
-// rollback posts the Site page's form for a deploy, with the page's forgery
-// token, and answers the page that follows the redirect.
-async function rollback(browser: Browser, number: number): Promise<string> {
+// rowOf is the table row of one deploy, from its number cell to the end of the
+// row, so a test can look at that deploy's own cells and not the whole page.
+function rowOf(body: string, number: number): string {
+	const start = body.indexOf(`<td class="number">${number}</td>`)
+	assert.ok(start >= 0, `the page has no row for deploy ${number}:\n${body}`)
+	const rest = body.slice(start)
+	const end = rest.indexOf('</tr>')
+	return end < 0 ? rest : rest.slice(0, end)
+}
+
+// formOf reads the form of one row the way a person uses it: the action and the
+// hidden fields the browser would send with the button.
+function formOf(body: string, number: number): { action: string; fields: Record<string, string>; button: string } {
+	const row = rowOf(body, number)
+	const action = /<form method="post" action="([^"]+)">/.exec(row)?.[1]
+	assert.ok(action !== undefined, `the row of deploy ${number} has no form:\n${row}`)
+	const fields: Record<string, string> = {}
+	for (const match of row.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)) {
+		fields[match[1] ?? ''] = match[2] ?? ''
+	}
+	const button = /<button[^>]*>([^<]*)<\/button>/.exec(row)?.[1]
+	assert.ok(button !== undefined && button !== '', `the row of deploy ${number} has no button:\n${row}`)
+	return { action, fields, button }
+}
+
+// submit presses the button of one row: its action and its own hidden fields,
+// which is all a person has.
+async function submit(browser: Browser, number: number): Promise<string> {
 	const page = await browser.get(sitePath)
-	const answer = await browser.post(`${sitePath}/rollback`, { csrf: browser.csrf(page.body), number: String(number) })
-	assert.equal(answer.status, 303, `the rollback answered ${answer.status}:\n${answer.body}`)
-	assert.equal(answer.location, sitePath, `the rollback redirected to ${String(answer.location)}`)
+	const form = formOf(page.body, number)
+	const answer = await browser.post(form.action, form.fields)
+	assert.equal(answer.status, 303, `the form of deploy ${number} answered ${answer.status}:\n${answer.body}`)
+	assert.equal(answer.location, sitePath, `the form of deploy ${number} redirected to ${String(answer.location)}`)
 	const after = await browser.get(sitePath)
-	assert.equal(after.status, 200, `the Site page answered ${after.status} after the rollback`)
+	assert.equal(after.status, 200, `the Site page answered ${after.status} after the form`)
 	return after.body
 }
 
@@ -72,56 +98,74 @@ test('the console lists the deploys, brings an earlier one live and back', async
 		new RegExp(`href="/projects/${projectRef}/site"`),
 		`the project page has no link to the Site page:\n${project.body}`,
 	)
-	const projectUrl = target().projectUrl(projectRef)
+	const projectUrl = target().projectPublicUrl(projectRef)
 	assert.ok(
 		project.body.includes(projectUrl),
 		`the project page does not show ${projectUrl}:\n${project.body}`,
 	)
 
 	// The Site page names the project, marks its own entry current and lists both
-	// deploys with the person who made them.
+	// deploys, each row with the person who made it.
 	const page = await browser.get(sitePath)
 	assert.equal(page.status, 200, `GET ${sitePath} answered ${page.status}:\n${page.body}`)
+	assert.match(page.body, new RegExp(`<title>Site of .+ · Sibilla</title>`), 'the tab does not name the page and the project')
 	assert.match(page.body, /aria-current="page"/, 'the Site entry is not marked current')
-	assert.match(page.body, /<h1>/, 'the page has no header naming the project')
 	const listed = deploysOnPage(page.body)
 	assert.ok(listed.numbers.length >= 2, `the page lists ${JSON.stringify(listed.numbers)}, want at least two deploys`)
 	const newest = Math.max(...listed.numbers)
 	const earlier = newest - 1
 	assert.ok(listed.numbers.includes(earlier), `the page does not list deploy ${earlier}`)
-	assert.ok(listed.live !== null, `the page does not say which deploy is live:\n${page.body}`)
+	for (const number of [newest, earlier]) {
+		const row = rowOf(page.body, number)
+		assert.ok(row.includes(credentials.email), `the row of deploy ${number} does not name who deployed it:\n${row}`)
+	}
 	const address = target().sitePublicOrigin(projectRef)
 	assert.ok(
 		page.body.includes(`href="${address}"`),
 		`the page does not link the site's address ${address}:\n${page.body}`,
 	)
-	assert.match(page.body, new RegExp(credentials.email.replace(/[.+]/g, '\\$&')), 'the page does not name who deployed')
 
-	// The newest deploy is the one the site serves, so the buttons start from a
-	// known place whatever the files before left live.
-	let after = await rollback(browser, newest)
+	// The CLI's last deploy is live already, and the page says so.
+	assert.equal(listed.live, newest, `the page marks ${String(listed.live)} live, and the CLI last deployed ${newest}`)
 	assert.equal(await servedMarker(), 'console-site two', 'the site does not serve the newest deploy')
-	assert.match(after, new RegExp(`deploy ${newest} is live`), `the page does not say deploy ${newest} is live:\n${after}`)
-	assert.doesNotMatch((await browser.get(sitePath)).body, new RegExp(`deploy ${newest} is live`), 'the notice survives a reload')
+	const earlierForm = formOf(page.body, earlier)
+	assert.equal(earlierForm.button, `Roll back to deploy ${earlier}`, `the earlier row's button reads ${earlierForm.button}`)
+	assert.equal(formOf(page.body, newest).button, '', `the live row has a button of its own:\n${rowOf(page.body, newest)}`)
 
 	// The earlier deploy comes live, and the site serves its bytes.
-	after = await rollback(browser, earlier)
-	assert.match(after, new RegExp(`deploy ${earlier} is live`), `the page does not say deploy ${earlier} is live:\n${after}`)
+	let after = await submit(browser, earlier)
+	assert.ok(
+		after.includes(`deploy ${earlier} is live`),
+		`the page does not say deploy ${earlier} is live:\n${after}`,
+	)
 	assert.equal(await servedMarker(), 'console-site one', `the site does not serve deploy ${earlier}`)
 	assert.equal(deploysOnPage(after).live, earlier, `the page does not mark deploy ${earlier} live:\n${after}`)
 
-	// And the newer one comes back.
-	after = await rollback(browser, newest)
+	// The notice is shown once, and a reload does not repeat it.
+	const reloaded = await browser.get(sitePath)
+	assert.ok(
+		!reloaded.body.includes(`deploy ${earlier} is live`),
+		`the notice is still there after a reload:\n${reloaded.body}`,
+	)
+
+	// And the newer one comes back, by the button the page offers now.
+	const newerForm = formOf(after, newest)
+	assert.equal(newerForm.button, `Make deploy ${newest} live`, `the newer row's button reads ${newerForm.button}`)
+	after = await submit(browser, newest)
+	assert.ok(
+		after.includes(`deploy ${newest} is live`),
+		`the page does not say deploy ${newest} is live:\n${after}`,
+	)
 	assert.equal(await servedMarker(), 'console-site two', `the site does not serve deploy ${newest} again`)
 	assert.equal(deploysOnPage(after).live, newest, `the page does not mark deploy ${newest} live:\n${after}`)
-	assert.match(after, new RegExp(`Roll back to deploy ${earlier}`), `the earlier deploy has no roll back button:\n${after}`)
+	assert.equal(formOf(after, earlier).button, `Roll back to deploy ${earlier}`, 'the earlier row lost its button')
 
 	// A post without the forgery token is refused and moves nothing.
-	const refused = await browser.post(`${sitePath}/rollback`, { number: String(earlier) })
+	const forged = formOf(after, earlier)
+	const refused = await browser.post(forged.action, { ...forged.fields, csrf: '' })
 	assert.equal(refused.status, 403, `a post without the forgery token answered ${refused.status}:\n${refused.body}`)
 	assert.equal(await servedMarker(), 'console-site two', 'a refused post moved the live deploy')
-	const still = deploysOnPage((await browser.get(sitePath)).body)
-	assert.equal(still.live, newest, `a refused post moved the live deploy to ${still.live}`)
+	assert.equal(deploysOnPage((await browser.get(sitePath)).body).live, newest, 'a refused post moved the live deploy')
 
 	// A stylesheet of the console answers with no session at all.
 	const anonymous = new Browser()

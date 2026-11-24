@@ -1005,9 +1005,9 @@ func TestRollbackNamesTheConsoleForADeployThatIsNotThere(t *testing.T) {
 	}
 	// The platform the harness signed in to, the console under it, and the
 	// project's own page: a full address a person can open.
-	want := "https://console.sibilla.localhost:18443/projects/" + testProjectRef + "/site"
+	want := "see the project's deploys on https://console.sibilla.localhost:18443/projects/" + testProjectRef + "/site"
 	if !strings.Contains(h.stderr(), want) {
-		t.Fatalf("the hint does not name %s: %s", want, h.stderr())
+		t.Fatalf("the hint does not read %q: %s", want, h.stderr())
 	}
 }
 

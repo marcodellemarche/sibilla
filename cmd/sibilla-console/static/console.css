@@ -223,7 +223,7 @@ td.ref, td.key, td.number { font-family: var(--sib-font-mono); }
   flex: none;
 }
 
-.status-healthy i { background: var(--sib-success); }
+.status-healthy i, .status-live i { background: var(--sib-success); }
 .status-coming-up i, .status-upgrading i, .status-going-down i { background: var(--sib-info); }
 .status-failed i { background: var(--sib-danger); }
 .status-removed i { background: var(--sib-muted); }

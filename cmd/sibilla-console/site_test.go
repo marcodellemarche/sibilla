@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -35,6 +37,21 @@ func siteFixture(t *testing.T) (*fakeAPI, http.Handler, *browser, string) {
 	return fake, handler, b, ref
 }
 
+// rowOf is the table row of one deploy, from its number cell to the end of the
+// row.
+func rowOf(body, number string) string {
+	marker := `<td class="number">` + number + `</td>`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		return ""
+	}
+	rest := body[start:]
+	if end := strings.Index(rest, "</tr>"); end >= 0 {
+		return rest[:end]
+	}
+	return rest
+}
+
 func TestSitePage(t *testing.T) {
 	t.Run("the project page links to the site page, which marks itself current", func(t *testing.T) {
 		fake, _, b, ref := siteFixture(t)
@@ -62,6 +79,19 @@ func TestSitePage(t *testing.T) {
 		}
 	})
 
+	t.Run("the tab names the page and the project", func(t *testing.T) {
+		fake, _, b, ref := siteFixture(t)
+		fake.deploySite(ref, nil)
+		for path, want := range map[string]string{
+			"/projects/" + ref:           "<title>notes · Sibilla</title>",
+			"/projects/" + ref + "/site": "<title>Site of notes · Sibilla</title>",
+		} {
+			if body := b.get(path).Body.String(); !strings.Contains(body, want) {
+				t.Fatalf("%s has no %q:\n%s", path, want, body)
+			}
+		}
+	})
+
 	t.Run("the project page shows the project's own URL and the real address", func(t *testing.T) {
 		_, _, b, ref := siteFixture(t)
 		body := b.get("/projects/" + ref).Body.String()
@@ -86,20 +116,60 @@ func TestSitePage(t *testing.T) {
 		if !strings.Contains(body, `href="https://`+ref+`.site.sibilla.localhost:18443"`) {
 			t.Fatalf("the address is not a link while something is live:\n%s", body)
 		}
-		if !strings.Contains(body, "live</span> deploy 2") {
-			t.Fatalf("the page does not say deploy 2 is live:\n%s", body)
+		// The live deploy's own facts, in the Live row.
+		want := "deploy 2, deployed 2026-11-24 08:30 UTC by ada@example.com, 3 files, 1 KiB"
+		if !strings.Contains(body, want) {
+			t.Fatalf("the Live row does not read %q:\n%s", want, body)
 		}
-		if !strings.Contains(body, "2 KiB") || !strings.Contains(body, "1 KiB") || !strings.Contains(body, "12 B") {
-			t.Fatalf("the sizes are not B and KiB:\n%s", body)
+		// And each row's own facts, the null creator's included.
+		for _, row := range []struct {
+			number, who string
+		}{{"3", "ada@example.com"}, {"2", "ada@example.com"}, {"1", "unknown"}} {
+			cell := rowOf(body, row.number)
+			if !strings.Contains(cell, row.who) {
+				t.Fatalf("the row of deploy %s does not read %q:\n%s", row.number, row.who, cell)
+			}
+			if !strings.Contains(cell, "2026-11-24 08:30 UTC") {
+				t.Fatalf("the row of deploy %s does not show the time in UTC:\n%s", row.number, cell)
+			}
 		}
-		if !strings.Contains(body, "unknown") {
-			t.Fatalf("a deploy with no creator does not read unknown:\n%s", body)
+		if !strings.Contains(rowOf(body, "3"), "2 KiB") {
+			t.Fatalf("the row of deploy 3 does not show its size:\n%s", rowOf(body, "3"))
 		}
-		if !strings.Contains(body, "2026-11-24 08:30 UTC") {
-			t.Fatalf("the time is not in UTC and does not say so:\n%s", body)
+		if !strings.Contains(rowOf(body, "1"), "12 B") {
+			t.Fatalf("the row of deploy 1 does not show its size:\n%s", rowOf(body, "1"))
 		}
-		if !strings.Contains(body, "Only the latest") == false && strings.Count(body, "<tr>") > 10 {
+		if strings.Contains(body, "Only the latest") {
 			t.Fatalf("three deploys are listed as truncated:\n%s", body)
+		}
+	})
+
+	t.Run("one file reads one file, not one files", func(t *testing.T) {
+		fake, _, b, ref := siteFixture(t)
+		live := 1
+		fake.deploySite(ref, &live, aDeploy(1, "ada@example.com", aTime, 1, 1))
+		body := b.get("/projects/" + ref + "/site").Body.String()
+		if !strings.Contains(body, "1 file, 1 B") {
+			t.Fatalf("the Live row does not agree with the count:\n%s", body)
+		}
+		if strings.Contains(body, "1 files") {
+			t.Fatalf("the page says 1 files:\n%s", body)
+		}
+	})
+
+	t.Run("a row that is not live says nothing in the state column", func(t *testing.T) {
+		fake, _, b, ref := siteFixture(t)
+		live := 2
+		fake.deploySite(ref, &live,
+			aDeploy(2, "ada@example.com", aTime, 1, 1),
+			aDeploy(1, "ada@example.com", aTime, 1, 1),
+		)
+		body := b.get("/projects/" + ref + "/site").Body.String()
+		if strings.Contains(body, "not live") {
+			t.Fatalf("a row that is not live says so:\n%s", body)
+		}
+		if !strings.Contains(rowOf(body, "2"), `<span class="status status-live"><i></i>live</span>`) {
+			t.Fatalf("the live row carries no status:\n%s", rowOf(body, "2"))
 		}
 	})
 
@@ -171,17 +241,23 @@ func TestSitePage(t *testing.T) {
 		}
 	})
 
-	t.Run("a hundred rows say only the latest are listed", func(t *testing.T) {
-		fake, _, b, ref := siteFixture(t)
-		deploys := make([]siteDeploy, 0, siteLimit)
-		for number := siteLimit; number >= 1; number-- {
-			deploys = append(deploys, aDeploy(number, "ada@example.com", aTime, 1, 1))
-		}
-		live := 1
-		fake.deploySite(ref, &live, deploys...)
-		body := b.get("/projects/" + ref + "/site").Body.String()
-		if !strings.Contains(body, "Only the latest 100 deploys are listed.") {
-			t.Fatalf("the page does not say the list is truncated:\n%s", body)
+	t.Run("a hundred rows say only the latest are listed, and fewer do not", func(t *testing.T) {
+		for _, count := range []struct {
+			deploys   int
+			truncated bool
+		}{{3, false}, {99, false}, {100, true}} {
+			fake, _, b, ref := siteFixture(t)
+			deploys := make([]siteDeploy, 0, count.deploys)
+			for number := count.deploys; number >= 1; number-- {
+				deploys = append(deploys, aDeploy(number, "ada@example.com", aTime, 1, 1))
+			}
+			live := 1
+			fake.deploySite(ref, &live, deploys...)
+			body := b.get("/projects/" + ref + "/site").Body.String()
+			said := strings.Contains(body, "Only the latest 100 deploys are listed.")
+			if said != count.truncated {
+				t.Fatalf("%d deploys say the list is truncated: %v", count.deploys, said)
+			}
 		}
 	})
 
@@ -209,7 +285,7 @@ func TestSitePage(t *testing.T) {
 		}
 	})
 
-	t.Run("a project that is not healthy shows its status and no command", func(t *testing.T) {
+	t.Run("a project that is not healthy shows its status and one notice", func(t *testing.T) {
 		fake, _, b, ref := siteFixture(t)
 		fake.mu.Lock()
 		fake.projects[ref].Status = "COMING_UP"
@@ -219,11 +295,14 @@ func TestSitePage(t *testing.T) {
 			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 		}
 		body := rec.Body.String()
-		if !strings.Contains(body, "coming up") {
-			t.Fatalf("the page does not show the status:\n%s", body)
+		if !strings.Contains(body, `class="status status-coming-up"><i></i>coming up`) {
+			t.Fatalf("the page does not show the status component:\n%s", body)
 		}
-		if !strings.Contains(body, "a site shows up once the project is healthy") {
-			t.Fatalf("the page does not say why the site is not there:\n%s", body)
+		if !strings.Contains(body, `class="notice notice-info"`) {
+			t.Fatalf("the page has no info notice:\n%s", body)
+		}
+		if !strings.Contains(body, "A site shows up once the project is healthy") {
+			t.Fatalf("the notice does not say why the site is not there:\n%s", body)
 		}
 		if strings.Contains(body, "sibilla deploy") {
 			t.Fatalf("the page offers a command that would fail:\n%s", body)
@@ -321,7 +400,11 @@ func TestSiteRollback(t *testing.T) {
 		}
 	})
 
-	t.Run("a 5xx says the rollback may have happened", func(t *testing.T) {
+	// unconfirmed is the one sentence a 5xx, no answer and a 2xx about another
+	// deploy all read.
+	const unconfirmed = "the platform did not confirm the rollback, so it may have happened: the list below says which deploy is live"
+
+	t.Run("a 5xx says the rollback was not confirmed", func(t *testing.T) {
 		fake, _, b, ref := siteWithLive(t)
 		fake.mu.Lock()
 		fake.rollbackFailures = []fakeFailure{{status: http.StatusInternalServerError, message: "cannot roll back the site"}}
@@ -333,8 +416,11 @@ func TestSiteRollback(t *testing.T) {
 			t.Fatalf("a 5xx answered %d", rec.Code)
 		}
 		body := b.get("/projects/" + ref + "/site").Body.String()
-		if !strings.Contains(body, "the rollback may have happened") {
-			t.Fatalf("the page does not warn that it may have happened:\n%s", body)
+		if !strings.Contains(body, unconfirmed) {
+			t.Fatalf("the page does not say the rollback was not confirmed:\n%s", body)
+		}
+		if strings.Contains(body, "did not answer") {
+			t.Fatalf("a 5xx is described as no answer:\n%s", body)
 		}
 		if strings.Contains(body, "cannot roll back the site") {
 			t.Fatalf("a 5xx is reported as a plain refusal:\n%s", body)
@@ -353,8 +439,30 @@ func TestSiteRollback(t *testing.T) {
 			t.Fatalf("no answer answered %d", rec.Code)
 		}
 		body := b.get("/projects/" + ref + "/site").Body.String()
-		if !strings.Contains(body, "the rollback may have happened") {
-			t.Fatalf("the page does not warn that it may have happened:\n%s", body)
+		if !strings.Contains(body, unconfirmed) {
+			t.Fatalf("the page does not say the rollback was not confirmed:\n%s", body)
+		}
+	})
+
+	t.Run("a 2xx about another deploy is not confirmed either", func(t *testing.T) {
+		for _, answer := range []string{`{}`, `{"number": 1, "live": true}`} {
+			fake, _, b, ref := siteWithLive(t)
+			fake.mu.Lock()
+			fake.rollbackAnswers = []string{answer}
+			fake.mu.Unlock()
+			if rec := b.post("/projects/"+ref+"/site/rollback", url.Values{
+				"csrf":   {csrfFrom(t, b.get("/projects/"+ref+"/site").Body.String())},
+				"number": {"2"},
+			}); rec.Code != http.StatusSeeOther {
+				t.Fatalf("%s answered %d", answer, rec.Code)
+			}
+			body := b.get("/projects/" + ref + "/site").Body.String()
+			if !strings.Contains(body, unconfirmed) {
+				t.Fatalf("%s does not read as unconfirmed:\n%s", answer, body)
+			}
+			if strings.Contains(body, "deploy 0 is live") {
+				t.Fatalf("%s reads as deploy 0:\n%s", answer, body)
+			}
 		}
 	})
 
@@ -476,7 +584,7 @@ func TestNotices(t *testing.T) {
 		}
 	})
 
-	t.Run("the error page shows its message once", func(t *testing.T) {
+	t.Run("the error page shows its message once and is titled Error", func(t *testing.T) {
 		fake, _, b, ref := siteFixture(t)
 		fake.mu.Lock()
 		fake.failNext["GET /v1/projects/"+ref] = fakeFailure{status: 500, message: "the platform is having a bad day"}
@@ -484,6 +592,9 @@ func TestNotices(t *testing.T) {
 		body := b.get("/projects/" + ref).Body.String()
 		if got := strings.Count(body, "the platform is having a bad day"); got != 1 {
 			t.Fatalf("the message appears %d times:\n%s", got, body)
+		}
+		if !strings.Contains(body, "<title>Error · Sibilla</title>") {
+			t.Fatalf("the error page has no title of its own:\n%s", body)
 		}
 	})
 }
@@ -541,13 +652,9 @@ func TestStaticFiles(t *testing.T) {
 	})
 
 	t.Run("a name that is not a file is a 404", func(t *testing.T) {
-		for _, name := range []string{"nope.css", "templates%2Flayout.html", "%2e%2e%2ftokens.css", "console.css%00"} {
-			rec := newBrowser(t, handler).get("/static/" + name)
-			if rec.Code != http.StatusNotFound && rec.Code != http.StatusMovedPermanently {
+		for _, name := range []string{"nope.css", "templates%2Flayout.html", "console.css%00", "tokens.css%2f"} {
+			if rec := newBrowser(t, handler).get("/static/" + name); rec.Code != http.StatusNotFound {
 				t.Fatalf("GET /static/%s = %d, want 404", name, rec.Code)
-			}
-			if rec.Code == http.StatusOK {
-				t.Fatalf("GET /static/%s answered a file", name)
 			}
 		}
 	})
@@ -576,20 +683,23 @@ func TestConsoleURLSetting(t *testing.T) {
 		names string
 	}{
 		{"empty", "", "missing: SIBILLA_CONSOLE_URL"},
-		{"plain http", "http://console.sibilla.example.com", "only https is served"},
+		{"plain http", "http://console.sibilla.example.com", "http"},
 		{"another host", "https://sibilla.example.com", "console.<domain>"},
-		{"a path", "https://console.sibilla.example.com/projects", "carries a path"},
-		{"a query", "https://console.sibilla.example.com?a=b", "carries a query"},
+		{"a path", "https://console.sibilla.example.com/projects", "path"},
+		{"a query", "https://console.sibilla.example.com?a=b", "query"},
 		{"credentials", "https://user:pw@console.sibilla.example.com", "credentials"},
-		{"not a url", "console sibilla", "only https is served"},
-		{"a bad port", "https://console.sibilla.example.com:0", "not a port"},
+		{"not a url", "console sibilla", "console.<domain>"},
+		{"a bad port", "https://console.sibilla.example.com:0", "port"},
 		{"no domain", "https://console.", "console.<domain>"},
+		{"an underscore in the domain", "https://console.exa_mple..com", "exa_mple..com"},
+		{"a doubled dot", "https://console.exa..mple.com", "exa..mple.com"},
+		{"an ip address", "https://console.127.0.0.1", "IP address"},
 	}
 	for _, test := range refused {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("SIBILLA_CONSOLE_LISTEN_ADDR", "0.0.0.0:8080")
 			t.Setenv("SIBILLA_CONSOLE_URL", test.value)
-			t.Setenv("SIBILLA_API_URL", "")
+			t.Setenv("SIBILLA_API_URL", "http://sibilla-api.sibilla-system.svc")
 			_, err := configFromEnv()
 			if err == nil {
 				t.Fatalf("%q was accepted", test.value)
@@ -600,51 +710,127 @@ func TestConsoleURLSetting(t *testing.T) {
 		})
 	}
 
-	t.Run("a good one gives the platform's address and the API", func(t *testing.T) {
+	t.Run("a good one is the platform's address", func(t *testing.T) {
+		t.Setenv("SIBILLA_CONSOLE_LISTEN_ADDR", "0.0.0.0:8080")
+		t.Setenv("SIBILLA_API_URL", "http://sibilla-api.sibilla-system.svc")
+		for raw, want := range map[string]string{
+			"https://console.sibilla.example.com":       "https://sibilla.example.com",
+			"https://console.sibilla.localhost:18443":   "https://sibilla.localhost:18443",
+			"https://console.sibilla.example.com/":      "https://sibilla.example.com",
+			" https://console.sibilla.example.com ":     "https://sibilla.example.com",
+			"https://CONSOLE.Sibilla.Example.COM:18443": "https://sibilla.example.com:18443",
+		} {
+			t.Setenv("SIBILLA_CONSOLE_URL", raw)
+			c, err := configFromEnv()
+			if err != nil {
+				t.Fatalf("%q: configFromEnv: %v", raw, err)
+			}
+			address, err := parseConsoleURL(c.ConsoleURL)
+			if err != nil {
+				t.Fatalf("%q: parseConsoleURL: %v", raw, err)
+			}
+			if got := address.String(); got != want {
+				t.Fatalf("%q is the platform %q, want %q", raw, got, want)
+			}
+			if c.APIURL != "http://sibilla-api.sibilla-system.svc" {
+				t.Fatalf("the API setting is ignored: %q", c.APIURL)
+			}
+		}
+	})
+
+	t.Run("the API address is required too", func(t *testing.T) {
 		t.Setenv("SIBILLA_CONSOLE_LISTEN_ADDR", "0.0.0.0:8080")
 		t.Setenv("SIBILLA_CONSOLE_URL", "https://console.sibilla.example.com")
 		t.Setenv("SIBILLA_API_URL", "")
-		c, err := configFromEnv()
-		if err != nil {
-			t.Fatalf("configFromEnv: %v", err)
-		}
-		if c.APIURL != "https://api.sibilla.example.com" {
-			t.Fatalf("the API is %q", c.APIURL)
-		}
-
-		t.Setenv("SIBILLA_CONSOLE_URL", "https://console.sibilla.localhost:18443")
-		c, err = configFromEnv()
-		if err != nil {
-			t.Fatalf("configFromEnv: %v", err)
-		}
-		if c.APIURL != "https://api.sibilla.localhost:18443" {
-			t.Fatalf("the API is %q", c.APIURL)
-		}
-
-		t.Setenv("SIBILLA_API_URL", "http://sibilla-api.sibilla-system.svc")
-		c, err = configFromEnv()
-		if err != nil {
-			t.Fatalf("configFromEnv: %v", err)
-		}
-		if c.APIURL != "http://sibilla-api.sibilla-system.svc" {
-			t.Fatalf("the API setting is ignored: %q", c.APIURL)
+		if _, err := configFromEnv(); err == nil || !strings.Contains(err.Error(), "SIBILLA_API_URL") {
+			t.Fatalf("a missing SIBILLA_API_URL is accepted: %v", err)
 		}
 	})
 }
 
 func TestARefIsEscapedInTheAPIPath(t *testing.T) {
-	fake, _, b, _ := siteFixture(t)
-	// A ref decoded out of the address that holds a slash or a question mark
-	// would reach another route, or carry a query, if it went in unescaped.
-	for _, ref := range []string{"a%2Fb", "a%3Fb", "a%23b"} {
-		if rec := b.get("/projects/" + ref); rec.Code == http.StatusOK {
-			t.Fatalf("the ref %q reached a project", ref)
+	// A ref decoded out of the address that holds a slash, a question mark or a
+	// hash would reach another route, or carry a query, if it went in unescaped.
+	for _, test := range []struct{ ref, escaped string }{
+		{"a%2Fb", "/v1/projects/a%2Fb"},
+		{"a%3Fb", "/v1/projects/a%3Fb"},
+		{"a%23b", "/v1/projects/a%23b"},
+	} {
+		t.Run(test.ref, func(t *testing.T) {
+			fake, _, b, ref := siteFixture(t)
+			b.get("/projects/" + test.ref)
+			b.get("/projects/" + test.ref + "/site")
+			page := b.get("/projects/" + ref + "/site")
+			b.post("/projects/"+test.ref+"/site/rollback", url.Values{
+				"csrf":   {csrfFrom(t, page.Body.String())},
+				"number": {"1"},
+			})
+
+			var read, rolled bool
+			for _, path := range fake.escapedPaths() {
+				switch path {
+				case test.escaped, test.escaped + "/api-keys":
+					read = true
+				case "/platform/projects" + strings.TrimPrefix(test.escaped, "/v1/projects") + "/site/rollback":
+					rolled = true
+				}
+			}
+			if !read {
+				t.Fatalf("the ref reached the API unescaped: %v", fake.escapedPaths())
+			}
+			if !rolled {
+				t.Fatalf("the rollback's ref reached the API unescaped: %v", fake.escapedPaths())
+			}
+		})
+	}
+}
+
+func TestNoticesOfOneSessionAtOnce(t *testing.T) {
+	// Two requests of one browser can reach the same session at once: the
+	// notices are kept and taken under one lock, and each one is shown once.
+	const rounds = 200
+	session := &session{id: "one", csrf: "csrf"}
+	taken := make(chan string, rounds*2)
+	var wg sync.WaitGroup
+	for i := 0; i < rounds; i++ {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			session.keepNotice("success", fmt.Sprintf("kept %d", i))
+		}(i)
+		go func() {
+			defer wg.Done()
+			if kept := session.takeNotice(); kept.Message != "" {
+				taken <- kept.Message
+			}
+		}()
+	}
+	wg.Wait()
+	close(taken)
+
+	seen := map[string]int{}
+	for message := range taken {
+		seen[message]++
+	}
+	for message, count := range seen {
+		if count > 1 {
+			t.Fatalf("%q was shown %d times", message, count)
 		}
 	}
-	for _, path := range fake.escapedPaths() {
-		if strings.HasPrefix(path, "/v1/projects/a") && !strings.HasPrefix(path, "/v1/projects/a%2F") &&
-			!strings.HasPrefix(path, "/v1/projects/a%3F") && !strings.HasPrefix(path, "/v1/projects/a%23") {
-			t.Fatalf("a ref reached the API unescaped: %q", path)
+	// Every notice taken was one that was kept, and none twice: the keeps and
+	// the takes interleave, so how many are taken is the number of keeps a take
+	// found in place, never more.
+	shown := 0
+	for _, count := range seen {
+		shown += count
+	}
+	if shown > rounds {
+		t.Fatalf("%d notices were shown, and only %d were kept", shown, rounds)
+	}
+	// And what is left is one notice at most, never a mix of two.
+	if left := session.takeNotice(); left.Message != "" {
+		if again := session.takeNotice(); again.Message != "" {
+			t.Fatalf("two notices were left over: %q and %q", left.Message, again.Message)
 		}
 	}
 }

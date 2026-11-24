@@ -42,6 +42,9 @@ type fakeAPI struct {
 	// rollbackFailures makes the next rollback answer with a status and a
 	// message, or with no answer at all when status is zero.
 	rollbackFailures []fakeFailure
+	// rollbackAnswers makes the next rollback answer 200 with this body, so a
+	// test can send an answer that is not the deploy it asked for.
+	rollbackAnswers []string
 	// server is the httptest server the console talks to.
 	server *httptest.Server
 }
@@ -228,6 +231,15 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeFakeError(w, failure.status, failure.message)
+			return
+		}
+		if len(f.rollbackAnswers) > 0 {
+			answer := f.rollbackAnswers[0]
+			f.rollbackAnswers = f.rollbackAnswers[1:]
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(answer))
 			return
 		}
 		known, ok := f.projects[ref]

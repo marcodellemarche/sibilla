@@ -218,18 +218,18 @@ func TestOrganizationsAndProjectsPages(t *testing.T) {
 		}
 	})
 
-	t.Run("a project that is not healthy shows its status and asks for no key", func(t *testing.T) {
+	t.Run("a project that is not healthy shows the API's message in the key's place", func(t *testing.T) {
 		page := b.get("/organizations/personal/projects")
 		rec := b.post("/organizations/personal/projects", url.Values{
 			"csrf": {csrfFrom(t, page.Body.String())},
 			"name": {"still coming up"},
 		})
 		rec = b.get(rec.Header().Get("Location"))
-		if !strings.Contains(rec.Body.String(), "coming up") {
-			t.Fatalf("the page does not show the status:\n%s", rec.Body.String())
+		if !strings.Contains(rec.Body.String(), "its keys are not ready") {
+			t.Fatalf("the page does not show why there is no key:\n%s", rec.Body.String())
 		}
-		if strings.Contains(rec.Body.String(), "its keys are not ready") {
-			t.Fatalf("the page shows a message about a key it never asked for:\n%s", rec.Body.String())
+		if !strings.Contains(rec.Body.String(), "coming up</span> (COMING_UP)") {
+			t.Fatalf("the page does not show the status word and the API's own:\n%s", rec.Body.String())
 		}
 	})
 

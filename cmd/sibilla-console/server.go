@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"sibilla/docs/design"
+	platformconfig "sibilla/internal/config"
 )
 
 //go:embed templates/*.html
@@ -56,11 +58,11 @@ type server struct {
 	// consoleURL is the console's own public URL, from SIBILLA_CONSOLE_URL.
 	consoleURL string
 	// platform is where the platform answers, derived from consoleURL.
-	platform platformAddress
+	platform platformconfig.Address
 }
 
 func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL string) (*server, error) {
-	platform, err := parsePlatformAddress(consoleURL)
+	platform, err := parseConsoleURL(consoleURL)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +73,7 @@ func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCo
 		"size":       formatSize,
 		"noticeWord": noticeWord,
 		"dict":       dict,
+		"plural":     plural,
 	}).ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -151,32 +154,10 @@ func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 	w.Header().Set("ETag", file.etag)
-	if etagMatches(r.Header.Get("If-None-Match"), file.etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = w.Write(file.body)
-}
-
-// etagMatches reads an If-None-Match header, which may name several tags and
-// may say "any".
-func etagMatches(header, etag string) bool {
-	if header == "" {
-		return false
-	}
-	if strings.TrimSpace(header) == "*" {
-		return true
-	}
-	for _, candidate := range strings.Split(header, ",") {
-		if strings.TrimPrefix(strings.TrimSpace(candidate), "W/") == etag {
-			return true
-		}
-	}
-	return false
+	// ServeContent answers the If-None-Match against the tag above, and a HEAD
+	// as well as a GET. A zero time is no modification time, so no
+	// Last-Modified is sent.
+	http.ServeContent(w, r, r.PathValue("name"), time.Time{}, bytes.NewReader(file.body))
 }
 
 func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -356,7 +337,7 @@ func (s *server) handleProjects(w http.ResponseWriter, r *http.Request, session 
 func (s *server) projectURLs(projects []project) map[string]string {
 	urls := make(map[string]string, len(projects))
 	for _, p := range projects {
-		urls[p.Ref] = s.platform.projectURL(p.Ref)
+		urls[p.Ref] = s.platform.Project(p.Ref)
 	}
 	return urls
 }
@@ -411,62 +392,52 @@ func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *
 		return
 	}
 	// The key is only there once the project is healthy; the API's refusal is
-	// the message the page shows. It is read only then, because a project that
-	// is coming up says so on its own and has nothing else to add.
-	publishableKey, keyMessage := "", ""
-	if shown.Status == "ACTIVE_HEALTHY" {
-		key, keyErr := s.api.publishableKey(r.Context(), session.token, ref)
-		publishableKey = key
-		if keyErr != nil {
-			var refused *apiError
-			if errors.As(keyErr, &refused) {
-				keyMessage = refused.Message
-			} else {
-				keyMessage = keyErr.Error()
-			}
+	// the message the page shows in its place.
+	publishableKey, keyErr := s.api.publishableKey(r.Context(), session.token, ref)
+	keyMessage := ""
+	if keyErr != nil {
+		var refused *apiError
+		if errors.As(keyErr, &refused) {
+			keyMessage = refused.Message
+		} else {
+			keyMessage = keyErr.Error()
 		}
 	}
 	s.render(w, r, session, http.StatusOK, "project.html", page{
+		Title: shown.Name,
 		Data: struct {
 			Project        project
 			ProjectURL     string
 			Platform       string
 			PublishableKey string
 			KeyMessage     string
-		}{Project: shown, ProjectURL: s.platform.projectURL(ref), Platform: s.platform.address(),
+		}{Project: shown, ProjectURL: s.platform.Project(ref), Platform: s.platform.String(),
 			PublishableKey: publishableKey, KeyMessage: keyMessage},
 	})
 }
 
 // sitePage is what site.html receives.
 type sitePage struct {
-	Project project
-	// ProjectURL is where the project's API answers, the link the menu's
-	// Project entry goes to and the ref the commands carry.
-	ProjectURL string
-	Platform   string
-	URL        string
+	Project  project
+	Platform string
+	URL      string
 	// Live is the number of the deploy that is serving, nil when none is.
 	Live *int
 	// LiveDeploy is the live deploy when it is among the listed ones.
 	LiveDeploy *siteDeploy
-	Deploys    []siteDeploy
+	Rows       []deployRow
 	// Truncated says the API listed only its newest deploys.
 	Truncated bool
-	// Rollback is the deploy each row's button names. A nil entry is a row
-	// with no button, which is the deploy that is live.
-	Rollback map[int]*rollbackAction
 	// Healthy says the site can be changed: a project that is not healthy
 	// answers 409 on both routes.
 	Healthy bool
-	// Status is the project's status as a person reads it.
-	Status string
 }
 
-// rollbackAction is the button of one row.
-type rollbackAction struct {
-	Label   string
-	Confirm bool
+// deployRow is one deploy of the list and the button that moves to it, empty on
+// the deploy that is live.
+type deployRow struct {
+	Deploy siteDeploy
+	Button string
 }
 
 // handleSite shows a project's site: where it answers, which deploy is live and
@@ -479,12 +450,9 @@ func (s *server) handleSite(w http.ResponseWriter, r *http.Request, session *ses
 		return
 	}
 	view := sitePage{
-		Project:    shown,
-		ProjectURL: s.platform.projectURL(ref),
-		Platform:   s.platform.address(),
-		Rollback:   map[int]*rollbackAction{},
-		Healthy:    shown.Status == "ACTIVE_HEALTHY",
-		Status:     statusText(shown.Status),
+		Project:  shown,
+		Platform: s.platform.String(),
+		Healthy:  shown.Status == "ACTIVE_HEALTHY",
 	}
 	if !view.Healthy {
 		// Both site routes answer 409 before that, so the page offers no
@@ -499,22 +467,27 @@ func (s *server) handleSite(w http.ResponseWriter, r *http.Request, session *ses
 	}
 	view.URL = shownSite.URL
 	view.Live = shownSite.Live
-	view.Deploys = shownSite.Deploys
 	view.Truncated = len(shownSite.Deploys) >= siteLimit
-	for i := range view.Deploys {
-		d := &view.Deploys[i]
-		if shownSite.Live != nil && d.Number == *shownSite.Live {
-			view.LiveDeploy = d
-			continue
+	view.Rows = make([]deployRow, 0, len(shownSite.Deploys))
+	for _, deploy := range shownSite.Deploys {
+		row := deployRow{Deploy: deploy}
+		switch {
+		case deploy.Live:
+			live := deploy
+			view.LiveDeploy = &live
+		case shownSite.Live != nil && deploy.Number < *shownSite.Live:
+			row.Button = fmt.Sprintf("Roll back to deploy %d", deploy.Number)
+		default:
+			row.Button = fmt.Sprintf("Make deploy %d live", deploy.Number)
 		}
-		if shownSite.Live != nil && d.Number < *shownSite.Live {
-			view.Rollback[d.Number] = &rollbackAction{Label: fmt.Sprintf("Roll back to deploy %d", d.Number)}
-			continue
-		}
-		view.Rollback[d.Number] = &rollbackAction{Label: fmt.Sprintf("Make deploy %d live", d.Number)}
+		view.Rows = append(view.Rows, row)
 	}
 	s.render(w, r, session, http.StatusOK, "site.html", page{Data: view})
 }
+
+// unconfirmedRollback is what the Site page says when the platform did not
+// confirm the rollback: a 5xx, no answer, or an answer about another deploy.
+const unconfirmedRollback = "the platform did not confirm the rollback, so it may have happened: the list below says which deploy is live"
 
 // handleSiteRollback makes a deploy live. No confirmation is asked: a rollback
 // is undone by a rollback. Both a success and a refusal land on the Site page,
@@ -530,15 +503,6 @@ func (s *server) handleSiteRollback(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	// A number that is not a deploy of this project is a mistyped form, not
-	// the platform's answer, and the API's message says nothing a person can
-	// act on.
-	if number < 1 {
-		session.keepNotice("danger", "the rollback named no deploy")
-		http.Redirect(w, r, target, http.StatusSeeOther)
-		return
-	}
-
 	deployed, err := s.api.rollbackSite(r.Context(), session.token, ref, number)
 	if err != nil {
 		var refused *apiError
@@ -549,12 +513,17 @@ func (s *server) handleSiteRollback(w http.ResponseWriter, r *http.Request, sess
 		case errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500:
 			session.keepNotice("danger", refused.Message)
 		default:
-			// No answer or a 5xx: the row may have moved anyway, and the list
-			// is the only thing that says which deploy is live now.
 			s.logger.Printf("roll back the site of %s: %v", ref, err)
-			session.keepNotice("warning",
-				"the rollback may have happened: the platform did not answer, so the list below is what says which deploy is live")
+			session.keepNotice("warning", unconfirmedRollback)
 		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	// A 2xx that does not name the deploy asked for leaves the same doubt as
+	// no answer at all: something moved, but not what the form said.
+	if deployed.Number != number {
+		s.logger.Printf("roll back the site of %s: the answer names deploy %d, not %d", ref, deployed.Number, number)
+		session.keepNotice("warning", unconfirmedRollback)
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
@@ -659,6 +628,11 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, session *session
 	if p.Title == "" {
 		p.Title = pageTitle(name)
 	}
+	if name == "site.html" {
+		if data, ok := p.Data.(sitePage); ok {
+			p.Title = "Site of " + data.Project.Name
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// Another site must not frame the delete confirmation and trick a click.
@@ -759,18 +733,18 @@ func trimZero(value string) string {
 	return strings.TrimSuffix(value, ".0")
 }
 
-// deployNumber reads the number a rollback form named: a whole number from 1.
+// deployNumber reads the number a rollback form named: digits only, from 1.
 func deployNumber(raw string) (int, error) {
-	trimmed := strings.TrimSpace(raw)
-	number, err := strconv.Atoi(trimmed)
-	if trimmed == "" || err != nil || number < 1 || strings.HasPrefix(trimmed, "+") {
+	number, err := strconv.Atoi(raw)
+	if raw == "" || err != nil || number < 1 || strings.TrimLeft(raw, "0123456789") != "" {
 		return 0, fmt.Errorf("%q is not a deploy number: a deploy is a whole number from 1", raw)
 	}
 	return number, nil
 }
 
 // statusKind is the design system's class for a status' color, from the word
-// the page shows.
+// the page shows. Every kind it can answer is a rule in console.css, which the
+// design step of make check holds the stylesheet to.
 func statusKind(status string) string {
 	switch status {
 	case "ACTIVE_HEALTHY":
@@ -788,6 +762,14 @@ func statusKind(status string) string {
 	default:
 		return "removed"
 	}
+}
+
+// plural is the word that agrees with a count: one file, three files.
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
 }
 
 // dict builds a value for a template that needs a few fields, which is how the
@@ -839,6 +821,8 @@ func pageTitle(templateName string) string {
 		return "Sign in"
 	case "project-delete.html":
 		return "Delete"
+	case "error.html":
+		return "Error"
 	default:
 		return "Sibilla"
 	}

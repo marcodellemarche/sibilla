@@ -212,7 +212,7 @@ func withRollbackHint(err error, signedIn session, project config.Project) error
 		}
 		return &config.Error{
 			Message: refusal.Message,
-			Hint:    "the deploys there are, with the one live, are on " + address.Console() + "/projects/" + project.Ref + "/site",
+			Hint:    "see the project's deploys on " + address.Console() + "/projects/" + project.Ref + "/site",
 		}
 	case strings.Contains(refusal.Message, "is live already"):
 		return &config.Error{
