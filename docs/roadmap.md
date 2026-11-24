@@ -55,6 +55,18 @@ A project serves its app's frontend, and our own CLI makes the whole workflow on
 
 Exit: on a fresh server from one install command, the end-to-end suite deploys a built single-page app with `sibilla deploy`, signs in from it with a magic link against the same project, rolls back to the previous deploy, and the whole backend workflow runs through `sibilla`.
 
+## Milestone 4: one console
+
+The console becomes one application for the whole project (decision 0021). Each step is a task.
+
+- 040, Studio in a frame: the proxy lets the console alone frame Studio, opens the page asked for, and hides Studio's header, menu and logo and gives it our colors, only inside the frame.
+- 041, the shell: a React application built to static files and served by the Go console, with sign-in, projects (list, create, delete), the project's menu and its overview.
+- 042, the rest of today's pages in React: Site and access tokens. The templates go away.
+- 043, the backend sections: Database, Authentication, Storage, Functions and Realtime show Studio in the frame, each with "Open in Studio".
+- 044, Settings: sign-in addresses, keys, function secrets, delete.
+
+Exit: on a fresh server, a person signs in, creates a project, opens a table, the users, a bucket and the site, changes a secret and rolls a deploy back without leaving the console, at desktop and phone width; the end-to-end suite does the same in a real browser, and fails when a Studio upgrade brings its header or menu back.
+
 ## Later
 
 - A design pass on the console (and on the preview page of the design system): Marco finds the HTML side poor. Until then the console only takes `docs/design/tokens.css`.
