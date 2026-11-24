@@ -243,8 +243,9 @@ func TestReplacedPages(t *testing.T) {
 
 	for _, path := range []string{"/organizations", "/organizations/personal/projects"} {
 		rec := b.get(path)
-		if rec.Code != http.StatusMovedPermanently {
-			t.Fatalf("GET %s = %d, want a permanent redirect", path, rec.Code)
+		// 303 and not 301: a browser keeps a permanent redirect forever.
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("GET %s = %d, want a 303", path, rec.Code)
 		}
 		if got := rec.Header().Get("Location"); got != "/projects" {
 			t.Fatalf("GET %s redirected to %q, want /projects", path, got)

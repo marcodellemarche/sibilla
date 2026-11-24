@@ -250,25 +250,29 @@ type key struct {
 	} `json:"secret_jwt_template"`
 }
 
-// withoutSecretKeys takes the secret keys out of the keys' answer: reveal=true
-// answers the publishable key and the secret one in the same body, and no page
-// has a reason to see the second. A body that is not the list is an error,
-// never something passed through.
+// withoutSecretKeys keeps the publishable keys and the legacy anon one, and drops
+// everything else: reveal=true answers the secret key and the service_role JWT in
+// the same body, and no page has a reason to see them. It is an allow list, so a
+// key type the API grows later does not reach the browser by being unknown here.
+// A body that is not the list, or an element without a name and a type, is an
+// error rather than something passed through.
 func withoutSecretKeys(body []byte) ([]byte, error) {
-	var keys []key
-	if err := json.Unmarshal(body, &keys); err != nil {
-		return nil, errors.New("the platform API's answer to the keys is not the list the console expects")
-	}
-	kept := make([]json.RawMessage, 0, len(keys))
 	var elements []json.RawMessage
 	if err := json.Unmarshal(body, &elements); err != nil {
 		return nil, errors.New("the platform API's answer to the keys is not the list the console expects")
 	}
-	for i, element := range elements {
-		if isSecretKey(keys[i]) {
-			continue
+	kept := make([]json.RawMessage, 0, len(elements))
+	for _, element := range elements {
+		var one key
+		if err := json.Unmarshal(element, &one); err != nil {
+			return nil, errors.New("the platform API's answer to the keys is not the list the console expects")
 		}
-		kept = append(kept, element)
+		if one.Name == "" || one.Type == "" {
+			return nil, errors.New("the platform API's answer holds a key with no name or no type")
+		}
+		if one.publishable() {
+			kept = append(kept, element)
+		}
 	}
 	stripped, err := json.Marshal(kept)
 	if err != nil {
@@ -277,14 +281,12 @@ func withoutSecretKeys(body []byte) ([]byte, error) {
 	return stripped, nil
 }
 
-// isSecretKey reports whether a key is one the browser must never see: the
-// secret key and the legacy service_role JWT, which is the same power.
-func isSecretKey(k key) bool {
-	if strings.EqualFold(k.Type, "secret") {
-		return true
-	}
+// publishable reports whether a key is one a page may see: the new publishable
+// key and the legacy anon JWT, which is the same power. The legacy service_role
+// key carries a template naming its role, so it never counts as one.
+func (k key) publishable() bool {
 	if k.SecretJWT != nil && k.SecretJWT.Role == "service_role" {
-		return true
+		return false
 	}
-	return strings.EqualFold(k.Name, "service_role")
+	return k.Type == "publishable" || k.Name == "anon"
 }

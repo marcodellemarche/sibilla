@@ -229,6 +229,40 @@ func TestSecretKeys(t *testing.T) {
 		}
 	})
 
+	t.Run("a key type the console does not know never reaches the browser", func(t *testing.T) {
+		// The list is an allow list: a type the API grows later is not a
+		// publishable key, so it is dropped like the secret one.
+		fake.setKeys(`[
+			{"name":"default","type":"publishable","api_key":"sb_publishable_kept"},
+			{"name":"future","type":"some-new-kind","api_key":"sb_future_dropped"}
+		]`)
+		rec := b.json(http.MethodGet, "/api/v1/projects/"+ref+"/api-keys?reveal=true", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "sb_future_dropped") {
+			t.Fatalf("a key of an unknown type came back:\n%s", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "sb_publishable_kept") {
+			t.Fatalf("the publishable key is gone:\n%s", rec.Body.String())
+		}
+	})
+
+	t.Run("an element with no name or no type is a 502", func(t *testing.T) {
+		for _, answer := range []string{
+			`[{"type":"publishable","api_key":"sb_publishable_x"}]`,
+			`[{"name":"default","api_key":"sb_publishable_x"}]`,
+			`[{"name":"","type":"publishable","api_key":"sb_publishable_x"}]`,
+		} {
+			fake.setKeys(answer)
+			rec := b.json(http.MethodGet, "/api/v1/projects/"+ref+"/api-keys?reveal=true", nil)
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("%s answered %d, want 502", answer, rec.Code)
+			}
+		}
+		fake.setKeys("")
+	})
+
 	t.Run("a body that is not the list is a 502, never passed through", func(t *testing.T) {
 		for _, answer := range []string{
 			`{"message":"not a list"}`,
@@ -476,11 +510,25 @@ func TestAssets(t *testing.T) {
 
 	t.Run("a request that refuses gzip gets the plain copy", func(t *testing.T) {
 		name := assetName(t, handler)
-		req := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
-		req.Header.Set("Accept-Encoding", "gzip;q=0, identity")
-		rec := newBrowser(t, handler).do(req)
-		if got := rec.Header().Get("Content-Encoding"); got != "" {
-			t.Fatalf("gzip;q=0 got Content-Encoding %q", got)
+		for _, encoding := range []string{"gzip;q=0", "gzip;q=0, identity", "gzip; q=0.0", "identity, gzip; q=0.000"} {
+			req := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
+			req.Header.Set("Accept-Encoding", encoding)
+			rec := newBrowser(t, handler).do(req)
+			if got := rec.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("%q got Content-Encoding %q", encoding, got)
+			}
+		}
+	})
+
+	t.Run("a q above zero is taken, not read as a refusal", func(t *testing.T) {
+		name := assetName(t, handler)
+		for _, encoding := range []string{"gzip;q=0.5", "gzip; q=0.001", "gzip", "gzip;q=1", "deflate, gzip;q=0.5"} {
+			req := httptest.NewRequest(http.MethodGet, "/assets/"+name, nil)
+			req.Header.Set("Accept-Encoding", encoding)
+			rec := newBrowser(t, handler).do(req)
+			if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+				t.Fatalf("%q got Content-Encoding %q, want gzip", encoding, got)
+			}
 		}
 	})
 

@@ -199,7 +199,9 @@ func (s *server) dispatch(mux *http.ServeMux) http.Handler {
 }
 
 func redirectToProjects(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/projects", http.StatusMovedPermanently)
+	// 303, not 301: a browser keeps a permanent redirect forever, and the page
+	// the application serves moves again as soon as a task moves it.
+	http.Redirect(w, r, "/projects", http.StatusSeeOther)
 }
 
 // withHeaders puts the headers every answer carries on it, refusals included.
@@ -325,16 +327,34 @@ func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(body))
 }
 
-// acceptsGzip reads the encodings a request takes, honouring a refusal.
+// acceptsGzip reads the encodings a request takes, honouring a refusal: a q of
+// zero is a refusal, and anything else above zero is not.
 func acceptsGzip(r *http.Request) bool {
 	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
 		encoding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if !strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
 			continue
 		}
-		return !strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0")
+		return qualityOf(params) > 0
 	}
 	return false
+}
+
+// qualityOf reads a parameter list's q, which is 1 when it says nothing.
+func qualityOf(params string) float64 {
+	for _, param := range strings.Split(params, ";") {
+		name, value, ok := strings.Cut(strings.TrimSpace(param), "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(name), "q") {
+			continue
+		}
+		quality, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil {
+			// A q we cannot read is no refusal we can honour, so it is taken.
+			return 1
+		}
+		return quality
+	}
+	return 1
 }
 
 // --- the design system's files ----------------------------------------------------
