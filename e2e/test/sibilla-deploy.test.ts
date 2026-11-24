@@ -192,7 +192,6 @@ function newBrowser(landingUrl: string): Browser {
 class Element {
 	tag: string
 	textContent = ''
-	innerHTML = ''
 	value = ''
 	children: Element[] = []
 	private listeners = new Map<string, ((event: unknown) => void)[]>()
@@ -204,6 +203,10 @@ class Element {
 	appendChild(child: Element): Element {
 		this.children.push(child)
 		return child
+	}
+
+	replaceChildren(...children: Element[]): void {
+		this.children = children
 	}
 
 	setAttribute(): void {}

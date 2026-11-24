@@ -66,12 +66,14 @@ type fileResult = { file: string; passed: boolean; tests: number; passedTests: n
 // runTests runs every file, in the order above, even after one fails, so a broken
 // file hides no other. Each is its own `node --test` run because the runner sorts a
 // list itself and the order matters. A signal stops at once.
-async function runTests(env: NodeJS.ProcessEnv): Promise<number> {
+async function runTests(env: NodeJS.ProcessEnv, stopped: () => boolean): Promise<number> {
 	const results: fileResult[] = []
 	for (const file of testFiles) {
 		const result = await runFile(file, env)
 		results.push(result)
-		if (result.interrupted) return 1
+		// A runner that gets a SIGTERM exits by itself, so its exit does not say it
+		// was stopped.
+		if (result.interrupted || stopped()) return 1
 	}
 	return summarise(results)
 }
@@ -195,7 +197,7 @@ async function main(): Promise<number> {
 		}
 
 		console.log('')
-		status = await runTests(env)
+		status = await runTests(env, () => stopping)
 	} finally {
 		process.off('SIGINT', onSignal)
 		process.off('SIGTERM', onSignal)

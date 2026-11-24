@@ -34,11 +34,16 @@
 		return null
 	}
 
+	// A sign-in and a save both read the notes, and the answers can cross: only the
+	// read that started last is shown.
+	let lastRead = 0
+
 	async function showNotes() {
+		const read = ++lastRead
 		const { data, error } = await client.from('notes').select('id, body, owner').order('id')
 		const list = element('notes')
-		if (list === null) return
-		list.innerHTML = ''
+		if (list === null || read !== lastRead) return
+		list.replaceChildren()
 		if (error !== null) {
 			say('status', 'cannot read the notes: ' + error.message)
 			return
