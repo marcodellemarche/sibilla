@@ -28,7 +28,8 @@ const configPath = `/v1/projects/${projectRef}/config/auth`
 // The default a project whose owner set nothing has (decision 0020): a sign-in
 // from its site lands back on the site, and the project URL may finish one too.
 const siteUrl = target().sitePublicOrigin(projectRef)
-const defaultAllowList = `${siteUrl}/**,${projectUrl}`
+const publicProjectUrl = target().projectPublicUrl(projectRef)
+const defaultAllowList = `${siteUrl}/**,${publicProjectUrl}`
 
 // appOrigin is the other origin the tests pretend to be a frontend on. Nothing
 // serves it: what matters is the redirect GoTrue answers, which the tests read
@@ -155,7 +156,7 @@ async function requestMagicLink(redirectTo: string): Promise<string> {
 // followLink asks for the redirect the link answers, without following it: the
 // Location header is what a browser would go to.
 async function followLink(link: string): Promise<{ status: number; location: string }> {
-	const response = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(30000) })
+	const response = await fetch(target().hostUrl(link), { redirect: 'manual', signal: AbortSignal.timeout(30000) })
 	return { status: response.status, location: response.headers.get('location') ?? '' }
 }
 
@@ -173,7 +174,7 @@ test('GET answers the site default before any change', async () => {
 
 	assert.equal(config.site_url, siteUrl, `site_url is ${config.site_url}, want the site URL`)
 	const entries = config.uri_allow_list.split(',').map((entry) => entry.trim())
-	assert.deepEqual(entries, [`${siteUrl}/**`, projectUrl], `uri_allow_list is ${config.uri_allow_list}, want the site and the project URL`)
+	assert.deepEqual(entries, [`${siteUrl}/**`, publicProjectUrl], `uri_allow_list is ${config.uri_allow_list}, want the site and the project URL`)
 
 	// The settings the platform fixes, with the value it really sets.
 	assert.equal(config.disable_signup, false, 'disable_signup is not false')

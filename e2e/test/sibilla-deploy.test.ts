@@ -366,7 +366,7 @@ async function signInFromTheSite(email: string): Promise<Map<string, Element>> {
 	await askedForALink((await runApp(`${siteOrigin}/`)).elements, email)
 
 	const mail = await waitForMagicLink(email)
-	const followed = await fetch(mail.link, { redirect: 'manual', signal: AbortSignal.timeout(30000) })
+	const followed = await fetch(target().hostUrl(mail.link), { redirect: 'manual', signal: AbortSignal.timeout(30000) })
 	assert.equal(followed.status, 303, `following the mail's link answered ${followed.status}`)
 	const landing = followed.headers.get('location') ?? ''
 	assert.ok(landing.startsWith(sitePublicOrigin), `the link lands on ${landing}, want ${sitePublicOrigin}`)

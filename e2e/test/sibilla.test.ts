@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { chmodSync, cpSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import test from 'node:test'
 import { cli, login, officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { e2eRoot, suiteContext } from '../src/env.ts'
@@ -161,7 +161,11 @@ test('--profile is refused with 2', () => {
 test('signed out, db push exits 1 and runs nothing', () => {
 	const dir = aConfiguration()
 	const workdir = privateDirectory('sibilla-e2e-signedout-')
-	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
+	// A run of the official CLI in the suite's own folder leaves a .temp there.
+	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), {
+		recursive: true,
+		filter: (source) => basename(source) !== '.temp',
+	})
 
 	const result = sibilla(['db', 'push', '--remote', '--yes', '--workdir', workdir], {
 		signedIn: { dir, token: '' },
