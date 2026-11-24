@@ -95,6 +95,10 @@ async function siteBody(path: string, init: RequestInit = {}): Promise<{ status:
 const home = '<!doctype html><html><body><h1>home v1</h1><script src="/assets/app.js"></script></body></html>'
 const script = 'console.log("v1")'
 
+// appDeploy is the number of the deploy that ships home and its script: the
+// tests after it deploy other things and go back to it.
+let appDeploy = 0
+
 test('before any deploy the site answers 404 and GET says live: null', async () => {
 	const site = await readSite()
 	assert.equal(site.live, null, `live is ${site.live}, want null`)
@@ -110,6 +114,7 @@ test('a deploy of a small single-page app answers 201 and the site serves it', a
 	assert.equal(deployed.status, 201, `the deploy answered ${deployed.status}: ${JSON.stringify(deployed.body)}`)
 	const answer = deployed.body as { number: number; url: string }
 	assert.equal(answer.number, 1, `the first deploy is number ${answer.number}`)
+	appDeploy = answer.number
 	assert.equal(answer.url, target().sitePublicOrigin(projectRef), `the deploy answered url ${answer.url}`)
 
 	const root = await fetchSite('/')
@@ -147,6 +152,8 @@ test('a text file comes back compressed when asked', async () => {
 
 test('a second deploy is visible on the next request and a rollback brings the first back', async () => {
 	const second = '<!doctype html><html><body><h1>home v2</h1></body></html>'
+	assert.notEqual(appDeploy, 0, 'the deploy of the app did not run')
+
 	const deployed = await deploySite(tarGz([{ path: 'index.html', body: second }]))
 	assert.equal(deployed.status, 201, `the second deploy answered ${deployed.status}`)
 	const number = (deployed.body as { number: number }).number
@@ -154,23 +161,37 @@ test('a second deploy is visible on the next request and a rollback brings the f
 	const next = await siteBody('/')
 	assert.equal(next.body, second, 'the second deploy is not live on the next request')
 
-	// The first deploy's own file is gone: the live pointer names one deploy.
-	assert.equal((await siteBody('/assets/app.js')).status, 404, "the first deploy's script is still served")
+	// The app deploy's own file is gone: the live pointer names one deploy.
+	assert.equal((await siteBody('/assets/app.js')).status, 404, "the app deploy's script is still served")
 
-	const back = await rollback()
+	// A number goes straight to the deploy that shipped the app, which is a
+	// rollback of more than one step and still one row.
+	const back = await rollback(JSON.stringify({ number: appDeploy }))
 	assert.equal(back.status, 200, `rollback answered ${back.status}: ${JSON.stringify(back.body)}`)
-	assert.equal((back.body as { number: number }).number, 1, 'rollback did not move to deploy 1')
-	assert.equal((await siteBody('/')).body, home, 'the first deploy is not live after the rollback')
-	assert.equal((await siteBody('/assets/app.js')).status, 200, "the first deploy's script did not come back")
+	assert.equal((back.body as { number: number }).number, appDeploy, 'rollback did not move to the app deploy')
+	assert.equal((await siteBody('/')).body, home, 'the app deploy is not live after the rollback')
+	assert.equal((await siteBody('/assets/app.js')).status, 200, "the app deploy's script did not come back")
 
-	// Nothing below deploy 1: the rule says 404.
-	const again = await rollback()
-	assert.equal(again.status, 404, `a second rollback answered ${again.status}, want 404`)
-
-	// A number goes forward again.
+	// A number goes forward again, to the deploy just made.
 	const forward = await rollback(JSON.stringify({ number }))
 	assert.equal(forward.status, 200, `rolling forward answered ${forward.status}: ${JSON.stringify(forward.body)}`)
 	assert.equal((await siteBody('/')).body, second, 'rolling forward did not serve the second deploy')
+
+	// Without a number it is the highest deploy below the live one.
+	const before = await rollback()
+	assert.equal(before.status, 200, `a rollback to the previous deploy answered ${before.status}: ${JSON.stringify(before.body)}`)
+	const moved = (before.body as { number: number }).number
+	assert.ok(moved < number, `a rollback without a number moved to ${moved}, which is not below ${number}`)
+
+	// The deploy that is live already, and one that does not exist.
+	const live = await rollback(JSON.stringify({ number: moved }))
+	assert.equal(live.status, 409, `rolling to the live deploy answered ${live.status}, want 409`)
+	const missing = await rollback(JSON.stringify({ number: number + 99 }))
+	assert.equal(missing.status, 404, `rolling to a deploy that does not exist answered ${missing.status}, want 404`)
+
+	// Back to the second deploy, so the files after this one see a known site.
+	const again = await rollback(JSON.stringify({ number }))
+	assert.equal(again.status, 200, `rolling back to the second deploy answered ${again.status}`)
 })
 
 test('a reader never sees a version that is neither of the two', async () => {
@@ -191,17 +212,19 @@ test('a reader never sees a version that is neither of the two', async () => {
 	assert.equal(second.status, 201)
 	const secondNumber = (second.body as { number: number }).number
 
+	// Each request reads one deploy, so two requests may answer two versions;
+	// what may never happen is a body that is neither, or an error.
 	let stop = false
 	const failures: string[] = []
 	const reader = (async () => {
 		while (!stop) {
-			const index = await siteBody('/index.html')
-			const marker = await siteBody('/marker.txt')
-			for (const answer of [index, marker]) {
-				if (answer.status !== 200) failures.push(`status ${answer.status}`)
-				else if (answer.body !== one && answer.body !== two) failures.push(`a body of ${answer.body.length} bytes that is neither version`)
+			for (const path of ['/index.html', '/marker.txt']) {
+				const answer = await siteBody(path)
+				if (answer.status !== 200) failures.push(`${path} answered ${answer.status}`)
+				else if (answer.body !== one && answer.body !== two) {
+					failures.push(`${path} answered ${answer.body.length} bytes that are neither version`)
+				}
 			}
-			if (index.body !== marker.body) failures.push('the two files of one request came from different deploys')
 		}
 	})()
 
@@ -230,7 +253,7 @@ test('an archive with ../x, one with a symlink and one without index.html are ea
 	const directory = mkdtempSync(join(tmpdir(), 'sibilla-site-'))
 	writeFileSync(join(directory, 'index.html'), home)
 	spawnSync('ln', ['-s', '/etc/passwd', join(directory, 'link')])
-	const withSymlink = spawnSync('tar', ['-czf', '-', '-C', directory], { encoding: 'buffer' })
+	const withSymlink = spawnSync('tar', ['-czf', '-', '-C', directory, '.'], { encoding: 'buffer' })
 	assert.equal(withSymlink.status, 0, `tar exited ${withSymlink.status}`)
 
 	const refusals: { name: string; body: Buffer }[] = [

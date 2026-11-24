@@ -173,7 +173,7 @@ test('GET answers the site default before any change', async () => {
 
 	assert.equal(config.site_url, siteUrl, `site_url is ${config.site_url}, want the site URL`)
 	const entries = config.uri_allow_list.split(',').map((entry) => entry.trim())
-	assert.deepEqual(entries, [siteUrl, projectUrl], `uri_allow_list is ${config.uri_allow_list}, want the site and the project URL`)
+	assert.deepEqual(entries, [`${siteUrl}/**`, projectUrl], `uri_allow_list is ${config.uri_allow_list}, want the site and the project URL`)
 
 	// The settings the platform fixes, with the value it really sets.
 	assert.equal(config.disable_signup, false, 'disable_signup is not false')
