@@ -1,0 +1,71 @@
+{{template "head" .}}
+{{with .Data}}
+<div class="page-header">
+  <h1>{{.Project.Name}}</h1>
+</div>
+{{template "project-menu" (dict "Ref" .Project.Ref "Current" "site")}}
+{{if not .Healthy}}
+<p>The project is {{.Status}}, and a site shows up once the project is healthy. Reload this page when it is.</p>
+{{else}}
+<table class="facts">
+  <tbody>
+    <tr>
+      <th>Address</th>
+      <td class="url">{{if .Live}}<a href="{{.URL}}">{{.URL}}</a>{{else}}{{.URL}}{{end}}</td>
+    </tr>
+    <tr>
+      <th>Live</th>
+      <td>
+        {{if .Live}}
+        <span class="status status-live"><i></i>live</span> deploy {{.Live}}{{with .LiveDeploy}}, deployed {{when .CreatedAt}} by {{if .CreatedBy}}{{.CreatedBy}}{{else}}unknown{{end}}, {{.Files}} files, {{size .Bytes}}{{end}}
+        {{else}}
+        nothing is live
+        {{end}}
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>Deploys</h2>
+{{if .Deploys}}
+<div class="table-scroll">
+<table>
+  <thead><tr><th>Deploy</th><th>Deployed</th><th>By</th><th>Files</th><th>Size</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {{range $deploy := .Deploys}}
+    <tr>
+      <td class="number">{{$deploy.Number}}</td>
+      <td>{{when $deploy.CreatedAt}}</td>
+      <td>{{if $deploy.CreatedBy}}{{$deploy.CreatedBy}}{{else}}unknown{{end}}</td>
+      <td>{{$deploy.Files}}</td>
+      <td>{{size $deploy.Bytes}}</td>
+      <td>{{if $deploy.Live}}<span class="status status-live"><i></i>live</span>{{else}}<span class="muted">not live</span>{{end}}</td>
+      <td>
+        {{with index $.Data.Rollback $deploy.Number}}
+        <form method="post" action="/projects/{{$.Data.Project.Ref}}/site/rollback">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="number" value="{{$deploy.Number}}">
+          <button class="button button-secondary" type="submit">{{.Label}}</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{if .Truncated}}
+<p class="muted">Only the latest {{len .Deploys}} deploys are listed.</p>
+{{end}}
+{{else}}
+<p>Nothing is deployed yet.</p>
+{{end}}
+
+<h2>Deploy from your machine</h2>
+<p>Deploy the folder your build wrote, <code>dist</code> here, with the CLI:</p>
+<pre class="code">sibilla login --address {{.Platform}}</pre>
+<pre class="code">sibilla deploy dist --project {{.Project.Ref}}</pre>
+<pre class="code">sibilla rollback --project {{.Project.Ref}}</pre>
+{{end}}
+{{end}}
+{{template "foot" .}}

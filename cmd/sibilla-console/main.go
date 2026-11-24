@@ -1,5 +1,5 @@
 // Command sibilla-console renders the console: sign-in, organizations,
-// projects and access tokens, all through the platform API.
+// projects, their site and access tokens, all through the platform API.
 package main
 
 import (
@@ -17,10 +17,11 @@ import (
 // config is everything the console takes from its environment.
 type config struct {
 	ListenAddr string
-	// APIURL is the platform API's base URL, without a trailing slash.
-	APIURL string
-	// ConsoleURL is the console's own public URL, shown on a project page.
+	// ConsoleURL is the console's own public URL, https://console.<domain>[:port].
 	ConsoleURL string
+	// APIURL is the platform API's base URL. It is the one the cluster reaches,
+	// http://sibilla-api.sibilla-system.svc, and falls back to the public one.
+	APIURL string
 	// SessionTTL is how long a session lives; it never outlives the token.
 	SessionTTL time.Duration
 	// SecureCookies is nil to decide from the request's scheme.
@@ -30,8 +31,8 @@ type config struct {
 func configFromEnv() (config, error) {
 	c := config{
 		ListenAddr:    strings.TrimSpace(os.Getenv("SIBILLA_CONSOLE_LISTEN_ADDR")),
-		APIURL:        strings.TrimSpace(os.Getenv("SIBILLA_API_URL")),
 		ConsoleURL:    strings.TrimSpace(os.Getenv("SIBILLA_CONSOLE_URL")),
+		APIURL:        strings.TrimSpace(os.Getenv("SIBILLA_API_URL")),
 		SessionTTL:    time.Duration(parseInt(os.Getenv("SIBILLA_CONSOLE_SESSION_HOURS"), 12)) * time.Hour,
 		SecureCookies: parseSecureCookies(os.Getenv("SIBILLA_CONSOLE_SECURE_COOKIES")),
 	}
@@ -39,11 +40,18 @@ func configFromEnv() (config, error) {
 	if c.ListenAddr == "" {
 		missing = append(missing, "SIBILLA_CONSOLE_LISTEN_ADDR")
 	}
-	if c.APIURL == "" {
-		missing = append(missing, "SIBILLA_API_URL")
+	if c.ConsoleURL == "" {
+		missing = append(missing, "SIBILLA_CONSOLE_URL")
 	}
 	if len(missing) > 0 {
 		return config{}, errors.New("the console reads its settings from the environment; missing: " + strings.Join(missing, ", "))
+	}
+	platform, err := parsePlatformAddress(c.ConsoleURL)
+	if err != nil {
+		return config{}, err
+	}
+	if c.APIURL == "" {
+		c.APIURL = "https://" + withPort("api."+platform.host, platform.port)
 	}
 	return c, nil
 }
@@ -76,7 +84,7 @@ func main() {
 		_ = server.Shutdown(shutdown)
 	}()
 
-	log.Printf("listening on %s, the platform API is %s", c.ListenAddr, c.APIURL)
+	log.Printf("listening on %s, the console is %s, the platform API is %s", c.ListenAddr, c.ConsoleURL, c.APIURL)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("%v", err)
 	}

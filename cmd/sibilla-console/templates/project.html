@@ -1,11 +1,14 @@
 {{template "head" .}}
 {{with .Data}}
-<h1>{{.Project.Name}}</h1>
-<table>
+<div class="page-header">
+  <h1>{{.Project.Name}}</h1>
+</div>
+{{template "project-menu" (dict "Ref" .Project.Ref "Current" "project")}}
+<table class="facts">
   <tbody>
-    <tr><th>Ref</th><td><code>{{.Project.Ref}}</code></td></tr>
-    <tr><th>Status</th><td>{{statusText .Project.Status}} ({{.Project.Status}})</td></tr>
-    <tr><th>URL</th><td><a href="http://{{.Project.Ref}}.sibilla.localhost:18000">http://{{.Project.Ref}}.sibilla.localhost:18000</a></td></tr>
+    <tr><th>Ref</th><td class="ref">{{.Project.Ref}}</td></tr>
+    <tr><th>Status</th><td><span class="status status-{{statusKind .Project.Status}}"><i></i>{{statusText .Project.Status}}</span></td></tr>
+    <tr><th>URL</th><td class="url"><a href="{{.ProjectURL}}">{{.ProjectURL}}</a></td></tr>
     <tr><th>Organization</th><td><code>{{.Project.OrganizationSlug}}</code></td></tr>
   </tbody>
 </table>
@@ -21,9 +24,9 @@
 {{end}}
 
 <h2>Use it with the CLI</h2>
-<pre>supabase --profile sibilla-local projects list
-supabase --profile sibilla-local link --project-ref {{.Project.Ref}}</pre>
-<p class="muted">The profile points the CLI at the platform API. The access token it authenticates with comes from the access tokens page.</p>
+<pre class="code">sibilla login --address {{.Platform}}</pre>
+<pre class="code">sibilla link {{.Project.Ref}}</pre>
+<p class="muted">The access token the login asks for comes from the access tokens page.</p>
 
 <h2>Delete</h2>
 <p><a href="/organizations/{{.Project.OrganizationSlug}}/projects/{{.Project.Ref}}/delete">Delete this project</a></p>
