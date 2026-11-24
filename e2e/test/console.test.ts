@@ -164,7 +164,9 @@ test('the pages the application replaced redirect to it, and the ones it kept ar
 
 	for (const path of ['/organizations', '/organizations/personal/projects']) {
 		const answer = await browser.get(path)
-		assert.equal(answer.status, 301, `GET ${path} answered ${answer.status}, want a permanent redirect`)
+		// 303 and not 301: a browser keeps a permanent redirect forever, and the
+		// page moves again as soon as a task moves it.
+		assert.equal(answer.status, 303, `GET ${path} answered ${answer.status}, want a 303`)
 		assert.equal(answer.location, '/projects', `GET ${path} redirects to ${String(answer.location)}`)
 	}
 
