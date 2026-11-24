@@ -31,12 +31,28 @@ function gzippedCopies(): Plugin {
 const PLACEHOLDER = '.gitkeep'
 const placeholder = 'This file keeps the folder in git. The application is built here, not committed.\n'
 
+// consoleURL is the console `make env-up` runs, which `make console-dev` talks
+// to: Vite serves the sources and passes every call of ours on to it, so a
+// person sees the application they are editing against a real platform.
+const consoleURL = process.env.SIBILLA_CONSOLE_URL ?? 'https://console.sibilla.localhost:18443'
+
 // The application is served by the Go console under /assets/, so every asset
 // address is built from the root of that server and nothing is fetched from
 // anywhere else.
 export default defineConfig({
 	plugins: [react(), gzippedCopies()],
 	base: '/',
+	server: {
+		// The console's own address, so the session cookie and the Origin a write
+		// carries are the ones it expects. The environment's CA is not in Vite's
+		// trust store, so its certificate is not verified here.
+		proxy: Object.fromEntries(
+			['/_console', '/api', '/static', '/assets'].map((path) => [
+				path,
+				{ target: consoleURL, changeOrigin: true, secure: false },
+			]),
+		),
+	},
 	build: {
 		outDir: 'dist',
 		emptyOutDir: true,

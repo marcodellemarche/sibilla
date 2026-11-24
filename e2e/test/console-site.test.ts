@@ -90,19 +90,10 @@ test('the console lists the deploys, brings an earlier one live and back', async
 	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 
-	// The project page links to the Site page and shows the project's own URL.
-	const project = await browser.get(`/projects/${projectRef}`)
-	assert.equal(project.status, 200, `GET /projects/${projectRef} answered ${project.status}`)
-	assert.match(
-		project.body,
-		new RegExp(`href="/projects/${projectRef}/site"`),
-		`the project page has no link to the Site page:\n${project.body}`,
-	)
-	const projectUrl = target().projectPublicUrl(projectRef)
-	assert.ok(
-		project.body.includes(projectUrl),
-		`the project page does not show ${projectUrl}:\n${project.body}`,
-	)
+	// The Site page is one of the pages the server still renders, so it is
+	// reached by its own address; the application's menu links to it.
+	const menu = await browser.get(`/projects/${projectRef}`)
+	assert.equal(menu.status, 200, `GET /projects/${projectRef} answered ${menu.status}`)
 
 	// The Site page names the project, marks its own entry current and lists both
 	// deploys, each row with the person who made it.
