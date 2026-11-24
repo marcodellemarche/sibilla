@@ -411,7 +411,7 @@ func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *
 			Platform       string
 			PublishableKey string
 			KeyMessage     string
-		}{Project: shown, ProjectURL: s.platform.Project(ref), Platform: s.platform.String(),
+		}{Project: shown, ProjectURL: s.platform.Project(shown.Ref), Platform: s.platform.String(),
 			PublishableKey: publishableKey, KeyMessage: keyMessage},
 	})
 }
@@ -513,7 +513,7 @@ func (s *server) handleSiteRollback(w http.ResponseWriter, r *http.Request, sess
 		case errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500:
 			session.keepNotice("danger", refused.Message)
 		default:
-			s.logger.Printf("roll back the site of %s: %v", ref, err)
+			s.logger.Printf("roll back the site of %q: %v", ref, err)
 			session.keepNotice("warning", unconfirmedRollback)
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
@@ -522,7 +522,7 @@ func (s *server) handleSiteRollback(w http.ResponseWriter, r *http.Request, sess
 	// A 2xx that does not name the deploy asked for leaves the same doubt as
 	// no answer at all: something moved, but not what the form said.
 	if deployed.Number != number {
-		s.logger.Printf("roll back the site of %s: the answer names deploy %d, not %d", ref, deployed.Number, number)
+		s.logger.Printf("roll back the site of %q: the answer names deploy %d, not %d", ref, deployed.Number, number)
 		session.keepNotice("warning", unconfirmedRollback)
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
