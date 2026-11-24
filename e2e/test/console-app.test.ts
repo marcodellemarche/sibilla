@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { ensureChromium } from '../src/browser.ts'
 import { consoleCredentials } from '../src/console.ts'
+import { suiteContext } from '../src/env.ts'
 import { repoRoot } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
@@ -37,6 +38,9 @@ const errors: string[] = []
 // signed in to, so those are expected and counted apart from the page's errors.
 const notices: string[] = []
 let refusedSessions = 0
+// bodies is every answer the browser read, so the run can prove no access token
+// and no secret key is in one.
+const bodies: string[] = []
 
 before(async () => {
 	ensureChromium()
@@ -58,6 +62,13 @@ before(async () => {
 	context.on('page', watch)
 	context.on('response', (response) => {
 		if (response.status() === 401 && response.url().endsWith('/_console/session')) refusedSessions++
+		// Only the console's own answers: an asset is a file of ours and holds no
+		// secret, and Studio's pages are not the console's to vouch for.
+		if (!response.url().startsWith(consoleOrigin) || response.url().includes('/assets/')) return
+		void response
+			.text()
+			.then((body) => bodies.push(`${response.url()} ${body}`))
+			.catch(() => undefined)
 	})
 	page = await context.newPage()
 	watch(page)
@@ -300,6 +311,15 @@ test('the run reached no host but the console’s and the project’s Studio, an
 		assert.ok(allowed, `the application reached ${host}, which is neither the console nor a Studio host`)
 	}
 	assert.deepEqual(errors, [], `the pages logged errors:\n${errors.join('\n')}`)
+	// Nothing the browser read holds a token of the platform or a project's
+	// secret key: the session's own token never leaves the server, and the keys'
+	// answer is stripped of the secret one on the way through.
+	assert.ok(bodies.length > 10, `only ${bodies.length} answers were read, so the check proves nothing`)
+	for (const answer of bodies) {
+		for (const secret of [suiteContext().secretKey, 'sbp_', 'sb_secret_']) {
+			assert.ok(!answer.includes(secret), `an answer holds ${secret}: ${answer.slice(0, 200)}`)
+		}
+	}
 	// The browser writes a notice of its own for every answer outside 2xx, and
 	// two of them are the answers this run asked for: the session route's 401 to
 	// a page nobody signed in to, and the 404 of a project that is not there.
