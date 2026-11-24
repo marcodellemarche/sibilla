@@ -73,17 +73,31 @@ after(async () => {
 function watch(one: Page): void {
 	one.on('console', (message) => {
 		if (message.type() !== 'error') return
+		// Studio is a stock application in a tab of its own: what it logs about
+		// itself is not the console's, and the console's pages are what this
+		// checks.
+		if (studioHost.test(one.url())) return
 		const text = `${one.url()} ${message.text()}`
 		if (message.text().startsWith('Failed to load resource:')) notices.push(text)
 		else errors.push(text)
 	})
-	one.on('pageerror', (error) => errors.push(`${one.url()} ${String(error)}`))
+	one.on('pageerror', (error) => {
+		if (studioHost.test(one.url())) return
+		errors.push(`${one.url()} ${String(error)}`)
+	})
 }
 
 // noSidewaysScroll fails on the sideways scroll a phone must not have.
 async function noSidewaysScroll(one: Page, where: string): Promise<void> {
 	const overflow = await one.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 	assert.ok(overflow <= 0, `${where} scrolls sideways by ${overflow} px`)
+}
+
+// settled waits until a page has read what it shows: the overview says it is
+// reading until the project arrives, and a shot of that is a shot of nothing.
+async function settled(one: Page): Promise<void> {
+	await one.waitForFunction(() => !(document.body?.innerText ?? '').includes('Reading the project'), undefined, { timeout: 30_000 })
+	await one.waitForTimeout(250)
 }
 
 // navigationCount is how many documents the page loaded: one means it never
@@ -267,6 +281,7 @@ test('every page is shot at both widths and both schemes, and no page is wider t
 				await page.emulateMedia({ colorScheme: scheme })
 				await page.goto(`${platform.consolePublicUrl}${one.path}`)
 				await page.waitForSelector('h1')
+				await settled(page)
 				await noSidewaysScroll(page, `${one.path} at ${width} px`)
 				await page.screenshot({ path: join(shots, `${one.file}-${width}-${scheme}.png`), fullPage: true })
 			}
