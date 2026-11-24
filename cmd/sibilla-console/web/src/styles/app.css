@@ -156,7 +156,14 @@ input.mono {
 	display: flex;
 	flex-direction: column;
 	gap: var(--sib-space-5);
-	min-height: 100%;
+	min-height: calc(100% - var(--sib-space-12));
+}
+
+.sidebar-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sib-space-2);
 }
 
 .menu-toggle {
@@ -195,6 +202,13 @@ input.mono {
 	color: var(--sib-muted);
 }
 
+.switcher-text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-1);
+	min-width: 0;
+}
+
 .switcher-name {
 	font-weight: var(--sib-weight-bold);
 	overflow: hidden;
@@ -207,6 +221,7 @@ input.mono {
 	font-size: var(--sib-text-xs);
 	color: var(--sib-muted);
 	font-weight: var(--sib-weight-normal);
+	white-space: nowrap;
 }
 
 .switcher select:focus-visible + .switcher-face {
@@ -864,13 +879,12 @@ dialog.dialog::backdrop {
 	}
 
 	.menu-toggle {
-		display: flex;
+		display: inline-flex;
 		align-items: center;
 		font-family: inherit;
 		font-size: var(--sib-text-sm);
 		min-height: var(--sib-space-12);
 		padding: 0 var(--sib-space-3);
-		width: 100%;
 		background: var(--sib-surface);
 		color: var(--sib-text);
 		border: 1px solid var(--sib-control);
@@ -883,7 +897,7 @@ dialog.dialog::backdrop {
 	}
 
 	.sidebar[data-open='true'] .sidebar-body {
-		margin-top: var(--sib-space-3);
+		margin-top: var(--sib-space-4);
 	}
 
 	.menu-entry,

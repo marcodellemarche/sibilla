@@ -87,14 +87,18 @@ function ProjectMenu({
 
 	return (
 		<aside className="sidebar" data-open={open ? 'true' : 'false'} aria-label="Project">
-			<button type="button" className="menu-toggle" aria-expanded={open} onClick={onToggle}>
-				{open ? 'Close the menu' : 'Menu'}
-			</button>
-			<div className="sidebar-body">
+			{/* On a phone the brand and the button share the one row above the menu;
+			    on a wider screen the button is not there at all. */}
+			<div className="sidebar-top">
 				<a className="brand" href="/projects">
 					<img src="/static/mark.svg" alt="" width="20" height="20" />
 					<span>Sibilla</span>
 				</a>
+				<button type="button" className="menu-toggle" aria-expanded={open} onClick={onToggle}>
+					{open ? 'Close the menu' : 'Menu'}
+				</button>
+			</div>
+			<div className="sidebar-body">
 				{/* The switcher is a native select under its look, so the keyboard works. */}
 				<div className="switcher">
 					<label className="visually-hidden" htmlFor="project-switcher">
@@ -113,8 +117,10 @@ function ProjectMenu({
 						))}
 					</select>
 					<span className="switcher-face" aria-hidden="true">
-						<span className="switcher-name">{shown.data?.name ?? projectRef}</span>
-						<span className="switcher-hint">Switch project</span>
+						<span className="switcher-text">
+							<span className="switcher-name">{shown.data?.name ?? projectRef}</span>
+							<span className="switcher-hint">Switch project</span>
+						</span>
 						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
 							<path d="M5 6 L8 3 L11 6 M5 10 L8 13 L11 10" />
 						</svg>
