@@ -29,8 +29,36 @@ type Client struct {
 	address Address
 	// BaseURL is where the API answers, api.<host> unless a test says otherwise.
 	BaseURL string
-	token   string
-	http    *http.Client
+	// Timeout, Stall and Answer are the client's three limits, which a test
+	// shrinks: the ordinary request, and the upload's two.
+	Timeout   time.Duration
+	Stall     time.Duration
+	Answer    time.Duration
+	token     string
+	transport *http.Transport
+}
+
+// requestClient is the client of an ordinary request: the shared transport and
+// the ordinary timeout.
+func (c *Client) requestClient() *http.Client {
+	return &http.Client{
+		Transport: c.transport,
+		Timeout:   c.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// uploadClient is the client of an upload: no timeout of its own, because the
+// body is watched byte by byte instead.
+func (c *Client) uploadClient() *http.Client {
+	return &http.Client{
+		Transport: c.transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // NewClient builds the client of a platform. caPath, when it is not empty, is a
@@ -55,16 +83,13 @@ func NewClient(address Address, token, caPath string) (*Client, error) {
 		Proxy:           http.ProxyFromEnvironment,
 	}
 	return &Client{
-		address: address,
-		BaseURL: address.API(),
-		token:   token,
-		http: &http.Client{
-			Transport: transport,
-			Timeout:   requestTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		address:   address,
+		BaseURL:   address.API(),
+		Timeout:   requestTimeout,
+		Stall:     uploadStall,
+		Answer:    uploadAnswer,
+		token:     token,
+		transport: transport,
 	}, nil
 }
 
@@ -73,6 +98,9 @@ func NewClient(address Address, token, caPath string) (*Client, error) {
 type Error struct {
 	Message string
 	Hint    string
+	// Status is the HTTP status of a refusal the platform sent, and 0 for
+	// everything else, so a caller can tell the kinds of refusal apart.
+	Status int
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -121,7 +149,7 @@ func (c *Client) get(path string, into any) error {
 	request.Header.Set("Authorization", "Bearer "+c.token)
 	request.Header.Set("Accept", "application/json")
 
-	response, err := c.http.Do(request)
+	response, err := c.requestClient().Do(request)
 	if err != nil {
 		return c.transportError(err)
 	}
@@ -137,10 +165,7 @@ func (c *Client) get(path string, into any) error {
 
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
-		return &Error{
-			Message: "the platform refused the access token",
-			Hint:    "make a new one in the console at " + c.address.AccessTokens() + " and run sibilla login again",
-		}
+		return c.unauthorized()
 	case response.StatusCode >= 300 && response.StatusCode < 400:
 		return c.notAPlatform(fmt.Sprintf("it answered the redirect %s", response.Status))
 	case response.StatusCode == http.StatusNotFound:
@@ -156,6 +181,14 @@ func (c *Client) get(path string, into any) error {
 		return c.notAPlatform("its answer is not JSON: " + firstLine(body))
 	}
 	return nil
+}
+
+// unauthorized is the answer of every route behind the token.
+func (c *Client) unauthorized() error {
+	return &Error{
+		Message: "the platform refused the access token",
+		Hint:    "make a new one in the console at " + c.address.AccessTokens() + " and run sibilla login again",
+	}
 }
 
 // notAPlatform is the answer of a server that is not this platform's API, which

@@ -80,7 +80,7 @@ symbols() {
 	printf '%s%s%s %sproject notes created%s\n' "$GREEN" "$ok" "$RESET" "$DIM" "$RESET"
 	printf '%s%s%s %sthe last deploy failed, run sibilla deploy again%s\n' "$RED" "$bad" "$RESET" "$DIM" "$RESET"
 	printf '%s%s%s %sthe free space on the server is down to 6%%%s\n' "$YELLOW" "$warn" "$RESET" "$DIM" "$RESET"
-	printf '%s%s%s %snotes is live%s\n' "$GREEN" "$live" "$RESET" "$DIM" "$RESET"
+	printf '%s%s%s %snotes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example%s\n' "$GREEN" "$live" "$RESET" "$DIM" "$RESET"
 	printf '%s%s%s %skxwqnbrmtzvphlgdacfe%s\n' "$DIM" "$bullet" "$RESET" "$DIM" "$RESET"
 }
 
@@ -120,7 +120,7 @@ ASCII
 	fi
 	if [ ! -t 1 ] || [ "${TERM:-}" = dumb ]; then
 		printf '%s\n' "$message"
-		printf '%s done\n' "$message"
+		printf 'notes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example\n'
 		return
 	fi
 	# 0.1 s a frame, 20 frames: two seconds in all.
@@ -129,7 +129,7 @@ ASCII
 		printf '\r%s%s%s %s' "$RIDGE_GREEN" "${frames[i % ${#frames[@]}]}" "$RESET" "$message"
 		sleep 0.1
 	done
-	printf '\r%s%s%s %s done\n' "$GREEN" "${frames[0]}" "$RESET" "$message"
+	printf '\r\e[K%s%s%s notes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example\n' "$GREEN" "${frames[0]}" "$RESET"
 }
 
 caption 'the banner: sibilla login prints it on stderr, sibilla with no arguments on stdout'

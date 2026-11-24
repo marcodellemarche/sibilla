@@ -49,6 +49,9 @@ type cli struct {
 	// platformURL is where the API answers when it is not api.<host>, which is
 	// only ever a test's own server.
 	platformURL string
+	// tuneClient adjusts the platform client, which is how a test shrinks its
+	// timeouts.
+	tuneClient func(*config.Client)
 }
 
 // main runs the CLI and exits with its code.
@@ -95,6 +98,16 @@ func (c *cli) route(args []string) int {
 		default:
 			return c.version(rest)
 		}
+	case "deploy", "rollback":
+		// Ours outright: the pinned official CLI has neither.
+		if asksForHelp(rest) {
+			fmt.Fprint(c.t.Out.Writer(), deployHelp)
+			return exitOK
+		}
+		if command == "deploy" {
+			return c.deploySite(rest)
+		}
+		return c.rollbackSite(rest)
 	case "projects":
 		// Ours only when it is exactly ours: projects list, projects --help and
 		// projects -o=json are the official CLI's.

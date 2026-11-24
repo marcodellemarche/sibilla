@@ -10,25 +10,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path"
 	"strconv"
-	"strings"
-	"unicode/utf8"
 
+	"sibilla/internal/siterules"
 	"sibilla/internal/store"
-)
-
-// The limits of one site deploy. They keep one upload from filling the platform
-// database, which holds every deploy's bodies.
-const (
-	maxSiteUpload   = 100 << 20
-	maxSiteUnpacked = 100 << 20
-	maxSiteFile     = 25 << 20
-	maxSiteFiles    = 5000
-	maxSitePath     = 1024
-	// siteOverhead bounds what comes out of gzip and is not a file's content:
-	// headers, PAX records and padding, about 3 KiB for a file with a long path.
-	siteOverhead = 24 << 20
 )
 
 // siteArchive is an upload spooled to a temporary file: the files it holds, in
@@ -84,7 +69,7 @@ func readSiteArchive(w http.ResponseWriter, r *http.Request) (*siteArchive, erro
 
 	// MaxBytesReader bounds the compressed body as it arrives. What it unpacks
 	// to is bounded separately, while the archive is walked.
-	body := http.MaxBytesReader(w, readingBody{body: r.Body}, maxSiteUpload)
+	body := http.MaxBytesReader(w, readingBody{body: r.Body}, siterules.MaxUpload)
 	if _, err := io.Copy(spool, body); err != nil {
 		archive.Close()
 		return nil, spoolFailure(err)
@@ -101,7 +86,7 @@ func readSiteArchive(w http.ResponseWriter, r *http.Request) (*siteArchive, erro
 func spoolFailure(err error) error {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return refuseSiteUploadSize("the upload is over the " + itoa(maxSiteUpload>>20) + " MiB limit")
+		return refuseSiteUploadSize("the upload is over the " + itoa(siterules.MaxUpload>>20) + " MiB limit")
 	}
 	// MaxBytesReader answers its own error type for a body over the limit and
 	// hands the body's own failure through otherwise: a read error is the
@@ -154,7 +139,7 @@ func (a *siteArchive) read() error {
 		return err
 	}
 	for _, file := range a.files {
-		if file.Path == indexFile {
+		if file.Path == siterules.IndexFile {
 			return nil
 		}
 	}
@@ -191,7 +176,7 @@ func (a *siteArchive) walk(visit func(entry siteEntry, content io.Reader) error)
 	// Every byte that comes out of gzip is counted, whatever it turns into: a
 	// directory entry or a PAX record is not a file's content, and a walk of
 	// them is what would otherwise be unbounded.
-	counted := &countingReader{reader: unpacked, budget: maxSiteUnpacked + siteOverhead}
+	counted := &countingReader{reader: unpacked, budget: siterules.MaxUnpacked + siterules.Overhead}
 	reader := tar.NewReader(counted)
 	seen := map[string]bool{}
 	var files int64
@@ -204,7 +189,7 @@ func (a *siteArchive) walk(visit func(entry siteEntry, content io.Reader) error)
 		if err != nil {
 			if counted.over() {
 				return refuseSiteUploadSize("the archive unpacks to more than " +
-					itoa(maxSiteUnpacked>>20) + " MiB")
+					itoa(siterules.MaxUnpacked>>20) + " MiB")
 			}
 			return refuseSiteUpload("the upload is not a readable tar: " + err.Error())
 		}
@@ -225,14 +210,14 @@ func (a *siteArchive) walk(visit func(entry siteEntry, content io.Reader) error)
 		}
 		seen[name] = true
 		files++
-		if files > maxSiteFiles {
-			return refuseSiteUploadSize("the archive holds more than " + itoa(maxSiteFiles) + " files")
+		if files > siterules.MaxFiles {
+			return refuseSiteUploadSize("the archive holds more than " + itoa(siterules.MaxFiles) + " files")
 		}
-		if header.Size > maxSiteFile {
-			return refuseSiteUploadSize(name + ": the file is over the " + itoa(maxSiteFile>>20) + " MiB limit")
+		if header.Size > siterules.MaxFile {
+			return refuseSiteUploadSize(name + ": the file is over the " + itoa(siterules.MaxFile>>20) + " MiB limit")
 		}
-		if content += header.Size; content > maxSiteUnpacked {
-			return refuseSiteUploadSize("the archive unpacks to more than " + itoa(maxSiteUnpacked>>20) + " MiB")
+		if content += header.Size; content > siterules.MaxUnpacked {
+			return refuseSiteUploadSize("the archive unpacks to more than " + itoa(siterules.MaxUnpacked>>20) + " MiB")
 		}
 		if err := visit(siteEntry{path: name, size: header.Size}, reader); err != nil {
 			return err
@@ -246,7 +231,7 @@ func (a *siteArchive) walk(visit func(entry siteEntry, content io.Reader) error)
 		case errors.Is(err, errNotPadding):
 			return refuseSiteUpload("the upload has data after the end of its archive")
 		case counted.over():
-			return refuseSiteUploadSize("the archive unpacks to more than " + itoa(maxSiteUnpacked>>20) + " MiB")
+			return refuseSiteUploadSize("the archive unpacks to more than " + itoa(siterules.MaxUnpacked>>20) + " MiB")
 		default:
 			return refuseSiteUpload("the upload has unreadable data after the archive: " + err.Error())
 		}
@@ -309,57 +294,15 @@ func hashAndCount(content io.Reader) (string, int64, error) {
 	return hex.EncodeToString(sum.Sum(nil)), size, nil
 }
 
-// cleanSitePath returns an entry's path as it is stored, and the reason it is
-// refused. A leading ./ is dropped; everything else has to be a plain relative
-// path under the site's root.
+// cleanSitePath is siterules.Clean, with a refusal the route can answer with.
 func cleanSitePath(name string) (string, error) {
-	if name == "" {
-		return "", refuseSiteUpload("an entry of the archive has no name")
-	}
-	if len(name) > maxSitePath {
-		return "", refuseSiteUpload("a path in the archive is longer than " + itoa(maxSitePath) + " bytes")
-	}
-	if !utf8.ValidString(name) {
-		return "", refuseSiteUpload("a path in the archive is not valid UTF-8")
-	}
-	cleaned := strings.TrimPrefix(name, "./")
-	cleaned = strings.TrimSuffix(cleaned, "/")
-	if cleaned == "" {
-		return "", refuseSiteUpload(name + ": the archive's root is not a file")
-	}
-	if strings.HasPrefix(cleaned, "/") {
-		return "", refuseSiteUpload(cleaned + ": a path in the archive cannot be absolute")
-	}
-	if strings.Contains(cleaned, "\\") {
-		return "", refuseSiteUpload(cleaned + ": a path in the archive cannot hold a backslash")
-	}
-	for _, r := range cleaned {
-		if r < 0x20 || r == 0x7f {
-			return "", refuseSiteUpload(cleaned + ": a path in the archive cannot hold a control character")
+	cleaned, err := siterules.Clean(name)
+	if err != nil {
+		var refusal *siterules.Refused
+		if errors.As(err, &refusal) {
+			return "", refuseSiteUpload(refusal.Error())
 		}
-	}
-
-	segments := strings.Split(cleaned, "/")
-	for i, segment := range segments {
-		switch segment {
-		case "":
-			return "", refuseSiteUpload(cleaned + ": a path in the archive cannot hold an empty segment")
-		case ".", "..":
-			return "", refuseSiteUpload(cleaned + ": a path in the archive cannot climb out of it")
-		}
-		// A dot file in a built folder is a leftover (.env, .git). Only
-		// .well-known at the root is meant to be public.
-		if strings.HasPrefix(segment, ".") && !(i == 0 && segment == ".well-known") {
-			return "", refuseSiteUpload(cleaned + ": a path in the archive cannot hold a segment starting with a dot")
-		}
-	}
-	if segments[0] == reservedSitePath {
-		return "", refuseSiteUpload(cleaned + ": the folder " + reservedSitePath + " belongs to the platform")
-	}
-	// path.Clean would collapse these; the checks above refuse them instead of
-	// silently storing one path for two entries.
-	if path.Clean(cleaned) != cleaned {
-		return "", refuseSiteUpload(cleaned + ": a path in the archive must be spelled plainly")
+		return "", err
 	}
 	return cleaned, nil
 }

@@ -1,6 +1,6 @@
 # The `sibilla` CLI
 
-What the `sibilla` binary does, as of task 036. It signs in to one platform and runs every command of the pinned official Supabase CLI against it, unmodified (decision 0019).
+What the `sibilla` binary does, as of task 038. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), and deploys a built folder to a project's site.
 
 ## Commands of our own
 
@@ -13,10 +13,42 @@ What the `sibilla` binary does, as of task 036. It signs in to one platform and 
 | `sibilla whoami` | the email and the platform address, from a live `GET /v1/profile` |
 | `sibilla projects` | the table of the design system, from `GET /v1/projects` |
 | `sibilla link <name-or-ref> [arguments]` | finds the project by exact ref, else by exact name, and runs the official `link --project-ref <ref>` with the rest of the arguments as they are |
+| `sibilla deploy <dir> [--project <p>] [--json]` | uploads a built folder as the project's next site deploy and prints where it is live |
+| `sibilla rollback [number] [--project <p>] [--json]` | makes an earlier deploy live |
 
-`login`, `logout`, `whoami`, `projects` and `version` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`); a status we do not know is shown as the API sent it, unpainted.
+`login`, `logout`, `whoami`, `projects`, `version`, `deploy` and `rollback` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, `{"project":{"name","ref"},"number","url","files","bytes"}` for `deploy` and `rollback`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`); a status we do not know is shown as the API sent it, unpainted.
 
-A command of our own refuses an unknown flag or argument with exit code 2, and so does an argument after a `--`. `login`, `logout`, `whoami` and `version` with `--help` or `-h` print our own help and exit 0.
+A command of our own refuses an unknown flag or argument with exit code 2, and so does an argument after a `--`. Every command of ours with `--help` or `-h` prints our own help and exit 0.
+
+## `deploy` and `rollback`
+
+`deploy <dir>` uploads a built folder to a project's site, which answers at `<ref>.site.<domain>`; `docs/spec/sites.md` is the contract on the platform's side.
+
+The project is `--project`, by exact ref and then by exact name, the way `link` finds it. Without it, the project is the linked one, found from the working directory the way the pinned CLI finds it: the working directory is the nearest ancestor holding a `supabase/config.toml`, `config.json` or `config.jsonc`, else the directory the command ran in, and the ref is read from `supabase/.temp/project-ref` under that one. A nested app with a configuration of its own is therefore never deployed to its parent's project. A directory with no link is exit 1 with a hint naming `sibilla link` and `--project`, and a linked ref that is not among the caller's projects is exit 1 naming the ref, the file it came from and the platform.
+
+`<dir>` is required and is exactly one. None or a second one is wrong usage (2); one that is not there, or a file, is exit 1 saying to pass the built folder. `<dir>` itself may be a symlink.
+
+Everything that can be checked without the platform is checked first, and every refusal names the path:
+
+- `index.html` at the root of the folder;
+- only regular files: a symlink, a socket or a FIFO is refused without being opened;
+- the path rules and the limits of `docs/spec/sites.md` (files, one file, total, path, compressed body);
+- regular files named `.DS_Store` or `._*` are the Finder's own and are left out in silence, anywhere in the tree. Every other dot file is refused, never skipped, and a refused folder is named once, not walked.
+
+All the refused paths, a file over its limit included, are listed in one error, at most ten of them and then how many more; the number of files and the total are each an error of their own. An unreadable file or folder is an error. An empty folder is `index.html is missing`.
+
+The archive is a gzipped tar in a private temporary file, unlinked as soon as it is open, so no exit leaves it behind, an interrupt included. Entries are in path order with mode 0644 and no owner, time or local detail, so the same folder gives the same bytes. Nothing holds a whole file or the archive in memory. A file that changes size while it is being read is an error that names it.
+
+Before the upload, `GET /platform/projects/{ref}/site` is asked, so a project that is not `healthy`, a token that is not valid and a platform without site deploys all cost no upload. The upload has a `Content-Length`, is not under the client's 30 s timeout, never follows a redirect, and cannot hang: it fails when no byte moved for 60 s, or when no answer came 5 minutes after the last byte. When the connection breaks after the body was sent, the message says the deploy may be live, and the same holds for a rollback that got no answer or a 5xx.
+
+`deploy` prints one step on stderr, `deploying <name>`, whose last line is the result, `<name> (deploy <n>) is live at <url>`: on a terminal the result replaces the spinner, off one it is the second plain line, and stdout stays empty for a pipe. A refusal before the upload prints the error only. With `--json` there is no step line: one document on stdout, or one error document on stderr.
+
+The platform's own refusals (400, 404, 409, 413) are shown with the platform's message, except the 409 of a project that is not healthy, which reads `the project <name> (<ref>) is not ready yet` with a hint to watch it. A 404 on the site route that is not one of our documents is a platform older than site deploys, and says so. Control characters are stripped from whatever the platform sends, in `--json` too.
+
+The order is what a person can fix first: signed in, then the folder's own checks, then the project (from `--project` or the link on disk), then the platform. A folder the CLI refuses costs no request at all.
+
+`rollback [number]` makes an earlier deploy live: without a number it is the highest deploy below the live one, with one it is that deploy, so the same command goes back and forward. A number is a whole number from 1, and anything else is exit 2 before anything is sent. One line on stdout, `<name> (deploy <n>) is live at <url>`, or the platform's refusal with a hint where there is something to do. No confirmation is asked: a rollback is undone by a rollback.
+
 
 `sibilla projects` is ours only with no argument or exactly `--json`. `projects list`, `projects --help` and `projects -o=json` are the official CLI's and are passed through, like any other command.
 
@@ -83,8 +115,8 @@ Rules:
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | a failure: the platform refused the token, the project is not there, a download failed |
-| 2 | wrong usage: an unknown flag, a missing one, `--profile` |
+| 1 | a failure: the platform refused the token, the project is not there, a download failed, the folder holds a path a deploy cannot take |
+| 2 | wrong usage: an unknown flag, a missing one, `--profile`, a rollback number that is not a whole number from 1 |
 | the official CLI's own | a passed-through command |
 
 ## Where the pins are

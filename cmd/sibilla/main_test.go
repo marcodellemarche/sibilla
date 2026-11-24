@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"sibilla/internal/config"
 	"sibilla/internal/terminal"
 )
 
@@ -29,6 +30,11 @@ type harness struct {
 
 	platformURL string
 	caPath      string
+	tuneClient  func(*config.Client)
+
+	// workdir is where the run stands, for the commands that look for a linked
+	// project from the working directory.
+	workdir string
 }
 
 func newHarness(t *testing.T) *harness {
@@ -55,10 +61,21 @@ const terminalEnvName = "TERM"
 func (h *harness) run(args ...string) int {
 	h.t.Helper()
 	h.execPath, h.execArgv, h.execEnv, h.execCalls = "", nil, nil, 0
+	if h.workdir != "" {
+		previous, err := os.Getwd()
+		if err != nil {
+			h.t.Fatalf("read the working directory: %v", err)
+		}
+		if err := os.Chdir(h.workdir); err != nil {
+			h.t.Fatalf("enter %s: %v", h.workdir, err)
+		}
+		defer func() { _ = os.Chdir(previous) }()
+	}
 	c := newCLI(args, &h.out, &h.errOut, h.stdin, terminal.FromEnv(), h.environ)
 	if h.platformURL != "" {
 		c.platformURL = h.platformURL
 	}
+	c.tuneClient = h.tuneClient
 	c.exec = func(path string, argv, env []string) error {
 		h.execPath, h.execArgv, h.execEnv, h.execCalls = path, argv, env, h.execCalls+1
 		return nil

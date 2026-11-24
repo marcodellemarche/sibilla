@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"sibilla/internal/siterules"
 	"sibilla/internal/store"
 )
 
@@ -225,7 +226,7 @@ func TestSiteDeployRefusesACompressedBodyOverTheLimit(t *testing.T) {
 	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
 
 	// Random bytes do not compress, so the body really is over the limit.
-	body := bytes.Repeat([]byte("x"), maxSiteUpload+1024)
+	body := bytes.Repeat([]byte("x"), siterules.MaxUpload+1024)
 	rec := uploadSite(t, handler, created.Ref, token, "application/gzip", body)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("answered %d, want 413: %s", rec.Code, rec.Body.String())
@@ -242,7 +243,7 @@ func TestSiteDeployRefusesTooMuchUnpacked(t *testing.T) {
 	// headers and padding are allowed on top of it.
 	var archive bytes.Buffer
 	writer := tar.NewWriter(&archive)
-	body := make([]byte, maxSiteFile)
+	body := make([]byte, siterules.MaxFile)
 	writeEntry := func(name string, content []byte) {
 		t.Helper()
 		if err := writer.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))}); err != nil {
@@ -252,13 +253,13 @@ func TestSiteDeployRefusesTooMuchUnpacked(t *testing.T) {
 			t.Fatalf("write the body of %s: %v", name, err)
 		}
 	}
-	for i := range maxSiteUnpacked / maxSiteFile {
+	for i := range siterules.MaxUnpacked / siterules.MaxFile {
 		writeEntry(fmt.Sprintf("f%d.bin", i), body)
 	}
 	writeEntry("index.html", []byte("x"))
 	_ = writer.Close()
 	packed := gzipOf(t, archive.Bytes())
-	if len(packed) > maxSiteUpload {
+	if len(packed) > siterules.MaxUpload {
 		t.Fatalf("the bomb is %d bytes compressed, which is not a bomb", len(packed))
 	}
 
@@ -277,7 +278,7 @@ func TestSiteDeployRefusesTooManyFiles(t *testing.T) {
 	created := healthyProjectWithToken(t, handler, s, token, org.Slug, "first")
 
 	entries := []tarEntry{{path: "index.html", body: "hi"}}
-	for i := range maxSiteFiles {
+	for i := range siterules.MaxFiles {
 		entries = append(entries, tarEntry{path: fmt.Sprintf("f/%d.txt", i), body: "x"})
 	}
 	rec := uploadSite(t, handler, created.Ref, token, "application/gzip", tarOf(t, entries...))
@@ -437,49 +438,6 @@ func TestSiteRoutesRefuseAProjectThatIsNotHealthy(t *testing.T) {
 	}
 }
 
-func TestCleanSitePath(t *testing.T) {
-	cases := []struct {
-		name    string
-		path    string
-		want    string
-		refused bool
-	}{
-		{name: "a plain file", path: "index.html", want: "index.html"},
-		{name: "a leading ./ is dropped", path: "./index.html", want: "index.html"},
-		{name: "a nested file", path: "assets/app.js", want: "assets/app.js"},
-		{name: "a directory entry", path: "assets/", want: "assets"},
-		{name: ".well-known at the root", path: ".well-known/security.txt", want: ".well-known/security.txt"},
-		{name: "a space", path: "my page.html", want: "my page.html"},
-		{name: "non-ASCII letters", path: "città.html", want: "città.html"},
-		{name: "absolute", path: "/index.html", refused: true},
-		{name: "climbing out", path: "../x", refused: true},
-		{name: "a dot segment", path: "a/./b", refused: true},
-		{name: "an empty segment", path: "a//b", refused: true},
-		{name: "a backslash", path: `a\b`, refused: true},
-		{name: "a hidden file below the root", path: "assets/.env", refused: true},
-		{name: "the reserved folder", path: "_sibilla/enter", refused: true},
-		{name: "a control character", path: "a\x00b", refused: true},
-		{name: "the root itself", path: "./", refused: true},
-	}
-	for _, one := range cases {
-		t.Run(one.name, func(t *testing.T) {
-			got, err := cleanSitePath(one.path)
-			if one.refused {
-				if err == nil {
-					t.Fatalf("%q was accepted as %q", one.path, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("%q: %v", one.path, err)
-			}
-			if got != one.want {
-				t.Errorf("%q became %q, want %q", one.path, got, one.want)
-			}
-		})
-	}
-}
-
 func TestHostRef(t *testing.T) {
 	domain := "sibilla.localhost"
 	ref := strings.Repeat("a", 20)
@@ -611,7 +569,7 @@ func TestSiteDeployRefusesAnArchiveOfDirectories(t *testing.T) {
 	}
 	_ = writer.Close()
 	packed := gzipOf(t, archive.Bytes())
-	if len(packed) > maxSiteUpload {
+	if len(packed) > siterules.MaxUpload {
 		t.Fatalf("the archive is %d bytes compressed, which is not a bomb", len(packed))
 	}
 

@@ -1,17 +1,24 @@
 # Handoff
 
-Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 037. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 to 037 are done, 038 (`sibilla deploy` and `sibilla rollback`) is implemented and waits for its last verification (next section).
+Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 038. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 to 038 are done, 039 (the console's Site page) is next and is the last one that does not need the VM.
 
-## Task 038, `sibilla deploy` and `sibilla rollback` (in progress, NOT merged)
+## Task 038, `sibilla deploy` and `sibilla rollback` (closed 2026-11-24)
 
-State on 2026-11-24 07:15 UTC. The code is done and reviewed on `task/038-sibilla-deploy` (worktree `.worktrees/038-sibilla-deploy`, pushed), brief `docs/tasks/038-sibilla-deploy.md` there. Do not start it again. What is left is one green verification and the close.
+Brief `docs/tasks/done/038-sibilla-deploy.md`, spec `docs/spec/cli.md` ("`deploy` and `rollback`"). Built by `model-b` through pi (session `sibilla-038`), one review round of 29 points, finished by the planner. Code: `cmd/sibilla/deploy.go` (the commands), `sitefolder.go` (scan and archive), `linked.go` (the linked project), `internal/config/site.go` (requests, upload watchdog), `internal/siterules` (limits and path rules, shared with the API). End to end: `e2e/test/sibilla-deploy.test.ts` and the fixture app `e2e/site-app/`.
 
-- On `60e5e30`, from scratch on the arm64 server: `make check` and `check-selftest` PASS, the first `make e2e` 81 of 81, the second 80 of 81. The failure ("the app shows 2 notes, want its own one") was the suite's: its stand-in browser did not empty a list on `innerHTML = ''` and two reads of the notes crossed. Fixed in `27c8f66` (test and fixture only, no product code), with `e2e/run.ts` going on to the next file after a signal.
-- The whole flow was also done by hand in a real Chromium: the magic link asked from the served page, the landing signed in, a note saved and still there after a reload.
-- `~/.local/state/longrun/m3/runs/038-verify2.sh` is running on `27c8f66`: the new file eight times on one project, `make check`, `make e2e` twice from scratch. Results in `038-v2.log` and `038-v2-*.log` there; `038-v2.done` exists when it ends (about 09:00 UTC). If it is not running and not done, run it again.
-- If it is green: fill `E2E_COUNT` and `MERGE_SHA` in `~/.local/state/longrun/m3/runs/close038.py` and run it in the worktree (it rewrites `status.md` and `handoff.md`; take this section out, and add the crossed reads to the review notes), move the brief to `docs/tasks/done/`, merge into `main` with a merge commit, push, `make env-down`, remove the worktree. Then task 039.
+Verified by the planner on the arm64 server: `make check` and `check-selftest` all PASS, `make e2e` 81 of 81 twice, each on an environment created from nothing. By hand on a project of its own, only with `sibilla`: login, link by name, `db push`, three deploys, rollback back and forward, the refusals, the spinner on a pseudo-terminal, and the app in a real Chromium (the magic link asked from the served page, the landing signed in, a note saved under row-level security, still there after a reload). The deliberate breaks of the brief, rerun by the planner, each fail a named test; the modification times one did not until the planner made `TestDeployOfTheSameFolderTwiceIsTheSameBytes` change the times and modes between its two deploys (pi had reported it as caught). A stall that never fires shows as `TestDeployFailsOnAnUploadThatStopsMoving` hanging until the test timeout, not as a failed assertion.
 
-`~/.local/state/longrun/m3/runs/NOTES.md` has the log of the cycle.
+Not verified: `make vm-e2e` (no KVM here), a macOS binary actually run (it only builds), a full disk for real (a unit test stands for it).
+
+Choices made alone (reversible): `deploy` prints its result on stderr as the end of its step and nothing on stdout (scripts use `--json`), `rollback` on stdout; every dot file is refused, only regular files `.DS_Store` and `._*` are skipped; no `sibilla deploys` list command, the numbers are in the output of a deploy and will be on the console's Site page; the linked project is looked up as the pinned CLI does (the nearest `supabase/config.toml`, `.json` or `.jsonc`, then `.temp/project-ref` there).
+
+`e2e/run.ts` now runs each test file as its own `node --test`, in the listed order: before, the runner sorted the list itself, so the order in the file was not the real one. The last line of a run is `e2e: all N files passed, X of Y tests`.
+
+The suite still calls the official CLI directly in a few places, on purpose: `officialCli()` proves the profile and token work without our wrapper, and one test reads the official `--help` to be sure it has no `deploy` or `rollback`.
+
+How the browser check was done on this server, without installing anything: `apt-get download` of the Ubuntu 20.04 libraries Chromium needs, extracted with `dpkg -x` in a temporary folder and put in `LD_LIBRARY_PATH`, with the headless shell of `~/.cache/ms-playwright`. Scripts in `~/.local/state/longrun/m3/runs/038-browser*.cjs`.
+
+Disk: `~/.local/state/longrun/m3/runs/own-cache.py` lists (`--rm`: removes, by id) only the build cache entries whose description, or whose every child's, names `cmd/sibilla-*` or `/out/sibilla`; it freed about 15 GB. Run it twice, a parent goes only after its children. The image import of `env-up` takes about 19 GB at its peak: on 2026-11-24 a run was stopped at 5.5 GB free. Freed then, all ours: the untagged `localhost:12345/sibilla-*` images, the build cache mount of `cmd/sibilla-api`. Start at 27 GB free and run nothing else heavy during the import.
 
 ## Task 037, site deploys on the platform (closed 2026-11-24)
 
@@ -67,8 +74,8 @@ CI: GitHub Actions does not start (billing). Marco answered to push `main` on th
 
 Milestone 3 in `docs/roadmap.md`, one task each, briefs numbered from 038:
 
-1. Task 038, `sibilla deploy <dir>` and `sibilla rollback [number]` on the routes of `docs/spec/sites.md`: the linked project or `--project`, the tar built by the CLI (no `._*` files of macOS, dot files named and refused before the upload, the limits checked first), `--json`, the terminal parts of `internal/terminal`, and the milestone's exit in the e2e suite: a built single-page app deployed with `sibilla deploy`, a magic link sign-in from it, a rollback.
-2. Task 039, the console's Site page (Marco's names above), and the console on `tokens.css` (only the tokens, no redesign). It is also where the hard-coded project URL and CLI hint of `cmd/sibilla-console/templates/project.html` get fixed.
+1. Task 039, the console's Site page (Marco's names: the entry and the page are "Site", the list inside is "Deploys", deploys by number; Go templates, no redesign): address, live deploy, the list with who and when, rollback, how to deploy with `sibilla deploy`. The console on `tokens.css` (only the tokens). It is also where the hard-coded project URL and CLI hint of `cmd/sibilla-console/templates/project.html` get fixed. Its page can replace the hint "run sibilla rollback with no number" for an unknown deploy number.
+2. Then everything left of the milestone needs the VM (`make vm-e2e` on Marco's amd64 machine): the run ends with `LONGRUN: DONE`.
 
 ## Product direction (2026-11-23)
 

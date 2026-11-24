@@ -48,6 +48,8 @@ chmod +x sibilla-darwin-arm64
 
 After that `sibilla projects` lists the projects and every command of the official Supabase CLI works through it: `sibilla db push`, `sibilla functions deploy`, `sibilla link <name>`. The first command that needs the official CLI downloads it once into `~/.cache/sibilla/supabase-cli/<version>-<os>-<arch>/`, checked against the pin; `SIBILLA_SUPABASE_CLI=<path>` uses a copy the machine already has instead.
 
+A built folder goes to the project's site with `sibilla deploy <dist>`, which prints where it is live, and an earlier deploy comes back with `sibilla rollback [number]`. Both take `--project <name-or-ref>` and, without it, act on the project linked in the working directory by `sibilla link`. The limits and the rules of what a folder may hold are in `docs/spec/sites.md`.
+
 ## Installing
 
 Copy the bundle to the server, unpack it, run the script:
