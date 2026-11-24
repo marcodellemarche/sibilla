@@ -21,3 +21,4 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | Nothing limits how many site deploys a project keeps, nor deletes one | decision 0020 |
 | `serve-sites` logs in as the platform's own database user: the read-only session is a guard against mistakes, not a boundary. A role that reads only the sites tables would be one | task 037 |
 | An install cannot be upgraded to a newer bundle: a second `install.sh` run changes only the certificate | task 037, `install.md` |
+| A readable site address instead of `<ref>.site.<domain>`: unique names, and what happens when one changes | Marco, 2026-11-24 |
