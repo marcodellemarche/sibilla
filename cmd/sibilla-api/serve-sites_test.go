@@ -194,6 +194,7 @@ func TestSiteLookup(t *testing.T) {
 		{name: "the reserved folder does not fall back", path: "/_sibilla/enter", accept: "text/html", status: 404, platform404: true},
 		{name: "an encoded slash finds nothing", path: "/assets%2fapp.js", status: 404, platform404: true},
 		{name: "a NUL finds nothing", path: "/index.html%00", status: 404, platform404: true},
+		{name: "bytes that are not UTF-8 find nothing", path: "/caf%e9", accept: "text/html", status: 404, platform404: true},
 		{name: "climbing out finds nothing", path: "/../index.html", status: 404, platform404: true},
 		{name: "a path with no trailing slash and a file inside", path: "/spa/only", status: 308, location: "/spa/only/"},
 	}

@@ -316,7 +316,7 @@ test('a magic link asked for with no emailRedirectTo lands on the site with an a
 	assert.ok(requested, `magic link for ${email}: the project kept refusing`)
 
 	const mail = await waitForMagicLink(email)
-	const followed = await fetch(mail.link, { redirect: 'manual', signal: AbortSignal.timeout(30000) })
+	const followed = await fetch(target().hostUrl(mail.link), { redirect: 'manual', signal: AbortSignal.timeout(30000) })
 	assert.equal(followed.status, 303, `following the link answered ${followed.status}`)
 	const location = followed.headers.get('location') ?? ''
 	assert.ok(
@@ -348,7 +348,7 @@ test('a magic link asked for with emailRedirectTo lands on that page of the site
 	assert.ok(requested, `magic link for ${email}: the project kept refusing`)
 
 	const mail = await waitForMagicLink(email)
-	const followed = await fetch(mail.link, { redirect: 'manual', signal: AbortSignal.timeout(30000) })
+	const followed = await fetch(target().hostUrl(mail.link), { redirect: 'manual', signal: AbortSignal.timeout(30000) })
 	assert.equal(followed.status, 303, `following the link answered ${followed.status}`)
 	const location = followed.headers.get('location') ?? ''
 	assert.ok(location.startsWith(wanted), `the link landed on ${location}, want ${wanted}`)
