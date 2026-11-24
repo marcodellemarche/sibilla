@@ -58,7 +58,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 Milestone 3 (`roadmap.md`), one task each, in this order:
 
-1. Task 038, `sibilla deploy <dir>` and `sibilla rollback`, with the milestone's exit test (see the handoff).
+1. Task 038, `sibilla deploy <dir>` and `sibilla rollback`, with the milestone's exit test (implemented and reviewed on its branch, last verification running, see the handoff).
 2. Task 039, the console's Site page, and the console on `tokens.css`.
 3. On Marco's amd64 machine: `make vm-e2e`, the first run with the CLI in the bundle and with the site hosts (the arm64 server has no KVM).
 

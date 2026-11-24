@@ -1,6 +1,17 @@
 # Handoff
 
-Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 037. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 to 037 are done, 038 (`sibilla deploy` and `sibilla rollback`) is next.
+Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 037. Milestones 1 and 2 and HTTPS are closed and on `main`. Milestone 3 (apps) is under way: 034 to 037 are done, 038 (`sibilla deploy` and `sibilla rollback`) is implemented and waits for its last verification (next section).
+
+## Task 038, `sibilla deploy` and `sibilla rollback` (in progress, NOT merged)
+
+State on 2026-11-24 07:15 UTC. The code is done and reviewed on `task/038-sibilla-deploy` (worktree `.worktrees/038-sibilla-deploy`, pushed), brief `docs/tasks/038-sibilla-deploy.md` there. Do not start it again. What is left is one green verification and the close.
+
+- On `60e5e30`, from scratch on the arm64 server: `make check` and `check-selftest` PASS, the first `make e2e` 81 of 81, the second 80 of 81. The failure ("the app shows 2 notes, want its own one") was the suite's: its stand-in browser did not empty a list on `innerHTML = ''` and two reads of the notes crossed. Fixed in `27c8f66` (test and fixture only, no product code), with `e2e/run.ts` going on to the next file after a signal.
+- The whole flow was also done by hand in a real Chromium: the magic link asked from the served page, the landing signed in, a note saved and still there after a reload.
+- `~/.local/state/longrun/m3/runs/038-verify2.sh` is running on `27c8f66`: the new file eight times on one project, `make check`, `make e2e` twice from scratch. Results in `038-v2.log` and `038-v2-*.log` there; `038-v2.done` exists when it ends (about 09:00 UTC). If it is not running and not done, run it again.
+- If it is green: fill `E2E_COUNT` and `MERGE_SHA` in `~/.local/state/longrun/m3/runs/close038.py` and run it in the worktree (it rewrites `status.md` and `handoff.md`; take this section out, and add the crossed reads to the review notes), move the brief to `docs/tasks/done/`, merge into `main` with a merge commit, push, `make env-down`, remove the worktree. Then task 039.
+
+`~/.local/state/longrun/m3/runs/NOTES.md` has the log of the cycle.
 
 ## Task 037, site deploys on the platform (closed 2026-11-24)
 
