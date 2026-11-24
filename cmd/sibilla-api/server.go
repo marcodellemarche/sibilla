@@ -81,7 +81,8 @@ type api struct {
 	// publicURL builds the Studio host names and addresses.
 	publicURL publicURL
 	// studio keeps the Studio tickets and sessions in memory.
-	studio *studioStore
+	studio    *studioStore
+	envoyAuth envoyAuthCache
 }
 
 // newAPIHandler builds the routes.
