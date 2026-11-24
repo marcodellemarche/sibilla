@@ -32,7 +32,7 @@ expect_fails() {
 		report fail "$name (exited 0)"
 		return
 	fi
-	if ! printf '%s\n' "$output" | grep -qF "$want"; then
+	if ! printf '%s\n' "$output" | grep -qF -- "$want"; then
 		report fail "$name (output does not name '$want')"
 		printf '%s\n' "$output"
 		return
@@ -583,6 +583,170 @@ if [ "$broken_rc" -eq 0 ]; then
 	report pass "an architecture check that reads the bundle instead of the machine is caught"
 else
 	report fail "an architecture check that reads the bundle instead of the machine is caught"
+fi
+
+# --- the mail settings ----------------------------------------------------------
+
+# parse_mail <args...>: parse_args with a domain, an admin address and a
+# certificate, so only the mail flags are under test. The certificate is never
+# checked here: parse_args does not look at it.
+parse_mail() {
+	run_install "$work/bundle-host" "parse_args --domain example.test --admin-email me@example.test --tls-cert c.pem --tls-key k.pem $*"
+}
+
+# expect_mail <name> <want> <args...>: parse_args sets smtp_from, smtp_user and
+# smtp_credentials_dir to the values a later step prints.
+expect_mail() {
+	local name=$1 want=$2
+	shift 2
+	local got rc
+	set +e
+	got=$(parse_mail "$@" 2>&1 && run_install "$work/bundle-host" \
+		"parse_args --domain example.test --admin-email me@example.test --tls-cert c.pem --tls-key k.pem $* && \
+		 printf 'from=%s user=%s dir=%s\\n' \"\$smtp_from\" \"\$smtp_user\" \"\$(smtp_credentials_dir)\"")
+	rc=$?
+	set -e
+	if [ "$rc" -ne 0 ]; then
+		report fail "$name (exited $rc)"
+		printf '%s\n' "$got"
+		return
+	fi
+	if [ "$got" = "$want" ]; then
+		report pass "$name"
+	else
+		report fail "$name (got '$got', want '$want')"
+	fi
+}
+
+expect_mail "the sender address is admin@<domain> unless one is chosen" \
+	"from=admin@example.test user= dir=" \
+	--smtp-host smtp.example.test
+expect_mail "the sender address is the one chosen" \
+	"from=noreply@example.test user= dir=" \
+	--smtp-host smtp.example.test --smtp-from noreply@example.test
+expect_mail "credentials are read and the API is pointed at their Secret" \
+	"from=admin@example.test user=resend dir=/etc/sibilla-smtp" \
+	--smtp-host smtp.example.test --smtp-user resend --smtp-password-file /tmp/p
+
+expect_fails "a user without a password file is refused" \
+	"--smtp-user and --smtp-password-file go together" \
+	run_install "$work/bundle-host" \
+	"parse_args --domain example.test --admin-email me@example.test --tls-cert c.pem --tls-key k.pem --smtp-host smtp.example.test --smtp-user resend"
+expect_fails "a password file without a user is refused" \
+	"--smtp-user and --smtp-password-file go together" \
+	run_install "$work/bundle-host" \
+	"parse_args --domain example.test --admin-email me@example.test --tls-cert c.pem --tls-key k.pem --smtp-host smtp.example.test --smtp-password-file /tmp/p"
+expect_fails "the test catcher takes no credentials" \
+	"--with-test-mail takes no --smtp-user and no --smtp-password-file" \
+	run_install "$work/bundle-host" \
+	"parse_args --domain example.test --admin-email me@example.test --tls-cert c.pem --tls-key k.pem --with-test-mail --smtp-user resend --smtp-password-file /tmp/p"
+expect_fails "a sender address that is not one is refused" \
+	"--smtp-from must be an email address" \
+	run_install "$work/bundle-host" \
+	"parse_args --domain example.test --admin-email me@example.test --tls-cert c.pem --tls-key k.pem --smtp-host smtp.example.test --smtp-from nobody"
+
+# --- the password file ----------------------------------------------------------
+
+# read_password <file>: read_smtp_password against a file, with the password
+# printed so the test can say it arrived whole.
+read_password() {
+	run_install "$work/bundle-host" "smtp_password_file=$1 && read_smtp_password && printf '%s' \"\$smtp_password\""
+}
+
+printf 're_a_password\n' >"$work/password-600"
+chmod 600 "$work/password-600"
+if [ "$(read_password "$work/password-600")" = "re_a_password" ]; then
+	report pass "a password file nobody else can read is read, and its trailing newline dropped"
+else
+	report fail "a password file nobody else can read is read, and its trailing newline dropped"
+fi
+
+printf 're_a_password\n' >"$work/password-644"
+chmod 644 "$work/password-644"
+expect_fails "a password file others can read is refused" \
+	"is readable by others (mode 644)" \
+	read_password "$work/password-644"
+
+printf 're_a_password\n' >"$work/password-640"
+chmod 640 "$work/password-640"
+expect_fails "a password file the group can read is refused" \
+	"is readable by others (mode 640)" \
+	read_password "$work/password-640"
+
+printf '\n' >"$work/password-empty"
+chmod 600 "$work/password-empty"
+expect_fails "an empty password file is refused" \
+	"is empty" \
+	read_password "$work/password-empty"
+
+expect_fails "a password file that is not there is refused" \
+	"cannot read --smtp-password-file" \
+	read_password "$work/absent"
+
+# --- the install record ---------------------------------------------------------
+
+# A record is what a second run compares against. It carries the user and the
+# address, never the password and never a hash of it.
+record=$(run_install "$work/bundle-host" \
+	"domain=example.test admin_email=me@example.test smtp_host=smtp.example.test smtp_port=587 \
+	 smtp_sender=Sibilla smtp_from=noreply@example.test smtp_user=resend smtp_password=re_a_password \
+	 with_test_mail=false acme_email= && state_file=\$state_dir/install.env && record_install && cat \$state_file")
+if printf '%s\n' "$record" | grep -qx 'SMTP_USER=resend' &&
+	printf '%s\n' "$record" | grep -qx 'SMTP_FROM=noreply@example.test' &&
+	printf '%s\n' "$record" | grep -qx 'SMTP_HOST=smtp.example.test'; then
+	report pass "the install record keeps the host, the port, the user and the address"
+else
+	report fail "the install record keeps the host, the port, the user and the address"
+	printf '%s\n' "$record"
+fi
+if printf '%s\n' "$record" | grep -qi 're_a_password'; then
+	report fail "the install record carries no password"
+	printf '%s\n' "$record"
+else
+	report pass "the install record carries no password"
+fi
+
+# A second run with the same arguments changes nothing: every value the record
+# keeps matches, and the password is not one of them.
+same_run=$(run_install "$work/bundle-host" \
+	"domain=example.test admin_email=me@example.test smtp_host=smtp.example.test smtp_port=587 \
+	 smtp_sender=Sibilla smtp_from=noreply@example.test smtp_user=resend with_test_mail=false acme_email= \
+	 state_file=\$state_dir/install.env && record_install && domain=example.test admin_email=me@example.test smtp_host=smtp.example.test \
+	 smtp_port=587 smtp_sender=Sibilla smtp_from=noreply@example.test smtp_user=resend \
+	 with_test_mail=false acme_email= && already_installed && printf same")
+if [ "$same_run" = same ]; then
+	report pass "a second run with the same arguments changes nothing"
+else
+	report fail "a second run with the same arguments changes nothing (got '$same_run')"
+fi
+
+# The same run with another user is a different install.
+other_user=$(run_install "$work/bundle-host" \
+	"domain=example.test admin_email=me@example.test smtp_host=smtp.example.test smtp_port=587 \
+	 smtp_sender=Sibilla smtp_from=noreply@example.test smtp_user=resend with_test_mail=false acme_email= \
+	 state_file=\$state_dir/install.env && record_install && domain=example.test admin_email=me@example.test smtp_host=smtp.example.test \
+	 smtp_port=587 smtp_sender=Sibilla smtp_from=noreply@example.test smtp_user=other \
+	 with_test_mail=false acme_email= && (already_installed || printf changed)")
+if [ "$other_user" = changed ]; then
+	report pass "a second run with another user is a change"
+else
+	report fail "a second run with another user is a change (got '$other_user')"
+fi
+
+# --- a break that always finds the Secret matching ------------------------------
+
+# A smtp_secret_matches that always says yes: a rotated password would never
+# reach the cluster.
+broken=$(broken_install always-matches 's|^smtp_secret_matches() {$|smtp_secret_matches() { return 0;|')
+# The sourced function reads smtp_user and smtp_password; shellcheck cannot see
+# a variable it does not read itself.
+broken_rc=0
+# shellcheck disable=SC1091,SC2034
+(cd "$work/bundle-host" && (set +e; . "$broken/install-functions.sh"; smtp_user=resend; smtp_password=new; smtp_secret_matches) >/dev/null 2>&1) || broken_rc=$?
+if [ "$broken_rc" -eq 0 ]; then
+	report pass "a Secret check that always matches is caught (a rotated password would never be written)"
+else
+	report fail "a Secret check that always matches is caught"
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -26,6 +26,7 @@ spec:
             - "0.0.0.0:1025"
             - "--listen"
             - "0.0.0.0:8025"
+__MAILPIT_AUTH_ARGS__
           ports:
             - containerPort: 1025
               name: smtp
@@ -36,7 +37,7 @@ spec:
               path: /readyz
               port: 8025
             periodSeconds: 2
----
+__MAILPIT_AUTH_VOLUMES__---
 apiVersion: v1
 kind: Service
 metadata:

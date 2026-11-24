@@ -133,14 +133,15 @@ vector:
 auth:
 {{- if .SMTPCA}}
   # A mail server no public authority signs: the auth container verifies it
-  # against this certificate, which is mounted read-only and nowhere else.
+  # against this certificate. SSL_CERT_DIR is the directories Go reads roots
+  # from, so the system's stay and this one is added.
   pod:
     spec:
       containers:
         - name: auth
           env:
-            - name: SSL_CERT_FILE
-              value: /etc/sibilla-smtp-ca/ca.crt
+            - name: SSL_CERT_DIR
+              value: /etc/sibilla-smtp-ca:/etc/ssl/certs
           volumeMounts:
             - name: sibilla-smtp-ca
               mountPath: /etc/sibilla-smtp-ca

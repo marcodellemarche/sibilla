@@ -40,9 +40,6 @@ type fakeServer struct {
 	rejectRcpt string
 	// implicitTLS speaks TLS from the first byte, as port 465 does.
 	implicitTLS bool
-	// startTLSPort is the port the server pretends to listen on, which is what
-	// tells the client whether to use implicit TLS.
-	port int
 
 	// The transcript, in order, and the message the server took.
 	mu       sync.Mutex

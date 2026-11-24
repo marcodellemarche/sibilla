@@ -230,12 +230,17 @@ func TestValuesMountTheMailAuthorityOnlyInTheAuthContainer(t *testing.T) {
 	found := false
 	for _, item := range env {
 		entry, _ := item.(map[string]any)
-		if entry["name"] == "SSL_CERT_FILE" {
-			found = true
+		if entry["name"] != "SSL_CERT_DIR" {
+			continue
+		}
+		found = true
+		// The system's roots stay: only the authority is added.
+		if value, _ := entry["value"].(string); !strings.Contains(value, "/etc/ssl/certs") {
+			t.Errorf("SSL_CERT_DIR = %q, want the system's directories too", value)
 		}
 	}
 	if !found {
-		t.Errorf("SSL_CERT_FILE is not set: %v", env)
+		t.Errorf("SSL_CERT_DIR is not set: %v", env)
 	}
 
 	// Nothing of it reaches the functions: they are the tenant's own code.
