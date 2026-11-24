@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds dist/sibilla-<git describe>.tar.gz: the install script, the manifests,
-# the operator chart, pinned k3s and helm, and our three images as one archive.
+# Builds dist/sibilla-<git describe>-<arch>.tar.gz: the install script, the
+# manifests, the operator chart, pinned k3s and helm, and our three images as one
+# archive. The host's architecture by default, ARCH=amd64 or ARCH=arm64 to choose.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -12,14 +13,41 @@ cache="$here/.cache/dist"
 downloads="$cache/downloads"
 mkdir -p "$downloads" "$here/dist"
 
-version=${SIBILLA_VERSION:-$(cd "$here" && git describe --tags --always --dirty)}
-[ -n "$version" ] || { echo "cannot describe the tree: set SIBILLA_VERSION" >&2; exit 1; }
-name="sibilla-$version"
-work="$cache/$name"
-rm -rf "$work"
-
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'dist: %s\n' "$*" >&2; exit 1; }
+
+# arch is the bundle's architecture in the names the upstream releases use: the
+# host's, unless ARCH asks for the other one.
+host_machine=$(uname -m)
+case "$host_machine" in
+x86_64) host_arch=amd64 ;;
+aarch64) host_arch=arm64 ;;
+*) die "unsupported architecture $host_machine: the bundle is built for amd64 and arm64 only" ;;
+esac
+arch=${ARCH:-$host_arch}
+# The k3s release names its amd64 binary k3s and the arm64 one k3s-arm64.
+# shellcheck disable=SC2153 # the four are pins from versions.env, not locals
+case "$arch" in
+amd64)
+	k3s_asset=k3s
+	k3s_sha256=$K3S_SHA256_AMD64
+	helm_tarball_sha256=$HELM_TARBALL_SHA256_AMD64
+	helm_sha256=$HELM_SHA256_AMD64
+	;;
+arm64)
+	k3s_asset=k3s-arm64
+	k3s_sha256=$K3S_SHA256_ARM64
+	helm_tarball_sha256=$HELM_TARBALL_SHA256_ARM64
+	helm_sha256=$HELM_SHA256_ARM64
+	;;
+*) die "ARCH=$arch: the bundle is built for amd64 and arm64 only" ;;
+esac
+
+version=${SIBILLA_VERSION:-$(cd "$here" && git describe --tags --always --dirty)}
+[ -n "$version" ] || { echo "cannot describe the tree: set SIBILLA_VERSION" >&2; exit 1; }
+name="sibilla-$version-$arch"
+work="$cache/$name"
+rm -rf "$work"
 
 # fetch <url> <sha256> <output>: downloads once and checks the checksum every
 # time, so a cached copy that changed on disk is caught too.
@@ -34,15 +62,19 @@ fetch() {
 	[ "$got" = "$want" ] || die "$(basename "$output") has sha256 $got, the pin is $want"
 }
 
-build_image() { # dockerfile tag
+# build_image <dockerfile> <tag>: the binary is cross-compiled by Go for the
+# bundle's architecture on this host, so neither needs emulation.
+build_image() {
 	note "building $2"
 	docker build -q -f "$1" \
+		--platform linux/"$arch" \
+		--build-arg TARGETARCH="$arch" \
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
 		-t "$2" "$here" >/dev/null || die "cannot build $2"
 }
 
-printf 'building the %s bundle\n' "$version"
+printf 'building the %s bundle for %s\n' "$version" "$arch"
 
 api_image="sibilla.local/sibilla-api:$version"
 router_image="sibilla.local/sibilla-router:$version"
@@ -52,19 +84,19 @@ build_image "$here/deploy/router/Dockerfile" "$router_image"
 build_image "$here/deploy/console/Dockerfile" "$console_image"
 
 note "saving the three images"
-docker save -o "$cache/images.tar" "$api_image" "$router_image" "$console_image" ||
+docker save -o "$cache/images-$arch.tar" "$api_image" "$router_image" "$console_image" ||
 	die "cannot save the images"
 
-fetch "https://github.com/k3s-io/k3s/releases/download/$(printf '%s' "$K3S_VERSION" | sed 's/+/%2B/')/k3s" \
-	"$K3S_SHA256_AMD64" "$downloads/k3s-$K3S_VERSION"
-fetch "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" \
-	"$HELM_TARBALL_SHA256" "$downloads/helm-$HELM_VERSION.tar.gz"
-tar -xzf "$downloads/helm-$HELM_VERSION.tar.gz" -C "$cache" linux-amd64/helm
-mv -f "$cache/linux-amd64/helm" "$cache/helm-$HELM_VERSION"
+fetch "https://github.com/k3s-io/k3s/releases/download/$(printf '%s' "$K3S_VERSION" | sed 's/+/%2B/')/$k3s_asset" \
+	"$k3s_sha256" "$downloads/k3s-$K3S_VERSION-$arch"
+fetch "https://get.helm.sh/helm-$HELM_VERSION-linux-$arch.tar.gz" \
+	"$helm_tarball_sha256" "$downloads/helm-$HELM_VERSION-linux-$arch.tar.gz"
+tar -xzf "$downloads/helm-$HELM_VERSION-linux-$arch.tar.gz" -C "$cache" "linux-$arch/helm"
+mv -f "$cache/linux-$arch/helm" "$cache/helm-$HELM_VERSION-$arch"
 # The pin the install checks is the binary's own, not the tarball's.
-[ "$(sha256sum "$cache/helm-$HELM_VERSION" | cut -d' ' -f1)" = "$HELM_SHA256_AMD64" ] ||
-	die "the helm binary is not the pinned one (sha256 $HELM_SHA256_AMD64)"
-rmdir "$cache/linux-amd64" 2>/dev/null || true
+[ "$(sha256sum "$cache/helm-$HELM_VERSION-$arch" | cut -d' ' -f1)" = "$helm_sha256" ] ||
+	die "the helm binary is not the pinned one (sha256 $helm_sha256)"
+rmdir "$cache/linux-$arch" 2>/dev/null || true
 
 note "building the sibilla CLI for the four platforms"
 "$here/scripts/cli.sh" --bundle "$work"
@@ -80,15 +112,16 @@ install -m 0644 "$here/deploy/charts/cert-manager.tgz" "$work/charts/cert-manage
 for manifest in https.yaml https-certificate.yaml letsencrypt.yaml; do
 	install -m 0644 "$here/deploy/$manifest" "$work/deploy/$manifest"
 done
-install -m 0755 "$downloads/k3s-$K3S_VERSION" "$work/k3s"
-install -m 0755 "$cache/helm-$HELM_VERSION" "$work/helm"
-mv "$cache/images.tar" "$work/images.tar"
+install -m 0755 "$downloads/k3s-$K3S_VERSION-$arch" "$work/k3s"
+install -m 0755 "$cache/helm-$HELM_VERSION-$arch" "$work/helm"
+mv "$cache/images-$arch.tar" "$work/images.tar"
 
-# The install reads the image tags it must find in images.tar from here, so the
-# script and the archive can never disagree about the version.
+# The install reads the image tags it must find in images.tar from here, and the
+# architecture it has to run on, so it can refuse a bundle of the other one.
 cat >"$work/bundle.env" <<EOF
 # Written by make dist: what this bundle holds.
 SIBILLA_BUNDLE_VERSION=$version
+SIBILLA_BUNDLE_ARCH=$arch
 EOF
 
 # The archive's own checksum, so a copy that went wrong on the way is caught

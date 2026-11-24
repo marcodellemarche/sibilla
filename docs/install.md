@@ -1,12 +1,12 @@
 # Install on a server
 
-One command installs the platform on a fresh Ubuntu 24.04 server (amd64): k3s, the community operator, the platform database, the API, the console, the 5432 router and, on a test install, Mailpit. After it, a project can be created through the API and reached from another machine, and the CLI links it and pushes a migration through the router.
+One command installs the platform on a fresh Ubuntu server, 24.04 or 20.04, on amd64 or arm64: k3s, the community operator, the platform database, the API, the console, the 5432 router and, on a test install, Mailpit. After it, a project can be created through the API and reached from another machine, and the CLI links it and pushes a migration through the router.
 
-Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). Upgrades and ARM are not part of the install.
+Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). Upgrades are not part of the install.
 
 ## The bundle
 
-`make dist` builds `dist/sibilla-<git describe>.tar.gz`. It holds:
+`make dist` builds `dist/sibilla-<git describe>-<arch>.tar.gz`, for this machine's architecture by default. `ARCH=amd64` and `ARCH=arm64` build the other one, and the images are cross-compiled by Go, so neither needs emulation. It holds:
 
 | File | What it is |
 |---|---|
@@ -21,10 +21,10 @@ Every host answers on HTTPS, port 443; port 80 only redirects to it. The certifi
 | `cli/sibilla-<os>-<arch>` | the `sibilla` CLI for linux and darwin on amd64 and arm64, in `SHA256SUMS` like every other file |
 | `images.tar` | our three images (API, console, router) as one `docker save` archive |
 | `versions.env` | every pin the install reads |
-| `bundle.env` | the version the bundle was built from, which the image tags carry |
+| `bundle.env` | the version the bundle was built from, which the image tags carry, and its architecture |
 | `SHA256SUMS` | the checksum of each file, checked before anything runs |
 
-Upstream images (Postgres, GoTrue, PostgREST, Realtime, storage, Studio, Envoy, the operator, cert-manager) are not in the bundle: the server pulls them from their registries, at the versions pinned in `deploy/versions.env`.
+A bundle holds one architecture only: its k3s and its helm are the release binaries of that architecture, and `bundle.env` names it. `install.sh` refuses a bundle of another architecture with one line naming both, before it changes anything. Upstream images (Postgres, GoTrue, PostgREST, Realtime, storage, Studio, Envoy, the operator, cert-manager) are not in the bundle: the server pulls them from their registries, at the versions pinned in `deploy/versions.env`, and every one of them has an arm64 variant.
 
 ## The CLI on a laptop
 
@@ -55,7 +55,7 @@ A built folder goes to the project's site with `sibilla deploy <dist>`, which pr
 Copy the bundle to the server, unpack it, run the script:
 
 ```sh
-tar -xzf sibilla-<version>.tar.gz
+tar -xzf sibilla-<version>-<arch>.tar.gz
 sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
   --smtp-host smtp.example.com --smtp-port 587 --smtp-sender Sibilla \
   --acme-email me@example.com
@@ -71,8 +71,48 @@ For a test install with a mail catcher instead of a real SMTP server, pass `--wi
 | `--smtp-host <h>`, `--smtp-port <p>`, `--smtp-sender <name>` | where a project's auth sends mail, when it is not the test catcher |
 | `--acme-email <e>` | get the certificates from Let's Encrypt; it writes to this address about the account |
 | `--tls-cert <file>`, `--tls-key <file>` | a certificate you bring (PEM, chain included) and its key, instead of Let's Encrypt |
+| `--fix-firewall` | let the pod and service networks through this host's firewall, and keep the rules across a reboot |
 
 Every name under the domain must resolve to the server, at the API, the console, the project hosts, the Studio hosts and the site hosts. A wildcard `*.<domain>` record covers the projects, the Studio hosts and the site hosts; the API and console are two more records, or part of the same wildcard.
+
+### The architectures
+
+The bundle is one architecture, and the install refuses the other one before it changes anything. Build the one the server runs:
+
+```sh
+make dist              # this machine's architecture
+make dist ARCH=amd64   # or the other one
+```
+
+The images are cross-compiled by Go, so one machine builds both, with no emulation. Both are checked the same way: k3s and helm against the SHA-256 of that architecture's release binary, the images against what `docker image inspect` reports.
+
+`deploy/versions.env` holds `K3S_SHA256_AMD64` and `K3S_SHA256_ARM64` from k3s's own `sha256sum-amd64.txt` and `sha256sum-arm64.txt`, and for helm both the tarball's checksum (`HELM_TARBALL_SHA256`, `HELM_TARBALL_SHA256_ARM64`) and the binary's (`HELM_SHA256_AMD64`, `HELM_SHA256_ARM64`), because the binary is what ships and what runs.
+
+### Ubuntu 20.04 and cgroup v1
+
+Ubuntu 22.04 and later mount cgroup v2 and need nothing extra. Ubuntu 20.04 boots with cgroup v1, and the kubelet of k3s 1.37 refuses such a host unless its configuration file says `failCgroupV1: false`; there is no flag for it. The install writes `/etc/rancher/k3s/kubelet-cgroup-v1.yaml` with that setting, points k3s at it, and says so in one line. Upgrading the host to 22.04 or later is better: cgroup v1 is on its way out, and the setting is a workaround, not a supported mode.
+
+### The firewall
+
+Oracle's images end the `INPUT` and the `FORWARD` chains with a `REJECT`, so traffic between two pods and from a pod to the host is dropped, and the cluster does not come up. The install reads `iptables -S` before it changes anything: when `INPUT` or `FORWARD` drops or rejects what the pod and service networks (`10.42.0.0/16` and `10.43.0.0/16`) would meet, it stops and prints the commands that let them through.
+
+`--fix-firewall` runs those commands instead: four `ACCEPT` rules, at the top of `INPUT` and of `FORWARD`, one per network. They go into `/etc/sibilla/firewall.sh`, which `sibilla-firewall.service` runs at every boot before k3s starts, and they are saved to `/etc/iptables/rules.v4` too when `iptables-persistent` is in use. It opens no port to the outside and removes or reorders no rule it did not add; running it twice adds nothing.
+
+Docker's own chains are left alone: they only see traffic from the containers it made.
+
+### Oracle Cloud
+
+On an Ampere machine (arm64) in Oracle Cloud:
+
+- build the arm64 bundle, `make dist` on an arm64 machine or `make dist ARCH=arm64` on an amd64 one;
+- open 80 and 443 in the security list of the cloud console, and 5432 too if the databases are to be reached from outside. The instance's own firewall is what the install checks; the security list is in front of it and the install cannot see it;
+- the image ends `INPUT` and `FORWARD` with a `REJECT`, so the install stops until it is run with `--fix-firewall`.
+
+### What is known not to work
+
+- A host on cgroup v1 runs, with `failCgroupV1: false`, but cgroup v1 is not what k3s 1.37 targets: no cgroup v2 features, and no promise that a later k3s still accepts it.
+- A server that already runs a k3s this install did not make is refused. There is no upgrade path from one version of the platform to another yet, and no uninstall beyond taking the server away.
+- The install cannot open the cloud provider's own firewall. On Oracle Cloud that is the security list: without 80 and 443 open there, the platform installs and answers on the server, and nobody outside reaches it. Let's Encrypt then cannot issue either, because it fetches the challenge from the internet.
 
 ## Certificates
 
@@ -90,10 +130,10 @@ A project answers with a valid certificate a few seconds to a minute after it is
 
 The script:
 
-1. Checks the bundle against `SHA256SUMS`, and k3s and helm against their pins.
+1. Checks the bundle against `SHA256SUMS`, that it is the architecture of this machine, and k3s and helm against the pins of that architecture.
 2. Refuses a machine whose k3s it did not make, and one whose port 80, 443 or 5432 is already taken. With `--tls-cert`, refuses a certificate that does not cover the names or does not match the key.
-3. Writes `/etc/sibilla/resolv.conf`, without the host's search domains, and points the kubelet at it.
-4. Installs k3s `v1.37.2+k3s1` as a systemd unit and waits for the node.
+3. Checks the host's firewall, and writes the kubelet's resolv.conf, without the host's search domains.
+4. Installs k3s `v1.37.2+k3s1` as a systemd unit and waits for the node. On a cgroup v1 host it also tells the kubelet to accept it.
 5. Imports `images.tar` into k3s's containerd.
 6. Installs the operator chart, then HTTPS (the redirect on port 80, the read timeout an upload needs, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console, the sites server and the router are ready.
 7. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).

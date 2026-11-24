@@ -198,9 +198,11 @@ wait_ssh() {
 
 bundle_archive() {
 	local archive
-	archive=$(find "$here/dist" -maxdepth 1 -name 'sibilla-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null |
+	# The VM boots the pinned amd64 cloud image, so it installs the amd64 bundle
+	# whatever this host is.
+	archive=$(find "$here/dist" -maxdepth 1 -name 'sibilla-*-amd64.tar.gz' -printf '%T@ %p\n' 2>/dev/null |
 		sort -rn | head -1 | cut -d' ' -f2-)
-	[ -n "$archive" ] || die "no bundle in dist/: run make dist"
+	[ -n "$archive" ] || die "no amd64 bundle in dist/: the VM runs the amd64 image, so run make dist ARCH=amd64"
 	printf '%s' "$archive"
 }
 
