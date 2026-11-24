@@ -7,7 +7,7 @@
 <table class="facts">
   <tbody>
     <tr><th>Ref</th><td class="ref">{{.Project.Ref}}</td></tr>
-    <tr><th>Status</th><td><span class="status status-{{statusKind .Project.Status}}"><i></i>{{statusText .Project.Status}}</span></td></tr>
+    <tr><th>Status</th><td><span class="status status-{{statusKind .Project.Status}}"><i></i>{{statusText .Project.Status}}</span> <span class="muted">({{.Project.Status}})</span></td></tr>
     <tr><th>URL</th><td class="url"><a href="{{.ProjectURL}}">{{.ProjectURL}}</a></td></tr>
     <tr><th>Organization</th><td><code>{{.Project.OrganizationSlug}}</code></td></tr>
   </tbody>
