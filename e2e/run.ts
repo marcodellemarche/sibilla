@@ -29,6 +29,7 @@ const testFiles = [
 	'test/rest.test.ts',
 	'test/storage.test.ts',
 	'test/sites.test.ts',
+	'test/sibilla-deploy.test.ts',
 	'test/realtime.test.ts',
 ]
 
