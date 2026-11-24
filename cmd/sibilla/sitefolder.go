@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"sibilla/internal/config"
 	"sibilla/internal/siterules"
@@ -49,7 +51,7 @@ func scanSiteFolder(folder string) (*siteFolder, error) {
 	}
 
 	found := &siteFolder{}
-	var refused []string
+	refused := &refusals{}
 	var files int
 
 	var walk func(dir, prefix string) error
@@ -63,58 +65,56 @@ func scanSiteFolder(folder string) (*siteFolder, error) {
 		}
 		for _, child := range children {
 			name := child.Name()
-			if name == macStoreFile || strings.HasPrefix(name, macResourceIn) {
-				continue
-			}
 			rel := name
 			if prefix != "" {
 				rel = prefix + "/" + name
 			}
-			full := filepath.Join(dir, name)
+			// The Finder's own files are left out in silence, but only when they
+			// are files: a folder of that name is not one of its leftovers.
+			if child.Type().IsRegular() && (name == macStoreFile || strings.HasPrefix(name, macResourceIn)) {
+				continue
+			}
 
+			cleaned, err := siterules.Clean(rel)
+			if err != nil {
+				// A folder refused by its own name is one entry, not its whole
+				// tree: .git holds thousands of files nobody meant to deploy.
+				refused.add(refusalForPerson(err))
+				continue
+			}
 			if child.IsDir() {
-				if err := walk(full, rel); err != nil {
+				if err := walk(filepath.Join(dir, name), cleaned); err != nil {
 					return err
 				}
 				continue
 			}
-			if !child.Type().IsRegular() {
-				refused = append(refused, rel+" (only regular files can be deployed)")
-				continue
-			}
-			cleaned, err := siterules.Clean(rel)
+
+			file, info, err := openSiteFile(filepath.Join(dir, name), cleaned)
 			if err != nil {
-				refused = append(refused, rel+" ("+refusalReason(err)+")")
-				continue
-			}
-			info, err := child.Info()
-			if err != nil {
-				return &config.Error{
-					Message: fmt.Sprintf("cannot read %s", rel),
-					Hint:    "check the permissions of the built folder",
+				var refusal *config.Error
+				if errors.As(err, &refusal) && refusal.Status == refusedFileStatus {
+					refused.add(refusal.Message)
+					continue
 				}
+				return err
 			}
+			size := info.Size()
+			_ = file.Close()
+
 			files++
-			if files > siterules.MaxFiles {
-				return &config.Error{
-					Message: fmt.Sprintf("the folder holds more than %d files, which is what a deploy takes", siterules.MaxFiles),
-					Hint:    "leave the files the app does not need out of the built folder",
+			switch {
+			case files > siterules.MaxFiles:
+				refused.addOnce("the folder holds more than " + itoa(siterules.MaxFiles) + " files, which is what a deploy takes")
+			case size > siterules.MaxFile:
+				refused.add(fmt.Sprintf("%s is %s, and one file can be at most %s", cleaned, mib(size), mib(siterules.MaxFile)))
+			default:
+				found.bytes += size
+				if found.bytes > siterules.MaxUnpacked {
+					refused.addOnce("the folder is over the " + mib(siterules.MaxUnpacked) + " a deploy takes")
+					continue
 				}
+				found.entries = append(found.entries, siteEntry{path: cleaned, full: filepath.Join(dir, name), size: size})
 			}
-			if info.Size() > siterules.MaxFile {
-				return &config.Error{
-					Message: fmt.Sprintf("%s is %s, and one file can be at most %s", rel, mib(info.Size()), mib(siterules.MaxFile)),
-					Hint:    "leave that file out of the built folder, or split it",
-				}
-			}
-			found.bytes += info.Size()
-			if found.bytes > siterules.MaxUnpacked {
-				return &config.Error{
-					Message: fmt.Sprintf("the folder is over the %s a deploy takes", mib(siterules.MaxUnpacked)),
-					Hint:    "leave the files the app does not need out of the built folder",
-				}
-			}
-			found.entries = append(found.entries, siteEntry{path: cleaned, full: full, size: info.Size()})
 		}
 		return nil
 	}
@@ -122,8 +122,8 @@ func scanSiteFolder(folder string) (*siteFolder, error) {
 	if err := walk(root, ""); err != nil {
 		return nil, err
 	}
-	if len(refused) > 0 {
-		return nil, refusedPaths(refused)
+	if err := refused.error(); err != nil {
+		return nil, err
 	}
 	sort.Slice(found.entries, func(i, j int) bool { return found.entries[i].path < found.entries[j].path })
 
@@ -138,31 +138,61 @@ func scanSiteFolder(folder string) (*siteFolder, error) {
 	}
 }
 
-// refusedPaths is one error for every path the platform would not take, at most
-// ten of them and how many more.
-func refusedPaths(refused []string) error {
+// refusedFileStatus marks the errors openSiteFile returns about one file of the
+// folder, which the scan lists with the rest rather than stopping at.
+const refusedFileStatus = -1
+
+// refusals is the list of paths a deploy cannot take, in the order they were
+// found, with the limits that hold for the whole folder in it once.
+type refusals struct {
+	paths []string
+	once  map[string]bool
+}
+
+func (r *refusals) add(path string) { r.paths = append(r.paths, path) }
+
+// addOnce adds a limit that is about the folder and not a path, so a second file
+// over it does not say the same thing twice.
+func (r *refusals) addOnce(sentence string) {
+	if r.once == nil {
+		r.once = map[string]bool{}
+	}
+	if r.once[sentence] {
+		return
+	}
+	r.once[sentence] = true
+	r.paths = append(r.paths, sentence)
+}
+
+// error is one error for everything the folder cannot give, at most ten entries
+// and then how many more.
+func (r *refusals) error() error {
+	if len(r.paths) == 0 {
+		return nil
+	}
 	const shown = 10
-	listed := refused
+	listed := r.paths
 	more := ""
 	if len(listed) > shown {
 		more = fmt.Sprintf(", and %d more", len(listed)-shown)
 		listed = listed[:shown]
 	}
 	word := "paths"
-	if len(refused) == 1 {
+	if len(r.paths) == 1 {
 		word = "path"
 	}
 	return &config.Error{
-		Message: fmt.Sprintf("the folder holds %d %s a deploy cannot take: %s%s", len(refused), word, strings.Join(listed, ", "), more),
+		Message: fmt.Sprintf("the folder holds %d %s a deploy cannot take: %s%s", len(r.paths), word, strings.Join(listed, ", "), more),
 		Hint:    "remove them from the built folder and run sibilla deploy again",
 	}
 }
 
-// refusalReason is the rule a path broke, without the path it names.
-func refusalReason(err error) string {
+// refusalForPerson is the rule a path broke, in the words of a folder: whoever
+// runs the CLI has no archive to look at.
+func refusalForPerson(err error) string {
 	var refusal *siterules.Refused
 	if errors.As(err, &refusal) {
-		return refusal.Reason
+		return refusal.ForPerson()
 	}
 	return err.Error()
 }
@@ -178,6 +208,39 @@ func mib(bytes int64) string {
 	return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
 }
 
+func itoa(value int) string { return strconv.Itoa(value) }
+
+// openSiteFile opens one file of the folder as a regular file of the size it has,
+// without following a symlink and without blocking on a FIFO: a path can become
+// either between the scan and the archive.
+func openSiteFile(full, shown string) (*os.File, os.FileInfo, error) {
+	file, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, &config.Error{
+			Message: fmt.Sprintf("cannot read %s", shown),
+			Hint:    "check the permissions of the built folder",
+			Status:  refusedFileStatus,
+		}
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, &config.Error{
+			Message: fmt.Sprintf("cannot read %s", shown),
+			Hint:    "check the permissions of the built folder",
+			Status:  refusedFileStatus,
+		}
+	}
+	if !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, nil, &config.Error{
+			Message: shown + ": only regular files can be deployed",
+			Status:  refusedFileStatus,
+		}
+	}
+	return file, info, nil
+}
+
 // errArchiveTooLarge is the compressed body passing its limit while it is
 // written, which is the one limit only the bytes can tell.
 var errArchiveTooLarge = errors.New("the archive is over the limit")
@@ -188,11 +251,11 @@ var errArchiveTooLarge = errors.New("the archive is over the limit")
 func (f *siteFolder) archive() (*os.File, int64, error) {
 	file, err := os.CreateTemp("", "sibilla-site-*.tar.gz")
 	if err != nil {
-		return nil, 0, fmt.Errorf("cannot write the archive: %w", err)
+		return nil, 0, cannotWriteArchive(err)
 	}
 	if err := os.Remove(file.Name()); err != nil {
 		_ = file.Close()
-		return nil, 0, fmt.Errorf("cannot write the archive: %w", err)
+		return nil, 0, cannotWriteArchive(err)
 	}
 
 	bounded := &boundedWriter{w: file, limit: siterules.MaxUpload}
@@ -223,22 +286,32 @@ func (f *siteFolder) archive() (*os.File, int64, error) {
 		return fail(err)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return fail(fmt.Errorf("cannot read the archive back: %w", err))
+		return fail(cannotWriteArchive(err))
 	}
 	return file, bounded.written, nil
 }
 
+// cannotWriteArchive is a temporary file the machine would not write: it is this
+// side that failed, not the folder, and the hint says where.
+func cannotWriteArchive(err error) error {
+	return &config.Error{
+		Message: "cannot write the archive of the folder",
+		Hint:    "free some space in " + os.TempDir() + " and run sibilla deploy again: " + err.Error(),
+	}
+}
+
 // writeSiteEntry writes one file of the folder into the archive, holding one
-// chunk of it at a time.
+// chunk of it at a time. The file is opened again here, so it is checked again:
+// between the scan and now a path can have become a symlink or a FIFO.
 func writeSiteEntry(archive *tar.Writer, entry siteEntry) error {
-	file, err := os.Open(entry.full)
+	file, info, err := openSiteFile(entry.full, entry.path)
 	if err != nil {
-		return &config.Error{
-			Message: fmt.Sprintf("cannot read %s", entry.path),
-			Hint:    "check the permissions of the built folder",
-		}
+		return err
 	}
 	defer file.Close()
+	if info.Size() != entry.size {
+		return changedSize(entry.path)
+	}
 
 	header := &tar.Header{
 		Typeflag: tar.TypeReg,
@@ -256,7 +329,7 @@ func writeSiteEntry(archive *tar.Writer, entry siteEntry) error {
 		if errors.Is(err, io.EOF) {
 			return changedSize(entry.path)
 		}
-		return fmt.Errorf("cannot read %s: %w", entry.path, err)
+		return unreadable(entry.path, err)
 	}
 	if written != entry.size {
 		return changedSize(entry.path)
@@ -268,6 +341,15 @@ func writeSiteEntry(archive *tar.Writer, entry siteEntry) error {
 		return changedSize(entry.path)
 	}
 	return nil
+}
+
+// unreadable is a file the folder would not give back, which is the folder's
+// failure and not the archive's: they are two different machines.
+func unreadable(path string, err error) error {
+	return &config.Error{
+		Message: fmt.Sprintf("cannot read %s", path),
+		Hint:    "check the permissions of the built folder: " + err.Error(),
+	}
 }
 
 // changedSize is the error of a file that is not the size it was when the folder

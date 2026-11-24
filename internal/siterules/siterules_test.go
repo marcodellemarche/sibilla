@@ -73,3 +73,51 @@ func TestRefusedNamesThePath(t *testing.T) {
 		t.Errorf("the message %q does not name the path", err.Error())
 	}
 }
+
+// The API's messages talk about the archive it walks, and they do not change.
+// The CLI's talk about the folder a person built, which is all they have.
+func TestForPersonSaysTheSameRuleWithoutTheArchive(t *testing.T) {
+	_, err := Clean("assets/.env")
+	if err == nil {
+		t.Fatal("a dot file was accepted")
+	}
+	var refusal *Refused
+	if !errors.As(err, &refusal) {
+		t.Fatalf("the refusal is %T", err)
+	}
+	if !strings.Contains(refusal.Error(), "the archive") {
+		t.Errorf("the API's message is %q, which is not about an archive", refusal.Error())
+	}
+	if strings.Contains(refusal.ForPerson(), "archive") {
+		t.Errorf("the CLI's message is %q, which talks about an archive", refusal.ForPerson())
+	}
+	if !strings.HasPrefix(refusal.ForPerson(), "assets/.env: ") {
+		t.Errorf("the CLI's message is %q, which does not name the path first", refusal.ForPerson())
+	}
+}
+
+// Every refusal has a message for a person, and none of them mentions the
+// archive the person never made.
+func TestEveryRefusalHasAWordingForAPerson(t *testing.T) {
+	for _, path := range []string{
+		"", "/index.html", `a\b`, "a\x00b", "a//b", "../x", "assets/.env",
+		"_sibilla/enter", "a/./b", strings.Repeat("a", MaxPath+1), "a\xffb", "./",
+	} {
+		_, err := Clean(path)
+		if err == nil {
+			t.Errorf("%q was accepted", path)
+			continue
+		}
+		var refusal *Refused
+		if !errors.As(err, &refusal) {
+			t.Errorf("%q failed with %T", path, err)
+			continue
+		}
+		if refusal.Person == "" {
+			t.Errorf("%q has no wording for a person", path)
+		}
+		if strings.Contains(refusal.ForPerson(), "archive") {
+			t.Errorf("%q reads %q to a person, which talks about an archive", path, refusal.ForPerson())
+		}
+	}
+}

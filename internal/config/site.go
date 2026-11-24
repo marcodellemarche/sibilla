@@ -47,25 +47,12 @@ func sitePath(ref, suffix string) string {
 // deploy makes before it sends a byte: a project that is not ready, a token that
 // is not valid and a platform without site deploys are all refused here.
 func (c *Client) Site(ref string) (Site, error) {
-	request, err := http.NewRequest(http.MethodGet, c.BaseURL+sitePath(ref, ""), nil)
-	if err != nil {
-		return Site{}, &Error{Message: fmt.Sprintf("cannot build the request to %s", c.BaseURL)}
-	}
-	request.Header.Set("Authorization", "Bearer "+c.token)
-	request.Header.Set("Accept", "application/json")
-
-	response, err := c.http.Do(request)
-	if err != nil {
-		return Site{}, c.transportError(err)
-	}
-	answer, err := c.readSiteAnswer(response, false)
+	var site Site
+	err := c.callSite(ref, siteCall{method: http.MethodGet}, func(answer []byte) error {
+		return json.Unmarshal(answer, &site)
+	})
 	if err != nil {
 		return Site{}, err
-	}
-
-	var site Site
-	if err := json.Unmarshal(answer, &site); err != nil {
-		return Site{}, c.notAPlatform("its answer is not JSON: " + firstLine(answer))
 	}
 	return site, nil
 }
@@ -76,73 +63,160 @@ func (c *Client) DeploySite(ref string, archive *os.File, size int64) (SiteDeplo
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return SiteDeploy{}, fmt.Errorf("read the archive again: %w", err)
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	watchdog := newUploadWatchdog(c.stall, c.answer, cancel)
-	defer watchdog.stop()
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+sitePath(ref, "/deploys"),
-		&watchedBody{file: archive, watchdog: watchdog})
-	if err != nil {
-		return SiteDeploy{}, &Error{Message: fmt.Sprintf("cannot build the request to %s", c.BaseURL)}
-	}
-	request.ContentLength = size
-	request.Header.Set("Authorization", "Bearer "+c.token)
-	request.Header.Set("Content-Type", "application/gzip")
-	request.Header.Set("Accept", "application/json")
-
-	response, err := c.site.Do(request)
-	if err != nil {
-		return SiteDeploy{}, watchdog.uploadError(err, c)
-	}
-	answer, err := c.readSiteAnswer(response, watchdog.sentBody())
-	if err != nil {
-		return SiteDeploy{}, err
-	}
-
-	var deploy SiteDeploy
-	if err := json.Unmarshal(answer, &deploy); err != nil {
-		return SiteDeploy{}, c.notAPlatform("its answer is not JSON: " + firstLine(answer))
-	}
-	return deploy, nil
+	return c.deployAnswer(ref, siteCall{
+		method:          http.MethodPost,
+		suffix:          "/deploys",
+		body:            archive,
+		contentLength:   size,
+		contentType:     "application/gzip",
+		upload:          true,
+		mayHaveHappened: "the deploy may be live",
+	})
 }
 
 // RollbackSite makes an earlier deploy live. A number below 1 asks for the deploy
-// before the live one.
+// before the live one. It is a small request, so it is under the ordinary timeout,
+// and a failure after it was sent says the rollback may have happened.
 func (c *Client) RollbackSite(ref string, number int) (SiteDeploy, error) {
 	body := []byte("{}")
 	if number > 0 {
 		body = []byte(fmt.Sprintf(`{"number":%d}`, number))
 	}
-	request, err := http.NewRequest(http.MethodPost, c.BaseURL+sitePath(ref, "/rollback"), bytes.NewReader(body))
-	if err != nil {
-		return SiteDeploy{}, &Error{Message: fmt.Sprintf("cannot build the request to %s", c.BaseURL)}
-	}
-	request.Header.Set("Authorization", "Bearer "+c.token)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
+	return c.deployAnswer(ref, siteCall{
+		method:          http.MethodPost,
+		suffix:          "/rollback",
+		body:            bytes.NewReader(body),
+		contentLength:   int64(len(body)),
+		contentType:     "application/json",
+		mayHaveHappened: "the rollback may have happened",
+	})
+}
 
-	response, err := c.site.Do(request)
-	if err != nil {
-		return SiteDeploy{}, c.transportError(err)
-	}
-	answer, err := c.readSiteAnswer(response, true)
+// siteCall is one request to the site routes: what it sends, and what a failure
+// after it was sent says.
+type siteCall struct {
+	method        string
+	suffix        string
+	body          io.Reader
+	contentLength int64
+	contentType   string
+	// upload is true for a deploy: its body is watched byte by byte instead of
+	// being under the ordinary timeout.
+	upload bool
+	// mayHaveHappened is what a failure after the request went out says, because
+	// a deploy and a rollback both change something.
+	mayHaveHappened string
+}
+
+// deployAnswer runs one of the two write routes and reads the deploy it answers.
+func (c *Client) deployAnswer(ref string, call siteCall) (SiteDeploy, error) {
+	var deploy SiteDeploy
+	err := c.callSite(ref, call, func(answer []byte) error {
+		if err := json.Unmarshal(answer, &deploy); err != nil {
+			return err
+		}
+		// A 2xx that does not name the deploy it made is not a success: the
+		// caller cannot print where the site is live.
+		if deploy.Number < 1 || deploy.URL == "" {
+			return errNotADeploy
+		}
+		return nil
+	})
 	if err != nil {
 		return SiteDeploy{}, err
-	}
-
-	var deploy SiteDeploy
-	if err := json.Unmarshal(answer, &deploy); err != nil {
-		return SiteDeploy{}, c.notAPlatform("its answer is not JSON: " + firstLine(answer))
 	}
 	return deploy, nil
 }
 
+// errNotADeploy is a 2xx that is not the deploy the route promises.
+var errNotADeploy = errors.New("the answer is not a deploy")
+
+// callSite builds, sends and decodes one request to the site routes, and turns
+// everything that is not a success into an error with the right words for it.
+func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) error {
+	var (
+		request *http.Request
+		err     error
+		client  = c.requestClient()
+		watch   *uploadWatchdog
+	)
+	url := c.BaseURL + sitePath(ref, call.suffix)
+
+	if call.upload {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		watch = newUploadWatchdog(c.Stall, c.Answer, cancel)
+		defer watch.stop()
+		request, err = http.NewRequestWithContext(ctx, call.method, url, &watchedBody{file: call.body.(*os.File), watchdog: watch})
+		client = c.uploadClient()
+	} else {
+		request, err = http.NewRequest(call.method, url, call.body)
+	}
+	if err != nil {
+		return &Error{Message: fmt.Sprintf("cannot build the request to %s", c.BaseURL)}
+	}
+	request.ContentLength = call.contentLength
+	request.Header.Set("Authorization", "Bearer "+c.token)
+	request.Header.Set("Accept", "application/json")
+	if call.contentType != "" {
+		request.Header.Set("Content-Type", call.contentType)
+	}
+
+	response, err := client.Do(request)
+	if err != nil {
+		if watch != nil {
+			return watch.uploadError(err, c)
+		}
+		return c.writeError(err, call.mayHaveHappened)
+	}
+	sent := watch == nil || watch.sentBody()
+	answer, err := c.readSiteAnswer(response, sent, call.mayHaveHappened)
+	if err != nil {
+		return err
+	}
+
+	if err := decode(answer); err != nil {
+		if errors.Is(err, errNotADeploy) {
+			return &Error{
+				Message: fmt.Sprintf("%s answered a %s that is not a deploy", c.BaseURL, http.StatusText(response.StatusCode)),
+				Hint:    mayHaveHappenedHint(call.mayHaveHappened),
+			}
+		}
+		if sent {
+			return &Error{
+				Message: fmt.Sprintf("%s answered %s, which is not a deploy", c.BaseURL, response.Status),
+				Hint:    mayHaveHappenedHint(call.mayHaveHappened),
+			}
+		}
+		return c.notAPlatform("its answer is not JSON: " + firstLine(answer))
+	}
+	return nil
+}
+
+// mayHaveHappenedHint is the second line of a failure whose write may have landed.
+func mayHaveHappenedHint(what string) string {
+	if what == "" {
+		return "try again in a minute, or ask whoever runs the platform"
+	}
+	return what + ": open the project's site to check"
+}
+
+// writeError is the failure of a write that is not an upload: a timeout cannot
+// tell whether the request arrived, so it says the change may have happened.
+func (c *Client) writeError(err error, mayHaveHappened string) error {
+	var timeout interface{ Timeout() bool }
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return &Error{
+			Message: fmt.Sprintf("%s did not answer in time", c.BaseURL),
+			Hint:    mayHaveHappenedHint(mayHaveHappened),
+		}
+	}
+	return c.transportError(err)
+}
+
 // readSiteAnswer reads one of the site routes' answers and turns everything that
-// is not a success into an error. A refusal the platform wrote is shown with its
-// own message; a server that is not this platform, or a redirect, never is.
-func (c *Client) readSiteAnswer(response *http.Response, sent bool) ([]byte, error) {
+// is not a success into an error.
+func (c *Client) readSiteAnswer(response *http.Response, sent bool, mayHaveHappened string) ([]byte, error) {
 	defer response.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
 	if err != nil {
@@ -164,7 +238,7 @@ func (c *Client) readSiteAnswer(response *http.Response, sent bool) ([]byte, err
 	case sent:
 		return nil, &Error{
 			Message: fmt.Sprintf("%s answered %s", c.BaseURL, response.Status),
-			Hint:    "the deploy may be live: open the project's site to check",
+			Hint:    mayHaveHappenedHint(mayHaveHappened),
 			Status:  response.StatusCode,
 		}
 	default:
@@ -177,22 +251,36 @@ func (c *Client) readSiteAnswer(response *http.Response, sent bool) ([]byte, err
 }
 
 // platformRefusal is the platform's own message for a request it refused, which
-// is what a person can act on. One with no message of ours in it is a server that
-// is not this platform's API.
+// is what a person can act on. A 404 with no message of ours is a platform older
+// than site deploys; another one is a server that is not this API.
 func (c *Client) platformRefusal(status int, answer []byte) error {
 	var refusal struct {
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(answer, &refusal); err != nil || refusal.Message == "" {
+		if status == http.StatusNotFound {
+			return c.noSiteDeploys()
+		}
 		return c.notAPlatform(fmt.Sprintf("it answered %s", http.StatusText(status)))
 	}
 	return &Error{Message: refusal.Message, Status: status}
 }
 
+
+// noSiteDeploys is a platform whose API answered, but which has no site routes:
+// it is older than site deploys.
+func (c *Client) noSiteDeploys() error {
+	return &Error{
+		Message: fmt.Sprintf("%s has no site deploys", c.address.APIHost()),
+		Hint:    "ask whoever runs it to upgrade the platform, then try again",
+		Status:  http.StatusNotFound,
+	}
+}
+
 // watchedBody is the archive as the request sends it, telling the watchdog that
 // a byte moved and when the last one did.
 type watchedBody struct {
-	file     *os.File
+	file     io.Reader
 	watchdog *uploadWatchdog
 }
 

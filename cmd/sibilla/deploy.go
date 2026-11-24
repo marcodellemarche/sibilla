@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -39,15 +40,12 @@ func (c *cli) deploySite(args []string) int {
 	}
 	folder := parsed.positionals[0]
 
+	// Everything a person can fix without the platform comes first, so a folder
+	// the platform would refuse costs no request at all.
 	signedIn, err := c.session()
 	if err != nil {
 		return c.fail(err)
 	}
-	project, err := c.siteProject(signedIn, parsed.value("--project"))
-	if err != nil {
-		return c.fail(err)
-	}
-
 	if info, err := os.Stat(folder); err != nil {
 		return c.fail(&config.Error{
 			Message: fmt.Sprintf("cannot read %s", folder),
@@ -65,10 +63,15 @@ func (c *cli) deploySite(args []string) int {
 		return c.fail(err)
 	}
 
+	project, err := c.siteProject(signedIn, parsed.value("--project"), "deploy")
+	if err != nil {
+		return c.fail(err)
+	}
+
 	// The check before the upload: a project that is not ready, a token that is
 	// not valid and a platform without site deploys are all refused here.
 	if _, err := signedIn.client.Site(project.Ref); err != nil {
-		return c.fail(err)
+		return c.fail(notReady(err, project))
 	}
 
 	archive, size, err := files.archive()
@@ -133,14 +136,14 @@ func (c *cli) rollbackSite(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	project, err := c.siteProject(signedIn, parsed.value("--project"))
+	project, err := c.siteProject(signedIn, parsed.value("--project"), "rollback")
 	if err != nil {
 		return c.fail(err)
 	}
 
 	deploy, err := signedIn.client.RollbackSite(project.Ref, number)
 	if err != nil {
-		return c.fail(withRollbackHint(err))
+		return c.fail(withRollbackHint(notReady(err, project)))
 	}
 
 	if c.json() {
@@ -154,6 +157,25 @@ func (c *cli) rollbackSite(args []string) int {
 	}
 	c.t.Success(fmt.Sprintf("%s (deploy %d) is live at %s", project.Name, deploy.Number, deploy.URL))
 	return exitOK
+}
+
+// notReady is the 409 of a project that is not healthy, in the design system's
+// words: the platform says it in its own, with the ref and the status code, and
+// a person waiting for an install wants the project's name and what to do.
+func notReady(err error, project config.Project) error {
+	var refusal *config.Error
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusConflict {
+		return err
+	}
+	// The platform's other 409s are a deploy that is live already and one that
+	// is not there, which keep their own message.
+	if !strings.Contains(refusal.Message, "not ready") && !strings.Contains(refusal.Message, "cannot be changed") {
+		return err
+	}
+	return &config.Error{
+		Message: fmt.Sprintf("the project %s (%s) is not ready yet", project.Name, project.Ref),
+		Hint:    "run sibilla projects to watch it, or wait a minute and try again",
+	}
 }
 
 // deployNumber reads the number a rollback names: a whole number from 1.
@@ -184,7 +206,7 @@ func withRollbackHint(err error) error {
 	case strings.Contains(refusal.Message, "does not exist"):
 		return &config.Error{
 			Message: refusal.Message,
-			Hint:    "run sibilla projects, open the project's site in the console and look at its deploys",
+			Hint:    "run sibilla rollback with no number to go back one deploy",
 		}
 	case strings.Contains(refusal.Message, "is live already"):
 		return &config.Error{
@@ -197,13 +219,13 @@ func withRollbackHint(err error) error {
 
 // siteProject is the project a site command acts on: --project by exact ref, else
 // by exact name, else the linked one.
-func (c *cli) siteProject(signedIn session, wanted string) (config.Project, error) {
+func (c *cli) siteProject(signedIn session, wanted, command string) (config.Project, error) {
 	projects, err := signedIn.client.Projects()
 	if err != nil {
 		return config.Project{}, err
 	}
 	if wanted != "" {
-		ref, err := findProject(projects, wanted, "deploy")
+		ref, err := findProject(projects, wanted, command)
 		if err != nil {
 			return config.Project{}, err
 		}

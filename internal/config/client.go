@@ -29,17 +29,36 @@ type Client struct {
 	address Address
 	// BaseURL is where the API answers, api.<host> unless a test says otherwise.
 	BaseURL string
-	token   string
-	http    *http.Client
-	// site is the client of the site routes: no timeout of its own, because an
-	// upload is watched byte by byte instead, and the same refusal to follow a
-	// redirect.
-	site *http.Client
-	// timeout, stall and answer are the client's three limits, which a test
+	// Timeout, Stall and Answer are the client's three limits, which a test
 	// shrinks: the ordinary request, and the upload's two.
-	timeout time.Duration
-	stall   time.Duration
-	answer  time.Duration
+	Timeout   time.Duration
+	Stall     time.Duration
+	Answer    time.Duration
+	token     string
+	transport *http.Transport
+}
+
+// requestClient is the client of an ordinary request: the shared transport and
+// the ordinary timeout.
+func (c *Client) requestClient() *http.Client {
+	return &http.Client{
+		Transport: c.transport,
+		Timeout:   c.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// uploadClient is the client of an upload: no timeout of its own, because the
+// body is watched byte by byte instead.
+func (c *Client) uploadClient() *http.Client {
+	return &http.Client{
+		Transport: c.transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // NewClient builds the client of a platform. caPath, when it is not empty, is a
@@ -64,39 +83,14 @@ func NewClient(address Address, token, caPath string) (*Client, error) {
 		Proxy:           http.ProxyFromEnvironment,
 	}
 	return &Client{
-		address: address,
-		BaseURL: address.API(),
-		token:   token,
-		timeout: requestTimeout,
-		stall:   uploadStall,
-		answer:  uploadAnswer,
-		http: &http.Client{
-			Transport: transport,
-			Timeout:   requestTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		site: &http.Client{
-			Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		address:   address,
+		BaseURL:   address.API(),
+		Timeout:   requestTimeout,
+		Stall:     uploadStall,
+		Answer:    uploadAnswer,
+		token:     token,
+		transport: transport,
 	}, nil
-}
-
-// SetUploadTimeouts replaces the upload's two limits, which is what a test that
-// cannot wait a minute does.
-func (c *Client) SetUploadTimeouts(stall, answer time.Duration) {
-	c.stall, c.answer = stall, answer
-}
-
-// SetRequestTimeout replaces the ordinary request timeout, so a test can prove
-// that an upload is not under it.
-func (c *Client) SetRequestTimeout(timeout time.Duration) {
-	c.timeout = timeout
-	c.http.Timeout = timeout
 }
 
 // Error is a request the platform refused or did not answer. Message is what
@@ -155,7 +149,7 @@ func (c *Client) get(path string, into any) error {
 	request.Header.Set("Authorization", "Bearer "+c.token)
 	request.Header.Set("Accept", "application/json")
 
-	response, err := c.http.Do(request)
+	response, err := c.requestClient().Do(request)
 	if err != nil {
 		return c.transportError(err)
 	}

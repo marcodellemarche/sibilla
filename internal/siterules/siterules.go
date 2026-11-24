@@ -31,11 +31,13 @@ const (
 	ReservedPath = "_sibilla"
 )
 
-// Refused is a path the platform does not store, and the reason. Its message is
-// what the API answers and what the CLI prints, so both say the same thing.
+// Refused is a path the platform does not store. Reason is what the API answers,
+// in the words of an archive; Person is the same rule in the words of a folder,
+// which is what the CLI prints, because whoever runs it has no archive.
 type Refused struct {
 	Path   string
 	Reason string
+	Person string
 }
 
 func (r *Refused) Error() string {
@@ -45,35 +47,50 @@ func (r *Refused) Error() string {
 	return r.Path + ": " + r.Reason
 }
 
-func refuse(where, reason string) error { return &Refused{Path: where, Reason: reason} }
+// ForPerson is the refusal as the CLI prints it.
+func (r *Refused) ForPerson() string {
+	reason := r.Person
+	if reason == "" {
+		reason = r.Reason
+	}
+	if r.Path == "" {
+		return reason
+	}
+	return r.Path + ": " + reason
+}
+
+func refuse(where, reason, person string) error {
+	return &Refused{Path: where, Reason: reason, Person: person}
+}
 
 // Clean returns an entry's path as it is stored, and the reason it is refused. A
 // leading ./ is dropped; everything else has to be a plain relative path under
 // the site's root.
 func Clean(name string) (string, error) {
 	if name == "" {
-		return "", refuse("", "an entry of the archive has no name")
+		return "", refuse("", "an entry of the archive has no name", "a file in the folder has no name")
 	}
 	if len(name) > MaxPath {
-		return "", refuse("", "a path in the archive is longer than "+itoa(MaxPath)+" bytes")
+		return "", refuse("", "a path in the archive is longer than "+itoa(MaxPath)+" bytes",
+			"a path is longer than "+itoa(MaxPath)+" bytes")
 	}
 	if !utf8.ValidString(name) {
-		return "", refuse("", "a path in the archive is not valid UTF-8")
+		return "", refuse("", "a path in the archive is not valid UTF-8", "a path is not valid UTF-8")
 	}
 	cleaned := strings.TrimPrefix(name, "./")
 	cleaned = strings.TrimSuffix(cleaned, "/")
 	if cleaned == "" {
-		return "", refuse(name, "the archive's root is not a file")
+		return "", refuse(name, "the archive's root is not a file", "the folder itself is not a file")
 	}
 	if strings.HasPrefix(cleaned, "/") {
-		return "", refuse(cleaned, "a path in the archive cannot be absolute")
+		return "", refuse(cleaned, "a path in the archive cannot be absolute", "a path cannot be absolute")
 	}
 	if strings.Contains(cleaned, "\\") {
-		return "", refuse(cleaned, "a path in the archive cannot hold a backslash")
+		return "", refuse(cleaned, "a path in the archive cannot hold a backslash", "a path cannot hold a backslash")
 	}
 	for _, r := range cleaned {
 		if r < 0x20 || r == 0x7f {
-			return "", refuse(cleaned, "a path in the archive cannot hold a control character")
+			return "", refuse(cleaned, "a path in the archive cannot hold a control character", "a path cannot hold a control character")
 		}
 	}
 
@@ -81,23 +98,25 @@ func Clean(name string) (string, error) {
 	for i, segment := range segments {
 		switch segment {
 		case "":
-			return "", refuse(cleaned, "a path in the archive cannot hold an empty segment")
+			return "", refuse(cleaned, "a path in the archive cannot hold an empty segment", "a path cannot hold an empty segment")
 		case ".", "..":
-			return "", refuse(cleaned, "a path in the archive cannot climb out of it")
+			return "", refuse(cleaned, "a path in the archive cannot climb out of it", "a path cannot climb out of the folder")
 		}
 		// A dot file in a built folder is a leftover (.env, .git). Only
 		// .well-known at the root is meant to be public.
 		if strings.HasPrefix(segment, ".") && !(i == 0 && segment == ".well-known") {
-			return "", refuse(cleaned, "a path in the archive cannot hold a segment starting with a dot")
+			return "", refuse(cleaned, "a path in the archive cannot hold a segment starting with a dot",
+				"a deploy cannot hold a file or a folder whose name starts with a dot")
 		}
 	}
 	if segments[0] == ReservedPath {
-		return "", refuse(cleaned, "the folder "+ReservedPath+" belongs to the platform")
+		return "", refuse(cleaned, "the folder "+ReservedPath+" belongs to the platform",
+			"the folder "+ReservedPath+" belongs to the platform")
 	}
 	// path.Clean would collapse these; the checks above refuse them instead of
 	// silently storing one path for two entries.
 	if path.Clean(cleaned) != cleaned {
-		return "", refuse(cleaned, "a path in the archive must be spelled plainly")
+		return "", refuse(cleaned, "a path in the archive must be spelled plainly", "a path must be spelled plainly")
 	}
 	return cleaned, nil
 }

@@ -423,7 +423,7 @@ func TestDeployRefusesBeforeTheUpload(t *testing.T) {
 		{
 			name:  "the platform's own folder",
 			files: map[string]string{"index.html": "x", "_sibilla/enter": "x"},
-			want:  "_sibilla/enter",
+			want:  "_sibilla",
 		},
 		{
 			name:  "a symlink",
@@ -501,10 +501,14 @@ func TestDeployRefusesEveryPathInOneError(t *testing.T) {
 	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitFailure {
 		t.Fatalf("exit = %d, want 1", code)
 	}
-	for _, name := range []string{".env", ".git", "assets/.DS-Store-other", "_sibilla/x"} {
+	// A folder is named once, as the folder, not by its files.
+	for _, name := range []string{".env", ".git", "assets/.DS-Store-other", "_sibilla"} {
 		if !strings.Contains(h.stderr(), name) {
 			t.Errorf("the error does not name %s: %s", name, h.stderr())
 		}
+	}
+	if strings.Contains(h.stderr(), "_sibilla/x") {
+		t.Errorf("the error walks the platform's own folder: %s", h.stderr())
 	}
 }
 
@@ -572,9 +576,9 @@ func TestDeployAsksTheSiteFirstAndStopsOnARefusal(t *testing.T) {
 		refusal siteRefusal
 		want    string
 	}{
-		{"a project that is not ready", siteRefusal{status: http.StatusConflict, message: "project " + testProjectRef + " is coming up, its site cannot be changed"}, "is coming up"},
+		{"a project that is not ready", siteRefusal{status: http.StatusConflict, message: "project " + testProjectRef + " is COMING_UP, its site cannot be changed"}, "the project notes (" + testProjectRef + ") is not ready yet"},
 		{"a token that is not valid", siteRefusal{status: http.StatusUnauthorized, message: "invalid token"}, "refused the access token"},
-		{"a platform without site deploys", siteRefusal{status: http.StatusNotFound, raw: "404 page not found"}, "did not answer as a Sibilla platform"},
+		{"a platform without site deploys", siteRefusal{status: http.StatusNotFound, raw: "404 page not found"}, "has no site deploys"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -690,7 +694,7 @@ func TestDeployCleansControlCharactersOutOfThePlatformsMessage(t *testing.T) {
 func TestDeployUploadsPastTheOrdinaryRequestTimeout(t *testing.T) {
 	h := newSiteHarness(t)
 	h.tuneClient = func(client *config.Client) {
-		client.SetRequestTimeout(20 * time.Millisecond)
+		client.Timeout = 20 * time.Millisecond
 	}
 	h.delays["POST /platform/projects/"+testProjectRef+"/site/deploys"] = 150 * time.Millisecond
 	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
@@ -702,7 +706,8 @@ func TestDeployUploadsPastTheOrdinaryRequestTimeout(t *testing.T) {
 func TestDeployFailsWhenTheAnswerNeverComes(t *testing.T) {
 	h := newSiteHarness(t)
 	h.tuneClient = func(client *config.Client) {
-		client.SetUploadTimeouts(60*time.Millisecond, 120*time.Millisecond)
+		client.Stall = 60 * time.Millisecond
+		client.Answer = 120 * time.Millisecond
 	}
 	h.delays["POST /platform/projects/"+testProjectRef+"/site/deploys"] = 2 * time.Second
 	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
