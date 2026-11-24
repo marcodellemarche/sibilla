@@ -108,6 +108,11 @@ function Overview({ ref }: { ref: string }): ReactNode {
 								</a>
 							)}
 						</p>
+						{live === undefined && (
+							<p className="muted">
+								Deploy a built folder with <span className="mono">sibilla deploy ./dist</span>.
+							</p>
+						)}
 						<dl className="facts">
 							<dt>Live deploy</dt>
 							<dd>{live === undefined ? '—' : live.number}</dd>

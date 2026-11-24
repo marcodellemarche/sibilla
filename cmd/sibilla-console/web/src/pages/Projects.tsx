@@ -145,11 +145,17 @@ function ProjectRow({ project }: { project: Project }): ReactNode {
 						{hostOf(site.data.url)}
 					</a>
 				) : (
-					<span className="muted">No site yet</span>
+					<span className="muted">{site.isError ? '—' : 'No site yet'}</span>
 				)}
 			</td>
 			<td className="when">
-				{live !== undefined ? relativeTime(live.created_at, new Date()) : <span className="muted">Never</span>}
+				{live !== undefined ? (
+					relativeTime(live.created_at, new Date())
+				) : (
+					// A site that could not be read says nothing about the deploys, so
+					// its last deploy is a dash and not "Never".
+					<span className="muted">{site.isError ? '—' : 'Never'}</span>
+				)}
 			</td>
 		</tr>
 	)
