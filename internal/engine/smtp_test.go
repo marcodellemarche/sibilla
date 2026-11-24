@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,7 +11,9 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // smtpConfig is devConfig with credentials, the way the install sets them.
@@ -494,5 +497,29 @@ func TestTheMailSecretHoldsOnlyWhatItSays(t *testing.T) {
 	}
 	if secret.Type != corev1.SecretTypeOpaque && secret.Type != "" {
 		t.Errorf("the Secret is of type %q", secret.Type)
+	}
+}
+
+// A project's auth reads the Secret at start, so it has to be there before the
+// release that rolls the auth pod: Create stops on the Secret, before Helm.
+func TestCreateStopsWhenTheMailSecretCannotBeWritten(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	engine := testEngine(t, smtpConfig())
+	client := fake.NewClientset()
+	// Only the mail Secret is refused: the TLS one Create writes first goes in.
+	client.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.CreateAction).GetObject().(*corev1.Secret).Name != SMTPSecretName {
+			return false, nil, nil
+		}
+		return true, nil, errors.New("the API server refused it")
+	})
+	engine.clientset = client
+
+	err := engine.Create(context.Background(), ref, CreateParams{SyncToken: "sbsync_test_token_000000000000000000000"})
+	if err == nil {
+		t.Fatal("Create went on with no mail credentials")
+	}
+	if !strings.Contains(err.Error(), "mail credentials") {
+		t.Errorf("Create failed with %v, want the mail credentials", err)
 	}
 }
