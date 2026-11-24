@@ -12,7 +12,7 @@ export type Section = {
 	kind: SectionKind
 }
 
-export type MenuGroup = { label: string; sections: Section[] }
+type MenuGroup = { label: string; sections: Section[] }
 
 export const menu: MenuGroup[] = [
 	{
@@ -33,11 +33,6 @@ export const menu: MenuGroup[] = [
 		],
 	},
 ]
-
-/** everySection is the menu's sections in one list. */
-export function everySection(): Section[] {
-	return menu.flatMap((group) => group.sections)
-}
 
 /** pagePath is the address of a section of one project. */
 export function pagePath(ref: string, section: Section): string {

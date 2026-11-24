@@ -3,7 +3,9 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { everySection, menu, pagePath, studioPath } from './sections.ts'
+import { menu, pagePath, studioPath } from './sections.ts'
+
+const everySection = () => menu.flatMap((group) => group.sections)
 
 const ref = 'kxwqnbrmtzvphlgdacfe'
 

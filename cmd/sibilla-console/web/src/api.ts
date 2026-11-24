@@ -104,7 +104,7 @@ export type Project = {
 export type Organization = { id: string; name: string }
 
 /** key is one element of GET /v1/projects/{ref}/api-keys, secret keys removed. */
-export type Key = { name: string; type: string; api_key: string | null }
+type Key = { name: string; type: string; api_key: string | null }
 
 /** deploy is one element of the site's answer. */
 export type Deploy = {
