@@ -48,7 +48,6 @@ kubelet_cgroup_v1_file=/etc/rancher/k3s/kubelet-cgroup-v1.yaml
 pod_network=10.42.0.0/16
 service_network=10.43.0.0/16
 systemd_dir=/etc/systemd/system
-iptables_rules_file=/etc/iptables/rules.v4
 
 # The image tags the bundle carries, from bundle.env, and the URLs the summary
 # prints; main sets them.
@@ -241,12 +240,36 @@ refuse_foreign_k3s() {
 	fi
 }
 
+# host_listeners <port>: the sockets that would fight the platform for a port. One
+# bound to another interface, as Tailscale's are, keeps its port there.
+host_listeners() {
+	ss -Hltnp "sport = :$1" 2>/dev/null | awk -v main="$(main_device)" '
+		match($4, /%[^:]+/) {
+			device = substr($4, RSTART + 1, RLENGTH - 1)
+			if (device != main && device != "lo") next
+		}
+		{ print }'
+}
+
+# device_listeners <port>: the other interfaces something listens on.
+device_listeners() {
+	ss -Hltn "sport = :$1" 2>/dev/null | awk -v main="$(main_device)" '
+		match($4, /%[^:]+/) {
+			device = substr($4, RSTART + 1, RLENGTH - 1)
+			if (device != main && device != "lo" && !seen[device]++) print device
+		}'
+}
+
+main_device() {
+	ip route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
+}
+
 port_free() { # port
-	! ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+	[ -z "$(host_listeners "$1")" ]
 }
 
 port_listener() { # port
-	ss -Hltnp "sport = :$1" 2>/dev/null | tail -1
+	host_listeners "$1" | tail -1
 }
 
 # our_k3s_running says whether the k3s holding the ports is the one this
@@ -418,24 +441,28 @@ firewall_blockers() {
 }
 
 # firewall_fix_commands is the script that lets the pod and service networks
-# through: the four rules, at the top of INPUT and FORWARD, and nothing else.
+# through, at the top of the chains: what they send, the replies to it, and what
+# the ingress and the router hand them, which the kernel marks as DNAT. A port
+# another service listens on, on an interface of its own, stays that service's:
+# the ingress would otherwise take it on every address of the host.
 firewall_fix_commands() {
-	local net
-	cat <<EOF
-# Written by the Sibilla install. On a host with iptables-persistent the rules
-# are saved with the rest, so they are back after a reboot.
-EOF
+	local net device port
+	printf '#!/bin/sh\n# Written by the Sibilla install.\n'
 	for net in "$pod_network" "$service_network"; do
-		printf 'iptables -C INPUT -s %s -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -s %s -j ACCEPT\n' "$net" "$net"
-		printf 'iptables -C FORWARD -s %s -j ACCEPT 2>/dev/null || iptables -I FORWARD 1 -s %s -j ACCEPT\n' "$net" "$net"
+		firewall_rule "" INPUT "-s $net"
+		firewall_rule "" FORWARD "-s $net"
 	done
-	cat <<EOF
-if command -v netfilter-persistent >/dev/null; then
-	netfilter-persistent save
-elif [ -w $iptables_rules_file ]; then
-	iptables-save >$iptables_rules_file
-fi
-EOF
+	firewall_rule "" FORWARD "-d $pod_network -m conntrack --ctstate RELATED,ESTABLISHED,DNAT"
+	for port in 80 443 5432; do
+		device_listeners "$port" | while read -r device; do
+			firewall_rule "-t nat " PREROUTING "-i $device -p tcp --dport $port"
+		done
+	done
+}
+
+firewall_rule() { # table chain match
+	printf 'iptables %s-C %s %s -j ACCEPT 2>/dev/null || iptables %s-I %s 1 %s -j ACCEPT\n' \
+		"$1" "$2" "$3" "$1" "$2" "$3"
 }
 
 # firewall_survives_reboot installs the rules script and the unit that runs it
@@ -449,7 +476,7 @@ firewall_survives_reboot() {
 	cat >"$unit" <<EOF
 [Unit]
 Description=Sibilla firewall rules
-After=network-online.target
+After=network-online.target netfilter-persistent.service
 Wants=network-online.target
 Before=k3s.service
 

@@ -79,7 +79,6 @@ run_install() {
 		state_dir=$dir/state
 		config_dir=$dir/config
 		systemd_dir=$dir/systemd
-		iptables_rules_file=$dir/rules.v4
 		eval "$snippet"
 	)
 }
@@ -154,9 +153,14 @@ expect_passes "a bundle of this machine's architecture is accepted" \
 # A bundle built before bundle.env recorded the architecture held amd64 only.
 bundle "$work/bundle-nothing" "$(host_arch)"
 sed -i '/^SIBILLA_BUNDLE_ARCH=/d' "$work/bundle-nothing/bundle.env"
-expect_fails "a bundle that records no architecture is taken for amd64" \
-	"this is the amd64 bundle, and this machine is $(uname -m)" \
-	run_install "$work/bundle-nothing" require_arch
+if [ "$(host_arch)" = amd64 ]; then
+	expect_passes "a bundle that records no architecture is taken for amd64" \
+		run_install "$work/bundle-nothing" require_arch
+else
+	expect_fails "a bundle that records no architecture is taken for amd64" \
+		"this is the amd64 bundle, and this machine is $(uname -m)" \
+		run_install "$work/bundle-nothing" require_arch
+fi
 
 bundle "$work/bundle-nonsense" "$(host_arch)"
 sed -i 's/^SIBILLA_BUNDLE_ARCH=.*/SIBILLA_BUNDLE_ARCH=riscv64/' "$work/bundle-nonsense/bundle.env"
@@ -365,10 +369,22 @@ expect_no_blockers "a DROP on another network is not a blocker" "$work/iptables-
 
 # --- the fix --------------------------------------------------------------------
 
-fix=$(run_install "$work/bundle-host" firewall_fix_commands)
+# fake_ports <dir> <listener>: an ss that answers one listener for any port, and
+# an ip whose default route is on enp0s6.
+fake_ports() {
+	mkdir -p "$1"
+	printf '#!/bin/sh\n[ -z "%s" ] || echo "LISTEN 0 4096 %s 0.0.0.0:*"\n' "$2" "$2" >"$1/ss"
+	printf '#!/bin/sh\necho "default via 10.0.0.1 dev enp0s6 proto dhcp src 10.0.0.202 metric 100"\n' >"$1/ip"
+	chmod 0755 "$1/ss" "$1/ip"
+}
+
+fake_ports "$work/ports-none" ""
+
+fix=$(run_install "$work/bundle-host" "PATH=$work/ports-none:\$PATH && firewall_fix_commands")
 for want in \
 	"iptables -I INPUT 1 -s 10.42.0.0/16 -j ACCEPT" \
 	"iptables -I FORWARD 1 -s 10.42.0.0/16 -j ACCEPT" \
+	"iptables -I FORWARD 1 -d 10.42.0.0/16 -m conntrack --ctstate RELATED,ESTABLISHED,DNAT -j ACCEPT" \
 	"iptables -I INPUT 1 -s 10.43.0.0/16 -j ACCEPT" \
 	"iptables -I FORWARD 1 -s 10.43.0.0/16 -j ACCEPT"; do
 	if printf '%s\n' "$fix" | grep -qF -- "$want"; then
@@ -383,6 +399,36 @@ if printf '%s\n' "$fix" | grep -qE -- '--dport|-D |-F |-X |-R |-P |iptables -A';
 	printf '%s\n' "$fix"
 else
 	report pass "the fix opens no port and removes no rule"
+fi
+
+if printf '%s\n' "$fix" | grep -qE 'iptables-save|netfilter-persistent'; then
+	report fail "the fix saves no rule of somebody else's"
+else
+	report pass "the fix saves no rule of somebody else's"
+fi
+
+# --- the ports ------------------------------------------------------------------
+
+
+fake_ports "$work/ports-wildcard" "0.0.0.0:443"
+fake_ports "$work/ports-main" "10.0.0.202%enp0s6:443"
+fake_ports "$work/ports-address" "10.0.0.202:443"
+fake_ports "$work/ports-tailscale" "100.64.0.7%tailscale0:443"
+fake_ports "$work/ports-tailscale6" "[fd7a:115c:a1e0::ac36:f96e]%tailscale0:443"
+for one in none tailscale tailscale6; do
+	expect_passes "port 443 is free with this listener: $one" \
+		run_install "$work/bundle-host" "PATH=$work/ports-$one:\$PATH && port_free 443"
+done
+for one in wildcard main address; do
+	expect_passes "port 443 is taken with this listener: $one" \
+		run_install "$work/bundle-host" "PATH=$work/ports-$one:\$PATH && ! port_free 443"
+done
+kept=$(run_install "$work/bundle-host" "PATH=$work/ports-tailscale:\$PATH && firewall_fix_commands")
+if printf '%s\n' "$kept" | grep -qF 'iptables -t nat -I PREROUTING 1 -i tailscale0 -p tcp --dport 443 -j ACCEPT'; then
+	report pass "a port of another interface stays its own"
+else
+	report fail "a port of another interface stays its own"
+	printf '%s\n' "$kept"
 fi
 
 # --- check_firewall -------------------------------------------------------------
@@ -403,6 +449,7 @@ esac
 EOF
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$dir/systemctl"
 	chmod 0755 "$dir/iptables" "$dir/systemctl"
+	fake_ports "$dir" ""
 }
 
 fake_tools "$work/tools-refused" "$work/iptables-oracle" "$work/refused.calls"
@@ -456,11 +503,11 @@ else
 	ls -la "$work/bundle-host/config" 2>/dev/null || true
 fi
 
-if [ "$(grep -c '^-I ' "$work/fixed.calls" 2>/dev/null || true)" = 4 ] &&
+if [ "$(grep -c '^-I ' "$work/fixed.calls" 2>/dev/null || true)" = 5 ] &&
 	! grep -qE '^-(D|F|X|R|P) ' "$work/fixed.calls"; then
-	report pass "the rules script inserts the four rules and changes nothing else"
+	report pass "the rules script inserts its five rules and changes nothing else"
 else
-	report fail "the rules script inserts the four rules and changes nothing else"
+	report fail "the rules script inserts its five rules and changes nothing else"
 	cat "$work/fixed.calls" 2>/dev/null || true
 fi
 

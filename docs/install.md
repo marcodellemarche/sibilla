@@ -96,7 +96,9 @@ Ubuntu 22.04 and later mount cgroup v2 and need nothing extra. Ubuntu 20.04 boot
 
 Oracle's images end the `INPUT` and the `FORWARD` chains with a `REJECT`, so traffic between two pods and from a pod to the host is dropped, and the cluster does not come up. The install reads `iptables -S` before it changes anything: when `INPUT` or `FORWARD` drops or rejects what the pod and service networks (`10.42.0.0/16` and `10.43.0.0/16`) would meet, it stops and prints the commands that let them through.
 
-`--fix-firewall` runs those commands instead: four `ACCEPT` rules, at the top of `INPUT` and of `FORWARD`, one per network. They go into `/etc/sibilla/firewall.sh`, which `sibilla-firewall.service` runs at every boot before k3s starts, and they are saved to `/etc/iptables/rules.v4` too when `iptables-persistent` is in use. It opens no port to the outside and removes or reorders no rule it did not add; running it twice adds nothing.
+`--fix-firewall` runs those commands instead: five `ACCEPT` rules at the top of `INPUT` and of `FORWARD`, for what the two networks send, for the replies, and for the connections the ingress and the router hand to a pod. They go into `/etc/sibilla/firewall.sh`, which `sibilla-firewall.service` runs at every boot before k3s starts. Nothing else of the host's rules is saved, removed or reordered, and running it twice adds nothing.
+
+A port another service holds on an interface of its own, as Tailscale does with 443 on `tailscale0`, does not stop the install, and a rule keeps that port for it: without it the ingress answers on every address of the host.
 
 Docker's own chains are left alone: they only see traffic from the containers it made.
 
