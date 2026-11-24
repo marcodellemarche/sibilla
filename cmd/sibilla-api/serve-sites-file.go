@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"sibilla/internal/siterules"
 	"sibilla/internal/store"
 )
 
@@ -17,7 +18,7 @@ import (
 // trailing slash; path.html; the deploy's own 404.html; and, for a navigation,
 // /index.html so a single-page app answers its own routes. Anything else is 404.
 const (
-	indexFile    = "index.html"
+	indexFile    = siterules.IndexFile
 	notFoundFile = "404.html"
 	// chunkSize is how much of a body one read fetches: a 25 MiB file and a
 	// slow reader cost one chunk of memory.
@@ -26,7 +27,7 @@ const (
 
 // reservedSitePath is the top-level folder the platform keeps for itself: what
 // a site uploads there is refused, and nothing under it is served.
-const reservedSitePath = "_sibilla"
+const reservedSitePath = siterules.ReservedPath
 
 // serveSite answers one request for one project's site.
 func (s *sitesServer) serveSite(w http.ResponseWriter, r *http.Request, ref string) {
