@@ -62,6 +62,8 @@ Every task of milestone 3 (`roadmap.md`) is done. What is left:
 
 1. On Marco's amd64 machine: `make vm-e2e`, the first run with the CLI in the bundle, with the site hosts, with `sibilla deploy` and with the console's Site page (the arm64 server has no KVM). It is the last part of the milestone's exit: the same suite on a fresh server.
 
+After the milestone closes: the React console with Studio inside it (decision 0021, spike in `../spikes/console-react/FINDINGS.md`).
+
 Everything else that is open is in `backlog.md`.
 
 ## Pushed without CI
@@ -77,6 +79,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `492d48e`, the merge of task 037 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 74 of 74 twice, plus a third e2e on the kept environment |
 | `da187ed`, the merge of task 038 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 81 of 81 twice |
 | `772b31d`, the merge of task 039 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 82 of 82 twice |
+| `8a43851`, the merge of the Studio credential cache | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82 once (81 of 81 on the `main` before task 039); Studio shows a table's rows in 2.5 to 4 s instead of 27 |
 
 ## Open questions
 
