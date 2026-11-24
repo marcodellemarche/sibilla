@@ -568,7 +568,7 @@ check_firewall() {
 # usable_resolvers drops what a pod cannot ask: the host's loopback, and
 # Tailscale's MagicDNS, which answers SERVFAIL to a pod.
 usable_resolvers() {
-	grep -vE '^127\.|^100\.100\.100\.100$' | sort -u | head -3
+	awk '!/^127\./ && $0 != "100.100.100.100" && !seen[$0]++ && ++kept <= 3'
 }
 
 # write_resolv_conf gives the kubelet a resolv.conf without the host's search
@@ -582,7 +582,7 @@ write_resolv_conf() {
 		# resolv.conf only ever names 127.0.0.53. Another link's may be a
 		# tunnel's own, which a pod cannot use.
 		servers=$(resolvectl dns "$(main_device)" 2>/dev/null |
-			grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | usable_resolvers)
+			{ grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true; } | usable_resolvers)
 	fi
 	[ -n "$servers" ] ||
 		die "no nameserver to give the kubelet: /etc/resolv.conf has only loopback resolvers and resolvectl named none"
