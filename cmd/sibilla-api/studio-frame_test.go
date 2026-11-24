@@ -209,6 +209,20 @@ func TestStudioFramePath(t *testing.T) {
 		}
 	})
 
+	t.Run("a path in the query of the ticket route changes nothing", func(t *testing.T) {
+		rec := do(t, handler, http.MethodPost,
+			"/platform/projects/"+ref+"/studio-ticket?path=/project/default/storage/files", token, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("the ticket route answered %d: %s", rec.Code, rec.Body.String())
+		}
+		answer := decodeJSON[studioTicketResponse](t, rec)
+		entered := httptest.NewRecorder()
+		handler.ServeHTTP(entered, studioRequest(http.MethodGet, ref, studioEnterPath, answer.Ticket, ""))
+		if got := entered.Header().Get("Location"); got != "/" {
+			t.Fatalf("the enter redirected to %q, want the root", got)
+		}
+	})
+
 	t.Run("a path in the query of the enter changes nothing", func(t *testing.T) {
 		answer := ticketFor(t, handler, ref, token, "/project/default/editor")
 		entered := httptest.NewRecorder()
@@ -248,11 +262,8 @@ func TestStudioFrameAncestors(t *testing.T) {
 			t.Fatalf("X-Frame-Options is %q", got)
 		}
 		policy := rec.Header().Get("Content-Security-Policy")
-		if !strings.Contains(policy, want) {
-			t.Fatalf("the policy is %q, want it to hold %q", policy, want)
-		}
-		if strings.Contains(policy, "'none'") {
-			t.Fatalf("the policy still says 'none': %q", policy)
+		if got := frameAncestorsOf(t, policy); got != want {
+			t.Fatalf("the policy's frame-ancestors is %q, want %q: %q", got, want, policy)
 		}
 		if !strings.Contains(policy, "default-src 'self'") || !strings.Contains(policy, "img-src 'self' data:") {
 			t.Fatalf("the rest of the policy was lost: %q", policy)
@@ -301,11 +312,8 @@ func TestStudioFrameAncestors(t *testing.T) {
 			t.Fatalf("the answer carries %d policies: %v", len(policies), policies)
 		}
 		for _, policy := range policies {
-			if !strings.Contains(policy, want) {
-				t.Fatalf("a policy does not name the console: %q", policy)
-			}
-			if strings.Contains(policy, "'none'") {
-				t.Fatalf("a policy still says 'none': %q", policy)
+			if got := frameAncestorsOf(t, policy); got != want {
+				t.Fatalf("a policy's frame-ancestors is %q, want %q: %q", got, want, policy)
 			}
 		}
 	})
@@ -319,8 +327,8 @@ func TestStudioFrameAncestors(t *testing.T) {
 		if got := rec.Header().Get("X-Frame-Options"); got != "" {
 			t.Fatalf("the refusal carries X-Frame-Options %q", got)
 		}
-		if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, want) {
-			t.Fatalf("the refusal's policy is %q", got)
+		if got := frameAncestorsOf(t, rec.Header().Get("Content-Security-Policy")); got != want {
+			t.Fatalf("the refusal's frame-ancestors is %q, want %q", got, want)
 		}
 	})
 
@@ -332,6 +340,27 @@ func TestStudioFrameAncestors(t *testing.T) {
 			t.Fatalf("the platform routes carry a policy: %q", got)
 		}
 	})
+}
+
+// frameAncestorsOf reads the one frame-ancestors directive of a policy. The
+// console has to be the only origin there, so a policy that also names another
+// host of the domain is a different answer.
+func frameAncestorsOf(t *testing.T, policy string) string {
+	t.Helper()
+	found := 0
+	directive := ""
+	for _, part := range strings.Split(policy, ";") {
+		trimmed := strings.TrimSpace(part)
+		if !strings.EqualFold(directiveName(trimmed), "frame-ancestors") {
+			continue
+		}
+		found++
+		directive = trimmed
+	}
+	if found != 1 {
+		t.Fatalf("the policy has %d frame-ancestors directives: %q", found, policy)
+	}
+	return directive
 }
 
 // TestStudioFramePage covers the stylesheet and the script in a page.
