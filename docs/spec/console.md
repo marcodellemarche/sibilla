@@ -37,7 +37,7 @@ Nothing else is forwarded, whatever it is. The list is checked against the **esc
 
 The session's token is added server side, so the browser never sees it: no cookie goes to the API and no header of its answer comes back but the content type. Bodies are bounded (64 KiB in, 4 MiB out), and an answer over the bound is a 502. A 401 of the API ends the session.
 
-**The secret keys never reach the browser.** `reveal=true` answers the publishable key and the secret one in the same body, so the console takes out every key whose type is `secret`, whose name is `service_role`, or whose `secret_jwt_template` names `service_role`. A body that is not the list is a 502, never something passed through.
+**The secret keys never reach the browser.** `reveal=true` answers the publishable key and the secret one in the same body, so the console keeps only the publishable keys and the legacy `anon` one, and drops everything else: it is an allow list, so a key type the API grows later does not reach the browser by being unknown. An element without a name or without a type, and a body that is not the list, are a 502, never something passed through.
 
 Every request that is not `GET` or `HEAD` needs the session's forgery token in `X-Sibilla-CSRF` **and** an `Origin` that is the console's own. Neither is enough alone: the token is what a page reads from its own session, the origin is what a browser sends and another site cannot forge.
 
@@ -45,19 +45,23 @@ Every request that is not `GET` or `HEAD` needs the session's forgery token in `
 
 | Page | Path | What it does |
 |---|---|---|
-| Sign in | `/sign-in` | Email and password; a refusal is the API's own message, the password is emptied and the email kept; signing in lands on the page the person was going to, when it is a page of the application |
-| Projects | `/projects` | One table per organization when there is more than one: name, ref, status, site address and last deploy. "New project" opens a dialog with the name and lands on the project's overview. The `sibilla login` command is at the bottom |
-| Overview | `/projects/{ref}` | Name, status, the site (address, live deploy, who and when, how big), "Connect your app" (project URL, publishable key, the three `sibilla` commands, each with a Copy that says it copied), and delete at the bottom behind a dialog where the name has to be typed |
-| Unknown project | `/projects/{ref}` of a ref that is not one, or that this person cannot see | A page of its own, never an error nobody can act on |
-| Not found | anything else | A page of its own, never the application's entry point |
+| Sign in | `/sign-in` | Email and password; a refusal is the API's own message, the password is emptied and the email kept; signing in lands on the page the person was going to, when it is a page of this console |
+| Projects | `/projects` | One table per organization when there is more than one: name, ref, status, site address and last deploy. "New project" opens a dialog with the name (and the organization, when there is more than one) and lands on the project's overview. The `sibilla login` command is at the bottom |
+| Overview | `/projects/{ref}` | The name, the status and the ref over the ridge, "Visit site" when a deploy is live, the site (address, live deploy, who and when, how big), "Connect your app" (project URL and publishable key side by side, the three `sibilla` commands in a row, each with a Copy that says it copied), and delete at the bottom behind a dialog where the name has to be typed |
+| Unknown project | `/projects/{ref}` of a segment that is not a ref, or of a project this person cannot see | A page of its own, never an error nobody can act on, and no request for a segment that is not a ref |
+| Not found | anything else, a project's own address with something after it included | A page of its own, never the application's entry point |
 
-The overview polls: every 3 seconds while the project is not in a resting state (`ACTIVE_HEALTHY`, `INIT_FAILED`, `REMOVED`), every 30 seconds once it is, and never while the tab is hidden.
+A project's status comes from one query, which the overview and the menu both read: the menu's backend entries turn from disabled spans into links as soon as the poll sees the project healthy, with no reload. The overview polls every 3 seconds while the project is not in a resting state (`ACTIVE_HEALTHY`, `INIT_FAILED`, `REMOVED`), every 30 seconds once it is, and never while the tab is hidden. A 404 stops the polling: the project is not there and asking will not make it so. The project list polls with the shortest interval of the projects it lists, so one that is created or deleted moves without a reload.
 
-The project's menu is the mockups': App (Overview, Site) and Backend (Database, Authentication, Storage, Functions, Realtime). The backend entries open the project's Studio in a new tab, marked as such, until a task puts it in the page; while the project is not healthy they are disabled and the menu says why. The project switcher is a `<select>`, so it works with the keyboard.
+A poll that fails keeps the page it has, and says the refresh did not happen with the API's message and a way to try again. A page with nothing to show says the API's message with a way to try again. A 401 anywhere ends the session and lands on sign-in, carrying the page the person was on. A console that cannot be asked who is signed in says so on the sign-in page, with a way to try again, instead of showing the form as if nobody were signed in. A sign-out the console refuses leaves the person signed in and says why.
 
-At 390 px the menu folds behind one button, no page scrolls sideways, and every target is at least 44 px. Focus is visible, the dialogs trap it and give it back, `Escape` closes them, each page has one `h1` and a title, and both color schemes work.
+Signing in and signing out both empty the query cache, so the next person in the same tab never sees the first one's projects.
 
-A page that fails shows the API's message and a way to try again. A 401 anywhere lands on sign-in, carrying the page the person was on.
+The project's menu is the mockups': App (Overview, Site) and Backend (Database, Authentication, Storage, Functions, Realtime), each with its icon. The sidebar reaches from the top of the page to its bottom on `--sib-surface`, carries the brand, the project switcher (a native `<select>` under its look, so the keyboard works) and the account at its bottom; the pages without a project carry the account in the top header. The backend entries open the project's Studio in a new tab, marked as such, until a task puts it in the page; while the project is not healthy they are disabled and the menu says why. Each entry asks the server's route with the server's own section name (`database`, `users`, `storage`, `functions`, `realtime`): the application keeps no Studio path of its own.
+
+The Site page and the access tokens page are the server's, so a link to them is a full navigation and not a route: the router does not own those addresses, and a client-side route to one would end on the not-found page. Signing in with a `next` that is one of them navigates the whole page.
+
+At 390 px the menu folds behind one button, no page scrolls sideways, and every target is at least 44 px. Focus is visible, the dialogs are the platform's `<dialog>` with `showModal()`, so the focus trap, the inert page behind, `Escape` and the focus going back are the browser's and not code of ours, each page has one `h1` and a title of its own (`<page> · Sibilla`), and both color schemes work.
 
 ## The pages that keep their templates
 
@@ -73,7 +77,7 @@ Site (`/projects/{ref}/site`), its rollback, the Studio hand-off (`/projects/{re
 | Revoke a token | `POST /access-tokens/{id}/revoke` | `DELETE /platform/access-tokens/{id}` |
 | Sign-out | `POST /sign-out` | The form of the template pages' header |
 
-`/organizations` and `/organizations/{slug}/projects` are permanent redirects to `/projects`.
+`/organizations` and `/organizations/{slug}/projects` are 303 redirects to `/projects`: a browser keeps a 301 forever, and the page the application serves moves again as soon as a task moves it.
 
 Every state-changing form of those pages carries the session's token in a hidden `csrf` field. Notices live in the session, taken and cleared when that session next renders a page: shown once, and only to its own session. The kinds are the design system's, `info`, `success`, `warning` and `danger`, each with its word in bold, so the color is never the only thing that says which kind it is. A page never shows text taken from its own query string.
 
@@ -83,7 +87,7 @@ The rollback asks no confirmation, because a rollback is undone by a rollback. A
 
 ## The files the server serves
 
-`/assets/{file}` is the application's build: `Cache-Control: public, max-age=31536000, immutable`, since the name carries a hash of the bytes, with its own `Content-Type` written in the server rather than read from the host. The build writes a gzipped copy next to every file, and a browser asking for `gzip` gets it with `Content-Encoding: gzip` and `Vary: Accept-Encoding`. A path under `/assets/` that climbs or escapes is a 404, never a redirect to a cleaned one.
+`/assets/{file}` is the application's build: `Cache-Control: public, max-age=31536000, immutable`, since the name carries a hash of the bytes, with its own `Content-Type` written in the server rather than read from the host. The build writes a gzipped copy next to every file, and a browser asking for `gzip` gets it with `Content-Encoding: gzip` and `Vary: Accept-Encoding`; a `q` of zero is a refusal and anything above it is not. A path under `/assets/` that climbs or escapes is a 404, never a redirect to a cleaned one.
 
 `/static/tokens.css`, `/static/mark.svg` and `/static/console.css` are served with no session, because a stylesheet is fetched before there is one. The first two are `docs/design`'s own files, embedded through the Go package `docs/design` (as `deploy/charts.go` embeds the charts), so there is no copy to drift; the third is the template pages'. Each is served with its `Content-Type`, `X-Content-Type-Options: nosniff`, `Cache-Control: public, max-age=0, must-revalidate` and an `ETag` that an `If-None-Match` answers with 304, so a new console is visible at once.
 
