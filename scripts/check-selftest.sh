@@ -30,6 +30,9 @@ copy_repo() {
 	if [ -d "$repo/e2e/node_modules" ]; then
 		ln -s "$repo/e2e/node_modules" "$dest/e2e/node_modules"
 	fi
+	if [ -d "$repo/cmd/sibilla-console/web/node_modules" ]; then
+		ln -s "$repo/cmd/sibilla-console/web/node_modules" "$dest/cmd/sibilla-console/web/node_modules"
+	fi
 }
 
 run_check() {
@@ -113,6 +116,13 @@ break_designtokens() {
 	sed -i '0,/--sib-muted: #a3abb2;/s//--sib-muted: #4a5058;/' "$1/docs/design/tokens.css"
 }
 
+# A type error in the application, which only its own type check sees.
+break_consoleweb() {
+	cat >"$1/cmd/sibilla-console/web/src/badtype.ts" <<'EOF'
+export const count: number = 'not a number'
+EOF
+}
+
 case_check() {
 	local name=$1 expected_step=$2 apply=$3
 	shift 3
@@ -172,6 +182,9 @@ case_check compile "go vet" break_compile cmd/sibilla-api/badcompile.go
 case_check e2etypecheck "e2e typecheck" break_e2etypecheck test/badtype.test.ts
 # The design check prints the file, the token, the theme and the ratio.
 case_check designtokens "design tokens" break_designtokens docs/design/tokens.css "muted #4a5058 on bg #14171a in dark is 2.21:1"
+# tsc prints the path relative to the application's folder, which is where the
+# check runs it.
+case_check consoleweb "console web" break_consoleweb badtype.ts "src/badtype.ts"
 
 if [ "$failures" -ne 0 ]; then
 	printf '\n%d self-test case(s) failed\n' "$failures"
