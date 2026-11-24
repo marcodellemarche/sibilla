@@ -2,7 +2,7 @@
 
 Run on 2026-11-24 against the local environment (`make env-up`: k3d, operator 0.8.4, Studio `2026.11.02-sha-a05e7ec`), Node 24.22.2, Go 1.27.3, Playwright 1.65.1 with its Chromium 159 and Firefox 159.
 
-Result: it works. A Vite and React application builds with no Next.js package, keeps the access token on the server, runs four Platform Kit sections against our real Management API and frames the stock Studio in both browsers. It is a bigger and more fragile thing than the templates we have, and three of the four sections need a route we do not have before they are worth anything.
+Result: it works. A Vite and React application builds with no Next.js package, keeps the access token on the server, runs four Platform Kit sections against our real Management API and frames the stock Studio in both browsers. It is a bigger and more fragile thing than the templates we have. Secrets, users and the tables work against our API as it is; the auth settings half work; storage, logs and suggestions need routes we do not have.
 
 ## Criteria (final run)
 
@@ -18,6 +18,19 @@ Result: it works. A Vite and React application builds with no Next.js package, k
 - `PASS`: `gofmt -l spikes/console-react` prints nothing, and `go vet ./...` and `go test ./...` pass in `server/`.
 
 Screenshots of every page at 1440 and 390 pixels are in `.cache/console-react/screens/`, with `requests.json` (every request, host, path and status) and `results.json` next to them.
+
+## The planner's review
+
+Rerun from scratch on 2026-11-24 (`make env-up`, `make env-bootstrap EMAIL=admin@sibilla.localhost`, `verify.sh`): every line passes. Without the bootstrap `verify.sh` stops at once, because it needs the platform token. These points correct the text below or the checks:
+
+- The check that each menu entry lands on its Studio page cannot fail: it looks for words that Studio's own menu always holds. The planner opened seven pages in a frame in both browsers (editor, SQL, policies, storage, functions, users, realtime) and each one ended on its own path, with no error page. The first one in a browser needs a few seconds and shows Studio's "Taking longer than expected" text meanwhile.
+- Dropping `frame-ancestors` is not enough to be safe: any origin can then frame Studio. A page on another host of the same domain did frame it, signed in, because the cookie is same-site. That includes every project's own site (`<ref>.site.<domain>`), which runs tenant code. The proxy must replace the directive with `frame-ancestors https://console.<domain>`, not remove it.
+- `frame-src` names every host of the domain. It must be `https://*.studio.<domain>`.
+- The `sibilla_frame` value goes into `Location` as it is: a ticket address with `sibilla_frame=https://evil.example/` answers 303 to it. It must accept only a path that starts with one slash.
+- The leak check never looked for the access token. The planner did, for `sbp_` in every answer of both browsers: none. The allow list lets a page call `POST /platform/access-tokens`, whose answer holds a new token; no page of the spike uses it and it should not be there.
+- The check that another origin cannot frame the console passes for any cross-origin frame. What holds is the header, which is checked too.
+- Studio can be made to look like a part of the console. With the dark theme set in its `localStorage` (`theme`) and a few CSS rules in its page, its header, its icon menu and its promotion card are gone, and its backgrounds take our colors: the table editor then reads as one application. The proxy can add one stylesheet link to Studio's HTML, with no change to the image. The rules depend on Studio's markup, so they are tied to the pinned version and need a check in the suite that fails when an upgrade moves it. The Studio menu inside a section (schema, policies, migrations) stays, which is useful.
+- The times below are for a person. They are not measured.
 
 ## The five questions
 
@@ -68,7 +81,7 @@ Which pages open in the frame, in each browser. The brief names five paths; four
 
 In Chromium all five open, the table editor lists `spike_notes`, and Storage, Functions and Realtime each land on their own page. In Firefox the same pages open and the table editor lists `spike_notes` too, but Firefox takes longer to paint a fresh Studio, so the check waits for the table name rather than for a fixed time.
 
-What must change in our headers so that only the console can frame it: nothing on the console side, which already sends `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'`. The console's own policy has to name the Studio hosts in `frame-src`, with the port, because a host source without a port matches the scheme's default port only: `frame-src 'self' https://*.sibilla.localhost` blocked the frame on port 18090 until the port was in it.
+What must change in our headers so that only the console can frame it: in the proxy, `frame-ancestors` must name the console (see the planner's review). The stand-in console sends `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'`. The console's own policy has to name the Studio hosts in `frame-src`, with the port, because a host source without a port matches the scheme's default port only: `frame-src 'self' https://*.sibilla.localhost` blocked the frame on port 18090 until the port was in it.
 
 Two things about framing Studio are worth knowing before anyone builds on it. Studio is a Next.js application that assumes it owns the window: it reads `window.location` for its own routing, it opens its own dialogs over the whole viewport, and at 390 pixels it collapses to its own mobile layout inside our frame. And the frame is a second full Studio load every time a menu entry is clicked, about 680 requests and several seconds, where the templates would have drawn a page.
 
@@ -149,6 +162,7 @@ What I would not do: the Authentication section. A form of twenty fields where o
 
 ```sh
 make env-up
+make env-bootstrap EMAIL=admin@sibilla.localhost
 bash spikes/console-react/verify.sh
 ```
 

@@ -68,6 +68,7 @@ If a criterion cannot be met, do not weaken it. Leave it failing and explain it 
 
 ```sh
 make env-up
+make env-bootstrap EMAIL=admin@sibilla.localhost
 gofmt -l spikes/console-react
 (cd spikes/console-react/server && go vet ./... && go test ./...)
 bash spikes/console-react/verify.sh
