@@ -429,7 +429,25 @@ func TestDeployOfTheSameFolderTwiceIsTheSameBytes(t *testing.T) {
 		"index.html":    "<!doctype html><h1>home</h1>",
 		"assets/app.js": "console.log(1)",
 	})
-	for range 2 {
+	// What a rebuild changes in the files and not in their content: the second
+	// archive has to ignore it.
+	rebuilds := []struct {
+		changed time.Time
+		mode    os.FileMode
+	}{
+		{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), 0o644},
+		{time.Date(2026, 6, 7, 8, 9, 10, 0, time.UTC), 0o755},
+	}
+	for _, rebuild := range rebuilds {
+		for _, name := range []string{"index.html", "assets/app.js"} {
+			path := filepath.Join(folder, filepath.FromSlash(name))
+			if err := os.Chtimes(path, rebuild.changed, rebuild.changed); err != nil {
+				t.Fatalf("set the times of %s: %v", name, err)
+			}
+			if err := os.Chmod(path, rebuild.mode); err != nil {
+				t.Fatalf("set the mode of %s: %v", name, err)
+			}
+		}
 		if code := h.run("deploy", folder, "--project", testProjectRef); code != exitOK {
 			t.Fatalf("exit = %d: %s", code, h.stderr())
 		}
