@@ -71,7 +71,9 @@ async function studioURL(path: string): Promise<string> {
 // answers the frame once it has reached the page asked for.
 async function frameStudio(page: Page, path: string): Promise<Frame> {
 	const url = await studioURL(path)
-	await page.setContent(`<iframe id="studio" src="${url}" style="width:1240px;height:860px;border:0"></iframe>`)
+	// The page carries the console's policy, which refuses a style attribute: an
+	// iframe sized by one stays at 300 by 150, where Studio shows its phone layout.
+	await page.setContent(`<iframe id="studio" src="${url}" width="1240" height="860" frameborder="0"></iframe>`)
 	const deadline = Date.now() + 120_000
 	while (Date.now() < deadline) {
 		const frame = page.frames().find((one) => one.url().includes('.studio.') && one.url().endsWith(path))
