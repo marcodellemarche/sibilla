@@ -26,20 +26,20 @@ A command of our own refuses an unknown flag or argument with exit code 2, and s
 
 The project is `--project`, by exact ref and then by exact name, the way `link` finds it. Without it, the project is the linked one, found from the working directory the way the pinned CLI finds it: the working directory is the nearest ancestor holding a `supabase/config.toml`, `config.json` or `config.jsonc`, else the directory the command ran in, and the ref is read from `supabase/.temp/project-ref` under that one. A nested app with a configuration of its own is therefore never deployed to its parent's project. A directory with no link is exit 1 with a hint naming `sibilla link` and `--project`, and a linked ref that is not among the caller's projects is exit 1 naming the ref, the file it came from and the platform.
 
-`<dir>` is required and is exactly one. A missing one, a second one, or a file is exit 1 saying to pass the built folder. `<dir>` itself may be a symlink.
+`<dir>` is required and is exactly one. None or a second one is wrong usage (2); one that is not there, or a file, is exit 1 saying to pass the built folder. `<dir>` itself may be a symlink.
 
 Everything that can be checked without the platform is checked first, and every refusal names the path:
 
 - `index.html` at the root of the folder;
 - only regular files: a symlink, a socket or a FIFO is refused without being opened;
 - the path rules and the limits of `docs/spec/sites.md` (files, one file, total, path, compressed body);
-- `.DS_Store` and names starting with `._` are the Finder's own files and are left out in silence, anywhere in the tree. Every other dot file is refused, never skipped.
+- regular files named `.DS_Store` or `._*` are the Finder's own and are left out in silence, anywhere in the tree. Every other dot file is refused, never skipped, and a refused folder is named once, not walked.
 
-All the refused paths are listed in one error, at most ten of them and then how many more. An unreadable file or folder is an error. An empty folder is `index.html is missing`.
+All the refused paths, a file over its limit included, are listed in one error, at most ten of them and then how many more; the number of files and the total are each an error of their own. An unreadable file or folder is an error. An empty folder is `index.html is missing`.
 
 The archive is a gzipped tar in a private temporary file, unlinked as soon as it is open, so no exit leaves it behind, an interrupt included. Entries are in path order with mode 0644 and no owner, time or local detail, so the same folder gives the same bytes. Nothing holds a whole file or the archive in memory. A file that changes size while it is being read is an error that names it.
 
-Before the upload, `GET /platform/projects/{ref}/site` is asked, so a project that is not `healthy`, a token that is not valid and a platform without site deploys all cost no upload. The upload has a `Content-Length`, is not under the client's 30 s timeout, never follows a redirect, and cannot hang: it fails when no byte moved for 60 s, or when no answer came 5 minutes after the last byte. When the connection breaks after the body was sent, the message says the deploy may be live.
+Before the upload, `GET /platform/projects/{ref}/site` is asked, so a project that is not `healthy`, a token that is not valid and a platform without site deploys all cost no upload. The upload has a `Content-Length`, is not under the client's 30 s timeout, never follows a redirect, and cannot hang: it fails when no byte moved for 60 s, or when no answer came 5 minutes after the last byte. When the connection breaks after the body was sent, the message says the deploy may be live, and the same holds for a rollback that got no answer or a 5xx.
 
 `deploy` prints one step on stderr, `deploying <name>`, whose last line is the result, `<name> (deploy <n>) is live at <url>`: on a terminal the result replaces the spinner, off one it is the second plain line, and stdout stays empty for a pipe. A refusal before the upload prints the error only. With `--json` there is no step line: one document on stdout, or one error document on stderr.
 

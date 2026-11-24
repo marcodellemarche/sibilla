@@ -91,7 +91,8 @@ async function runFile(file: string, env: NodeJS.ProcessEnv): Promise<fileResult
 			output += chunk.toString()
 			process.stdout.write(chunk)
 		})
-		child.once('exit', (exitCode, signal) => {
+		// Not 'exit': the last lines, with the counts, can still be in the pipe.
+		child.once('close', (exitCode, signal) => {
 			running = null
 			if (signal !== null) {
 				console.error(`\nthe test runner was killed by ${signal}`)

@@ -195,8 +195,8 @@ A folder the platform would refuse is refused before anything is sent, and every
 
 ```
 $ sibilla deploy dist
-error: the folder holds 2 paths a deploy cannot take: .env (a path in the archive cannot hold a segment starting with a dot), assets/.git (a path in the archive cannot hold a segment starting with a dot)
-       remove them from the built folder and run sibilla deploy again
+error: the folder holds 2 paths a deploy cannot take: .env: a deploy cannot hold a file or a folder whose name starts with a dot, assets/link: only regular files can be deployed
+       take them out of the built folder and run sibilla deploy again
 ```
 
 The exit code is 1. Nothing is printed on stdout.

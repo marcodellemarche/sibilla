@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -155,6 +157,10 @@ func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) 
 	if err != nil {
 		return &Error{Message: fmt.Sprintf("cannot build the request to %s", c.BaseURL)}
 	}
+	var wrote atomic.Bool
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) { wrote.Store(info.Err == nil) },
+	}))
 	request.ContentLength = call.contentLength
 	request.Header.Set("Authorization", "Bearer "+c.token)
 	request.Header.Set("Accept", "application/json")
@@ -167,7 +173,7 @@ func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) 
 		if watch != nil {
 			return watch.uploadError(err, c)
 		}
-		return c.writeError(err, call.mayHaveHappened)
+		return c.writeError(err, wrote.Load(), call.mayHaveHappened)
 	}
 	sent := watch == nil || watch.sentBody()
 	answer, err := c.readSiteAnswer(response, sent, call.mayHaveHappened)
@@ -176,19 +182,13 @@ func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) 
 	}
 
 	if err := decode(answer); err != nil {
-		if errors.Is(err, errNotADeploy) {
-			return &Error{
-				Message: fmt.Sprintf("%s answered a %s that is not a deploy", c.BaseURL, http.StatusText(response.StatusCode)),
-				Hint:    mayHaveHappenedHint(call.mayHaveHappened),
-			}
+		if call.mayHaveHappened == "" {
+			return c.notAPlatform("its answer is not JSON: " + firstLine(answer))
 		}
-		if sent {
-			return &Error{
-				Message: fmt.Sprintf("%s answered %s, which is not a deploy", c.BaseURL, response.Status),
-				Hint:    mayHaveHappenedHint(call.mayHaveHappened),
-			}
+		return &Error{
+			Message: fmt.Sprintf("%s answered %s without a deploy in it", c.BaseURL, response.Status),
+			Hint:    mayHaveHappenedHint(call.mayHaveHappened),
 		}
-		return c.notAPlatform("its answer is not JSON: " + firstLine(answer))
 	}
 	return nil
 }
@@ -201,17 +201,18 @@ func mayHaveHappenedHint(what string) string {
 	return what + ": open the project's site to check"
 }
 
-// writeError is the failure of a write that is not an upload: a timeout cannot
-// tell whether the request arrived, so it says the change may have happened.
-func (c *Client) writeError(err error, mayHaveHappened string) error {
+// writeError is the failure of a request that is not an upload. Once the request
+// was sent nothing tells whether it arrived, so a write says it may have happened.
+func (c *Client) writeError(err error, sent bool, mayHaveHappened string) error {
+	if !sent || mayHaveHappened == "" {
+		return c.transportError(err)
+	}
+	message := fmt.Sprintf("the connection to %s broke before it answered", c.BaseURL)
 	var timeout interface{ Timeout() bool }
 	if errors.As(err, &timeout) && timeout.Timeout() {
-		return &Error{
-			Message: fmt.Sprintf("%s did not answer in time", c.BaseURL),
-			Hint:    mayHaveHappenedHint(mayHaveHappened),
-		}
+		message = fmt.Sprintf("%s did not answer in time", c.BaseURL)
 	}
-	return c.transportError(err)
+	return &Error{Message: message, Hint: mayHaveHappenedHint(mayHaveHappened)}
 }
 
 // readSiteAnswer reads one of the site routes' answers and turns everything that

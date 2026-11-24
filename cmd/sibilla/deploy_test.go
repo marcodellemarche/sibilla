@@ -751,20 +751,20 @@ func TestDeployUploadsPastTheOrdinaryRequestTimeout(t *testing.T) {
 	// whole time: only the progress of the body can let it through.
 	h := newSiteHarness(t)
 	h.tuneClient = func(client *config.Client) {
-		client.Timeout = 30 * time.Millisecond
-		client.Stall = 60 * time.Millisecond
-		client.Answer = 2 * time.Second
+		client.Timeout = 500 * time.Millisecond
+		client.Stall = time.Second
+		client.Answer = 10 * time.Second
 	}
 	// Random bytes do not compress, so the archive really is megabytes and the
-	// transfer really takes a while: read in pieces of 16 KiB every 25 ms, about
-	// a second, over both limits and never still.
-	body := make([]byte, 1<<20)
+	// transfer really takes a while: read in pieces of 64 KiB every 10 ms, over
+	// two seconds, past both limits and never still.
+	body := make([]byte, 16<<20)
 	if _, err := rand.Read(body); err != nil {
 		t.Fatalf("make the body: %v", err)
 	}
 	folder := siteFolderAt(t, map[string]string{"index.html": string(body)})
-	h.slowReads = 16 << 10
-	h.slowEvery = 25 * time.Millisecond
+	h.slowReads = 64 << 10
+	h.slowEvery = 10 * time.Millisecond
 
 	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitOK {
 		t.Fatalf("exit = %d, want 0: %s", code, h.stderr())
