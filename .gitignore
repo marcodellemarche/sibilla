@@ -5,6 +5,11 @@
 node_modules/
 dist/
 bin/
+# The console's application is built, not committed: only the file that keeps
+# its folder in git is.
+!cmd/sibilla-console/web/dist/
+cmd/sibilla-console/web/dist/*
+!cmd/sibilla-console/web/dist/.gitkeep
 .worktrees/
 .cache/
 # Binaries a bare go build leaves in the root.

@@ -1,0 +1,50 @@
+// The statuses the platform API answers, as the design system words them, and
+// the two things a page does differently because of one.
+
+/** The word a person reads for a status, the one docs/design/system.md lists. */
+export function statusWord(status: string): string {
+	switch (status) {
+		case 'ACTIVE_HEALTHY':
+			return 'healthy'
+		case 'COMING_UP':
+			return 'coming up'
+		case 'UPGRADING':
+			return 'upgrading'
+		case 'GOING_DOWN':
+			return 'going down'
+		case 'INIT_FAILED':
+			return 'failed'
+		case 'REMOVED':
+			return 'removed'
+		default:
+			return status.toLowerCase()
+	}
+}
+
+/** The class of a status' dot color, one rule each in console.css. */
+export function statusKind(status: string): string {
+	switch (status) {
+		case 'ACTIVE_HEALTHY':
+			return 'healthy'
+		case 'COMING_UP':
+			return 'coming-up'
+		case 'UPGRADING':
+			return 'upgrading'
+		case 'GOING_DOWN':
+			return 'going-down'
+		case 'INIT_FAILED':
+			return 'failed'
+		default:
+			return 'removed'
+	}
+}
+
+/** resting says whether a project has stopped moving by itself. */
+export function resting(status: string): boolean {
+	return status === 'ACTIVE_HEALTHY' || status === 'INIT_FAILED' || status === 'REMOVED'
+}
+
+/** healthy says whether a project can be used: only a healthy one has keys or a site. */
+export function healthy(status: string): boolean {
+	return status === 'ACTIVE_HEALTHY'
+}

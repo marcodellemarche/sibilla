@@ -1,0 +1,46 @@
+// The status words, the dot colors and the two questions a page asks about a
+// status. Run by `node --test`: no DOM, no build.
+
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { healthy, resting, statusKind, statusWord } from './status.ts'
+
+test('every status the API answers has the word the design system lists', () => {
+	assert.equal(statusWord('ACTIVE_HEALTHY'), 'healthy')
+	assert.equal(statusWord('COMING_UP'), 'coming up')
+	assert.equal(statusWord('UPGRADING'), 'upgrading')
+	assert.equal(statusWord('GOING_DOWN'), 'going down')
+	assert.equal(statusWord('INIT_FAILED'), 'failed')
+	assert.equal(statusWord('REMOVED'), 'removed')
+})
+
+test('a status we have no word for is not made up', () => {
+	assert.equal(statusWord('SOMETHING_ELSE'), 'something_else')
+})
+
+test('every status has the class of its dot', () => {
+	assert.equal(statusKind('ACTIVE_HEALTHY'), 'healthy')
+	assert.equal(statusKind('COMING_UP'), 'coming-up')
+	assert.equal(statusKind('UPGRADING'), 'upgrading')
+	assert(statusKind('GOING_DOWN') === 'going-down')
+	assert.equal(statusKind('INIT_FAILED'), 'failed')
+	assert.equal(statusKind('REMOVED'), 'removed')
+	// A status we do not know is drawn as what is gone, not as what works.
+	assert.equal(statusKind('SOMETHING_ELSE'), 'removed')
+})
+
+test('only a status that has stopped moving is resting', () => {
+	assert.equal(resting('ACTIVE_HEALTHY'), true)
+	assert.equal(resting('INIT_FAILED'), true)
+	assert.equal(resting('REMOVED'), true)
+	for (const moving of ['COMING_UP', 'UPGRADING', 'GOING_DOWN']) {
+		assert.equal(resting(moving), false, `${moving} is not resting`)
+	}
+})
+
+test('only a healthy project can be used', () => {
+	assert.equal(healthy('ACTIVE_HEALTHY'), true)
+	for (const other of ['COMING_UP', 'INIT_FAILED', 'UPGRADING', 'GOING_DOWN', 'REMOVED']) {
+		assert.equal(healthy(other), false, `${other} is not healthy`)
+	}
+})

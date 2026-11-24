@@ -1,3 +1,6 @@
+// Package main is the console: a React application served as static files, with
+// the session and the access token kept on the server, plus the pages that have
+// not moved into it yet.
 package main
 
 import (
@@ -8,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -19,13 +24,26 @@ import (
 	platformconfig "sibilla/internal/config"
 )
 
+// appFiles is the application Vite built. A clean checkout holds a placeholder
+// only, so the binary compiles without Node; the console then says so.
+//
+//go:embed all:web/dist
+var appFiles embed.FS
+
 //go:embed templates/*.html
 var templateFiles embed.FS
 
 //go:embed static/console.css
 var staticFiles embed.FS
 
-// page is what every template receives.
+// sessionCookie is the host-only cookie holding the session id. The access
+// token itself never leaves the server.
+const sessionCookie = "sibilla_session"
+
+// csrfHeader carries the forgery token of a request the application makes.
+const csrfHeader = "X-Sibilla-CSRF"
+
+// page is what every remaining template receives.
 type page struct {
 	Title  string
 	Email  string
@@ -39,26 +57,27 @@ type page struct {
 	Console    string
 }
 
-// sessionCookie is the host-only cookie holding the session id. The access
-// token itself never leaves the server.
-const sessionCookie = "sibilla_session"
-
-// signInCookie carries the forgery token of the sign-in form, which has no
-// session to tie one to.
-const signInCookie = "sibilla_signin"
-
 // server is the console's HTTP side.
 type server struct {
 	api      *client
 	sessions *sessionStore
 	tmpl     *template.Template
 	logger   *log.Logger
+	// app is the built application, and indexHTML its entry point. Both are
+	// empty in a binary built without the application.
+	app       fs.FS
+	indexHTML []byte
 	// secureCookies is nil to decide per request from the scheme.
 	secureCookies *bool
 	// consoleURL is the console's own public URL, from SIBILLA_CONSOLE_URL.
 	consoleURL string
+	// origin is that URL's scheme and host with its port: what the Origin
+	// header of a write has to be.
+	origin string
 	// platform is where the platform answers, derived from consoleURL.
 	platform platformconfig.Address
+	// policy is the Content-Security-Policy on every answer.
+	policy string
 }
 
 func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL string) (*server, error) {
@@ -72,45 +91,214 @@ func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCo
 		"statusKind": statusKind,
 		"size":       formatSize,
 		"noticeWord": noticeWord,
-		"dict":       dict,
 		"plural":     plural,
+		"dict":       dict,
 	}).ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
-	return &server{
+	trimmed := strings.TrimRight(consoleURL, "/")
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	srv := &server{
 		api: api, sessions: sessions, tmpl: tmpl, logger: logger,
-		secureCookies: secureCookies, consoleURL: strings.TrimRight(consoleURL, "/"), platform: platform,
-	}, nil
+		secureCookies: secureCookies, consoleURL: trimmed,
+		origin: parsed.Scheme + "://" + parsed.Host, platform: platform,
+	}
+	srv.policy = contentSecurityPolicy(platform)
+	srv.app, srv.indexHTML = builtApplication(appFiles)
+	return srv, nil
+}
+
+// builtApplication reads the application Vite wrote, when it is there. The
+// placeholder a clean checkout carries has no index.html, and the console says
+// so instead of serving an empty page.
+func builtApplication(files fs.FS) (fs.FS, []byte) {
+	app, err := fs.Sub(files, "web/dist")
+	if err != nil {
+		return nil, nil
+	}
+	index, err := fs.ReadFile(app, "index.html")
+	if err != nil {
+		return app, nil
+	}
+	return app, index
+}
+
+// contentSecurityPolicy is the policy on every answer: nothing from outside the
+// console, no inline script and no eval, and the only thing a console page may
+// frame is a project's Studio.
+func contentSecurityPolicy(platform platformconfig.Address) string {
+	studio := "https://*.studio." + platform.Host()
+	if platform.Port() != "" {
+		studio += ":" + platform.Port()
+	}
+	return "default-src 'self'; frame-src " + studio + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 }
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+
+	// The application's own routes: its entry point, and the API and session
+	// routes it calls.
+	mux.HandleFunc("GET /{$}", s.handleApp)
+	mux.HandleFunc("GET /sign-in", s.handleApp)
+	mux.HandleFunc("GET /projects", s.handleApp)
+	mux.HandleFunc("GET /projects/{ref}", s.handleApp)
+	mux.HandleFunc("GET /projects/{ref}/{section}", s.handleApp)
+	mux.HandleFunc("GET /_console/session", s.handleSession)
+	mux.HandleFunc("POST /_console/sign-in", s.handleSignIn)
+	mux.HandleFunc("POST /_console/sign-out", s.handleSignOut)
+
+	// The application's own files, and the design system's.
+	mux.HandleFunc("GET /assets/{file...}", s.handleAsset)
 	mux.HandleFunc("GET /static/{name}", s.handleStatic)
-	mux.HandleFunc("GET /{$}", s.handleIndex)
-	mux.HandleFunc("GET /sign-in", s.handleSignInForm)
-	mux.HandleFunc("POST /sign-in", s.handleSignIn)
-	mux.HandleFunc("POST /sign-out", s.withSession(s.handleSignOut))
-	mux.HandleFunc("GET /organizations", s.withSession(s.handleOrganizations))
-	mux.HandleFunc("GET /organizations/{slug}/projects", s.withSession(s.handleProjects))
-	mux.HandleFunc("POST /organizations/{slug}/projects", s.withSession(s.handleProjectCreate))
-	mux.HandleFunc("GET /organizations/{slug}/projects/{ref}/delete", s.withSession(s.handleProjectDeleteConfirm))
-	mux.HandleFunc("POST /organizations/{slug}/projects/{ref}/delete", s.withSession(s.handleProjectDelete))
-	mux.HandleFunc("GET /projects/{ref}", s.withSession(s.handleProject))
+
+	// The pages that keep their templates.
 	mux.HandleFunc("GET /projects/{ref}/site", s.withSession(s.handleSite))
 	mux.HandleFunc("POST /projects/{ref}/site/rollback", s.withSession(s.handleSiteRollback))
 	mux.HandleFunc("GET /projects/{ref}/studio", s.withSession(s.handleStudio))
 	mux.HandleFunc("GET /access-tokens", s.withSession(s.handleAccessTokens))
 	mux.HandleFunc("POST /access-tokens", s.withSession(s.handleAccessTokenCreate))
 	mux.HandleFunc("POST /access-tokens/{id}/revoke", s.withSession(s.handleAccessTokenRevoke))
-	return s.logRequests(mux)
+	mux.HandleFunc("POST /sign-out", s.withSession(s.handleSignOutForm))
+
+	// The pages the application replaced.
+	mux.HandleFunc("GET /organizations", redirectToProjects)
+	mux.HandleFunc("GET /organizations/{slug}/projects", redirectToProjects)
+
+	return s.withHeaders(s.logRequests(s.dispatch(mux)))
+}
+
+// dispatch sends the API's paths to the allow list before the mux sees them: the
+// mux cleans a path and answers a redirect for one that climbs, and a path the
+// console does not forward has to be a refusal, never a redirect.
+func (s *server) dispatch(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped := r.URL.EscapedPath()
+		if escaped == "/api" || strings.HasPrefix(escaped, "/api/") {
+			s.handleAPI(w, r)
+			return
+		}
+		// A path under /assets/ that climbs or escapes is not a file, and the
+		// mux would answer it with a redirect to a cleaned path: it is a 404.
+		if strings.HasPrefix(escaped, "/assets/") && suspiciousPath(escaped) != "" {
+			http.NotFound(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func redirectToProjects(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/projects", http.StatusMovedPermanently)
+}
+
+// withHeaders puts the headers every answer carries on it, refusals included.
+func (s *server) withHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := w.Header()
+		header.Set("Content-Security-Policy", s.policy)
+		header.Set("X-Frame-Options", "DENY")
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte("ok"))
 }
+
+// --- the application --------------------------------------------------------------
+
+// handleApp answers one of the application's pages with its entry point. The
+// routes above are the shapes a page has, so the API, the session routes, the
+// static files and the assets never fall back to the application.
+func (s *server) handleApp(w http.ResponseWriter, r *http.Request) {
+	if s.indexHTML == nil {
+		http.Error(w, "this console was built without its application: build it with make console-web", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Every page is about one session, so no page is worth caching.
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(s.indexHTML)
+}
+
+// assetTypes is the type of every file the build writes, by extension. It is
+// written here rather than read from the host, so a container without a mime
+// database answers the same.
+var assetTypes = map[string]string{
+	".css":   "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".json":  "application/json",
+	".map":   "application/json",
+	".svg":   "image/svg+xml",
+	".txt":   "text/plain; charset=utf-8",
+	".woff2": "font/woff2",
+}
+
+// handleAsset serves one file the build wrote. Its name carries a hash of its
+// bytes, so it never changes: a browser may keep it for a year. The build also
+// writes a gzipped copy, which is what a browser asking for one gets.
+func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	// The route's own prefix is part of the file's name in the build's output,
+	// which is what the entry point asks for.
+	name := path.Clean("/" + r.PathValue("file"))
+	name = strings.TrimPrefix(name, "/")
+	if name == "" || name == "." || strings.HasPrefix(name, "..") || !fs.ValidPath(name) {
+		http.NotFound(w, r)
+		return
+	}
+	name = path.Join("assets", name)
+	contentType, known := assetTypes[strings.ToLower(path.Ext(name))]
+	if !known {
+		http.NotFound(w, r)
+		return
+	}
+	body, err := fs.ReadFile(s.app, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	compressed := false
+	if acceptsGzip(r) {
+		if gzipped, err := fs.ReadFile(s.app, name+".gz"); err == nil {
+			body, compressed = gzipped, true
+		}
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Vary", "Accept-Encoding")
+	if compressed {
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(body))
+}
+
+// acceptsGzip reads the encodings a request takes, honouring a refusal.
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		encoding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
+			continue
+		}
+		return !strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0")
+	}
+	return false
+}
+
+// --- the design system's files ----------------------------------------------------
 
 // staticFile is one file the console serves itself: the design system's tokens
 // and mark, and its own stylesheet.
@@ -151,7 +339,6 @@ func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", file.contentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 	w.Header().Set("ETag", file.etag)
 	// ServeContent answers the If-None-Match against the tag above, and a HEAD
@@ -160,15 +347,7 @@ func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, r.PathValue("name"), time.Time{}, bytes.NewReader(file.body))
 }
 
-func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.currentSession(r); !ok {
-		http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/organizations", http.StatusSeeOther)
-}
-
-// --- sessions -------------------------------------------------------------------
+// --- sessions ---------------------------------------------------------------------
 
 // currentSession reads the session the request's cookie names.
 func (s *server) currentSession(r *http.Request) (*session, bool) {
@@ -179,19 +358,20 @@ func (s *server) currentSession(r *http.Request) (*session, bool) {
 	return s.sessions.get(cookie.Value)
 }
 
-// withSession refuses a request without a live session, and checks the
-// forgery token of a state-changing one.
+// withSession refuses a request without a live session, and checks the forgery
+// token of a state-changing one. It is the template pages' guard: the
+// application asks for JSON and gets a 401 instead.
 func (s *server) withSession(next func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		session, ok := s.currentSession(r)
 		if !ok {
 			s.clearCookie(w, sessionCookie)
-			http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
+			http.Redirect(w, r, signInPath(r.URL.RequestURI()), http.StatusSeeOther)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if err := r.ParseForm(); err != nil {
-				s.render(w, r, session, http.StatusBadRequest, "sign-in.html", page{Error: "the form is not readable"})
+				s.render(w, r, session, http.StatusBadRequest, "error.html", page{Error: "the form is not readable"})
 				return
 			}
 			if !session.validCSRF(r.PostFormValue("csrf")) {
@@ -205,216 +385,50 @@ func (s *server) withSession(next func(http.ResponseWriter, *http.Request, *sess
 	}
 }
 
-// --- sign-in --------------------------------------------------------------------
-
-func (s *server) handleSignInForm(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.currentSession(r); ok {
-		http.Redirect(w, r, "/organizations", http.StatusSeeOther)
-		return
+// signInPath is where a person without a session is sent: the sign-in page,
+// carrying the page they asked for so they land there afterwards.
+func signInPath(requestURI string) string {
+	if requestURI == "" || requestURI == "/" || strings.HasPrefix(requestURI, "/sign-in") {
+		return "/sign-in"
 	}
-	csrf, err := randomID()
-	if err != nil {
-		s.logger.Printf("draw a sign-in token: %v", err)
-		http.Error(w, "the console cannot sign you in right now", http.StatusInternalServerError)
-		return
-	}
-	s.setCookie(w, r, signInCookie, csrf)
-	s.render(w, r, nil, http.StatusOK, "sign-in.html", page{CSRF: csrf})
+	return "/sign-in?next=" + url.QueryEscape(requestURI)
 }
 
-func (s *server) handleSignIn(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		s.render(w, r, nil, http.StatusBadRequest, "sign-in.html", page{Error: "the form is not readable"})
-		return
-	}
-	// The sign-in form has no session yet, so its forgery token is the one the
-	// form's own cookie carries: a double submit.
-	cookie, err := r.Cookie(signInCookie)
-	if err != nil || cookie.Value == "" || cookie.Value != r.PostFormValue("csrf") {
-		s.render(w, r, nil, http.StatusForbidden, "sign-in.html", page{
-			Error: "the form had no valid cross-site request forgery token, so the sign-in was refused",
-			CSRF:  s.newSignInCSRF(w, r),
-		})
-		return
-	}
-
-	email := strings.TrimSpace(r.PostFormValue("email"))
-	password := r.PostFormValue("password")
-	if email == "" || password == "" {
-		s.render(w, r, nil, http.StatusBadRequest, "sign-in.html", page{
-			Error: "an email and a password are required", CSRF: s.newSignInCSRF(w, r),
-		})
-		return
-	}
-
-	token, err := s.api.signIn(r.Context(), email, password)
-	if err != nil {
-		var refused *apiError
-		if errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
-			s.render(w, r, nil, http.StatusUnauthorized, "sign-in.html", page{
-				Error: refused.Message, CSRF: s.newSignInCSRF(w, r),
-			})
-			return
-		}
-		s.logger.Printf("sign in: %v", err)
-		s.render(w, r, nil, http.StatusBadGateway, "sign-in.html", page{
-			Error: err.Error(), CSRF: s.newSignInCSRF(w, r),
-		})
-		return
-	}
-
-	session, err := s.sessions.create(token, email)
-	if err != nil {
-		s.logger.Printf("create a session: %v", err)
-		http.Error(w, "the console cannot sign you in right now", http.StatusInternalServerError)
-		return
-	}
-	s.setCookie(w, r, sessionCookie, session.id)
-	s.clearCookie(w, signInCookie)
-	http.Redirect(w, r, "/organizations", http.StatusSeeOther)
-}
-
-// newSignInCSRF draws a forgery token, stores it in the form's cookie and
-// returns it for the form to carry.
-func (s *server) newSignInCSRF(w http.ResponseWriter, r *http.Request) string {
-	csrf, err := randomID()
-	if err != nil {
-		return ""
-	}
-	s.setCookie(w, r, signInCookie, csrf)
-	return csrf
-}
-
-func (s *server) handleSignOut(w http.ResponseWriter, r *http.Request, session *session) {
-	// Revoking the token is what ends the session: a forgotten session here
-	// would leave a working token behind.
-	if err := s.api.signOut(r.Context(), session.token); err != nil {
-		s.logger.Printf("sign out: %v", err)
-		s.render(w, r, session, http.StatusBadGateway, "error.html", page{
-			Error: "the platform API could not sign you out: " + err.Error(),
-		})
-		return
-	}
-	s.sessions.remove(session.id)
-	s.clearCookie(w, sessionCookie)
-	http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
-}
-
-// --- organizations and projects --------------------------------------------------
-
-func (s *server) handleOrganizations(w http.ResponseWriter, r *http.Request, session *session) {
-	organizations, err := s.api.organizations(r.Context(), session.token)
-	if err != nil {
-		s.apiFailure(w, r, session, err, "the organizations")
-		return
-	}
-	s.render(w, r, session, http.StatusOK, "organizations.html", page{Data: organizations})
-}
-
-func (s *server) handleProjects(w http.ResponseWriter, r *http.Request, session *session) {
-	slug := r.PathValue("slug")
-	projects, err := s.api.projects(r.Context(), session.token)
-	if err != nil {
-		s.apiFailure(w, r, session, err, "the projects")
-		return
-	}
-	visible := make([]project, 0, len(projects))
-	for _, p := range projects {
-		if p.OrganizationSlug == slug {
-			visible = append(visible, p)
-		}
-	}
-	s.render(w, r, session, http.StatusOK, "projects.html", page{
-		Data: struct {
-			Slug     string
-			Projects []project
-			URLs     map[string]string
-		}{Slug: slug, Projects: visible, URLs: s.projectURLs(visible)},
+// setCookie writes a host-only cookie. Secure is on when the console is served
+// over HTTPS, which the configuration can force.
+func (s *server) setCookie(w http.ResponseWriter, r *http.Request, name, value string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.isSecure(r),
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
-// projectURLs is every project's own URL, from the platform's address.
-func (s *server) projectURLs(projects []project) map[string]string {
-	urls := make(map[string]string, len(projects))
-	for _, p := range projects {
-		urls[p.Ref] = s.platform.Project(p.Ref)
-	}
-	return urls
-}
-
-func (s *server) handleProjectCreate(w http.ResponseWriter, r *http.Request, session *session) {
-	slug := r.PathValue("slug")
-	name := strings.TrimSpace(r.PostFormValue("name"))
-	if name == "" {
-		session.keepNotice("danger", "a project needs a name")
-		http.Redirect(w, r, "/organizations/"+url.PathEscape(slug)+"/projects", http.StatusSeeOther)
-		return
-	}
-	created, err := s.api.createProject(r.Context(), session.token, slug, name)
-	if err != nil {
-		s.apiFailure(w, r, session, err, "the project")
-		return
-	}
-	http.Redirect(w, r, "/projects/"+url.PathEscape(created.Ref), http.StatusSeeOther)
-}
-
-func (s *server) handleProjectDeleteConfirm(w http.ResponseWriter, r *http.Request, session *session) {
-	ref := r.PathValue("ref")
-	shown, err := s.api.project(r.Context(), session.token, ref)
-	if err != nil {
-		s.apiFailure(w, r, session, err, "the project")
-		return
-	}
-	s.render(w, r, session, http.StatusOK, "project-delete.html", page{
-		Data: struct {
-			Slug    string
-			Project project
-		}{Slug: r.PathValue("slug"), Project: shown},
+func (s *server) clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
-func (s *server) handleProjectDelete(w http.ResponseWriter, r *http.Request, session *session) {
-	slug := r.PathValue("slug")
-	ref := r.PathValue("ref")
-	if err := s.api.deleteProject(r.Context(), session.token, ref); err != nil {
-		s.apiFailure(w, r, session, err, "the project")
-		return
+func (s *server) isSecure(r *http.Request) bool {
+	if s.secureCookies != nil {
+		return *s.secureCookies
 	}
-	session.keepNotice("success", "project "+ref+" is being deleted")
-	http.Redirect(w, r, "/organizations/"+url.PathEscape(slug)+"/projects", http.StatusSeeOther)
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-func (s *server) handleProject(w http.ResponseWriter, r *http.Request, session *session) {
-	ref := r.PathValue("ref")
-	shown, err := s.api.project(r.Context(), session.token, ref)
-	if err != nil {
-		s.apiFailure(w, r, session, err, "the project")
-		return
-	}
-	// The key is only there once the project is healthy; the API's refusal is
-	// the message the page shows in its place.
-	publishableKey, keyErr := s.api.publishableKey(r.Context(), session.token, ref)
-	keyMessage := ""
-	if keyErr != nil {
-		var refused *apiError
-		if errors.As(keyErr, &refused) {
-			keyMessage = refused.Message
-		} else {
-			keyMessage = keyErr.Error()
-		}
-	}
-	s.render(w, r, session, http.StatusOK, "project.html", page{
-		Title: shown.Name,
-		Data: struct {
-			Project        project
-			ProjectURL     string
-			Platform       string
-			PublishableKey string
-			KeyMessage     string
-		}{Project: shown, ProjectURL: s.platform.Project(shown.Ref), Platform: s.platform.String(),
-			PublishableKey: publishableKey, KeyMessage: keyMessage},
-	})
-}
+// --- the pages that keep their templates ------------------------------------------
 
 // sitePage is what site.html receives.
 type sitePage struct {
@@ -531,12 +545,36 @@ func (s *server) handleSiteRollback(w http.ResponseWriter, r *http.Request, sess
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
+// studioSections is the Studio page each section of the project's menu opens.
+// The paths are the ones self-hosted Studio answers, which are not the hosted
+// dashboard's.
+var studioSections = map[string]string{
+	"database":  "/project/default/editor",
+	"sql":       "/project/default/sql/new",
+	"policies":  "/project/default/database/policies",
+	"users":     "/project/default/auth/users",
+	"storage":   "/project/default/storage/files",
+	"functions": "/project/default/functions",
+	"realtime":  "/project/default/realtime/inspector",
+}
+
 // handleStudio hands the browser to the project's Studio: the API makes a
 // one-time ticket and the redirect carries it to the Studio host, which turns it
 // into a session cookie of its own.
 func (s *server) handleStudio(w http.ResponseWriter, r *http.Request, session *session) {
 	ref := r.PathValue("ref")
-	target, err := s.api.studioTicket(r.Context(), session.token, ref)
+	studioPath := ""
+	if raw := r.URL.Query().Get("section"); raw != "" {
+		known, ok := studioSections[raw]
+		if !ok {
+			s.render(w, r, session, http.StatusBadRequest, "error.html", page{
+				Error: "there is no Studio section called " + strconv.Quote(raw) + ": the sections are database, sql, policies, users, storage, functions and realtime",
+			})
+			return
+		}
+		studioPath = known
+	}
+	target, err := s.api.studioTicket(r.Context(), session.token, ref, studioPath)
 	if err != nil {
 		s.apiFailure(w, r, session, err, "the Studio hand-off")
 		return
@@ -544,8 +582,6 @@ func (s *server) handleStudio(w http.ResponseWriter, r *http.Request, session *s
 	// The address is the API's, not the user's: no open redirect.
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
-
-// --- access tokens --------------------------------------------------------------
 
 func (s *server) handleAccessTokens(w http.ResponseWriter, r *http.Request, session *session) {
 	tokens, err := s.api.accessTokens(r.Context(), session.token)
@@ -595,22 +631,25 @@ func (s *server) handleAccessTokenRevoke(w http.ResponseWriter, r *http.Request,
 	http.Redirect(w, r, "/access-tokens", http.StatusSeeOther)
 }
 
-// --- rendering ------------------------------------------------------------------
+// --- rendering --------------------------------------------------------------------
 
 // apiFailure shows the API's own message on the page instead of swallowing it.
 // A refused token ends the session: nothing else would work with it.
 func (s *server) apiFailure(w http.ResponseWriter, r *http.Request, session *session, err error, what string) {
 	var refused *apiError
 	if errors.As(err, &refused) && refused.unauthorized() {
-		s.sessions.remove(session.id)
-		s.clearCookie(w, sessionCookie)
-		s.render(w, r, nil, http.StatusUnauthorized, "sign-in.html", page{
-			Error: "the session is over, sign in again", CSRF: s.newSignInCSRF(w, r),
-		})
+		s.endSession(w, session)
+		http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
 		return
 	}
 	s.logger.Printf("read %s: %v", what, err)
 	s.render(w, r, session, http.StatusBadGateway, "error.html", page{Error: err.Error()})
+}
+
+// endSession forgets a session and its cookie.
+func (s *server) endSession(w http.ResponseWriter, session *session) {
+	s.sessions.remove(session.id)
+	s.clearCookie(w, sessionCookie)
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, session *session, status int, name string, p page) {
@@ -634,10 +673,6 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, session *session
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// Another site must not frame the delete confirmation and trick a click.
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	// No page is worth caching: every one of them is about one session.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -646,42 +681,10 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, session *session
 	}
 }
 
-// setCookie writes a host-only cookie. Secure is on when the console is served
-// over HTTPS, which the configuration can force.
-func (s *server) setCookie(w http.ResponseWriter, r *http.Request, name, value string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     name,
-		Value:    value,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.isSecure(r),
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-func (s *server) clearCookie(w http.ResponseWriter, name string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     name,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-func (s *server) isSecure(r *http.Request) bool {
-	if s.secureCookies != nil {
-		return *s.secureCookies
-	}
-	if r.TLS != nil {
-		return true
-	}
-	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-}
+// --- logging ----------------------------------------------------------------------
 
 // logRequests writes one line per request: method, path, status, duration. The
-// cookie, the token and the form body never reach it.
+// cookie, the token and the body never reach it.
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -701,7 +704,7 @@ func (w *statusWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-// --- template helpers -----------------------------------------------------------
+// --- helpers ----------------------------------------------------------------------
 
 // formatTime is a time as a person reads it: in UTC, saying so, so the same
 // deploy reads the same in every browser and every log.
@@ -809,18 +812,8 @@ func pageTitle(templateName string) string {
 	switch templateName {
 	case "site.html":
 		return "Site"
-	case "project.html":
-		return "Project"
-	case "projects.html":
-		return "Projects"
-	case "organizations.html":
-		return "Organizations"
 	case "access-tokens.html":
 		return "Access tokens"
-	case "sign-in.html":
-		return "Sign in"
-	case "project-delete.html":
-		return "Delete"
 	case "error.html":
 		return "Error"
 	default:

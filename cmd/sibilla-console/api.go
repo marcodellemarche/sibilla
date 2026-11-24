@@ -190,13 +190,18 @@ func (c *client) publishableKey(ctx context.Context, token, ref string) (string,
 }
 
 // studioTicket asks the platform API for a one-time Studio ticket for a
-// project, and answers the address the browser has to take it to.
-func (c *client) studioTicket(ctx context.Context, token, ref string) (string, error) {
+// project, and answers the address the browser has to take it to. An empty path
+// is Studio's own home page.
+func (c *client) studioTicket(ctx context.Context, token, ref, studioPath string) (string, error) {
 	var answer struct {
 		Ticket string `json:"ticket"`
 		URL    string `json:"url"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/platform/projects/"+url.PathEscape(ref)+"/studio-ticket", token, nil, &answer); err != nil {
+	var body any
+	if studioPath != "" {
+		body = map[string]string{"path": studioPath}
+	}
+	if err := c.do(ctx, http.MethodPost, "/platform/projects/"+url.PathEscape(ref)+"/studio-ticket", token, body, &answer); err != nil {
 		return "", err
 	}
 	if answer.URL == "" {
