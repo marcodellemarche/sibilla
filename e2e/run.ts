@@ -60,24 +60,32 @@ function projectName(): string {
 	return `e2e-${stamp}-${process.pid}`
 }
 
-function runTests(env: NodeJS.ProcessEnv): Promise<number> {
-	return new Promise((resolve) => {
-		const child = spawn(
-			process.execPath,
-			['--test', '--test-concurrency=1', '--test-reporter=spec', ...testFiles],
-			{ cwd: e2eRoot, env, stdio: 'inherit' },
-		)
-		running = child
-		child.once('exit', (code, signal) => {
-			running = null
-			if (signal !== null) {
-				console.error(`the test runner was killed by ${signal}`)
-				resolve(1)
-				return
-			}
-			resolve(code ?? 1)
+// runTests runs the files one at a time, in the order above. Each file is its own
+// `node --test` run because the runner sorts a list of files itself, and the order
+// matters: `sites.test.ts` starts from a project with no deploys, and the files
+// after it count from where it left the site.
+async function runTests(env: NodeJS.ProcessEnv): Promise<number> {
+	for (const file of testFiles) {
+		const code = await new Promise<number>((resolve) => {
+			const child = spawn(process.execPath, ['--test', '--test-reporter=spec', file], {
+				cwd: e2eRoot,
+				env,
+				stdio: 'inherit',
+			})
+			running = child
+			child.once('exit', (exitCode, signal) => {
+				running = null
+				if (signal !== null) {
+					console.error(`the test runner was killed by ${signal}`)
+					resolve(1)
+					return
+				}
+				resolve(exitCode ?? 1)
+			})
 		})
-	})
+		if (code !== 0) return code
+	}
+	return 0
 }
 
 let running: ChildProcess | null = null
