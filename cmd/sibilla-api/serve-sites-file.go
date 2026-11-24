@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"sibilla/internal/siterules"
 	"sibilla/internal/store"
@@ -242,7 +243,8 @@ func cleanRequestPath(u *url.URL) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if strings.ContainsRune(decoded, 0) || strings.Contains(decoded, "\\") {
+	// Postgres refuses text that is not UTF-8, and no stored path holds any.
+	if !utf8.ValidString(decoded) || strings.ContainsRune(decoded, 0) || strings.Contains(decoded, "\\") {
 		return "", false
 	}
 	if !strings.HasPrefix(decoded, "/") {
