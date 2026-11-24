@@ -588,7 +588,7 @@ func TestSiteDeployRefusesAnArchiveOfDirectories(t *testing.T) {
 		t.Fatalf("write index.html: %v", err)
 	}
 	name := strings.Repeat("d", 1000)
-	for i := range 60000 {
+	for i := range 80_000 {
 		header := &tar.Header{
 			Name:     fmt.Sprintf("%s/%d/", name, i),
 			Typeflag: tar.TypeDir,

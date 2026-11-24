@@ -240,31 +240,30 @@ test('a reader never sees a version that is neither of the two', async () => {
 test('an archive with ../x, one with a symlink and one without index.html are each 400 and change nothing', async () => {
 	const before = await readSite()
 
-	const climbingDirectory = mkdtempSync(join(tmpdir(), 'sibilla-site-climb-'))
-	writeFileSync(join(climbingDirectory, 'index.html'), home)
-
-	// tar renames an entry after packing it, so ../x lands in the archive
-	// without tar refusing to build it.
-	const climbing = spawnSync(
-		'tar',
-		['-czf', '-', '-C', climbingDirectory, '--transform', 's|^index.html$|../x|', 'index.html'],
-		{ encoding: 'buffer' },
-	)
 	const directory = mkdtempSync(join(tmpdir(), 'sibilla-site-'))
-	writeFileSync(join(directory, 'index.html'), home)
-	spawnSync('ln', ['-s', '/etc/passwd', join(directory, 'link')])
-	const withSymlink = spawnSync('tar', ['-czf', '-', '-C', directory, '.'], { encoding: 'buffer' })
-	assert.equal(withSymlink.status, 0, `tar exited ${withSymlink.status}`)
-
-	const refusals: { name: string; body: Buffer }[] = [
-		{ name: 'a symlink', body: withSymlink.stdout },
-		{ name: 'no index.html', body: tarGz([{ path: 'app.html', body: home }]) },
-	]
-	if (climbing.status === 0) refusals.push({ name: 'a path that climbs out', body: climbing.stdout })
-
-	for (const refusal of refusals) {
-		const answer = await deploySite(refusal.body)
-		assert.equal(answer.status, 400, `${refusal.name} answered ${answer.status}: ${JSON.stringify(answer.body)}`)
+	try {
+		writeFileSync(join(directory, 'index.html'), home)
+		writeFileSync(join(directory, 'evil'), 'x')
+		spawnSync('ln', ['-s', '/etc/passwd', join(directory, 'link')])
+		// -P keeps the ../ that the rename puts in the archive. Each archive has
+		// an index.html of its own, so nothing but its one fault can refuse it.
+		const pack = (...args: string[]): Buffer => {
+			const packed = spawnSync('tar', ['-czPf', '-', '-C', directory, ...args], { encoding: 'buffer' })
+			assert.equal(packed.status, 0, `tar exited ${packed.status}`)
+			return packed.stdout
+		}
+		const refusals: { name: string; body: Buffer; message: RegExp }[] = [
+			{ name: 'a path that climbs out', body: pack('--transform', 's|^evil$|../x|', 'index.html', 'evil'), message: /\.\.\/x/ },
+			{ name: 'a symlink', body: pack('index.html', 'link'), message: /link: only regular files/ },
+			{ name: 'no index.html', body: pack('evil'), message: /index\.html is missing/ },
+		]
+		for (const refusal of refusals) {
+			const answer = await deploySite(refusal.body)
+			assert.equal(answer.status, 400, `${refusal.name} answered ${answer.status}: ${JSON.stringify(answer.body)}`)
+			assert.match((answer.body as { message: string }).message, refusal.message, `${refusal.name} was refused for another reason`)
+		}
+	} finally {
+		rmSync(directory, { recursive: true, force: true })
 	}
 
 	const after = await readSite()
