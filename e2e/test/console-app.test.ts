@@ -133,7 +133,8 @@ test('the application creates a project and watches it become healthy', async ()
 	await page.waitForURL(/\/projects\/[a-z0-9]{20}$/, { timeout: 60_000 })
 	projectRef = new URL(page.url()).pathname.split('/').at(-1) ?? ''
 	assert.equal(projectRef.length, 20, `the overview is at ${page.url()}`)
-	assert.equal(await page.textContent('h1'), projectName, 'the overview does not name the project')
+	// The overview reads the project first and names it once it has it.
+	await page.waitForSelector(`h1:has-text("${projectName}")`)
 
 	// The page polls: the status changes with no reload of its own.
 	await page.waitForSelector('.status:has-text("coming up")', { timeout: 60_000 })
@@ -158,6 +159,13 @@ test('the application creates a project and watches it become healthy', async ()
 })
 
 test('the menu opens Studio on the policies in a tab of its own', async () => {
+	const { email, password } = consoleCredentials()
+	await signIn(page, email, password)
+	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
+	// The backend opens once the project is healthy, which is what the menu says
+	// while it is not.
+	await page.waitForSelector('a.menu-entry:has-text("Database")', { timeout: 20 * 60 * 1000 })
+
 	// The menu's Database entry opens Studio in a tab, which is what a person
 	// does; the policies page is a section of the console's own route.
 	const [fromMenu] = await Promise.all([context.waitForEvent('page'), page.click('a.menu-entry:has-text("Database")')])
@@ -276,10 +284,11 @@ test('the run reached no host but the console’s and the project’s Studio, an
 		assert.ok(allowed, `the application reached ${host}, which is neither the console nor a Studio host`)
 	}
 	assert.deepEqual(errors, [], `the pages logged errors:\n${errors.join('\n')}`)
-	// The browser's own notices are the session route's 401, which is the answer
-	// a page nobody signed in to gets: nothing else was written.
+	// The browser writes a notice of its own for every answer outside 2xx, and
+	// two of them are the answers this run asked for: the session route's 401 to
+	// a page nobody signed in to, and the 404 of a project that is not there.
 	assert.ok(refusedSessions > 0, 'no page asked for a session it did not have, so the notices were never checked')
 	for (const notice of notices) {
-		assert.match(notice, /status of 401/, `the browser complained about something else: ${notice}`)
+		assert.match(notice, /status of (401|404)/, `the browser complained about something else: ${notice}`)
 	}
 })

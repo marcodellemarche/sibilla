@@ -49,7 +49,7 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 					</button>
 				</nav>
 			</header>
-			<div className="shell-body">
+			<div className="shell-body" data-menu={projectRef !== undefined ? 'true' : 'false'}>
 				{projectRef !== undefined && (
 					<ProjectMenu
 						ref={projectRef}

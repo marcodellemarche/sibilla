@@ -270,7 +270,7 @@ func TestReplacedPages(t *testing.T) {
 	})
 
 	t.Run("a path that is not a page of the application is a page of its own", func(t *testing.T) {
-		for _, path := range []string{"/nowhere", "/projects/aaaaaaaaaaaaaaaaaaaa/database", "/projects/a/b/c"} {
+		for _, path := range []string{"/nowhere", "/projects/aaaaaaaaaaaaaaaaaaaa/database/deeper", "/a/b/c"} {
 			rec := b.get(path)
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("GET %s = %d, want 404", path, rec.Code)

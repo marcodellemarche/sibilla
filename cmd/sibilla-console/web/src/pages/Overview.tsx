@@ -5,12 +5,13 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteProject, project as readProject, projectKeys, projectSite, publishableKey } from '../api.ts'
-import { relativeTime } from '../format.ts'
+import { formatSize, relativeTime } from '../format.ts'
 import { commands, projectURL } from '../platform.ts'
 import { pollInterval } from '../poll.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { Shell } from '../components/Shell.tsx'
+import { UnknownProjectPage } from './NotFound.tsx'
 import { CopyButton, CopyRow, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
 
 /** useVisible says whether the tab is showing: a hidden one asks for nothing. */
@@ -49,6 +50,9 @@ export function OverviewPage(): ReactNode {
 	}
 	if (shown.isError) {
 		const failure = shown.error
+		// A project that does not exist, or that belongs to another organization,
+		// has the page of its own rather than an error nobody can act on.
+		if (failure instanceof ApiError && failure.status === 404) return <UnknownProjectPage />
 		return (
 			<Shell ref={ref}>
 				<PageHeader title="Something did not work" />
@@ -72,7 +76,7 @@ export function OverviewPage(): ReactNode {
 				title={project.name}
 				actions={
 					site.data !== undefined && (
-						<a className="button button-secondary" href={site.data.url} target="_blank" rel="noreferrer">
+						<a className="button button-primary" href={site.data.url} target="_blank" rel="noreferrer">
 							Visit site
 						</a>
 					)
@@ -104,26 +108,15 @@ export function OverviewPage(): ReactNode {
 								<dd>
 									{live === undefined ? '—' : `${relativeTime(live.created_at, new Date())} by ${live.created_by ?? 'unknown'}`}
 								</dd>
+								<dt>Size</dt>
+								<dd>
+									{live === undefined
+										? '—'
+										: `${live.files} ${live.files === 1 ? 'file' : 'files'}, ${formatSize(live.bytes)}`}
+								</dd>
 							</dl>
 						</>
 					)}
-				</section>
-				<section className="card">
-					<div className="card-header">
-						<h2>Backend</h2>
-						{healthy(project.status) && (
-							<a href={`/projects/${project.ref}/studio?section=database`} target="_blank" rel="noreferrer">
-								Open database ↗
-							</a>
-						)}
-					</div>
-					<dl className="facts">
-						<dt>Database</dt>
-						<dd>
-							<Status status={project.status} />
-						</dd>
-					</dl>
-					{!healthy(project.status) && <p className="muted">The backend opens once the project is healthy.</p>}
 				</section>
 			</div>
 

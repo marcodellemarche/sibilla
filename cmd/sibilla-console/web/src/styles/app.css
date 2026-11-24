@@ -122,9 +122,14 @@ pre {
 
 .shell-body {
 	display: grid;
-	grid-template-columns: 16rem minmax(0, 1fr);
+	grid-template-columns: minmax(0, 1fr);
 	flex: 1;
 	align-items: start;
+}
+
+/* The menu's own column is there only on a project's pages. */
+.shell-body[data-menu='true'] {
+	grid-template-columns: 16rem minmax(0, 1fr);
 }
 
 .shell-main {
@@ -521,6 +526,11 @@ td.when {
 
 .code-block span {
 	white-space: pre;
+	/* A command longer than the room wraps instead of pushing its Copy button
+	   out of the card, which is what a phone width does to the login one. */
+	min-width: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
 }
 
 /* --- dialog -------------------------------------------------------------------- */
@@ -608,7 +618,8 @@ td.when {
 		display: none;
 	}
 
-	.shell-body {
+	.shell-body,
+	.shell-body[data-menu='true'] {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
