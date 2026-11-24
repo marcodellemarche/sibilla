@@ -112,7 +112,7 @@ It prints every line the server answered and the queue id it gave the message, o
 
 To rotate the key, write the new one to the file and run the same install command with the new file: it replaces the Secret, restarts the API, and the reconciler restarts every project's auth with the new credentials within a minute. Running it again with the same file changes nothing.
 
-A mail server whose certificate no public authority signs is not a case the install takes: Resend's is publicly signed, and so is every provider's you would reach from the internet.
+The install has no flag for a mail server whose certificate no public authority signs: every provider you reach from the internet has a publicly signed one, and the engine's own `SMTPCAPEM` is what the local environment uses for its test catcher.
 
 ### The architectures
 
