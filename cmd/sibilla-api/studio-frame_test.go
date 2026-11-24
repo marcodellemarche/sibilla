@@ -844,3 +844,26 @@ func TestStudioFrameUpgradePassesThrough(t *testing.T) {
 		t.Fatalf("the handshake answered %q", strings.TrimSpace(answer))
 	}
 }
+
+func TestStudioFrameHeadersSurviveAnInterimAnswer(t *testing.T) {
+	const origin = "https://console.example.test"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		framed := &frameWriter{ResponseWriter: w, origin: origin}
+		framed.WriteHeader(http.StatusEarlyHints)
+		framed.Header().Set("X-Frame-Options", "DENY")
+		framed.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	answer, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	if got := answer.Header.Get("X-Frame-Options"); got != "" {
+		t.Errorf("X-Frame-Options = %q after an interim answer, want none", got)
+	}
+	if got := answer.Header.Get("Content-Security-Policy"); got != "frame-ancestors "+origin {
+		t.Errorf("Content-Security-Policy = %q after an interim answer", got)
+	}
+}

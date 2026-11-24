@@ -112,7 +112,11 @@ type frameWriter struct {
 func (w *frameWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *frameWriter) WriteHeader(status int) {
-	w.adjust()
+	// An interim answer is not the one the browser keeps: the headers that
+	// decide who may frame the page come with the final one.
+	if status >= 200 || status == http.StatusSwitchingProtocols {
+		w.adjust()
+	}
 	w.ResponseWriter.WriteHeader(status)
 }
 

@@ -40,12 +40,12 @@ let context: BrowserContext
 let consolePage: Page
 
 before(async () => {
-	browser = await chromium.launch()
+	browser = await chromium.launch({ args: target().browserArgs })
 	context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } })
 	consolePage = await context.newPage()
 	// A page of the console's own origin, which is the one origin that may
 	// frame Studio. The sign-in page needs no session.
-	await consolePage.goto(`${target().consoleUrl}/sign-in`)
+	await consolePage.goto(`${target().consolePublicUrl}/sign-in`)
 })
 
 after(async () => {
@@ -64,7 +64,7 @@ async function studioURL(path: string): Promise<string> {
 	assert.equal(answer.status, 200, `the ticket route answered ${answer.status}`)
 	const body = (await answer.json()) as { url: string }
 	assert.ok(body.url !== undefined, `the ticket answer holds no url`)
-	return target().hostUrl(body.url)
+	return body.url
 }
 
 // frameStudio puts Studio in a frame of a page of the console's origin and
@@ -158,6 +158,14 @@ test('the frame lists a table of the project and shows none of Studio’s own ch
 	)
 	assert.equal(await shown(frame, 'div.fixed.bottom-4.right-4'), false, 'Studio’s promotion card is still shown')
 
+	// Whatever Studio calls its header and its menu, its content starts in the
+	// frame's corner only when neither takes room.
+	const corner = await frame.evaluate(() => {
+		const box = document.querySelector('main')?.getBoundingClientRect()
+		return box === undefined ? null : [Math.round(box.x), Math.round(box.y)]
+	})
+	assert.deepEqual(corner, [0, 0], `Studio's content starts at ${JSON.stringify(corner)}`)
+
 	const loaded = await stylesheets(frame)
 	assert.ok(
 		loaded.some((href) => /^\/_sibilla\/frame\.[0-9a-f]{12}\.css$/.test(href)),
@@ -216,7 +224,7 @@ test('another host of the domain cannot frame Studio', async () => {
 	// carries the Studio cookie: it is exactly the frame that has to be refused.
 	const page = await context.newPage()
 	try {
-		await page.goto(`${target().projectUrl(projectRef)}/auth/v1/health`)
+		await page.goto(`${target().projectPublicUrl(projectRef)}/auth/v1/health`)
 		const url = await studioURL('/project/default/editor')
 		let refused: (said: string) => void = () => {}
 		const refusal = new Promise<string>((resolve) => {
@@ -230,7 +238,7 @@ test('another host of the domain cannot frame Studio', async () => {
 			await page.setContent(`<h1>tenant</h1><iframe id="studio" src="${url}" style="width:1000px;height:700px"></iframe>`)
 			const said = await refusal
 			assert.ok(said.includes('frame-ancestors'), `the browser said nothing about the frame: ${said}`)
-			assert.ok(said.includes(target().consoleUrl), `the refusal does not name the console: ${said}`)
+			assert.ok(said.includes(target().consolePublicUrl), `the refusal does not name the console: ${said}`)
 		} finally {
 			clearTimeout(timer)
 		}
