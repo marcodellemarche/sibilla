@@ -150,13 +150,16 @@ input.mono {
 	border-right: 1px solid var(--sib-border);
 	padding: var(--sib-space-4) var(--sib-space-3);
 	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-4);
 }
 
 .sidebar-body {
 	display: flex;
+	flex: 1;
 	flex-direction: column;
 	gap: var(--sib-space-5);
-	min-height: calc(100% - var(--sib-space-12));
 }
 
 .sidebar-top {
@@ -894,10 +897,6 @@ dialog.dialog::backdrop {
 
 	.sidebar[data-open='false'] .sidebar-body {
 		display: none;
-	}
-
-	.sidebar[data-open='true'] .sidebar-body {
-		margin-top: var(--sib-space-4);
 	}
 
 	.menu-entry,
