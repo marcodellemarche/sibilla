@@ -34,6 +34,9 @@ type fakeAPI struct {
 	failNext map[string]fakeFailure
 	// sites is each project's site, by ref.
 	sites map[string]*site
+	// paths is the escaped path of every request the fake received, so a test
+	// can prove a ref is escaped.
+	paths []string
 	// rollbacks is every rollback the fake was asked for, in order.
 	rollbacks []fakeRollback
 	// rollbackFailures makes the next rollback answer with a status and a
@@ -105,6 +108,7 @@ func (f *fakeAPI) userOf(r *http.Request) (string, bool) {
 
 func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
+	f.paths = append(f.paths, r.URL.EscapedPath())
 	if failure, ok := f.failNext[r.Method+" "+r.URL.Path]; ok {
 		delete(f.failNext, r.Method+" "+r.URL.Path)
 		f.mu.Unlock()
@@ -509,6 +513,13 @@ func (f *fakeAPI) healthiest() {
 	for _, p := range f.projects {
 		p.Status = "ACTIVE_HEALTHY"
 	}
+}
+
+// escapedPaths is the escaped path of every request the fake received.
+func (f *fakeAPI) escapedPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.paths...)
 }
 
 // rollbacksMade is how many rollbacks the fake was asked for.

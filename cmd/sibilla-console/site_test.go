@@ -631,3 +631,20 @@ func TestConsoleURLSetting(t *testing.T) {
 		}
 	})
 }
+
+func TestARefIsEscapedInTheAPIPath(t *testing.T) {
+	fake, _, b, _ := siteFixture(t)
+	// A ref decoded out of the address that holds a slash or a question mark
+	// would reach another route, or carry a query, if it went in unescaped.
+	for _, ref := range []string{"a%2Fb", "a%3Fb", "a%23b"} {
+		if rec := b.get("/projects/" + ref); rec.Code == http.StatusOK {
+			t.Fatalf("the ref %q reached a project", ref)
+		}
+	}
+	for _, path := range fake.escapedPaths() {
+		if strings.HasPrefix(path, "/v1/projects/a") && !strings.HasPrefix(path, "/v1/projects/a%2F") &&
+			!strings.HasPrefix(path, "/v1/projects/a%3F") && !strings.HasPrefix(path, "/v1/projects/a%23") {
+			t.Fatalf("a ref reached the API unescaped: %q", path)
+		}
+	}
+}

@@ -5,7 +5,6 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | Gap | Where it comes from |
 |---|---|
 | A design pass on the console: the HTML pages look poor to Marco. Decide the Platform Kit question first (decision 0003) | Marco, 2026-11-23 |
-| The project page hard-codes `http://<ref>.sibilla.localhost:18000` and `--profile sibilla-local`, wrong on a real install | `cmd/sibilla-console/templates/project.html` |
 | `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config` | task 034 |
 | No rate limit or lockout on sign-in | `spec/console.md`, Limits |
 | No password reset, no way to invite members | Marco |
