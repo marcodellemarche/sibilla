@@ -9,10 +9,11 @@
 </head>
 <body>
 <header class="site-header">
-  <a class="brand" href="/organizations"><img src="/static/mark.svg" alt="" width="16" height="16">Sibilla</a>
+  <a class="brand" href="/projects"><img src="/static/mark.svg" alt="" width="16" height="16">Sibilla</a>
   {{if .Email}}
   <nav>
     <span class="email">{{.Email}}</span>
+    <a href="/projects">Projects</a>
     <a href="/access-tokens">Access tokens</a>
     <form method="post" action="/sign-out">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -30,7 +31,7 @@
 
 {{define "project-menu"}}
 <nav class="menu" aria-label="The project">
-  <a href="/projects/{{.Ref}}"{{if eq .Current "project"}} aria-current="page"{{end}}>Project</a>
+  <a href="/projects/{{.Ref}}">Overview</a>
   <a href="/projects/{{.Ref}}/site"{{if eq .Current "site"}} aria-current="page"{{end}}>Site</a>
 </nav>
 {{end}}

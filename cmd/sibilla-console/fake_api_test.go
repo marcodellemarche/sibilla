@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -37,6 +40,15 @@ type fakeAPI struct {
 	// paths is the escaped path of every request the fake received, so a test
 	// can prove a ref is escaped.
 	paths []string
+	// seen is every request the fake received, so a test can prove what was
+	// forwarded: the method, the path, the query and the headers.
+	seen []fakeRequest
+	// keys is the answer of an api-keys route, when a test sets one.
+	keys []byte
+	// hugeAnswer makes every list route answer more than the console reads.
+	hugeAnswer bool
+	// studioPaths is the page every Studio ticket was asked for, in order.
+	studioPaths []string
 	// rollbacks is every rollback the fake was asked for, in order.
 	rollbacks []fakeRollback
 	// rollbackFailures makes the next rollback answer with a status and a
@@ -61,6 +73,14 @@ type fakeToken struct {
 type fakeFailure struct {
 	status  int
 	message string
+}
+
+// fakeRequest is one request the fake received.
+type fakeRequest struct {
+	method string
+	path   string
+	query  string
+	header http.Header
 }
 
 // fakeRollback is one rollback the fake was asked for.
@@ -114,6 +134,7 @@ func (f *fakeAPI) userOf(r *http.Request) (string, bool) {
 func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.paths = append(f.paths, r.URL.EscapedPath())
+	f.seen = append(f.seen, fakeRequest{method: r.Method, path: r.URL.EscapedPath(), query: r.URL.RawQuery, header: r.Header.Clone()})
 	if failure, ok := f.failNext[r.Method+" "+r.URL.Path]; ok {
 		delete(f.failNext, r.Method+" "+r.URL.Path)
 		f.mu.Unlock()
@@ -148,6 +169,15 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
+		huge := f.hugeAnswer
+		f.mu.Unlock()
+		if huge {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[{"ref":"` + strings.Repeat("a", 5<<20) + `"}]`))
+			return
+		}
+		f.mu.Lock()
 		list := make([]project, 0, len(f.projects))
 		for _, p := range f.projects {
 			list = append(list, *p)
@@ -164,9 +194,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			OrganizationSlug string `json:"organization_slug"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		ref := "ref" + strings.Repeat("a", 17)
-		created := &project{Ref: ref, Name: body.Name, Status: "COMING_UP", OrganizationSlug: body.OrganizationSlug}
 		f.mu.Lock()
+		ref := fmt.Sprintf("ref%017d", len(f.projects))
+		created := &project{Ref: ref, Name: body.Name, Status: "COMING_UP", OrganizationSlug: body.OrganizationSlug}
 		f.projects[ref] = created
 		f.mu.Unlock()
 		writeFakeJSON(w, http.StatusCreated, created)
@@ -177,7 +207,12 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/studio-ticket")
+		var ticket struct {
+			Path string `json:"path"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&ticket)
 		f.mu.Lock()
+		f.studioPaths = append(f.studioPaths, ticket.Path)
 		_, ok := f.projects[ref]
 		f.mu.Unlock()
 		if !ok {
@@ -296,6 +331,15 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if known.Status != "ACTIVE_HEALTHY" {
 			writeFakeError(w, http.StatusConflict, "project "+ref+" is COMING_UP, its keys are not ready")
+			return
+		}
+		f.mu.Lock()
+		answer := f.keys
+		f.mu.Unlock()
+		if answer != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(answer)
 			return
 		}
 		writeFakeJSON(w, http.StatusOK, []map[string]any{
@@ -419,7 +463,33 @@ func consoleFor(t *testing.T, fake *fakeAPI) (http.Handler, *sessionStore, *sync
 	if err != nil {
 		t.Fatalf("build the console: %v", err)
 	}
+	// A clean checkout embeds no application, and the tests run before the
+	// build: they get one of their own, of the shape Vite writes.
+	srv.app, srv.indexHTML = testApplication()
 	return srv.routes(), sessions, logs
+}
+
+// testIndex is the entry point of the fixture application, and testAsset the one
+// file it loads. The asset's name carries a hash, as the build's do.
+const (
+	testIndex = `<!doctype html><html lang="en"><head><title>Sibilla</title>` +
+		`<script type="module" crossorigin src="/assets/app-2f4a1c.js"></script>` +
+		`<link rel="stylesheet" crossorigin href="/assets/app-2f4a1c.css"></head>` +
+		`<body><div id="root"></div></body></html>`
+	testAsset    = `console.log("the console's application")`
+	testStyles   = `body { color: var(--sib-text) }`
+	testAssetGz  = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x4b\xcc\x4b\x4e\x4a\x2c\x4a\xe1\x02\x00\x9d\x8c\x9a\x0c\x0d\x00\x00\x00"
+	testAssetURL = "app-2f4a1c.js"
+)
+
+func testApplication() (fs.FS, []byte) {
+	files := fstest.MapFS{
+		"index.html":                     &fstest.MapFile{Data: []byte(testIndex)},
+		"assets/" + testAssetURL:         &fstest.MapFile{Data: []byte(testAsset)},
+		"assets/" + testAssetURL + ".gz": &fstest.MapFile{Data: []byte(testAssetGz)},
+		"assets/app-2f4a1c.css":          &fstest.MapFile{Data: []byte(testStyles)},
+	}
+	return files, []byte(testIndex)
 }
 
 // syncBuffer is a concurrency-safe log sink.
@@ -440,15 +510,73 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// browser is a client with a cookie jar, the way a browser behaves.
+// browser is a client with a cookie jar, the way a browser behaves: the
+// application's routes are JSON with an Origin and a forgery token, and the
+// pages that are still forms are forms.
 type browser struct {
 	t       *testing.T
 	handler http.Handler
 	jar     map[string]string
+	// origin is what every write sends as its Origin; a test that proves the
+	// check can fail sets another one.
+	origin string
+	// csrf is the token every write carries, read from the session.
+	csrf string
 }
 
+// testOrigin is the console's own origin, derived from the console URL the
+// tests run it on.
+const testOrigin = "https://console.sibilla.localhost:18443"
+
 func newBrowser(t *testing.T, handler http.Handler) *browser {
-	return &browser{t: t, handler: handler, jar: map[string]string{}}
+	return &browser{t: t, handler: handler, jar: map[string]string{}, origin: testOrigin}
+}
+
+// json runs a call of the application's own routes: a JSON body, the Origin and
+// the forgery token of the session.
+func (b *browser) json(method, path string, body any) *httptest.ResponseRecorder {
+	b.t.Helper()
+	var payload string
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			b.t.Fatalf("encode the body: %v", err)
+		}
+		payload = string(encoded)
+	}
+	req := httptest.NewRequest(method, path, strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", b.origin)
+	if b.csrf != "" {
+		req.Header.Set(csrfHeader, b.csrf)
+	}
+	return b.do(req)
+}
+
+// call is one request of the application's routes with the headers a test names,
+// so a test can leave one out on purpose.
+func (b *browser) call(method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	return b.do(req)
+}
+
+// session reads the session's forgery token, the way the application does at
+// start-up.
+func (b *browser) session() {
+	b.t.Helper()
+	rec := b.get("/_console/session")
+	if rec.Code != http.StatusOK {
+		b.t.Fatalf("GET /_console/session = %d: %s", rec.Code, rec.Body.String())
+	}
+	var answer sessionAnswer
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		b.t.Fatalf("the session answer is not JSON: %v", err)
+	}
+	b.csrf = answer.CSRF
 }
 
 // get runs a GET and returns the response, following no redirect.
@@ -499,17 +627,40 @@ func csrfFrom(t *testing.T, body string) string {
 	return rest[:end]
 }
 
-// signIn signs the browser in through the form and returns the page it lands
-// on.
+// signIn signs the browser in the way the application does, and reads the
+// session it was given.
 func (b *browser) signIn(email, password string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	form := b.get("/sign-in")
-	if form.Code != http.StatusOK {
-		b.t.Fatalf("GET /sign-in = %d", form.Code)
+	rec := b.json(http.MethodPost, "/_console/sign-in", map[string]string{"email": email, "password": password})
+	if rec.Code == http.StatusOK {
+		b.session()
 	}
-	csrf := csrfFrom(b.t, form.Body.String())
-	rec := b.post("/sign-in", url.Values{"csrf": {csrf}, "email": {email}, "password": {password}})
 	return rec
+}
+
+// signedIn signs a browser in and fails when it cannot, for the tests that only
+// need a session.
+func (b *browser) signedIn(email, password string) *browser {
+	b.t.Helper()
+	if rec := b.signIn(email, password); rec.Code != http.StatusOK {
+		b.t.Fatalf("sign-in = %d: %s", rec.Code, rec.Body.String())
+	}
+	return b
+}
+
+// createProject makes a project through the console's own route, the way the
+// application does, and answers its ref.
+func (b *browser) createProject(name string) string {
+	b.t.Helper()
+	rec := b.json(http.MethodPost, "/api/v1/projects", map[string]string{"name": name, "organization_slug": "personal"})
+	if rec.Code != http.StatusCreated {
+		b.t.Fatalf("POST /api/v1/projects = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created project
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		b.t.Fatalf("the created project is not JSON: %v", err)
+	}
+	return created.Ref
 }
 
 // deploySite records a site for a project, with the deploys given newest first,
@@ -535,6 +686,70 @@ func (f *fakeAPI) healthiest() {
 	for _, p := range f.projects {
 		p.Status = "ACTIVE_HEALTHY"
 	}
+}
+
+// setKeys makes the api-keys route answer this body, so a test can send one that
+// is not the list the console expects. An empty body restores the default.
+func (f *fakeAPI) setKeys(body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if body == "" {
+		f.keys = nil
+		return
+	}
+	f.keys = []byte(body)
+}
+
+// revokeAll revokes every token the fake issued, so the next call is a 401.
+func (f *fakeAPI) revokeAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, token := range f.tokens {
+		token.revoked = true
+	}
+}
+
+// lastRequest is the last request the fake received.
+func (f *fakeAPI) lastRequest() fakeRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.seen) == 0 {
+		return fakeRequest{}
+	}
+	return f.seen[len(f.seen)-1]
+}
+
+// consoleHandler is a console over this fake, for a test that needs a second
+// session over the same platform.
+func consoleHandler(t *testing.T, fake *fakeAPI) http.Handler {
+	t.Helper()
+	handler, _, _ := consoleFor(t, fake)
+	return handler
+}
+
+// lastStudioPath is the page the last Studio ticket was asked for.
+func (f *fakeAPI) lastStudioPath() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.studioPaths) == 0 {
+		return ""
+	}
+	return f.studioPaths[len(f.studioPaths)-1]
+}
+
+// studioTickets is how many Studio tickets were asked for.
+func (f *fakeAPI) studioTickets() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.studioPaths)
+}
+
+// requests is every request the fake received, so a test can prove what the
+// console forwarded and what it left behind.
+func (f *fakeAPI) requests() []fakeRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakeRequest(nil), f.seen...)
 }
 
 // escapedPaths is the escaped path of every request the fake received.

@@ -1,0 +1,141 @@
+// The console's own JSON routes, and the platform API behind them. Every call
+// carries the forgery token a write needs, and a 401 means the session is over.
+
+/** apiError is an answer that is not what was asked for, with the API's message. */
+export class ApiError extends Error {
+	readonly status: number
+
+	constructor(status: number, message: string) {
+		super(message)
+		this.name = 'ApiError'
+		this.status = status
+	}
+}
+
+/** session is who is signed in, the token a write carries and where the platform is. */
+export type Session = { email: string; csrf: string; platform: string }
+
+/** A listener of the one event that ends every page: the session. */
+type ExpiredListener = () => void
+const expiredListeners = new Set<ExpiredListener>()
+
+/** onExpired registers what runs when a 401 ends the session. */
+export function onExpired(listener: ExpiredListener): () => void {
+	expiredListeners.add(listener)
+	return () => expiredListeners.delete(listener)
+}
+
+let csrf = ''
+
+/** setCSRF keeps the token every write carries. */
+export function setCSRF(token: string): void {
+	csrf = token
+}
+
+async function readError(response: Response): Promise<ApiError> {
+	let message = ''
+	try {
+		const body = (await response.json()) as { message?: string }
+		message = body.message ?? ''
+	} catch {
+		message = ''
+	}
+	if (message === '') message = `the console answered ${response.status}`
+	return new ApiError(response.status, message)
+}
+
+/** request is one call to the console, with the token and the cookies it needs. */
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+	const headers: Record<string, string> = { Accept: 'application/json' }
+	if (body !== undefined) headers['Content-Type'] = 'application/json'
+	if (method !== 'GET' && csrf !== '') headers['X-Sibilla-CSRF'] = csrf
+	const response = await fetch(path, {
+		method,
+		headers,
+		credentials: 'same-origin',
+		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+	})
+	if (response.status === 401) {
+		for (const listener of expiredListeners) listener()
+	}
+	if (!response.ok) throw await readError(response)
+	if (response.status === 204) return undefined as T
+	return (await response.json()) as T
+}
+
+// --- the console's own routes -----------------------------------------------------
+
+/** getSession answers who is signed in, or 401 when nobody is. */
+export async function getSession(): Promise<Session> {
+	const session = await request<Session>('GET', '/_console/session')
+	setCSRF(session.csrf)
+	return session
+}
+
+/** signIn asks the platform for a session through the console. */
+export async function signIn(email: string, password: string): Promise<Session> {
+	const session = await request<Session>('POST', '/_console/sign-in', { email, password })
+	setCSRF(session.csrf)
+	return session
+}
+
+/** signOut revokes the session's token and forgets the session. */
+export async function signOut(): Promise<void> {
+	await request<void>('POST', '/_console/sign-out')
+	csrf = ''
+}
+
+/** forgetCSRF drops the token, for a session that has ended. */
+export function forgetCSRF(): void {
+	csrf = ''
+}
+
+// --- the platform API -------------------------------------------------------------
+
+/** project is one element of GET /v1/projects, with the fields the pages show. */
+export type Project = {
+	ref: string
+	name: string
+	status: string
+	organization_slug: string
+}
+
+/** organization is one element of GET /v1/organizations. */
+export type Organization = { id: string; name: string }
+
+/** key is one element of GET /v1/projects/{ref}/api-keys, secret keys removed. */
+type Key = { name: string; type: string; api_key: string | null }
+
+/** deploy is one element of the site's answer. */
+export type Deploy = {
+	number: number
+	created_at: string
+	created_by: string | null
+	files: number
+	bytes: number
+	live: boolean
+}
+
+/** site is the answer of GET /platform/projects/{ref}/site. */
+export type Site = { url: string; live: number | null; deploys: Deploy[] }
+
+export const organizations = (): Promise<Organization[]> => request('GET', '/api/v1/organizations')
+
+export const projects = (): Promise<Project[]> => request('GET', '/api/v1/projects')
+
+export const project = (ref: string): Promise<Project> => request('GET', `/api/v1/projects/${ref}`)
+
+export const createProject = (organizationSlug: string, name: string): Promise<Project> =>
+	request('POST', '/api/v1/projects', { organization_slug: organizationSlug, name })
+
+export const deleteProject = (ref: string): Promise<void> => request('DELETE', `/api/v1/projects/${ref}`)
+
+export const projectKeys = (ref: string): Promise<Key[]> => request('GET', `/api/v1/projects/${ref}/api-keys?reveal=true`)
+
+export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
+
+/** publishableKey is the key an app is configured with, when the project has one. */
+export function publishableKey(keys: Key[]): string | null {
+	const found = keys.find((key) => key.type === 'publishable' && key.api_key !== null)
+	return found?.api_key ?? null
+}

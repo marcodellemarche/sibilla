@@ -21,19 +21,8 @@ func siteFixture(t *testing.T) (*fakeAPI, http.Handler, *browser, string) {
 	t.Helper()
 	fake := newFakeAPI(t, "console@example.com", "a good password")
 	handler, _, _ := consoleFor(t, fake)
-	b := newBrowser(t, handler)
-	if rec := b.signIn("console@example.com", "a good password"); rec.Code != http.StatusSeeOther {
-		t.Fatalf("sign-in = %d", rec.Code)
-	}
-	page := b.get("/organizations/personal/projects")
-	created := b.post("/organizations/personal/projects", url.Values{
-		"csrf": {csrfFrom(t, page.Body.String())},
-		"name": {"notes"},
-	})
-	ref := strings.TrimPrefix(created.Header().Get("Location"), "/projects/")
-	if ref == "" || ref == created.Header().Get("Location") {
-		t.Fatalf("the create redirected to %q", created.Header().Get("Location"))
-	}
+	b := newBrowser(t, handler).signedIn("console@example.com", "a good password")
+	ref := b.createProject("notes")
 	fake.healthiest()
 	return fake, handler, b, ref
 }
@@ -54,13 +43,9 @@ func rowOf(body, number string) string {
 }
 
 func TestSitePage(t *testing.T) {
-	t.Run("the project page links to the site page, which marks itself current", func(t *testing.T) {
+	t.Run("the site page marks itself current in the menu of the project", func(t *testing.T) {
 		fake, _, b, ref := siteFixture(t)
 		fake.deploySite(ref, nil)
-		project := b.get("/projects/" + ref)
-		if !strings.Contains(project.Body.String(), `href="/projects/`+ref+`/site"`) {
-			t.Fatalf("the project page has no link to the site:\n%s", project.Body.String())
-		}
 		site := b.get("/projects/" + ref + "/site")
 		if site.Code != http.StatusOK {
 			t.Fatalf("GET the site page = %d: %s", site.Code, site.Body.String())
@@ -69,11 +54,11 @@ func TestSitePage(t *testing.T) {
 		if !strings.Contains(body, `href="/projects/`+ref+`/site" aria-current="page"`) {
 			t.Fatalf("the site entry is not marked current:\n%s", body)
 		}
-		if !strings.Contains(body, `href="/projects/`+ref+`">Project</a>`) {
-			t.Fatalf("the menu has no Project entry:\n%s", body)
+		if !strings.Contains(body, `href="/projects/`+ref+`">Overview</a>`) {
+			t.Fatalf("the menu has no Overview entry:\n%s", body)
 		}
 		if strings.Contains(body, `href="/projects/`+ref+`" aria-current`) {
-			t.Fatalf("the Project entry is marked current on the site page:\n%s", body)
+			t.Fatalf("the Overview entry is marked current on the site page:\n%s", body)
 		}
 		if !strings.Contains(body, "<h1>notes</h1>") {
 			t.Fatalf("the page header does not name the project:\n%s", body)
@@ -83,25 +68,9 @@ func TestSitePage(t *testing.T) {
 	t.Run("the tab names the page and the project", func(t *testing.T) {
 		fake, _, b, ref := siteFixture(t)
 		fake.deploySite(ref, nil)
-		for path, want := range map[string]string{
-			"/projects/" + ref:           "<title>notes · Sibilla</title>",
-			"/projects/" + ref + "/site": "<title>Site of notes · Sibilla</title>",
-		} {
-			if body := b.get(path).Body.String(); !strings.Contains(body, want) {
-				t.Fatalf("%s has no %q:\n%s", path, want, body)
-			}
-		}
-	})
-
-	t.Run("the project page shows the project's own URL and the real address", func(t *testing.T) {
-		_, _, b, ref := siteFixture(t)
-		body := b.get("/projects/" + ref).Body.String()
-		want := "https://" + ref + ".sibilla.localhost:18443"
-		if !strings.Contains(body, want) {
-			t.Fatalf("the project page does not show %s:\n%s", want, body)
-		}
-		if strings.Contains(body, "18000") || strings.Contains(body, "sibilla-local") {
-			t.Fatalf("the project page names the local environment:\n%s", body)
+		body := b.get("/projects/" + ref + "/site").Body.String()
+		if !strings.Contains(body, "<title>Site of notes · Sibilla</title>") {
+			t.Fatalf("the site page has no title of its own:\n%s", body)
 		}
 	})
 
@@ -476,14 +445,11 @@ func TestSiteRollback(t *testing.T) {
 			"csrf":   {csrfFrom(t, b.get("/projects/"+ref+"/site").Body.String())},
 			"number": {"2"},
 		})
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("a 401 answered %d", rec.Code)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/sign-in" {
+			t.Fatalf("a 401 answered %d %q, want the sign-in page", rec.Code, rec.Header().Get("Location"))
 		}
 		if b.jar[sessionCookie] != "" {
 			t.Fatalf("the session survives a 401")
-		}
-		if !strings.Contains(rec.Body.String(), "the session is over") {
-			t.Fatalf("the page does not say the session ended:\n%s", rec.Body.String())
 		}
 	})
 
@@ -552,7 +518,6 @@ func TestNotices(t *testing.T) {
 	t.Run("nothing from the query string reaches the page", func(t *testing.T) {
 		_, _, b, ref := siteFixture(t)
 		for _, path := range []string{
-			"/organizations/personal/projects?notice=hello+there&error=and+this",
 			"/access-tokens?notice=hello+there&error=and+this",
 			"/projects/" + ref + "/site?notice=hello+there&error=and+this",
 			"/projects/" + ref + "?notice=hello+there&error=and+this",
@@ -564,24 +529,15 @@ func TestNotices(t *testing.T) {
 		}
 	})
 
-	t.Run("the redirect of a delete carries the notice in the session", func(t *testing.T) {
-		fake, _, b, ref := siteFixture(t)
-		confirm := b.get("/organizations/personal/projects/" + ref + "/delete")
-		rec := b.post("/organizations/personal/projects/"+ref+"/delete", url.Values{
-			"csrf": {csrfFrom(t, confirm.Body.String())},
+	t.Run("a notice is never carried in the address", func(t *testing.T) {
+		_, _, b, ref := siteFixture(t)
+		page := b.get("/projects/" + ref + "/site")
+		rec := b.post("/projects/"+ref+"/site/rollback", url.Values{
+			"csrf":   {csrfFrom(t, page.Body.String())},
+			"number": {"1"},
 		})
 		if rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "notice=") {
-			t.Fatalf("the delete = %d %q", rec.Code, rec.Header().Get("Location"))
-		}
-		body := b.get(rec.Header().Get("Location")).Body.String()
-		if !strings.Contains(body, "project "+ref+" is being deleted") {
-			t.Fatalf("the list does not say the project is going:\n%s", body)
-		}
-		fake.mu.Lock()
-		_, still := fake.projects[ref]
-		fake.mu.Unlock()
-		if still {
-			t.Fatalf("the project is still there")
+			t.Fatalf("the rollback = %d %q", rec.Code, rec.Header().Get("Location"))
 		}
 	})
 
@@ -590,7 +546,7 @@ func TestNotices(t *testing.T) {
 		fake.mu.Lock()
 		fake.failNext["GET /v1/projects/"+ref] = fakeFailure{status: 500, message: "the platform is having a bad day"}
 		fake.mu.Unlock()
-		body := b.get("/projects/" + ref).Body.String()
+		body := b.get("/projects/" + ref + "/site").Body.String()
 		if got := strings.Count(body, "the platform is having a bad day"); got != 1 {
 			t.Fatalf("the message appears %d times:\n%s", got, body)
 		}
@@ -662,7 +618,7 @@ func TestStaticFiles(t *testing.T) {
 
 	t.Run("the pages load the stylesheet and hold no style of their own", func(t *testing.T) {
 		_, _, signedIn, ref := siteFixture(t)
-		for _, path := range []string{"/organizations", "/access-tokens", "/projects/" + ref, "/projects/" + ref + "/site"} {
+		for _, path := range []string{"/access-tokens", "/projects/" + ref + "/site"} {
 			body := signedIn.get(path).Body.String()
 			if !strings.Contains(body, `<link rel="stylesheet" href="/static/tokens.css">`) {
 				t.Fatalf("%s does not load the tokens:\n%s", path, body)

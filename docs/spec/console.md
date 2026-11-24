@@ -1,55 +1,106 @@
 # The console
 
-The console at `console.<domain>` is a server-rendered client of the platform API: Go, `html/template`, plain forms, no JavaScript framework. Decision 0014 has the design and why.
+The console at `console.<domain>` is a React application served as static files by a Go server, which keeps the session and the platform access token. It is a client of the platform API only: it holds no state but the sessions, and never touches the platform database, the cluster or the engine. Decision 0021 has the shape and why; decision 0014 has the session and the token.
 
-It holds no state of its own but the sessions and their notices, and never touches the platform database, the cluster or the engine. Every page is one or more calls to the platform API with the signed-in user's access token, so a console bug cannot reach a project that token could not.
+## The two halves
+
+`cmd/sibilla-console/web/` is the application: Vite, React, TypeScript, `react-router` and `@tanstack/react-query`, every version exact and a committed lockfile, and no other runtime dependency. It is built to `web/dist/` and embedded in the binary with `go:embed`. A clean checkout carries a placeholder in that folder, so `go build`, `go vet` and `go test` work without Node having run; the console then answers 503 saying it was built without its application.
+
+The Go server (`cmd/sibilla-console`) serves that build, answers the JSON routes the application calls, proxies a fixed list of the platform API, and still renders the two pages that have not moved into the application yet (Site and access tokens).
+
+`make check` builds and tests the application as its `console web` step: `npm ci`, the type check, `node --test` and the build. `make console-dev` runs Vite against a running environment's console.
 
 ## Sign-in and sessions
 
-There is no sign-up: an administrator runs `sibilla-api admin bootstrap`, which sets the user's password (argon2id, `internal/password`) as well as creating the user and its organization. A user without a password cannot sign in and keeps using an access token.
+There is no sign-up: an administrator runs `sibilla-api admin bootstrap`, which sets the user's password (argon2id, `internal/password`) as well as creating the user and its organization.
 
-`POST /sign-in` with an email and a password asks the API for a console token and keeps it in memory, behind a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the console is served over HTTPS (`SIBILLA_CONSOLE_SECURE_COOKIES` forces it either way; the platform manifest sets it to `true`, since every host is HTTPS). A restart of the console signs everyone out, which decision 0014 accepts with one replica.
+`POST /_console/sign-in` takes a JSON body with an email and a password and asks the API for a console token, which is kept in memory behind a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the console is served over HTTPS (`SIBILLA_CONSOLE_SECURE_COOKIES` forces it either way; the platform manifest sets it to `true`, since every host is HTTPS). A restart of the console signs everyone out, which decision 0014 accepts with one replica. The sign-in has no session yet, so its forgery check is the `Origin` header and a JSON content type.
 
-Every state-changing form carries a per-session token in a hidden `csrf` field. The sign-in form has no session yet, so it uses a double submit: the same token is in a cookie the form sets when it renders.
+`GET /_console/session` answers the person's email, the session's forgery token and the platform's own address (which every project URL and every command on the pages is built from), or 401 without a session. `POST /_console/sign-out` revokes the session's token and forgets the session.
 
-`SIBILLA_CONSOLE_URL` is the console's own public URL and is required: `https://console.<domain>[:port]`, the same shape on the local environment (`https://console.sibilla.localhost:18443`) and on a server (no port). Its host has to start with `console.`, and what is left is parsed as the platform address by the same code the CLI uses, so an underscore, a doubled dot, an IP address, a path, a query or a scheme other than https are refused. Anything else stops the console at startup with a message naming `SIBILLA_CONSOLE_URL` and that shape. `SIBILLA_API_URL` is required too: it is the API the cluster reaches, `http://sibilla-api.sibilla-system.svc`. The platform's address, and every project's URL, come from it: `<ref>.<domain>[:port]`. Nothing in the console names the local environment.
+`SIBILLA_CONSOLE_URL` is the console's own public URL and is required: `https://console.<domain>[:port]`, the same shape on the local environment (`https://console.sibilla.localhost:18443`) and on a server (no port). Its host has to start with `console.`, and what is left is parsed as the platform address by the same code the CLI uses, so an underscore, a doubled dot, an IP address, a path, a query or a scheme other than https are refused. Anything else stops the console at startup with a message naming `SIBILLA_CONSOLE_URL` and that shape. `SIBILLA_API_URL` is required too: it is the API the cluster reaches, `http://sibilla-api.sibilla-system.svc`. Nothing in the console names the local environment.
 
-## Notices
+## The JSON routes the application calls
 
-A page that follows a redirect says what just happened with a notice in the session, taken and cleared when that session next renders a page: shown once, and only to its own session. The kinds are the design system's, `info`, `success`, `warning` and `danger`, each with its word in bold, so the color is never the only thing that says which kind it is. A page never shows text taken from its own query string, because anyone can write a link that makes the console say anything.
+| Route | Answer |
+|---|---|
+| `GET /_console/session` | 200 with `email`, `csrf` and `platform`; 401 without a session |
+| `POST /_console/sign-in` | 200 with the same body; the API's own message for a refused one; 403 for another origin or a body that is not JSON |
+| `POST /_console/sign-out` | 200, the token revoked; 403 without the forgery token or from another origin |
+| `/api/v1/organizations` | `GET`, forwarded |
+| `/api/v1/projects` | `GET` and `POST`, forwarded |
+| `/api/v1/projects/{ref}` | `GET` and `DELETE`, forwarded |
+| `/api/v1/projects/{ref}/api-keys` | `GET`, forwarded, with `reveal=true` kept and every other argument dropped |
+| `/api/platform/projects/{ref}/site` | `GET`, forwarded |
 
-## Pages
+Nothing else is forwarded, whatever it is. The list is checked against the **escaped** path, since Go has already turned `%2f` into `/` in the decoded one, and a path carrying a percent sign, a backslash, a dot segment, an empty segment or a control character is refused before the list is even looked at. The ref has to be the 20 lower case letters and digits the API mints, so a path that is not a project's does not become one here.
+
+The session's token is added server side, so the browser never sees it: no cookie goes to the API and no header of its answer comes back but the content type. Bodies are bounded (64 KiB in, 4 MiB out), and an answer over the bound is a 502. A 401 of the API ends the session.
+
+**The secret keys never reach the browser.** `reveal=true` answers the publishable key and the secret one in the same body, so the console keeps only the publishable keys and the legacy `anon` one, and drops everything else: it is an allow list, so a key type the API grows later does not reach the browser by being unknown. An element without a name or without a type, and a body that is not the list, are a 502, never something passed through.
+
+Every request that is not `GET` or `HEAD` needs the session's forgery token in `X-Sibilla-CSRF` **and** an `Origin` that is the console's own. Neither is enough alone: the token is what a page reads from its own session, the origin is what a browser sends and another site cannot forge.
+
+## The pages
 
 | Page | Path | What it does |
 |---|---|---|
-| Sign-in | `GET`, `POST /sign-in` | Email and password; a refusal is the API's own message |
-| Organizations | `GET /organizations` | The user's organizations, each linking to its projects |
-| Projects | `GET /organizations/{slug}/projects` | Name, ref, status, URL, a create form (name only) and a delete link |
-| Create a project | `POST /organizations/{slug}/projects` | `POST /v1/projects`, then the project page |
-| Delete confirmation | `GET /organizations/{slug}/projects/{ref}/delete` | The warning and the button |
-| Delete | `POST /organizations/{slug}/projects/{ref}/delete` | `DELETE /v1/projects/{ref}`, then the project list |
-| Project | `GET /projects/{ref}` | The two-entry menu, status, URL, the publishable key, the Studio link, the CLI commands, a delete link |
+| Sign in | `/sign-in` | Email and password; a refusal is the API's own message, the password is emptied and the email kept; signing in lands on the page the person was going to, when it is a page of this console |
+| Projects | `/projects` | One table per organization when there is more than one: name, ref, status, site address and last deploy. "New project" opens a dialog with the name (and the organization, when there is more than one) and lands on the project's overview. The `sibilla login` command is at the bottom |
+| Overview | `/projects/{ref}` | The name, the status and the ref over the ridge, "Visit site" when a deploy is live, the site (address, live deploy, who and when, how big), "Connect your app" (project URL and publishable key side by side, the three `sibilla` commands in a row, each with a Copy that says it copied), and delete at the bottom behind a dialog where the name has to be typed |
+| Unknown project | `/projects/{ref}` of a segment that is not a ref, or of a project this person cannot see | A page of its own, never an error nobody can act on, and no request for a segment that is not a ref |
+| Not found | anything else, a project's own address with something after it included | A page of its own, never the application's entry point |
+
+A project's status comes from one query, which the overview and the menu both read: the menu's backend entries turn from disabled spans into links as soon as the poll sees the project healthy, with no reload. The overview polls every 3 seconds while the project is not in a resting state (`ACTIVE_HEALTHY`, `INIT_FAILED`, `REMOVED`), every 30 seconds once it is, and never while the tab is hidden. A 404 stops the polling: the project is not there and asking will not make it so. The project list polls with the shortest interval of the projects it lists, so one that is created or deleted moves without a reload.
+
+A poll that fails keeps the page it has, and says the refresh did not happen with the API's message and a way to try again. A page with nothing to show says the API's message with a way to try again. A 401 anywhere ends the session and lands on sign-in, carrying the page the person was on. A console that cannot be asked who is signed in says so on the sign-in page, with a way to try again, instead of showing the form as if nobody were signed in. A sign-out the console refuses leaves the person signed in and says why.
+
+Signing in and signing out both empty the query cache, so the next person in the same tab never sees the first one's projects.
+
+The project's menu is the mockups': App (Overview, Site) and Backend (Database, Authentication, Storage, Functions, Realtime), each with its icon. The sidebar reaches from the top of the page to its bottom on `--sib-surface`, carries the brand, the project switcher (a native `<select>` under its look, so the keyboard works) and the account at its bottom; the pages without a project carry the account in the top header. The backend entries open the project's Studio in a new tab, marked as such, until a task puts it in the page; while the project is not healthy they are disabled and the menu says why. Each entry asks the server's route with the server's own section name (`database`, `users`, `storage`, `functions`, `realtime`): the application keeps no Studio path of its own.
+
+The Site page and the access tokens page are the server's, so a link to them is a full navigation and not a route: the router does not own those addresses, and a client-side route to one would end on the not-found page. Signing in with a `next` that is one of them navigates the whole page.
+
+At 390 px the menu folds behind one button, no page scrolls sideways, and every target is at least 44 px. Focus is visible, the dialogs are the platform's `<dialog>` with `showModal()`, so the focus trap, the inert page behind, `Escape` and the focus going back are the browser's and not code of ours, each page has one `h1` and a title of its own (`<page> · Sibilla`), and both color schemes work.
+
+## The pages that keep their templates
+
+Site (`/projects/{ref}/site`), its rollback, the Studio hand-off (`/projects/{ref}/studio`) and the access tokens pages are still Go templates, under the same look, and carry a link back to the application.
+
+| Page | Path | What it does |
+|---|---|---|
 | Site | `GET /projects/{ref}/site` | The menu, the site's address, which deploy is live, the list of deploys with a button on each, the commands to deploy from a machine |
 | Roll back | `POST /projects/{ref}/site/rollback` | `POST /platform/projects/{ref}/site/rollback` with `number`; 303 back to the Site page, which says what happened |
-| Open Studio | `GET /projects/{ref}/studio` | Asks the API for a one-time Studio ticket and redirects the browser to the project's Studio host |
+| Open Studio | `GET /projects/{ref}/studio` | Asks the API for a one-time Studio ticket and redirects the browser to the project's Studio host. `?section=` takes one of `database`, `sql`, `policies`, `users`, `storage`, `functions`, `realtime`; anything else is 400 |
 | Access tokens | `GET /access-tokens` | The user's tokens, the newly created one once, a create form, a revoke button |
 | Create a token | `POST /access-tokens` | `POST /platform/access-tokens`; the plaintext is shown on the next page load and then forgotten |
 | Revoke a token | `POST /access-tokens/{id}/revoke` | `DELETE /platform/access-tokens/{id}` |
-| Sign-out | `POST /sign-out` | Revokes the session's token, then forgets the session |
+| Sign-out | `POST /sign-out` | The form of the template pages' header |
 
-An API error is shown on the page with the API's own message, never swallowed. A token the API refuses (401) ends the session and lands on the sign-in page.
+`/organizations` and `/organizations/{slug}/projects` are 303 redirects to `/projects`: a browser keeps a 301 forever, and the page the application serves moves again as soon as a task moves it.
 
-The project page is not live: the status updates on reload, as decision 0014 says. The publishable key is only there once the project is healthy, because the API answers 409 before that, so the page reads it only then.
+Every state-changing form of those pages carries the session's token in a hidden `csrf` field. Notices live in the session, taken and cleared when that session next renders a page: shown once, and only to its own session. The kinds are the design system's, `info`, `success`, `warning` and `danger`, each with its word in bold, so the color is never the only thing that says which kind it is. A page never shows text taken from its own query string.
 
-A project's pages carry a two-entry menu, "Project" and "Site", the current one marked `aria-current="page"`. The Site page names the project in its `<h1>`, then the site's address (a link only when something is live), then which deploy is live with when, who, how many files and how big. "Deploys" lists the newest 100 the API answers: number, deployed at, by, files, size, and the status `live` on the one serving. Every other row has one button, "Roll back to deploy 3" below the live one and "Make deploy 5 live" above it or with nothing live. Times are in UTC and say so, sizes are B, KiB or MiB with one decimal at most, and a deploy with no creator reads `unknown`. A live deploy outside the listed 100 is still named by its number. A project with nothing deployed shows a sentence and the commands, and no table. A project that is not healthy answers 200 with its status component and one `info` notice saying the site shows up when it is healthy, and no command that would only fail.
+The Site page names the project in its `<h1>`, then the site's address (a link only when something is live), then which deploy is live with when, who, how many files and how big. "Deploys" lists the newest 100 the API answers: number, deployed at, by, files, size, and the status `live` on the one serving. Every other row has one button, "Roll back to deploy 3" below the live one and "Make deploy 5 live" above it or with nothing live. Times are in UTC and say so, sizes are B, KiB or MiB with one decimal at most, and a deploy with no creator reads `unknown`. A live deploy outside the listed 100 is still named by its number. A project with nothing deployed shows a sentence and the commands, and no table. A project that is not healthy answers 200 with its status component and one `info` notice saying the site shows up when it is healthy, and no command that would only fail.
 
-The rollback asks no confirmation, because a rollback is undone by a rollback. A number that is not a whole number from 1 is refused before the API is called. A success, a refusal (400, 404, 409) and a 5xx all redirect to the Site page with one notice: `deploy 3 is live`, the API's own message, or, for a 5xx, no answer at all or a 2xx that does not name the deploy asked for, that the platform did not confirm the rollback, so it may have happened, and that the list says which deploy is live. The console's client follows no redirect and a 3xx is a failure like the others, so a rollback is never sent twice. A 401 ends the session like everywhere else.
+The rollback asks no confirmation, because a rollback is undone by a rollback. A number that is not a whole number from 1 is refused before the API is called. A success, a refusal (400, 404, 409) and a 5xx all redirect to the Site page with one notice: `deploy 3 is live`, the API's own message, or, for a 5xx, no answer at all or a 2xx that does not name the deploy asked for, that the platform did not confirm the rollback, so it may have happened, and that the list says which deploy is live. The console's client follows no redirect and a 3xx is a failure like the others, so a rollback is never sent twice.
 
-## The static files
+## The files the server serves
 
-The console serves `/static/tokens.css`, `/static/mark.svg` and `/static/console.css` with no session, because a stylesheet is fetched before there is one. The first two are `docs/design`'s own files, embedded through the Go package `docs/design` (as `deploy/charts.go` embeds the charts), so there is no copy to drift; the third is the console's. Each is served with its `Content-Type`, `X-Content-Type-Options: nosniff`, `Cache-Control: public, max-age=0, must-revalidate` and an `ETag` that an `If-None-Match` answers with 304, so a new console is visible at once.
+`/assets/{file}` is the application's build: `Cache-Control: public, max-age=31536000, immutable`, since the name carries a hash of the bytes, with its own `Content-Type` written in the server rather than read from the host. The build writes a gzipped copy next to every file, and a browser asking for `gzip` gets it with `Content-Encoding: gzip` and `Vary: Accept-Encoding`; a `q` of zero is a refusal and anything above it is not. A path under `/assets/` that climbs or escapes is a 404, never a redirect to a cleaned one.
 
-The stylesheet uses the tokens and nothing else, and the components of `docs/design/system.md` the pages already have: the site header with the mark, the page header, the button kinds, the input, the table in its own sideways scroll, the notice kinds, the status, the code block. No template carries a `<style>` block or a `style` attribute, and `docs/design/check.mjs` fails on one, or on a color written in the stylesheet or in a template, naming the file and the line.
+`/static/tokens.css`, `/static/mark.svg` and `/static/console.css` are served with no session, because a stylesheet is fetched before there is one. The first two are `docs/design`'s own files, embedded through the Go package `docs/design` (as `deploy/charts.go` embeds the charts), so there is no copy to drift; the third is the template pages'. Each is served with its `Content-Type`, `X-Content-Type-Options: nosniff`, `Cache-Control: public, max-age=0, must-revalidate` and an `ETag` that an `If-None-Match` answers with 304, so a new console is visible at once.
+
+`index.html` and every page of the application are `no-store`: every one of them is about one session.
+
+## Headers
+
+Every answer carries them, the refusals included:
+
+- `Content-Security-Policy: default-src 'self'; frame-src https://*.studio.<domain>[:port]; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`, with no `unsafe-inline` and no `unsafe-eval`.
+- `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+
+The application imports `docs/design/tokens.css` as it is, and its own stylesheet reads the tokens and nothing else: `docs/design/check.mjs` fails on a color, a `<style>` block or a `style` attribute in `web/src`, the same way it holds `static/console.css` and the templates.
 
 ## The `/platform/` routes on the API
 
@@ -74,7 +125,7 @@ Each project's stock Studio is served on a host of its own, `<ref>.studio.<domai
 
 The hand-off has three steps.
 
-1. The project page's "Open Studio" link goes to `GET /projects/{ref}/studio` on the console, which calls `POST /platform/projects/{ref}/studio-ticket` with the user's token.
+1. A backend entry of the project's menu opens `/projects/{ref}/studio?section=<name>` in a new tab, which calls `POST /platform/projects/{ref}/studio-ticket` with the user's token and the Studio page of that section.
 2. The API makes a one-time ticket (60 seconds, bound to the ref, to the console token that asked for it and to the page the browser lands on) and answers the address `https://<ref>.studio.<domain>/_sibilla/enter?ticket=...`; the console redirects the browser there.
 3. The API spends the ticket, sets a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie on the Studio host, and redirects to the ticket's page: `/` when it named none. From then on the API proxies every request on that host to the project's Envoy, adding the Envoy basic auth credential from `<fullname>-envoy-auth` and dropping any `WWW-Authenticate` from the answer, so the browser never sees the credential and never gets a basic auth prompt.
 
@@ -107,7 +158,8 @@ The rules depend on Studio's markup, so they belong to the pinned version (`STUD
 - The notices live in the console's memory with the sessions: a restart forgets them with everything else.
 - Studio sessions and tickets live in the API's memory: an API restart signs everyone out of Studio, like the console.
 - Studio starts with its project and costs its memory whether or not anyone opens it. Starting it on demand is still an option (decision 0003).
+- The application asks the platform for a project's site and its keys once it is healthy, and a failure of either is shown in its own place, never in place of the page.
 
 ## Deployment
 
-`deploy/console/Dockerfile` builds `cmd/sibilla-console` on the same pinned images as the API, and `deploy/dev/platform.yaml` runs it as a Deployment with an Ingress for `console.sibilla.localhost`. `scripts/env.sh` builds, pushes and deploys it with the rest, `make env-console` rebuilds only it, and `make env-status` has a line for it.
+`deploy/console/Dockerfile` builds the application in a Node stage pinned by digest (`SIBILLA_CONSOLE_NODE_IMAGE` in `deploy/versions.env`: `npm ci`, the type check and `vite build`), then `cmd/sibilla-console` on the same pinned Go image as the API, with the build embedded. `deploy/dev/platform.yaml` runs it as a Deployment with an Ingress for `console.sibilla.localhost`. `scripts/env.sh` builds, pushes and deploys it with the rest, `make env-console` rebuilds only it, and `make env-status` has a line for it.

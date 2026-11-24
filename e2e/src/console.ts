@@ -1,5 +1,6 @@
-// The console over HTTP, the way a browser would: a cookie jar, the forms as
-// they are rendered, and the links read out of the pages.
+// The console over HTTP, the way its application calls it: a cookie jar, the
+// JSON routes with the Origin and the forgery token, and the pages that are
+// still forms.
 
 import { target } from './target.ts'
 
@@ -17,13 +18,39 @@ export type Answer = { status: number; body: string; location: string | null; se
 export class Browser {
 	private cookies = new Map<string, string>()
 
+	// csrfToken is what the application sends on every write, read from the
+	// session's route the way the application reads it at start-up.
+	private csrfToken = ''
+
 	async get(path: string): Promise<Answer> {
 		return this.request('GET', path)
 	}
 
+	// post sends a form, the way the pages that keep their templates take one.
 	async post(path: string, form: Record<string, string>): Promise<Answer> {
 		const body = new URLSearchParams(form).toString()
-		return this.request('POST', path, body)
+		return this.request('POST', path, body, 'application/x-www-form-urlencoded')
+	}
+
+	// call sends a JSON call of the application's own routes, with the Origin and
+	// the forgery token a browser would send. A test that proves the Origin check
+	// can fail names another one.
+	async call(method: string, path: string, body?: unknown, origin = target().consolePublicUrl): Promise<Answer> {
+		// The origin the console compares against is its own public URL, which is
+		// what a browser sends: on the VM the suite reaches it on a forwarded port.
+		const headers: Record<string, string> = { Origin: origin }
+		if (this.csrfToken !== '') headers['X-Sibilla-CSRF'] = this.csrfToken
+		return this.request(method, path, body === undefined ? undefined : JSON.stringify(body), 'application/json', headers)
+	}
+
+	// session reads who is signed in and keeps the forgery token every write
+	// carries.
+	async session(): Promise<{ email: string; csrf: string; platform: string }> {
+		const answer = await this.get('/_console/session')
+		if (answer.status !== 200) throw new Error(`GET /_console/session answered ${answer.status}:\n${answer.body}`)
+		const session = JSON.parse(answer.body) as { email: string; csrf: string; platform: string }
+		this.csrfToken = session.csrf
+		return session
 	}
 
 	// csrf reads the forgery token of the first form on a page.
@@ -46,9 +73,15 @@ export class Browser {
 		return this.cookies.get(name)
 	}
 
-	private async request(method: string, path: string, body?: string): Promise<Answer> {
-		const headers: Record<string, string> = {}
-		if (body !== undefined) headers['Content-Type'] = 'application/x-www-form-urlencoded'
+	private async request(
+		method: string,
+		path: string,
+		body?: string,
+		contentType = 'application/x-www-form-urlencoded',
+		extra: Record<string, string> = {},
+	): Promise<Answer> {
+		const headers: Record<string, string> = { ...extra }
+		if (body !== undefined) headers['Content-Type'] = contentType
 		const cookie = [...this.cookies.entries()].map(([name, value]) => `${name}=${value}`).join('; ')
 		if (cookie !== '') headers['Cookie'] = cookie
 
@@ -96,13 +129,12 @@ export async function liveConsoleTokens(platformToken: string): Promise<number> 
 	return tokens.filter((token) => token.name === 'console' && token.revoked_at === null).length
 }
 
-// signIn signs the browser in through the form and fails with the page when it
-// does not land on the organization list.
+// signIn signs the browser in the way the application does, and keeps the
+// forgery token of the session it was given.
 export async function signIn(browser: Browser, email: string, password: string): Promise<void> {
-	const form = await browser.get('/sign-in')
-	if (form.status !== 200) throw new Error(`GET /sign-in answered ${form.status}`)
-	const answer = await browser.post('/sign-in', { csrf: browser.csrf(form.body), email, password })
-	if (answer.status !== 303 || answer.location !== '/organizations') {
-		throw new Error(`signing in answered ${answer.status} ${answer.location ?? ''}:\n${answer.body}`)
+	const answer = await browser.call('POST', '/_console/sign-in', { email, password })
+	if (answer.status !== 200) {
+		throw new Error(`signing in answered ${answer.status}:\n${answer.body}`)
 	}
+	await browser.session()
 }

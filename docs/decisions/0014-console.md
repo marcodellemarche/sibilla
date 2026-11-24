@@ -30,3 +30,9 @@ Every host is HTTPS since decision 0018, so the console cookie is always `Secure
 ## Update, 2026-11-24
 
 After milestone 3 the pages become a React application built to static files (decision 0021). What this decision says about the session, the token, the forgery check and going through the API still holds.
+
+Three things it says stop being true, and this is where they stand:
+
+- "No JavaScript build, no Node at runtime and no extra pins": Node is needed to build the application, in a pinned stage of the console image (`SIBILLA_CONSOLE_NODE_IMAGE`), and never at runtime. The pins are one more line in `deploy/versions.env`, and `make check` builds and tests the application.
+- "A project's status updates on page reload, not live": the overview polls, every 3 seconds while the project is not in a resting state and every 30 once it is, and not at all while the tab is hidden.
+- The forgery token of a state-changing form is still there for the pages that keep their templates; the application's writes carry it in `X-Sibilla-CSRF` and are checked against the `Origin` header as well.

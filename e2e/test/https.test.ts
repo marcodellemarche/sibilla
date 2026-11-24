@@ -64,9 +64,8 @@ test('port 80 answers with a permanent redirect to HTTPS', async () => {
 test('the console session cookie is Secure', async () => {
 	const browser = new Browser()
 	const { email, password } = consoleCredentials()
-	const form = await browser.get('/sign-in')
-	assert.equal(form.status, 200, `GET /sign-in answered ${form.status}`)
-	const answer = await browser.post('/sign-in', { csrf: browser.csrf(form.body), email, password })
+	const answer = await browser.call('POST', '/_console/sign-in', { email, password })
+	assert.equal(answer.status, 200, `signing in answered ${answer.status}:\n${answer.body}`)
 	const session = answer.setCookie.find((line) => line.startsWith('sibilla_session='))
 	assert.ok(session !== undefined, `signing in set no session cookie: ${JSON.stringify(answer.setCookie)}`)
 	assert.match(session, /;\s*Secure(;|$)/i, `the session cookie is not Secure: ${session}`)

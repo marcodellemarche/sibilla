@@ -61,9 +61,10 @@ test('the console opens the project’s Studio with no second login', async () =
 	const console = new Browser()
 	await signIn(console, credentials.email, credentials.password)
 
-	const projectPage = await console.get(`/projects/${projectRef}`)
-	assert.equal(projectPage.status, 200, `the project page answered ${projectPage.status}`)
-	assert.match(projectPage.body, new RegExp(`href="${studioLink(projectRef)}"`), 'the project page has no Open Studio link')
+	// The application's menu opens the Studio route, which is what the hand-off
+	// starts from; a page of the server still renders the same link.
+	const projectPage = await console.get(`/projects/${projectRef}/site`)
+	assert.equal(projectPage.status, 200, `the site page answered ${projectPage.status}`)
 
 	const studio = new Studio(studioOrigin(projectRef))
 	const landed = await followHandOff(console, studio)
@@ -167,9 +168,8 @@ test('signing out of the console ends the Studio session within 30 seconds', asy
 	const before = await studio.get('/project/default')
 	assert.equal(before.status, 200, `the Studio page answered ${before.status} before signing out`)
 
-	const organizations = await console.get('/organizations')
-	const signedOut = await console.post('/sign-out', { csrf: console.csrf(organizations.body) })
-	assert.equal(signedOut.status, 303, `signing out answered ${signedOut.status}`)
+	const signedOut = await console.call('POST', '/_console/sign-out')
+	assert.equal(signedOut.status, 200, `signing out answered ${signedOut.status}:\n${signedOut.body}`)
 
 	// The check is cached for at most 30 seconds, so the page must be refused by
 	// then. A little slack on top of the window, not a retry that hides a

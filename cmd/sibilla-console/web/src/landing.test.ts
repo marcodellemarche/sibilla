@@ -1,0 +1,73 @@
+// Where signing in lands: a page of this application, and nothing else.
+
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { isServerPage, landingPath } from './landing.ts'
+
+const ref = 'kxwqnbrmtzvphlgdacfe'
+
+test('a page of the application is where the person was going', () => {
+	assert.equal(landingPath('/projects'), '/projects')
+	assert.equal(landingPath(`/projects/${ref}`), `/projects/${ref}`)
+	assert.equal(landingPath(`/projects/${ref}/site`), `/projects/${ref}/site`)
+})
+
+test('the access tokens page is one of the pages a sign-in can land on', () => {
+	assert.equal(landingPath('/access-tokens'), '/access-tokens')
+})
+
+test('a page with a query keeps it', () => {
+	assert.equal(landingPath(`/projects/${ref}/site?x=1`), `/projects/${ref}/site?x=1`)
+})
+
+test('no next at all lands on the project list', () => {
+	assert.equal(landingPath(null), '/projects')
+	assert.equal(landingPath(undefined), '/projects')
+	assert.equal(landingPath(''), '/projects')
+})
+
+test('another host is refused, however it is written', () => {
+	for (const next of [
+		'https://evil.example/projects',
+		'//evil.example/projects',
+		'/\\evil.example/projects',
+		'\\\\evil.example',
+		'evil.example/projects',
+		'javascript:alert(1)',
+		'/projects\\..\\evil',
+	]) {
+		assert.equal(landingPath(next), '/projects', `${next} was accepted`)
+	}
+})
+
+test('a path that is not a page of the application is refused', () => {
+	for (const next of [
+		'/',
+		'/sign-in',
+		'/organizations',
+		'/api/v1/projects',
+		'/_console/session',
+		'/static/tokens.css',
+		'/assets/index.js',
+		'/projects/notaref',
+		`/projects/${ref}/database`,
+		`/projects/${ref}/site/rollback`,
+	]) {
+		assert.equal(landingPath(next), '/projects', `${next} was accepted`)
+	}
+})
+
+test('an escape or a backslash anywhere is refused', () => {
+	assert.equal(landingPath(`/projects/${ref}%2f..%2f`), '/projects')
+	assert.equal(landingPath('/projects/%2e%2e'), '/projects')
+	assert.equal(landingPath(`/projects/${ref}\\x`), '/projects')
+})
+
+test('the pages the server renders are told apart from the ones the router owns', () => {
+	for (const path of ['/access-tokens', `/projects/${ref}/site`, `/projects/${ref}/site?x=1`]) {
+		assert.equal(isServerPage(path), true, `${path} is not the server's`)
+	}
+	for (const path of ['/projects', `/projects/${ref}`, '/sign-in', '/nowhere']) {
+		assert.equal(isServerPage(path), false, `${path} is the server's`)
+	}
+})
