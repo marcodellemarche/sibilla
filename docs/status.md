@@ -55,13 +55,15 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 3, task 037: site deploys on the platform | done: decision 0020, spec `docs/spec/sites.md`. A gzipped tar uploaded to `POST /platform/projects/{ref}/site/deploys` is checked, stored in the platform database (bodies once each by SHA-256) and live in one transaction; `rollback` moves one row; `sibilla-api serve-sites` serves it on `<ref>.site.<domain>` from a Deployment with no Kubernetes account and a read-only session (single-page fallback, 308 to the trailing slash, ETag, ranges, gzip by Traefik). With no auth settings stored, a project's `site_url` is its site. Traefik's read timeout is 600 s on `websecure`, so a slow upload gets through. 74 e2e tests. Not run on the VM, whose certificate gained `*.site.<domain>` |
 | Milestone 3, task 038: `sibilla deploy` and `sibilla rollback` | done: the folder is checked whole before anything is sent (path rules and limits shared with the API in `internal/siterules`, dot files and symlinks refused, at most ten paths named in one error), packed into the same bytes each time, uploaded with a watchdog instead of a timeout; the project is `--project` or the linked one, found as the pinned CLI finds it; spec `docs/spec/cli.md`; 81 e2e tests, with a single-page app deployed, a magic link sign-in from it and a rollback, the end-to-end part of the milestone's exit |
 | Milestone 3, task 039: the console's Site page | done: `/projects/{ref}/site` with the address, the live deploy, the list of deploys and one button per row that makes it live, the commands to deploy; notices kept in the session instead of the address; the console on `docs/design/tokens.css`, embedded, with a `design tokens` check on its stylesheet and templates; every address on its pages from `SIBILLA_CONSOLE_URL`, now required; spec `docs/spec/console.md`; 82 e2e tests. Not run on the VM |
+| Milestone 4, task 040: Studio in a frame | done: only the console may frame a project's Studio, the page is kept with the ticket, and inside the frame Studio has our colors and none of its own header, icon menu and logo (`cmd/sibilla-api/studio-frame.go`). The suite drives a real Chromium. Ten deliberate breaks each fail a named test. Found on the way: Studio's WebSockets did not pass the request logger |
 
 ## Next
 
 Milestone 3 is closed. Its exit was met on 2026-11-24 on a fresh Ubuntu 24.04 VM installed with one command: `make vm-e2e`, 82 of 82 tests.
 
 1. The React console with Studio inside it (decision 0021, spike in `../spikes/console-react/FINDINGS.md`). Marco wants it before backups and upgrades (2026-11-24).
-2. Backups with a tested restore, and upgrading an install to a newer bundle: both before a real app like Notes moves in.
+2. Sibilla on a test server (arm64, Ubuntu 20.04, 2 OCPU, 12 GB): task 045 makes the install work on arm64, then a window agreed with Marco. Cv-studio stays as it is there; Notes Master is off.
+3. Backups with a tested restore, and upgrading an install to a newer bundle: both before a real app like Notes moves in.
 
 Everything else that is open is in `backlog.md`.
 
@@ -80,6 +82,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `772b31d`, the merge of task 039 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 82 of 82 twice |
 | `8a43851`, the merge of the Studio credential cache | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82 once (81 of 81 on the `main` before task 039); Studio shows a table's rows in 2.5 to 4 s instead of 27 |
 | `c60edf9`, the merge of the site path fix and of the suite's fixes for a VM | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82, `make vm-e2e` 82 of 82 on a fresh VM |
+| `c47e4b7`, the merge of task 040 | amd64 machine, from scratch: `make check`, `make e2e` 88 of 88; not on a VM (Marco moved that check to the test server) |
 
 ## Open questions
 
