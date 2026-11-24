@@ -989,6 +989,28 @@ func TestRollbackShowsThePlatformsRefusalWithAHint(t *testing.T) {
 	}
 }
 
+func TestRollbackNamesTheConsoleForADeployThatIsNotThere(t *testing.T) {
+	h := newSiteHarness(t)
+	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
+	if code := h.run("deploy", folder, "--project", testProjectRef); code != exitOK {
+		t.Fatalf("exit = %d: %s", code, h.stderr())
+	}
+	h.out.Reset()
+	h.errOut.Reset()
+	if code := h.run("rollback", "9", "--project", testProjectRef); code != exitFailure {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(h.stderr(), "deploy 9 does not exist") {
+		t.Fatalf("the refusal is not shown: %s", h.stderr())
+	}
+	// The platform the harness signed in to, the console under it, and the
+	// project's own page: a full address a person can open.
+	want := "https://console.sibilla.localhost:18443/projects/" + testProjectRef + "/site"
+	if !strings.Contains(h.stderr(), want) {
+		t.Fatalf("the hint does not name %s: %s", want, h.stderr())
+	}
+}
+
 func TestRollbackUnderJSONPrintsOneDocument(t *testing.T) {
 	h := newSiteHarness(t)
 	folder := siteFolderAt(t, map[string]string{"index.html": "x"})
