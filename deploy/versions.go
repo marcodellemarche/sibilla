@@ -31,21 +31,23 @@ type Versions struct {
 	MailpitImage            string
 	PlatformPostgresImage   string
 	ProjectPostgresVersion  string
-	StudioImage             string
-	SibillaAPIBuildImage    string
-	SibillaAPIRuntimeImage  string
-	CliShadowPostgresImage  string
-	EdgeRuntimeImage        string
-	CliBundlerImage         string
-	McpServerVersion        string
-	SupabaseCliVersion      string
-	SupabaseCliSHA256       map[string]string
-	InotifyWanted           int
-	PreloadImages           []string
-	UbuntuImageURL          string
-	UbuntuImageSHA256       string
-	QemuNixpkgs             string
-	QemuVersion             string
+	// StudioImage is the stock Studio a project serves; the API's frame
+	// stylesheet reads its markup.
+	StudioImage            string
+	SibillaAPIBuildImage   string
+	SibillaAPIRuntimeImage string
+	CliShadowPostgresImage string
+	EdgeRuntimeImage       string
+	CliBundlerImage        string
+	McpServerVersion       string
+	SupabaseCliVersion     string
+	SupabaseCliSHA256      map[string]string
+	InotifyWanted          int
+	PreloadImages          []string
+	UbuntuImageURL         string
+	UbuntuImageSHA256      string
+	QemuNixpkgs            string
+	QemuVersion            string
 }
 
 // required lists the keys Load refuses to go without, so a missing pin is an

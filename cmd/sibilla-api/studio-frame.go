@@ -61,10 +61,12 @@ var (
 	studioFrameJS  = frameAsset("frame.js", "text/javascript; charset=utf-8")
 )
 
-// studioFrameTags is what goes into a page right after its opening <head>.
+// studioFrameTags is what goes into a page right after its opening <head>. The
+// script comes first so the theme is set before any other script of the page
+// reads it.
 func studioFrameTags() string {
-	return `<link rel="stylesheet" href="` + studioFrameCSS.path + `">` +
-		`<script src="` + studioFrameJS.path + `"></script>`
+	return `<script src="` + studioFrameJS.path + `"></script>` +
+		`<link rel="stylesheet" href="` + studioFrameCSS.path + `">`
 }
 
 // studioFrameAssetFor answers the embedded file a path names.
