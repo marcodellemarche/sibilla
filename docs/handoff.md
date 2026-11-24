@@ -1,5 +1,13 @@
 # Handoff
 
+## After the longrun (2026-11-24, on Marco's amd64 machine)
+
+Milestone 3 is closed: `make vm-e2e` passes 82 of 82 on a fresh VM, `make e2e` 82 of 82 locally, both on `c60edf9`. The first VM run failed 4 of 19 files, all in the suite: three followed the platform's printed addresses without going through `target().hostUrl`, one copied a `.temp` folder an earlier run had left in `e2e/supabase`.
+
+The planner's review of the CLI and the site deploys found one defect, fixed: a site path that is not UTF-8 answered 503. Studio was slow (27 s to a table's rows) because the proxy read the Envoy credential from Kubernetes on every request; it is cached now (2.5 to 4 s).
+
+Next is the React console (decision 0021). Marco chose it before backups and upgrades, and will try the other two options (Studio on its own, Platform Kit) after it is built. He is looking for a cheap server to host Sibilla until he has his own: the install is amd64 only.
+
 Written 2026-11-24 by the unattended planner run "longrun m3" (Marco's rules for it in `~/.local/state/longrun/m3/ANSWERS.md`), after closing task 039. Milestones 1 and 2 and HTTPS are closed and on `main`. Every task of milestone 3 (apps) is done, 034 to 039. What is left is the milestone's exit on a fresh server, which needs the VM on Marco's amd64 machine.
 
 ## Task 039, the console's Site page (closed 2026-11-24)

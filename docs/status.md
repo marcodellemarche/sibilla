@@ -4,7 +4,7 @@ Last updated: 2026-11-24.
 
 ## Where we are
 
-Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done: `make check` (with a self-test that proves deliberate breaks fail), a local environment, `make e2e` with the CLI, supabase-js and Mailpit, and CI on GitHub Actions running the same two commands. Milestones 1 and 2 and HTTPS are done. On 2026-11-23, after the hosting experiments (`../spikes/product-experiments/`), Marco set the product direction: Sibilla stays Supabase-compatible on the backend and adds a minimal frontend deploy and its own CLI (vision, roadmap milestone 3, decision 0019). Milestone 3 has started: tasks 034 (auth URL settings), 035 (the design system, which Marco approved with the blue as the main action), 036 (the `sibilla` CLI), 037 (site deploys on the platform) 038 (`sibilla deploy` and `sibilla rollback`, with the end-to-end part of the milestone's exit) and 039 (the console's Site page) are done. What is left of the milestone is its exit on a fresh server, `make vm-e2e` on the amd64 machine.
+Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is done. Spike 1 passed and Marco gave the go on 2026-11-17 (summary in `research/spike-1-cli.md`). Spike 2 (engine) is done, summary in `research/spike-2-engine.md`. Marco chose k3s with the community operator (decision 0008). Images can be pinned per project, so tenants can be upgraded one at a time. Spike 3 (Studio) passed, summary in `research/spike-3-studio.md`. All three spikes are done. The harness is done: `make check` (with a self-test that proves deliberate breaks fail), a local environment, `make e2e` with the CLI, supabase-js and Mailpit, and CI on GitHub Actions running the same two commands. Milestones 1 and 2 and HTTPS are done. On 2026-11-23, after the hosting experiments (`../spikes/product-experiments/`), Marco set the product direction: Sibilla stays Supabase-compatible on the backend and adds a minimal frontend deploy and its own CLI (vision, roadmap milestone 3, decision 0019). Milestone 3 has started: tasks 034 (auth URL settings), 035 (the design system, which Marco approved with the blue as the main action), 036 (the `sibilla` CLI), 037 (site deploys on the platform) 038 (`sibilla deploy` and `sibilla rollback`, with the end-to-end part of the milestone's exit) and 039 (the console's Site page) are done. Its exit on a fresh server passed on 2026-11-24 (`make vm-e2e`, 82 of 82), so milestone 3 is closed.
 
 | Item | State |
 |---|---|
@@ -58,11 +58,10 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-Every task of milestone 3 (`roadmap.md`) is done. What is left:
+Milestone 3 is closed. Its exit was met on 2026-11-24 on a fresh Ubuntu 24.04 VM installed with one command: `make vm-e2e`, 82 of 82 tests.
 
-1. On Marco's amd64 machine: `make vm-e2e`, the first run with the CLI in the bundle, with the site hosts, with `sibilla deploy` and with the console's Site page (the arm64 server has no KVM). It is the last part of the milestone's exit: the same suite on a fresh server.
-
-After the milestone closes: the React console with Studio inside it (decision 0021, spike in `../spikes/console-react/FINDINGS.md`).
+1. The React console with Studio inside it (decision 0021, spike in `../spikes/console-react/FINDINGS.md`). Marco wants it before backups and upgrades (2026-11-24).
+2. Backups with a tested restore, and upgrading an install to a newer bundle: both before a real app like Notes moves in.
 
 Everything else that is open is in `backlog.md`.
 
@@ -80,6 +79,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `da187ed`, the merge of task 038 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 81 of 81 twice |
 | `772b31d`, the merge of task 039 | arm64 server, from scratch: `make check`, `check-selftest`, `make e2e` 82 of 82 twice |
 | `8a43851`, the merge of the Studio credential cache | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82 once (81 of 81 on the `main` before task 039); Studio shows a table's rows in 2.5 to 4 s instead of 27 |
+| `c60edf9`, the merge of the site path fix and of the suite's fixes for a VM | amd64 machine, from scratch: `make check`, `make e2e` 82 of 82, `make vm-e2e` 82 of 82 on a fresh VM |
 
 ## Open questions
 

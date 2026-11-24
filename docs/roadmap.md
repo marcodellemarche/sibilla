@@ -26,7 +26,7 @@ Before any feature: `make check` (format, lint, typecheck, unit and fast integra
 
 Exit: a deliberately broken change fails `make check` with output that names the cause.
 
-Done: the spikes, the harness, milestones 1 and 2, and HTTPS on every public host (task 033, decision 0018). The hosting experiments of November 2026 (`../spikes/product-experiments/`) set the direction of milestone 3.
+Done: the spikes, the harness, milestones 1 to 3, and HTTPS on every public host (task 033, decision 0018). The hosting experiments of November 2026 (`../spikes/product-experiments/`) set the direction of milestone 3.
 
 ## Milestone 1: projects and the database workflow (done)
 
@@ -43,7 +43,7 @@ Exit: the end-to-end suite passes on a fresh server from one install command.
 - The official Model Context Protocol (MCP) server against our API.
 - `sb_publishable_` and `sb_secret_` keys with asymmetric signing.
 
-## Milestone 3: apps
+## Milestone 3: apps (done)
 
 A project serves its app's frontend, and our own CLI makes the whole workflow one tool. Minimal first; each step is a task.
 

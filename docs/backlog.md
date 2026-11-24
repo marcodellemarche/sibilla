@@ -22,3 +22,6 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | `serve-sites` logs in as the platform's own database user: the read-only session is a guard against mistakes, not a boundary. A role that reads only the sites tables would be one | task 037 |
 | An install cannot be upgraded to a newer bundle: a second `install.sh` run changes only the certificate | task 037, `install.md` |
 | A readable site address instead of `<ref>.site.<domain>`: unique names, and what happens when one changes | Marco, 2026-11-24 |
+| `GET /platform/projects/{ref}/site` answers 409 "its site cannot be changed" while a project is not healthy, also to who only reads it | milestone 3 review |
+| Nothing limits the uploads a user runs at the same time, so the API's temporary space can fill | milestone 3 review |
+| `install.sh` and the bundle are amd64 only; the local environment and the suite already run on arm64 | Marco's search for a server, 2026-11-24 |
