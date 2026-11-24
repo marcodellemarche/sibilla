@@ -316,6 +316,7 @@ build_image() { # dockerfile tag name
 	docker build -q -f "$1" \
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
+		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
 		-t "$2" . >/dev/null ||
 		die "cannot build the $3 image"
 	docker push -q "$2" >/dev/null || die "cannot push $2"

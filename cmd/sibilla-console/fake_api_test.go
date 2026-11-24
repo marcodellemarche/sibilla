@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -461,7 +463,33 @@ func consoleFor(t *testing.T, fake *fakeAPI) (http.Handler, *sessionStore, *sync
 	if err != nil {
 		t.Fatalf("build the console: %v", err)
 	}
+	// A clean checkout embeds no application, and the tests run before the
+	// build: they get one of their own, of the shape Vite writes.
+	srv.app, srv.indexHTML = testApplication()
 	return srv.routes(), sessions, logs
+}
+
+// testIndex is the entry point of the fixture application, and testAsset the one
+// file it loads. The asset's name carries a hash, as the build's do.
+const (
+	testIndex = `<!doctype html><html lang="en"><head><title>Sibilla</title>` +
+		`<script type="module" crossorigin src="/assets/app-2f4a1c.js"></script>` +
+		`<link rel="stylesheet" crossorigin href="/assets/app-2f4a1c.css"></head>` +
+		`<body><div id="root"></div></body></html>`
+	testAsset    = `console.log("the console's application")`
+	testStyles   = `body { color: var(--sib-text) }`
+	testAssetGz  = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x4b\xcc\x4b\x4e\x4a\x2c\x4a\xe1\x02\x00\x9d\x8c\x9a\x0c\x0d\x00\x00\x00"
+	testAssetURL = "app-2f4a1c.js"
+)
+
+func testApplication() (fs.FS, []byte) {
+	files := fstest.MapFS{
+		"index.html":                     &fstest.MapFile{Data: []byte(testIndex)},
+		"assets/" + testAssetURL:         &fstest.MapFile{Data: []byte(testAsset)},
+		"assets/" + testAssetURL + ".gz": &fstest.MapFile{Data: []byte(testAssetGz)},
+		"assets/app-2f4a1c.css":          &fstest.MapFile{Data: []byte(testStyles)},
+	}
+	return files, []byte(testIndex)
 }
 
 // syncBuffer is a concurrency-safe log sink.

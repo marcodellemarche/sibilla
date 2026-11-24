@@ -493,7 +493,7 @@ func TestAssets(t *testing.T) {
 	})
 }
 
-// assetName is the JavaScript file the build wrote, out of the entry point.
+// assetName is the JavaScript file the fixture's entry point loads.
 func assetName(t *testing.T, handler http.Handler) string {
 	t.Helper()
 	body := newBrowser(t, handler).get("/projects").Body.String()

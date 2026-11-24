@@ -32,10 +32,15 @@ endif
 
 SHELLCHECK := $(CACHE)/shellcheck-$(SHELLCHECK_VERSION)-$(SHELLCHECK_SUFFIX)/shellcheck
 E2E_DIR := $(CURDIR)/e2e
+CONSOLE_WEB_DIR := $(CURDIR)/cmd/sibilla-console/web
 
 # Installs the suite's dependencies from the lockfile when they are missing or
 # older than it. npm ci also removes what the lockfile does not list.
 E2E_DEPS = (cd "$(E2E_DIR)" && { { [ -x node_modules/.bin/tsc ] && [ node_modules/.package-lock.json -nt package-lock.json ]; } || $(NPM) ci --no-fund --no-audit; })
+
+# The console application's dependencies, installed from its own lockfile when
+# they are missing or older than it.
+CONSOLE_WEB_DEPS = (cd "$(CONSOLE_WEB_DIR)" && { { [ -x node_modules/.bin/tsc ] && [ node_modules/.package-lock.json -nt package-lock.json ]; } || $(NPM) ci --no-fund --no-audit; })
 
 # Sources the checks look at: the root module and the scripts. spikes/ and
 # .worktrees/ are throwaway and have their own modules.
@@ -46,7 +51,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest install-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
+.PHONY: check check-selftest install-test console-web console-dev env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -99,6 +104,13 @@ check:
 	record 'e2e typecheck' $$e2e_rc; \
 	printf '\n==> design tokens\n'; \
 	node docs/design/check.mjs; record 'design tokens' $$?; \
+	printf '\n==> console web\n'; \
+	console_web_rc=1; \
+	if $(CONSOLE_WEB_DEPS); then \
+		console_web_rc=0; \
+		(cd "$(CONSOLE_WEB_DIR)" && $(NPM) --silent run typecheck && $(NPM) --silent test && $(NPM) --silent run build) || console_web_rc=1; \
+	fi; \
+	record 'console web' $$console_web_rc; \
 	printf '\n==> summary\n'; \
 	cat "$$results"; \
 	[ "$$failed" -eq 0 ]
@@ -110,6 +122,18 @@ check-selftest:
 # too; this target is for running it alone while working on install.sh.
 install-test:
 	@scripts/install-test.sh
+
+# The application of the console, built on its own: the type check, the unit
+# tests and the build, which is what `make check` runs as its last step.
+console-web:
+	@$(CONSOLE_WEB_DEPS)
+	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run typecheck && $(NPM) test && $(NPM) run build
+
+# Vite against a running environment's console: the pages are served by Vite and
+# every call it makes is passed on to the console that is up.
+console-dev:
+	@$(CONSOLE_WEB_DEPS)
+	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run dev
 
 env-up:
 	@scripts/env.sh up

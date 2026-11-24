@@ -417,12 +417,42 @@ for (const name of readdirSync(templatesDir)) {
 	reportColors(where, text)
 }
 
+// --- the console's application --------------------------------------------
+
+// The application has no color of its own either, and no <style> and no style
+// attribute: its stylesheet is one file, and it reads the tokens.
+const webDir = join(consoleDir, 'web')
+const webStyles = join(webDir, 'src', 'styles', 'app.css')
+reportColors(webStyles, readFileSync(webStyles, 'utf8'))
+
+function sourcesOf(dir) {
+	const found = []
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const where = join(dir, entry.name)
+		if (entry.isDirectory()) found.push(...sourcesOf(where))
+		else if (/^(?!.*\.test\.ts$).*\.(tsx?|html)$/.test(entry.name)) found.push(where)
+	}
+	return found
+}
+
+for (const where of sourcesOf(join(webDir, 'src'))) {
+	const text = readFileSync(where, 'utf8')
+	text.split('\n').forEach((line, index) => {
+		if (/<style/i.test(line)) fail(`${relative(repoRoot, where)}: line ${index + 1} has a <style> block, the application's stylesheet is src/styles/app.css`)
+		if (/\sstyle\s*=/i.test(line)) fail(`${relative(repoRoot, where)}: line ${index + 1} has a style attribute, the application's stylesheet is src/styles/app.css`)
+	})
+	reportColors(where, text)
+}
+reportColors(join(webDir, 'index.html'), readFileSync(join(webDir, 'index.html'), 'utf8'))
+
 // Every status class a page can carry has a dot color: a class without a rule
 // draws a dot nobody can see. The classes are the ones system.md lists, plus
 // the deploy's own live state, and each one is a `.status-<kind> i` rule.
 const statusKinds = new Set()
-for (const match of readFileSync(consoleCSS, 'utf8').matchAll(/\.status-([a-z-]+)\s+i\b/g)) {
-	statusKinds.add(match[1])
+for (const sheet of [consoleCSS, webStyles]) {
+	for (const match of readFileSync(sheet, 'utf8').matchAll(/\.status-([a-z-]+)\s+i\b/g)) {
+		statusKinds.add(match[1])
+	}
 }
 for (const match of readFileSync(join(designDir, 'system.md'), 'utf8').matchAll(/^\|\s*`([a-z- ]+)`\s*\|\s*`(success|info|warning|danger|muted)`\s*\|/gm)) {
 	const kind = match[1].replaceAll(' ', '-')

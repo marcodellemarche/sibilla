@@ -71,6 +71,7 @@ build_image() {
 		--build-arg TARGETARCH="$arch" \
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
+		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
 		-t "$2" "$here" >/dev/null || die "cannot build $2"
 }
 

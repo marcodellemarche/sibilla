@@ -142,51 +142,10 @@ func (c *client) signOut(ctx context.Context, token string) error {
 	return c.do(ctx, http.MethodPost, "/platform/sign-out", token, nil, nil)
 }
 
-func (c *client) organizations(ctx context.Context, token string) ([]organization, error) {
-	var answer []organization
-	err := c.do(ctx, http.MethodGet, "/v1/organizations", token, nil, &answer)
-	return answer, err
-}
-
-func (c *client) projects(ctx context.Context, token string) ([]project, error) {
-	var answer []project
-	err := c.do(ctx, http.MethodGet, "/v1/projects", token, nil, &answer)
-	return answer, err
-}
-
 func (c *client) project(ctx context.Context, token, ref string) (project, error) {
 	var answer project
 	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref), token, nil, &answer)
 	return answer, err
-}
-
-func (c *client) createProject(ctx context.Context, token, organizationSlug, name string) (project, error) {
-	var answer project
-	err := c.do(ctx, http.MethodPost, "/v1/projects", token,
-		map[string]string{"name": name, "organization_slug": organizationSlug}, &answer)
-	return answer, err
-}
-
-func (c *client) deleteProject(ctx context.Context, token, ref string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/projects/"+url.PathEscape(ref), token, nil, nil)
-}
-
-// publishableKey reads the project's publishable key. The route answers 409
-// while the project is not healthy, which the project page shows as it is.
-func (c *client) publishableKey(ctx context.Context, token, ref string) (string, error) {
-	var answer []struct {
-		APIKey *string `json:"api_key"`
-		Type   string  `json:"type"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref)+"/api-keys?reveal=true", token, nil, &answer); err != nil {
-		return "", err
-	}
-	for _, key := range answer {
-		if key.Type == "publishable" && key.APIKey != nil {
-			return *key.APIKey, nil
-		}
-	}
-	return "", fmt.Errorf("the project has no publishable key")
 }
 
 // studioTicket asks the platform API for a one-time Studio ticket for a

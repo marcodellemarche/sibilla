@@ -78,6 +78,11 @@ func TestLoadPinsNoMovingTag(t *testing.T) {
 	if !strings.Contains(versions.SibillaAPIRuntimeImage, "@sha256:") {
 		t.Errorf("SIBILLA_API_RUNTIME_IMAGE %q is not pinned by digest", versions.SibillaAPIRuntimeImage)
 	}
+	// The Node stage of the console image builds the application, so a moving
+	// tag there would ship a build nobody chose.
+	if !strings.Contains(versions.SibillaConsoleNodeImage, "@sha256:") {
+		t.Errorf("SIBILLA_CONSOLE_NODE_IMAGE %q is not pinned by digest", versions.SibillaConsoleNodeImage)
+	}
 }
 
 func TestParseReadsAQuotedMultiLineValue(t *testing.T) {
