@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteProject, projectKeys, projectSite, publishableKey } from '../api.ts'
 import { formatSize, relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
+import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
@@ -15,11 +16,6 @@ import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
 import { CopyButton, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
-
-/** isARef says whether a path segment is a project's ref: 20 lower case letters and digits. */
-export function isARef(ref: string): boolean {
-	return /^[a-z0-9]{20}$/.test(ref)
-}
 
 export function OverviewPage(): ReactNode {
 	const { ref = '' } = useParams()

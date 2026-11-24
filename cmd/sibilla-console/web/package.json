@@ -5,7 +5,7 @@
   "description": "The console's application: Vite, React, TypeScript, react-router and react-query, built to static files and served by the Go console.",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/*.test.ts",
+    "test": "node --test \"src/*.test.ts\" \"src/**/*.test.ts\"",
     "build": "tsc --noEmit && vite build",
     "dev": "vite"
   },
