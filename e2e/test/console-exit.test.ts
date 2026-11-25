@@ -3,17 +3,19 @@
 // roll a deploy back. The CLI's deploys are the only step outside the console.
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { cpSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test, { after, before } from 'node:test'
-import { chromium, type Browser, type BrowserContext, type Frame, type Page } from 'playwright'
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { countNetworkChanges, ensureChromium, visit } from '../src/browser.ts'
+import { frameOf, noSidewaysScroll, tableEntry, waitForText } from '../src/frames.ts'
 import { cli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { consoleCredentials } from '../src/console.ts'
-import { e2eRoot, repoRoot } from '../src/env.ts'
+import { e2eRoot, repoRoot, suiteContext } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
-import { createProject, deleteProject } from '../src/project.ts'
+import { deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
 
 declare const document: any
@@ -33,7 +35,6 @@ const table = 'notes'
 const bucket = 'notes-files'
 const row = `a row of the exit ${Date.now()}`
 const theSecret = `EXIT_SECRET_${Date.now()}`
-const secretValue = 'a value the settings page wrote'
 
 let browser: Browser
 let context: BrowserContext
@@ -117,60 +118,6 @@ async function signIn(): Promise<void> {
 	pagesSeen.add('/projects')
 }
 
-// openConsole opens one page of the console and waits for it to be there, and
-// remembers it, so the run can say which pages the walk reached.
-async function openConsole(path: string, heading: string): Promise<void> {
-	await visit(page, `${platform.consolePublicUrl}${path}`)
-	await page.waitForSelector(`h1:has-text("${heading}")`, { timeout: 60_000 })
-	pagesSeen.add(path)
-}
-
-// frameOf waits for the frame of a section to reach its page and name it, again
-// when the host's network took its requests away.
-async function frameOf(studio: string, title: string): Promise<Frame> {
-	const deadline = Date.now() + 180_000
-	let seen = { path: '', title: '' }
-	let opened = Date.now()
-	let settled = networkChanges()
-	while (Date.now() < deadline) {
-		if (networkChanges() > settled && Date.now() - opened > 8_000) {
-			console.log(`   > the host's network changed and the frame lost ${networkChanges() - settled} request(s): reloading it`)
-			settled = networkChanges()
-			opened = Date.now()
-			await page.click('.section-actions button:has-text("Reload")')
-		}
-		const element = await page.$('iframe.studio-iframe')
-		const frame = element === null ? null : await element.contentFrame()
-		if (frame !== null) {
-			const found = await frame
-				.evaluate(() => ({ path: document.location.pathname, title: document.title }))
-				.catch(() => ({ path: '', title: '' }))
-			seen = found
-			if (found.path.startsWith(studio) && found.title.includes(title)) return frame
-		}
-		await page.waitForTimeout(500)
-	}
-	throw new Error(`the frame never reached ${studio} (${title}); it says ${JSON.stringify(seen)}`)
-}
-
-// untilText waits until a frame shows a text, and fails with what it shows.
-async function untilText(frame: Frame, text: string, where: string): Promise<void> {
-	const deadline = Date.now() + 120_000
-	let seen = ''
-	while (Date.now() < deadline) {
-		seen = await frame.evaluate(() => document.body?.innerText ?? '').catch(() => '')
-		if (seen.includes(text)) return
-		await page.waitForTimeout(500)
-	}
-	throw new Error(`${where} never shows ${JSON.stringify(text)}:\n${seen.slice(0, 500)}`)
-}
-
-// noSidewaysScroll fails on the sideways scroll a phone must not have.
-async function noSidewaysScroll(where: string): Promise<void> {
-	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-	assert.ok(overflow <= 0, `${where} scrolls sideways by ${overflow} px`)
-}
-
 // theMenuOpens opens the menu at phone width, where every page starts with it
 // folded behind one button.
 async function theMenuOpens(width: number): Promise<void> {
@@ -226,6 +173,42 @@ async function aRow(): Promise<void> {
 	assert.ok(answer.ok, `writing a row answered ${answer.status}: ${await answer.text()}`)
 }
 
+// newProject makes a project on the projects page and answers its ref, on its overview.
+async function newProject(name: string): Promise<string> {
+	await page.click('button:has-text("New project")')
+	await page.fill('dialog[open] #project-name', name)
+	await page.click('dialog[open] button[type="submit"]')
+	await page.waitForURL(/\/projects\/[a-z0-9]{20}$/, { timeout: 60_000 })
+	await page.waitForSelector(`h1:has-text("${name}")`, { timeout: 60_000 })
+	return new URL(page.url()).pathname.split('/').at(-1) ?? ''
+}
+
+// newProjectDeletedWhileItComesUp makes a second project and takes it away on
+// its settings page, which has General and the delete only until it is healthy.
+async function newProjectDeletedWhileItComesUp(): Promise<void> {
+	const name = `exit-gone-${Date.now()}`
+	const ref = await newProject(name)
+	try {
+		await theMenuOpens(390)
+		await page.click('a.menu-entry:has-text("Settings")')
+		await page.waitForSelector(`h1:has-text("${name} settings")`, { timeout: 60_000 })
+		assert.deepEqual(
+			await page.$$eval('section.card h2', (all: Element[]) => all.map((each) => each.textContent)),
+			['General', `Delete ${name}`],
+			'the settings of a project that comes up are not General and the delete',
+		)
+		assert.match((await page.textContent('.page-column')) ?? '', /once the project is healthy: it is\s*coming up/, 'the page does not say why the rest is not there')
+		await page.click(`button:has-text("Delete ${name}")`)
+		await page.fill('dialog[open] #confirm-name', name)
+		await page.click('dialog[open] button[type="submit"]')
+		await page.waitForURL(/\/projects$/, { timeout: 60_000 })
+		await page.waitForFunction((gone: string) => !(document.body?.innerText ?? '').includes(gone), name, { timeout: 5 * 60_000 })
+	} catch (error) {
+		await deleteProject(ref).catch(() => undefined)
+		throw error
+	}
+}
+
 // theWalk is the milestone's exit, once: every page of it, in the order a person
 // would open them.
 async function theWalk(width: number): Promise<void> {
@@ -234,22 +217,22 @@ async function theWalk(width: number): Promise<void> {
 
 	// The project, in the list, under its own name.
 	await page.waitForSelector(`a:has-text("${projectName}")`, { timeout: 60_000 })
-	await noSidewaysScroll('the project list')
+	await noSidewaysScroll(page, 'the project list')
 
 	// The project's own page, from the list.
 	await page.click(`a:has-text("${projectName}")`)
 	await page.waitForURL(new RegExp(`/projects/${projectRef}$`), { timeout: 60_000 })
 	await page.waitForSelector(`h1:has-text("${projectName}")`, { timeout: 60_000 })
 	pagesSeen.add(`/projects/${projectRef}`)
-	await noSidewaysScroll('the overview')
+	await noSidewaysScroll(page, 'the overview')
 
 	// A table, through the frame of the Database section.
 	await theMenuOpens(width)
 	await page.click('a.menu-entry:has-text("Database")')
 	await page.waitForURL(new RegExp(`/projects/${projectRef}/database$`), { timeout: 60_000 })
 	pagesSeen.add(`/projects/${projectRef}/database`)
-	const editor = await frameOf('/project/default/editor', 'Table Editor')
-	const entry = editor.locator('a[href*="/project/default/editor/"]').filter({ hasText: new RegExp(`^${table}`) }).first()
+	const editor = await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
+	const entry = tableEntry(editor, table)
 	if (width > 768) {
 		await entry.waitFor({ timeout: 60_000 })
 		await entry.click()
@@ -264,25 +247,25 @@ async function theWalk(width: number): Promise<void> {
 		}
 		await entry.click()
 	}
-	await untilText(editor, row, 'the table')
+	await waitForText(page, editor, row, 'the table')
 	assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened: ${editor.url()}`)
-	await noSidewaysScroll('the Database page')
+	await noSidewaysScroll(page, 'the Database page')
 
 	// The users.
 	await theMenuOpens(width)
 	await page.click('a.menu-entry:has-text("Authentication")')
 	await page.waitForURL(new RegExp(`/projects/${projectRef}/authentication$`), { timeout: 60_000 })
 	pagesSeen.add(`/projects/${projectRef}/authentication`)
-	const users = await frameOf('/project/default/auth/users', 'Users')
-	await untilText(users, 'Users', 'the users')
-	await noSidewaysScroll('the Authentication page')
+	const users = await frameOf(page, '/project/default/auth/users', 'Users', networkChanges)
+	await waitForText(page, users, 'Users', 'the users')
+	await noSidewaysScroll(page, 'the Authentication page')
 
 	// A bucket.
 	await theMenuOpens(width)
 	await page.click('a.menu-entry:has-text("Storage")')
 	await page.waitForURL(new RegExp(`/projects/${projectRef}/storage$`), { timeout: 60_000 })
 	pagesSeen.add(`/projects/${projectRef}/storage`)
-	const storage = await frameOf('/project/default/storage/files', 'Files')
+	const storage = await frameOf(page, '/project/default/storage/files', 'Files', networkChanges)
 	const bucketEntry = storage.getByText(bucket, { exact: true }).first()
 	await bucketEntry.waitFor({ timeout: 90_000 })
 	await bucketEntry.click()
@@ -292,7 +275,7 @@ async function theWalk(width: number): Promise<void> {
 		await page.waitForTimeout(500)
 	}
 	assert.match(storage.url(), /\/storage\/files\/buckets\//, `the bucket was not opened: ${storage.url()}`)
-	await noSidewaysScroll('the Storage page')
+	await noSidewaysScroll(page, 'the Storage page')
 
 	// The site, with its deploys, and the earlier one brought back.
 	await theMenuOpens(width)
@@ -300,7 +283,7 @@ async function theWalk(width: number): Promise<void> {
 	await page.waitForURL(new RegExp(`/projects/${projectRef}/site$`), { timeout: 60_000 })
 	await page.waitForSelector('h2:has-text("Deploys")', { timeout: 60_000 })
 	pagesSeen.add(`/projects/${projectRef}/site`)
-	await noSidewaysScroll('the Site page')
+	await noSidewaysScroll(page, 'the Site page')
 	const rows = await page.$$eval('table tbody tr', (all: Element[]) =>
 		all.map((each) => {
 			const cells = [...each.querySelectorAll('td')]
@@ -328,7 +311,8 @@ async function theWalk(width: number): Promise<void> {
 	await page.waitForURL(new RegExp(`/projects/${projectRef}/settings$`), { timeout: 60_000 })
 	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 60_000 })
 	pagesSeen.add(`/projects/${projectRef}/settings`)
-	await noSidewaysScroll('the settings page')
+	await noSidewaysScroll(page, 'the settings page')
+	const secretValue = `a value written at ${width} px`
 	await page.click('button:has-text("Add secret")')
 	await page.waitForSelector('dialog[open]:has-text("Add a secret")', { timeout: 30_000 })
 	await page.fill('dialog[open] #secret-name', theSecret)
@@ -338,15 +322,17 @@ async function theWalk(width: number): Promise<void> {
 	await page.waitForSelector(`.secret-list .secret-name:has-text("${theSecret}")`, { timeout: 30_000 })
 	const secrets = await apiRequest(`/v1/projects/${projectRef}/secrets`)
 	assert.equal(secrets.status, 200, `GET secrets answered ${secrets.status}`)
-	const written = ((await secrets.json()) as { name: string }[]).find((secret) => secret.name === theSecret)
-	assert.ok(written !== undefined, `${theSecret} is not in the API's list`)
+	const written = ((await secrets.json()) as { name: string; value: string }[]).find((secret) => secret.name === theSecret)
+	assert.equal(written?.value, `sha256:${createHash('sha256').update(secretValue).digest('hex')}`, `${theSecret} is not the value written at ${width} px`)
 	// The value is nowhere on the page.
 	assert.equal((await page.textContent('body'))?.includes(secretValue), false, 'the secret’s value is on the page')
 }
 
 test('the milestone’s exit at 1440 px: sign in, a project, a table, the users, a bucket, the site, a secret, a rollback', async () => {
-	const keys = await createProject(projectName)
-	projectRef = keys.projectRef
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await signIn()
+	projectRef = await newProject(projectName)
+	await page.waitForSelector('.status:has-text("healthy")', { timeout: 20 * 60 * 1000 })
 	pushMigrations()
 	await aRow()
 	// Two deploys, so there is one to roll back to.
@@ -359,14 +345,47 @@ test('the milestone’s exit at 1440 px: sign in, a project, a table, the users,
 })
 
 test('the same exit at 390 px, with the menu folded and every page still readable', async () => {
+	await page.setViewportSize({ width: 390, height: 900 })
+	await signIn()
+	await newProjectDeletedWhileItComesUp()
 	await theWalk(390)
 	await page.screenshot({ path: join(shots, 'settings-390.png'), fullPage: true })
 	await page.setViewportSize({ width: 1440, height: 900 })
 })
 
+test('a secret key revealed and an address typed for one project are not on the page of another', async () => {
+	const other = suiteContext()
+	const settingsOf = (ref: string): string => `/projects/${ref}/settings`
+	const ownKey = '.key-row:has(h3:text-is("Secret")) p.mono'
+
+	// Both pages are opened through the router, so going back two pages keeps the
+	// same document and finds the other project in the cache.
+	await visit(page, `${platform.consolePublicUrl}${settingsOf(other.projectRef)}`)
+	await page.waitForSelector('#site-url', { timeout: 60_000 })
+	const otherSite = await page.inputValue('#site-url')
+	await page.selectOption('#project-switcher', projectRef)
+	await page.waitForURL(new RegExp(`/projects/${projectRef}$`), { timeout: 60_000 })
+	await page.click('a.menu-entry:has-text("Settings")')
+	await page.waitForSelector('#site-url', { timeout: 60_000 })
+
+	await page.click('button:has-text("Reveal")')
+	await page.waitForSelector(`${ownKey}:has-text("sb_secret_")`, { timeout: 60_000 })
+	const revealed = (await page.textContent(ownKey)) ?? ''
+	await page.fill('#site-url', 'https://typed-for-the-first.example.test')
+
+	await page.evaluate(() => window.history.go(-2))
+	await page.waitForSelector('dialog[open]:has-text("Leave without saving?")', { timeout: 30_000 })
+	await page.click('dialog[open] button:has-text("Leave")')
+	await page.waitForURL(new RegExp(`${settingsOf(other.projectRef)}$`), { timeout: 60_000 })
+	await page.waitForSelector(`h1:has-text("${other.projectName} settings")`, { timeout: 60_000 })
+	await page.waitForSelector('#site-url', { timeout: 60_000 })
+	assert.equal((await page.textContent('body'))?.includes(revealed), false, 'the secret key of the first project is on the page of the second')
+	assert.equal(await page.inputValue('#site-url'), otherSite, 'the address typed for the first project is on the page of the second')
+	assert.equal(await page.isDisabled('button:has-text("Save sign-in addresses")'), true, 'the save would write to the second project')
+})
+
 test('the walk left no page of the console broken, and reached no host but the console’s and the project’s', async () => {
-	// Every page the milestone names was opened, and the walk reached the eight
-	// the exit asks for.
+	// Every page the milestone names was opened.
 	assert.deepEqual(
 		[...pagesSeen].sort(),
 		[

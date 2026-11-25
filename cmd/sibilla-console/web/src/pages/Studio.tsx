@@ -23,7 +23,7 @@ export function StudioPage({ section }: { section: string }): ReactNode {
 	const { ref = '' } = useParams()
 	const view = viewOf(section)
 	if (!isARef(ref) || view === undefined) return <UnknownProjectPage />
-	return <StudioViewPage ref={ref} view={view} />
+	return <StudioViewPage key={ref} ref={ref} view={view} />
 }
 
 function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): ReactNode {

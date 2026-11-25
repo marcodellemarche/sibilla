@@ -25,8 +25,8 @@ const realKeyList = `[
 	 "inserted_at":"2026-11-24T10:00:00Z","updated_at":"2026-11-24T10:00:00Z"}
 ]`
 
-// secretKeyCall is the route's call, with the headers a page sends.
-func secretKeyCall(b *browser, ref string) map[string]string {
+// secretKeyCall is the headers a page sends to the route.
+func secretKeyCall(b *browser) map[string]string {
 	return map[string]string{"Origin": testOrigin, csrfHeader: b.csrf, "Content-Type": "application/json"}
 }
 
@@ -40,7 +40,7 @@ func TestSecretKeyRoute(t *testing.T) {
 	path := "/_console/projects/" + ref + "/secret-key"
 
 	t.Run("the answer is that key and nothing else of the list", func(t *testing.T) {
-		rec := b.call(http.MethodPost, path, "", secretKeyCall(b, ref))
+		rec := b.call(http.MethodPost, path, "", secretKeyCall(b))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -61,7 +61,7 @@ func TestSecretKeyRoute(t *testing.T) {
 	})
 
 	t.Run("the answer is no-store", func(t *testing.T) {
-		rec := b.call(http.MethodPost, path, "", secretKeyCall(b, ref))
+		rec := b.call(http.MethodPost, path, "", secretKeyCall(b))
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Fatalf("the answer has Cache-Control %q", got)
 		}
@@ -69,7 +69,7 @@ func TestSecretKeyRoute(t *testing.T) {
 
 	t.Run("no forgery token is a 403 and reads nothing", func(t *testing.T) {
 		before := len(fake.requests())
-		headers := secretKeyCall(b, ref)
+		headers := secretKeyCall(b)
 		delete(headers, csrfHeader)
 		rec := b.call(http.MethodPost, path, "", headers)
 		if rec.Code != http.StatusForbidden {
@@ -85,7 +85,7 @@ func TestSecretKeyRoute(t *testing.T) {
 
 	t.Run("another origin is a 403 and reads nothing", func(t *testing.T) {
 		before := len(fake.requests())
-		headers := secretKeyCall(b, ref)
+		headers := secretKeyCall(b)
 		headers["Origin"] = "https://evil.example"
 		rec := b.call(http.MethodPost, path, "", headers)
 		if rec.Code != http.StatusForbidden {
@@ -101,7 +101,7 @@ func TestSecretKeyRoute(t *testing.T) {
 
 	t.Run("no session is a 401 and reads nothing", func(t *testing.T) {
 		before := len(fake.requests())
-		rec := newBrowser(t, handler).call(http.MethodPost, path, "", secretKeyCall(b, ref))
+		rec := newBrowser(t, handler).call(http.MethodPost, path, "", secretKeyCall(b))
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401: %s", rec.Code, rec.Body.String())
 		}
@@ -113,7 +113,7 @@ func TestSecretKeyRoute(t *testing.T) {
 	t.Run("a segment that is not a ref is a 404 and reads nothing", func(t *testing.T) {
 		before := len(fake.requests())
 		for _, bad := range []string{"short", strings.Repeat("A", 20), strings.Repeat("a", 21)} {
-			rec := b.call(http.MethodPost, "/_console/projects/"+bad+"/secret-key", "", secretKeyCall(b, b.csrf))
+			rec := b.call(http.MethodPost, "/_console/projects/"+bad+"/secret-key", "", secretKeyCall(b))
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("%q answered %d, want 404", bad, rec.Code)
 			}
@@ -125,7 +125,7 @@ func TestSecretKeyRoute(t *testing.T) {
 
 	t.Run("a project the API does not know is the API's 404", func(t *testing.T) {
 		unknown := strings.Repeat("z", 20)
-		rec := b.call(http.MethodPost, "/_console/projects/"+unknown+"/secret-key", "", secretKeyCall(b, b.csrf))
+		rec := b.call(http.MethodPost, "/_console/projects/"+unknown+"/secret-key", "", secretKeyCall(b))
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404: %s", rec.Code, rec.Body.String())
 		}
@@ -136,7 +136,7 @@ func TestSecretKeyRoute(t *testing.T) {
 		fake.projects[ref].Status = "COMING_UP"
 		fake.mu.Unlock()
 		defer fake.healthiest()
-		rec := b.call(http.MethodPost, path, "", secretKeyCall(b, ref))
+		rec := b.call(http.MethodPost, path, "", secretKeyCall(b))
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("status = %d, want 409: %s", rec.Code, rec.Body.String())
 		}
@@ -145,14 +145,14 @@ func TestSecretKeyRoute(t *testing.T) {
 	t.Run("a list with no secret key in it is a 502, never an empty 200", func(t *testing.T) {
 		fake.setKeys(`[{"name":"default","type":"publishable","api_key":"sb_publishable_x"}]`)
 		defer fake.setKeys(realKeyList)
-		rec := b.call(http.MethodPost, path, "", secretKeyCall(b, ref))
+		rec := b.call(http.MethodPost, path, "", secretKeyCall(b))
 		if rec.Code != http.StatusBadGateway {
 			t.Fatalf("status = %d, want 502: %s", rec.Code, rec.Body.String())
 		}
 	})
 
 	t.Run("neither the key nor the list reaches the log", func(t *testing.T) {
-		rec := b.call(http.MethodPost, path, "", secretKeyCall(b, ref))
+		rec := b.call(http.MethodPost, path, "", secretKeyCall(b))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 		}

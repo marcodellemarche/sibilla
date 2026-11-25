@@ -1,8 +1,7 @@
 // The Settings page's rules: the sign-in addresses as a person writes them and
 // as the API keeps them, and which fields a save has to send.
 
-/** AuthConfig is what GET and PATCH /v1/projects/{ref}/config/auth answer. */
-export type AuthConfig = { site_url: string; uri_allow_list: string }
+import type { AuthConfig } from './api.ts'
 
 /** AuthFields is what a person typed, before it is an API's body. */
 export type AuthFields = { siteURL: string; allowList: string }
@@ -52,13 +51,3 @@ export function hasChanges(saved: AuthConfig, typed: AuthFields): boolean {
 
 /** applying is what a page says after a save, since the change takes a minute. */
 export const applying = 'Saved. The project restarts its sign-in with the new settings, which takes about a minute.'
-
-/** addSecretName is the name a secret's dialog has to be given to be written. */
-export function aSecretName(name: string): boolean {
-	return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
-}
-
-/** secretNames is the names of a project's secrets, in the order the API answers them. */
-export function secretNames(secrets: { name: string }[]): string[] {
-	return secrets.map((secret) => secret.name)
-}

@@ -23,7 +23,7 @@ export function OverviewPage(): ReactNode {
 	// A segment that is not a ref is not a project's page, and no request is sent
 	// for it: the proxy would only refuse the path.
 	if (!isARef(ref)) return <UnknownProjectPage />
-	return <Overview ref={ref} />
+	return <Overview key={ref} ref={ref} />
 }
 
 function Overview({ ref }: { ref: string }): ReactNode {

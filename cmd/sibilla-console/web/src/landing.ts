@@ -1,12 +1,15 @@
 // Where a person lands after signing in: the page they were going to, and only
 // a page of this console.
 
+import { studioViews } from './studio.ts'
+
+const projectPages = ['site', 'settings', ...studioViews.map((view) => view.path)]
+
 /** The pages the console serves, all of them the application's own. */
 const pageShapes = [
 	/^\/projects$/,
 	/^\/projects\/[a-z0-9]{20}$/,
-	/^\/projects\/[a-z0-9]{20}\/site$/,
-	/^\/projects\/[a-z0-9]{20}\/settings$/,
+	new RegExp(`^/projects/[a-z0-9]{20}/(${projectPages.join('|')})$`),
 	/^\/access-tokens$/,
 ]
 

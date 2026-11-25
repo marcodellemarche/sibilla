@@ -88,8 +88,18 @@ before(async () => {
 	page.on('pageerror', (error) => errors.push(`${page.url()} ${String(error)}`))
 })
 
+let original: { site_url: string; uri_allow_list: string } | null = null
+
+// The addresses go back to what they were, for a project kept for another run.
 after(async () => {
 	await browser?.close()
+	if (original === null) return
+	const restored = await apiRequest(`/v1/projects/${projectRef}/config/auth`, platform.platformToken(), {
+		method: 'PATCH',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(original),
+	})
+	assert.equal(restored.status, 200, `restoring the addresses answered ${restored.status}`)
 })
 
 // signIn signs the page in through the form and lands on the project list, or
@@ -258,6 +268,7 @@ test('the addresses are the API’s, one per line, and a save is off until one c
 test('a changed address is saved, the API answers it, and only the field that changed is sent', async () => {
 	await openSettings()
 	const before = await readConfig()
+	original = { site_url: before.site_url, uri_allow_list: before.uri_allow_list }
 	const site = `https://console-e2e-${Date.now()}.example.test`
 
 	// What the page sends is watched: a save of one field carries one field.
@@ -509,6 +520,12 @@ test('the delete is here, with the dialog where the name is typed', async () => 
 	assert.equal((await page.textContent('body'))?.includes(`Delete ${projectName}`), false, 'the overview still offers the delete')
 })
 
+async function everyTargetFitsAFinger(selector: string): Promise<void> {
+	const heights = await page.locator(selector).evaluateAll((all: Element[]) => all.map((each) => each.getBoundingClientRect().height))
+	assert.ok(heights.length > 0, `nothing is ${selector}`)
+	for (const height of heights) assert.ok(height >= 44, `one of ${selector} is ${height} px tall, under the 44 a finger needs`)
+}
+
 test('the settings page at 390 px does not scroll sideways, and its dialogs fit', async () => {
 	await page.setViewportSize({ width: 390, height: 844 })
 	try {
@@ -517,10 +534,9 @@ test('the settings page at 390 px does not scroll sideways, and its dialogs fit'
 		assert.ok(overflow <= 0, `the settings page scrolls sideways by ${overflow} px`)
 		// Every target is at least 44 px, and the menu is the one that opens them.
 		await page.click('.menu-toggle')
-		for (const height of await page.locator('.menu-entry').evaluateAll((all: Element[]) => all.map((each) => each.getBoundingClientRect().height))) {
-			assert.ok(height >= 44, `a menu entry is ${height} px tall, under the 44 a finger needs`)
-		}
+		await everyTargetFitsAFinger('.menu-entry')
 		await page.click('.menu-toggle')
+		await everyTargetFitsAFinger('.page-column button, .page-column input, .page-column textarea')
 		// A dialog fits the screen it is opened on.
 		await page.click('button:has-text("Add secret")')
 		await page.waitForSelector('dialog[open]', { timeout: 30_000 })

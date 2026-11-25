@@ -8,18 +8,20 @@ declare const location: any
 declare const window: any
 type Element = any
 
+// How many requests the network had taken away when a frame last reached its page.
+let settled = 0
+
 /**
  * frameOf waits for a section's frame to reach its page and name it: the path
  * the frame starts with, and Studio's title. A frame whose requests the host's
  * network took away is opened again.
  */
-export async function frameOf(one: Page, studio: string, title: string, networkChanges?: () => number): Promise<Frame> {
+export async function frameOf(one: Page, studio: string, title: string, networkChanges: () => number): Promise<Frame> {
 	const deadline = Date.now() + 120_000
 	let seen = { path: '', title: '', text: '' }
 	let opened = Date.now()
-	let settled = networkChanges?.() ?? 0
 	while (Date.now() < deadline) {
-		if (networkChanges !== undefined && networkChanges() > settled && Date.now() - opened > 8_000) {
+		if (networkChanges() > settled && Date.now() - opened > 8_000) {
 			console.log(`   > the host's network changed and the page lost ${networkChanges() - settled} request(s): reloading the frame`)
 			settled = networkChanges()
 			opened = Date.now()
@@ -38,6 +40,7 @@ export async function frameOf(one: Page, studio: string, title: string, networkC
 			// project, and a page still starting says only the product: what is open
 			// is remembered between frames, so the name is looked for anywhere in it.
 			if (found.path.startsWith(studio) && (found.title.includes(title) || found.text.includes(title))) {
+				settled = networkChanges()
 				return frame
 			}
 		}

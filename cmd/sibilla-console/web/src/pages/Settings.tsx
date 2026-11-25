@@ -33,10 +33,14 @@ import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
 import { CopyButton, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
 
+// The state of the navigation away from a deleted project, which has nothing left to save.
+const projectDeleted = 'project deleted'
+
 export function SettingsPage(): ReactNode {
 	const { ref = '' } = useParams()
 	if (!isARef(ref)) return <UnknownProjectPage />
-	return <Settings ref={ref} />
+	// Keyed by the ref: what is typed and revealed for one project is never on another's page.
+	return <Settings key={ref} ref={ref} />
 }
 
 function Settings({ ref }: { ref: string }): ReactNode {
@@ -131,20 +135,21 @@ function General({ name, ref }: { name: string; ref: string }): ReactNode {
 function SignInAddresses({ ref }: { ref: string }): ReactNode {
 	const client = useQueryClient()
 	const config = useQuery({ queryKey: ['auth-config', ref], queryFn: () => authConfig(ref), retry: false })
-	const [typed, setTyped] = useState<AuthFields | null>(null)
+	const [typed, setTyped] = useState<Partial<AuthFields>>({})
 	const [error, setError] = useState<string | null>(null)
 	const [saved, setSaved] = useState(false)
 	const [busy, setBusy] = useState(false)
 
 	// The fields a person sees are what the API answered, until they type.
 	const savedFields = config.data === undefined ? null : fieldsOf(config.data)
-	const fields = typed ?? savedFields
+	const fields = savedFields === null ? null : { ...savedFields, ...typed }
 	const dirty = config.data !== undefined && fields !== null && hasChanges(config.data, fields)
 
 	// Leaving with a change that was never saved asks first: the router owns the
 	// pages, and the browser owns a reload or a closed tab.
 	const blocker = useBlocker(
-		({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+		({ currentLocation, nextLocation }) =>
+			dirty && currentLocation.pathname !== nextLocation.pathname && nextLocation.state !== projectDeleted,
 	)
 	useEffect(() => {
 		if (!dirty) return
@@ -152,6 +157,11 @@ function SignInAddresses({ ref }: { ref: string }): ReactNode {
 		window.addEventListener('beforeunload', warn)
 		return () => window.removeEventListener('beforeunload', warn)
 	}, [dirty])
+
+	function edit(change: Partial<AuthFields>): void {
+		setTyped((now) => ({ ...now, ...change }))
+		setSaved(false)
+	}
 
 	async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
 		event.preventDefault()
@@ -164,7 +174,8 @@ function SignInAddresses({ ref }: { ref: string }): ReactNode {
 		try {
 			const answer = await patchAuthConfig(ref, body)
 			client.setQueryData(['auth-config', ref], answer)
-			setTyped(null)
+			// What was typed while the save was on its way is not saved yet.
+			setTyped((now) => (now === typed ? {} : now))
 			setSaved(true)
 		} catch (failure) {
 			// The refusal is the API's own, and what was typed stays where it is.
@@ -197,7 +208,7 @@ function SignInAddresses({ ref }: { ref: string }): ReactNode {
 							type="text"
 							autoComplete="off"
 							value={fields.siteURL}
-							onChange={(event) => setTyped({ ...fields, siteURL: event.target.value })}
+							onChange={(event) => edit({ siteURL: event.target.value })}
 						/>
 					</div>
 					<div className="field">
@@ -207,7 +218,7 @@ function SignInAddresses({ ref }: { ref: string }): ReactNode {
 							name="uri_allow_list"
 							rows={4}
 							value={fields.allowList}
-							onChange={(event) => setTyped({ ...fields, allowList: event.target.value })}
+							onChange={(event) => edit({ allowList: event.target.value })}
 						/>
 					</div>
 					<button type="submit" className="button button-primary" disabled={!dirty || busy}>
@@ -449,7 +460,7 @@ function AddSecretDialog({
 						onChange={(event) => setValue(event.target.value)}
 					/>
 				</div>
-				<p className="muted">The value is never shown again, and the platform keeps only its digest.</p>
+				<p className="muted">The value is never shown again.</p>
 				<div className="dialog-actions">
 					<button type="button" className="button button-secondary" onClick={onClose}>
 						Cancel
@@ -515,13 +526,15 @@ function DeleteProject({ name, ref }: { name: string; ref: string }): ReactNode 
 	const [deleting, setDeleting] = useState(false)
 	return (
 		<section className="card card-danger">
-			<div className="card-header">
-				<h2>Delete {name}</h2>
+			<div className="key-row">
+				<div className="key-text">
+					<h2>Delete {name}</h2>
+					<p className="muted">The database, the files, the functions and the site go with it.</p>
+				</div>
 				<button type="button" className="button button-danger" onClick={() => setDeleting(true)}>
 					Delete {name}
 				</button>
 			</div>
-			<p className="muted">The database, the files, the functions and the site go with it.</p>
 			{deleting && <DeleteDialog project={name} ref={ref} onClose={() => setDeleting(false)} />}
 		</section>
 	)
@@ -541,7 +554,7 @@ function DeleteDialog({ project, ref, onClose }: { project: string; ref: string;
 		try {
 			await deleteProject(ref)
 			await client.invalidateQueries({ queryKey: ['projects'] })
-			navigate('/projects')
+			navigate('/projects', { state: projectDeleted })
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : 'the project could not be deleted')
 			setBusy(false)

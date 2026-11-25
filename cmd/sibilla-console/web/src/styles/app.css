@@ -660,6 +660,12 @@ td.when {
 	margin-top: var(--sib-space-6);
 }
 
+/* The card's own gap is the space between its parts. */
+.card > .field,
+.card > p:last-child {
+	margin-bottom: 0;
+}
+
 .card > .button,
 .card > .notice {
 	align-self: flex-start;
@@ -937,7 +943,9 @@ dialog.dialog::backdrop {
 
 	.menu-entry,
 	.switcher-face,
-	.button {
+	.button,
+	.field input,
+	.field select {
 		min-height: var(--sib-space-12);
 	}
 
@@ -1132,6 +1140,11 @@ dialog.dialog::backdrop {
 	min-width: 0;
 }
 
+.key-row:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+
 .key-text h3 {
 	margin: 0;
 	font-size: var(--sib-text-sm);
@@ -1188,6 +1201,12 @@ dialog.dialog::backdrop {
 	white-space: nowrap;
 }
 
+/* A field nobody can write in does not look like one. */
+.field input:read-only {
+	color: var(--sib-muted);
+	border-color: var(--sib-border);
+}
+
 /* The delete is the one card that says what it takes with it, so it is drawn
    with the color of what it destroys. */
 .card-danger {
@@ -1205,8 +1224,4 @@ dialog.dialog::backdrop {
 	border: 1px solid var(--sib-control);
 	border-radius: var(--sib-radius-sm);
 	resize: vertical;
-}
-
-.field textarea::placeholder {
-	color: var(--sib-muted);
 }

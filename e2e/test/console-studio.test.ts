@@ -69,10 +69,8 @@ const requests: string[] = []
 const errors: string[] = []
 const frameErrors: string[] = []
 const notices: string[] = []
-// networkChanges is how many requests the host's own network took away so far, and
-// settledChanges how many when a frame last reached its page.
+// networkChanges is how many requests the host's own network took away so far.
 let networkChanges: () => number
-let settledChanges = 0
 
 before(async () => {
 	ensureChromium()
@@ -312,7 +310,7 @@ test('the tabs of Database are three pages of the console, and each opens a work
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-	await frameOf(page, '/project/default/editor', 'Table Editor')
+	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 	assert.deepEqual(
 		await page.$$eval('.section-tab', (all) => all.map((each) => each.textContent)),
 		['Tables', 'SQL', 'Policies'],
@@ -322,26 +320,26 @@ test('the tabs of Database are three pages of the console, and each opens a work
 	await page.click('.section-tab:has-text("SQL")')
 	await page.waitForSelector('.section-tab[aria-current="page"]:has-text("SQL")', { timeout: 30_000 })
 	assert.equal(new URL(page.url()).pathname, `/projects/${projectRef}/database/sql`, `the SQL tab is at ${page.url()}`)
-	await frameOf(page, '/project/default/sql/new', 'SQL Editor')
+	await frameOf(page, '/project/default/sql/new', 'SQL Editor', networkChanges)
 
 	await page.click('.section-tab:has-text("Policies")')
 	await page.waitForSelector('.section-tab[aria-current="page"]:has-text("Policies")', { timeout: 30_000 })
-	await frameOf(page, '/project/default/database/policies', 'Policies')
+	await frameOf(page, '/project/default/database/policies', 'Policies', networkChanges)
 })
 
 test('back and forward go through the console’s pages, each time with a working frame', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-	await frameOf(page, '/project/default/editor', 'Table Editor')
+	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 
 	await page.click('.menu-entry:has-text("Authentication")')
 	await waitForPath(`/projects/${projectRef}/authentication`)
-	await frameOf(page, '/project/default/auth/users', 'Users')
+	await frameOf(page, '/project/default/auth/users', 'Users', networkChanges)
 
 	await page.click('.menu-entry:has-text("Storage")')
 	await waitForPath(`/projects/${projectRef}/storage`)
-	await frameOf(page, '/project/default/storage/files', 'Files')
+	await frameOf(page, '/project/default/storage/files', 'Files', networkChanges)
 
 
 	// Two steps each way, in order, and a ticket of its own for every frame: a
@@ -389,7 +387,7 @@ test('a project that comes up opens its Database page by itself', async () => {
 
 		// The page polls on its own: no reload, and the frame arrives by itself.
 		const navigations = await page.evaluate(() => window.performance.getEntriesByType('navigation').length)
-		await frameOf(page, '/project/default/editor', 'Table Editor')
+		await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 		assert.equal(
 			await page.evaluate(() => window.performance.getEntriesByType('navigation').length),
 			navigations,
@@ -466,7 +464,7 @@ test('a refused ticket is the API’s message and a way to try again', async () 
 	}
 	// With the API answering again, "Try again" gets a frame.
 	await page.click('button:has-text("Try again")')
-	await frameOf(page, '/project/default/editor', 'Table Editor')
+	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 })
 
 test('a frame that never answers says so, with the two ways out', async () => {
@@ -491,7 +489,7 @@ test('signing out closes the frame', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-	await frameOf(page, '/project/default/editor', 'Table Editor')
+	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 
 	await page.click('.sidebar-account button:has-text("Sign out")')
 	await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
@@ -605,7 +603,7 @@ test('every page is shot at both widths, and the run reached no host but the con
 			await page.setViewportSize({ width, height: 900 })
 			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-			await frameOf(page, one.studio, one.studioTitle)
+			await frameOf(page, one.studio, one.studioTitle, networkChanges)
 			await noSidewaysScroll(page, `${one.page} at ${width} px`)
 			await page.screenshot({
 				path: join(shots, `${one.page.replaceAll('/', '-')}-${width}-dark.png`),
