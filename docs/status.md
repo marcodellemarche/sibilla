@@ -60,7 +60,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Task 046: mail with credentials | done: user and password in Secrets only, `--smtp-user`, `--smtp-password-file`, `--smtp-from`, `admin test-mail`; `make e2e` 90 of 90 on arm64 with credentials |
 | Milestone 4, task 041: the console's shell in React | done: sign-in, projects (list, create, delete), the project's menu and its overview, built to static files and embedded in the Go console, which keeps the session and forwards a fixed list of API paths; under a policy with no `unsafe-inline`, with the mockups' look, at phone width and in both schemes. 107 e2e tests. |
 | Milestone 4, task 042: Site and access tokens | done: both pages in React, no Go template left in the console; the rollback is sent once and says when the platform did not confirm it, a new token's plaintext lives in its page only. 117 e2e tests |
-| Milestone 4, task 043: the backend sections | done: Database (Tables, SQL, Policies), Authentication, Storage, Functions and Realtime are pages of the console with Studio in a frame from edge to edge, opened by a one-time address checked to be the project's own Studio host; usable at 390 px; "Open in Studio" stays. 130 e2e tests |
+| Milestone 4, task 043: the backend sections | done: Database (Tables, SQL, Policies), Authentication, Storage, Functions and Realtime are pages of the console with Studio in a frame from edge to edge, opened by a one-time address checked to be the project's own Studio host; usable at 390 px; "Open in Studio" stays |
 | Sibilla on a test server | installed on 2026-11-24, for trying. The first project, its site, a sign-in link, a rollback and `db push --remote` from Marco's PC work: see `handoff.md` |
 
 ## Next
@@ -92,7 +92,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `ca2572e`, the merges of tasks 045 and 046, and the install fixes after it | `make check`; arm64, from scratch: `make e2e` 90 of 90 with mail credentials; the fixes by the real install |
 | the merge of task 041 | amd64 machine, from scratch: `make check`, `make e2e` 107 of 108 (the mail credentials test is off by default), then two lines of CSS; not on a VM |
 | the merge of task 042 | amd64 machine, from scratch: `make check`, `make e2e` 117 of 118 (the mail credentials test is off by default); not on a VM |
-| the merge of task 043 | amd64 machine, from scratch: `make check`, `make e2e` 130 of 131 (the mail credentials test is off by default); not on a VM |
+| the merge of task 043 | amd64 machine, from scratch: `make check`, `make e2e` 129 of 131: merged by mistake with one failure (a script of Studio answered 503 by Envoy), fixed right after |
 
 ## Open questions
 
