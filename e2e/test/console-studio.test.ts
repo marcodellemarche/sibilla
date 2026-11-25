@@ -7,6 +7,7 @@ import test, { after, before } from 'node:test'
 import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Frame, type Page } from 'playwright'
 import { ensureChromium } from '../src/browser.ts'
+import { signInWithMagicLink } from '../src/clients.ts'
 import { Browser as HTTPClient, consoleCredentials, signIn as signInThroughHTTP } from '../src/console.ts'
 import { repoRoot, suiteContext } from '../src/env.ts'
 import { deleteProject } from '../src/project.ts'
@@ -535,19 +536,20 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		await noSidewaysScroll('the Database page at 390 px')
 		// At this width Studio's header is a bar of its own, and it keeps only the two
 		// buttons a finger needs: the console's sidebar has the rest.
+		const topBar = 'nav[class*="h-12"]'
 		assert.equal(
-			await editor.locator('nav a[href="/project/default"]').count(),
-			0,
+			await shown(editor, `${topBar} a[href="/project/default"]`),
+			false,
 			'the frame keeps a link back to Studio at 390 px',
 		)
 		assert.equal(
-			await editor.locator('nav ul[data-sidebar="menu"]').count(),
-			0,
+			await shown(editor, `${topBar} ul[data-sidebar="menu"]`),
+			false,
 			'the frame keeps the project switcher of Studio at 390 px',
 		)
 		assert.equal(
-			await editor.locator('nav button:has(figure)').count(),
-			0,
+			await shown(editor, `${topBar} button:has(figure)`),
+			false,
 			'the frame keeps the account of Studio at 390 px',
 		)
 		const menu = editor.locator('nav button[aria-label="Open menu"]').first()
@@ -566,9 +568,11 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened at 390 px: ${editor.url()}`)
 		assert.ok(text.includes('body'), `the table's rows are not there at 390 px:\n${text.slice(0, 400)}`)
 
-		// The users. The list is wider than the frame at this width, so the email
-		// column is off to the right and the rows are read by their ids: the frame
-		// scrolls sideways, which is Studio's own and not the page's.
+		// The users, one of them the file's own, so the list has something to show
+		// whatever the files before this one left. The list is wider than the frame
+		// at this width, so the email column is off to the right and the rows are
+		// read by their ids: the frame scrolls sideways, which is Studio's own.
+		const user = await signInWithMagicLink('studio390')
 		const users = await openSection(pages[3] as typeof pages[number])
 		await noSidewaysScroll('the Authentication page at 390 px')
 		const usersDeadline = Date.now() + 90_000
@@ -579,6 +583,7 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 			await page.waitForTimeout(500)
 		}
 		assert.match(usersText, /[0-9a-f]{8}-[0-9a-f]{4}-/, `no user is listed at 390 px:\n${usersText.slice(0, 400)}`)
+		assert.ok(usersText.includes(user.id), `the user ${user.id} is not in the list:\n${usersText.slice(0, 400)}`)
 
 		// A bucket, and the files inside it.
 		const storage = await openSection(pages[4] as typeof pages[number])
