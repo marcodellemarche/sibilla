@@ -120,6 +120,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /access-tokens", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}/site", s.handleApp)
+	// A backend section is a page of the application too: the router owns its
+	// address, so a reload and a link both land on it.
+	mux.HandleFunc("GET /projects/{ref}/{section}", s.handleSection)
+	mux.HandleFunc("GET /projects/{ref}/{section}/{page}", s.handleSection)
 	mux.HandleFunc("GET /_console/session", s.handleSession)
 	mux.HandleFunc("POST /_console/sign-in", s.handleSignIn)
 	mux.HandleFunc("POST /_console/sign-out", s.handleSignOut)
@@ -191,6 +195,21 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- the application --------------------------------------------------------------
+
+// handleSection answers one of the backend sections, whose addresses are the
+// application's: anything else under a project is the console's own 404, so a
+// path of another kind never reaches the application's entry point.
+func (s *server) handleSection(w http.ResponseWriter, r *http.Request) {
+	path := r.PathValue("section")
+	if page := r.PathValue("page"); page != "" {
+		path += "/" + page
+	}
+	if !isASectionPage(path) {
+		s.handleNotFound(w, r)
+		return
+	}
+	s.handleApp(w, r)
+}
 
 // handleApp answers one of the application's pages with its entry point. The
 // routes above are the shapes a page has, so the API, the session routes, the
@@ -455,30 +474,41 @@ func (s *server) isSecure(r *http.Request) bool {
 
 // --- the Studio hand-off ----------------------------------------------------------
 
-// studioSections is the Studio page each section of the project's menu opens, in
-// the menu's order. The paths are the ones self-hosted Studio answers, which are
-// not the hosted dashboard's.
+// studioSections is the seven pages of a project's backend, in the menu's order:
+// the name a ticket asks for, the Studio page it opens, and the console's address.
 var studioSections = []struct {
-	name string
-	path string
+	name   string
+	studio string
+	page   string
 }{
-	{"database", "/project/default/editor"},
-	{"sql", "/project/default/sql/new"},
-	{"policies", "/project/default/database/policies"},
-	{"users", "/project/default/auth/users"},
-	{"storage", "/project/default/storage/files"},
-	{"functions", "/project/default/functions"},
-	{"realtime", "/project/default/realtime/inspector"},
+	{"database", "/project/default/editor", "database"},
+	{"sql", "/project/default/sql/new", "database/sql"},
+	{"policies", "/project/default/database/policies", "database/policies"},
+	{"users", "/project/default/auth/users", "authentication"},
+	{"storage", "/project/default/storage/files", "storage"},
+	{"functions", "/project/default/functions", "functions"},
+	{"realtime", "/project/default/realtime/inspector", "realtime"},
 }
 
 // studioPage is the Studio page a section opens, and whether it is one.
 func studioPage(section string) (string, bool) {
 	for _, known := range studioSections {
 		if known.name == section {
-			return known.path, true
+			return known.studio, true
 		}
 	}
 	return "", false
+}
+
+// isASectionPage says whether a path under a project is one of the application's
+// backend pages.
+func isASectionPage(path string) bool {
+	for _, known := range studioSections {
+		if known.page == path {
+			return true
+		}
+	}
+	return false
 }
 
 // sectionNames is the sections a refusal lists, as a sentence reads them.

@@ -341,8 +341,8 @@ func TestStudioHandOff(t *testing.T) {
 			if answer.Code != http.StatusSeeOther {
 				t.Fatalf("section %s answered %d: %s", known.name, answer.Code, answer.Body.String())
 			}
-			if got := fake.lastStudioPath(); got != known.path {
-				t.Fatalf("section %s asked Studio for %q, want %q", known.name, got, known.path)
+			if got := fake.lastStudioPath(); got != known.studio {
+				t.Fatalf("section %s asked Studio for %q, want %q", known.name, got, known.studio)
 			}
 		}
 	})
@@ -512,8 +512,8 @@ func TestStudioSectionAddress(t *testing.T) {
 			if want := "https://" + ref + ".studio.sibilla.localhost:18443/_sibilla/enter?ticket=ticket-for-" + ref; got.URL != want {
 				t.Fatalf("section %s answered %q, want %q", known.name, got.URL, want)
 			}
-			if fake.lastStudioPath() != known.path {
-				t.Fatalf("section %s asked Studio for %q, want %q", known.name, fake.lastStudioPath(), known.path)
+			if fake.lastStudioPath() != known.studio {
+				t.Fatalf("section %s asked Studio for %q, want %q", known.name, fake.lastStudioPath(), known.studio)
 			}
 			if got := answer.Header().Get("Cache-Control"); got != "no-store" {
 				t.Fatalf("the address of %s has Cache-Control %q, want no-store", known.name, got)
@@ -683,4 +683,42 @@ func TestStudioSectionAddress(t *testing.T) {
 			t.Fatalf("the session survives a token the API refuses")
 		}
 	})
+}
+
+// A backend section is a page of the application: its address answers the entry
+// point, a path under a project that is not one is the console's own 404, and
+// neither falls back to a page nobody asked for.
+func TestSectionPagesAreTheApplications(t *testing.T) {
+	fake := newFakeAPI(t, "console@example.com", "a good password")
+	handler, _, _ := consoleFor(t, fake)
+	b := newBrowser(t, handler)
+	ref := strings.Repeat("a", 20)
+
+	for _, page := range []string{"database", "database/sql", "database/policies", "authentication", "storage", "functions", "realtime"} {
+		answer := b.get("/projects/" + ref + "/" + page)
+		if answer.Code != http.StatusOK {
+			t.Fatalf("GET /projects/{ref}/%s answered %d: %s", page, answer.Code, answer.Body.String())
+		}
+		if !strings.Contains(answer.Body.String(), `<div id="root">`) {
+			t.Fatalf("GET /projects/{ref}/%s does not answer the application", page)
+		}
+		if got := answer.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("GET /projects/{ref}/%s has Cache-Control %q", page, got)
+		}
+	}
+
+	for _, path := range []string{
+		"/projects/" + ref + "/settings",
+		"/projects/" + ref + "/database/nothing",
+		"/projects/" + ref + "/database/sql/more",
+		"/projects/" + ref + "/nothing/here",
+	} {
+		answer := b.get(path)
+		if answer.Code != http.StatusNotFound {
+			t.Fatalf("GET %s answered %d, want 404", path, answer.Code)
+		}
+		if strings.Contains(answer.Body.String(), `<div id="root">`) {
+			t.Fatalf("GET %s answered the application", path)
+		}
+	}
 }

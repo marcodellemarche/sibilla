@@ -18,6 +18,7 @@ const testFiles = [
 	'test/https.test.ts',
 	'test/console.test.ts',
 	'test/console-app.test.ts',
+	'test/console-studio.test.ts',
 	'test/studio.test.ts',
 	'test/cli.test.ts',
 	'test/functions.test.ts',

@@ -42,3 +42,16 @@ div.group.peer:has(> div > [data-sidebar="sidebar"]),
 div.fixed.bottom-4.right-4 {
 	display: none !important;
 }
+
+/* Narrower than Studio's own breakpoint, that header is a bar across the top
+   with the logo, the project switcher and the account, all of which the console
+   has of its own. The two buttons stay: the one that opens the menu is the only
+   way to a section's pages at this width, and the one that shows the project's
+   address and keys is what an app is connected with. */
+@media (max-width: 767px) {
+	nav[class*="h-12"] > div:first-child > a[href="/project/default"],
+	nav[class*="h-12"] > div:first-child > ul[data-sidebar="menu"],
+	nav[class*="h-12"] button:has(figure) {
+		display: none !important;
+	}
+}
