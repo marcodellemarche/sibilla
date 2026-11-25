@@ -181,10 +181,8 @@ async function shown(frame: Frame, selector: string): Promise<boolean> {
 }
 
 // stepBack and stepForward move the browser's history one entry and answer the
-// backend page the console shows once it has settled, or null when it is not a
-// backend page. history.back() and not page.goBack(): a page of the console is a
-// route, so a step loads nothing for Playwright to wait for. Studio's own frame
-// shares that history, so a step does not always move the console.
+// backend page the console shows, or null. history.back() and not page.goBack():
+// a route loads nothing, and Studio's own frame shares that history.
 async function stepBack(): Promise<string | null> {
 	return await step(() => history.back())
 }
@@ -372,11 +370,8 @@ test('back and forward go through the console’s pages, each time with a workin
 
 
 	// Back and forward walk the console's own pages, each time with a working frame
-	// and never the same spent ticket. history.back() and not page.goBack(): a page
-	// of the console is a route, so a step loads nothing for Playwright to wait for.
-	// Two steps and no more: the entry before the Database page is the project
-	// list, which was a load of its own, and a third step would reload the
-	// application and empty the history in front of it.
+	// and never the same spent ticket. Two steps and no more: the entry before the
+	// Database page is the project list, a load of its own.
 	const walkedBack: (string | null)[] = []
 	for (let step = 0; step < 2; step++) {
 		walkedBack.push(await stepBack())
