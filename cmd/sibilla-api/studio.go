@@ -443,6 +443,7 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 	proxy := &httputil.ReverseProxy{
 		// -1 flushes every write straight through, for streaming and upgrades.
 		FlushInterval: -1,
+		Transport:     retryUnavailable{http.DefaultTransport},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = upstream.Scheme
 			pr.Out.URL.Host = upstream.Host
@@ -475,6 +476,24 @@ func (a *api) proxyStudio(w http.ResponseWriter, r *http.Request, session studio
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// retryUnavailable asks again, once, for a read that Envoy answered 503: it does so when
+// Studio closes a connection it was reusing, and a lost script leaves Studio's page blank.
+type retryUnavailable struct {
+	next http.RoundTripper
+}
+
+func (t retryUnavailable) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := t.next.RoundTrip(r)
+	if err != nil || response.StatusCode != http.StatusServiceUnavailable {
+		return response, err
+	}
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Body != nil || r.Header.Get("Upgrade") != "" {
+		return response, nil
+	}
+	_ = response.Body.Close()
+	return t.next.RoundTrip(r)
 }
 
 // withoutStudioCookie takes our session cookie out of a request to Envoy and

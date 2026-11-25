@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,6 +172,36 @@ func TestStudioTicketAndEnter(t *testing.T) {
 		}
 		if seen.cookie != "studio_own=kept" {
 			t.Fatalf("the upstream saw Cookie %q, want only Studio's own cookie", seen.cookie)
+		}
+	})
+
+	t.Run("a read Envoy answers 503 is asked again once, a write never", func(t *testing.T) {
+		cookie := openStudio(t, handler, ref, token)
+		for _, one := range []struct {
+			method   string
+			failures int32
+			calls    int32
+			status   int
+		}{
+			{http.MethodGet, 1, 2, http.StatusOK},
+			{http.MethodHead, 1, 2, http.StatusOK},
+			{http.MethodGet, 5, 2, http.StatusServiceUnavailable},
+			{http.MethodPost, 1, 1, http.StatusServiceUnavailable},
+		} {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) <= one.failures {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			fake.setEnvoyURL(server.URL)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, studioRequest(one.method, ref, "/_next/static/a.js", "", cookie))
+			server.Close()
+			if rec.Code != one.status || calls.Load() != one.calls {
+				t.Fatalf("%s failing %d times answered %d after %d calls, want %d after %d",
+					one.method, one.failures, rec.Code, calls.Load(), one.status, one.calls)
+			}
 		}
 	})
 
