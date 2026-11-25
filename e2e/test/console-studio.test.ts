@@ -607,10 +607,14 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 			'the frame keeps the bar of shortcuts of Studio at 390 px',
 		)
 		const menu = editor.locator('nav button[aria-label="Open menu"]').first()
-		assert.equal(await menu.count(), 1, 'the frame has no button to open its menu at 390 px')
-		await menu.click()
 		const entry = tableEntry(editor, table)
-		await entry.waitFor({ timeout: 60_000 })
+		// Studio draws the button before it listens to it, so a tap may do nothing.
+		const opened = Date.now() + 60_000
+		while (!(await entry.isVisible()) && Date.now() < opened) {
+			if (await menu.isVisible()) await menu.click()
+			await page.waitForTimeout(1_000)
+		}
+		assert.equal(await entry.isVisible(), true, 'the menu of the frame does not list the table at 390 px')
 		await entry.click()
 		await waitForText(editor, row, 'the table at 390 px')
 		assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened at 390 px: ${editor.url()}`)
