@@ -27,3 +27,4 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | The disk needs about 12 GB for k3s, the platform and the images of one project, and `install.sh` checks nothing | the first project on the test server, 2026-11-24 |
 | `sibilla db push` without `--remote` is the official CLI's push to a local stack, and fails with "Make sure Docker is running" in a linked folder | the first project on the test server, 2026-11-24 |
 | GoTrue logs on every mail that the project's host is not in `GOTRUE_MAILER_EXTERNAL_HOSTS`; the links are right all the same | the first project on the test server, 2026-11-24 |
+| Only `console-studio.test.ts` survives `ERR_NETWORK_CHANGED` (a Docker network made or removed on the host while Chromium loads a page): the other browser files fail, and a run has to be repeated | task 043 |

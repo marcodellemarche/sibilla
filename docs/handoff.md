@@ -11,7 +11,8 @@ On the server: nginx and Notes Master are off (dump in `~/backups/notes-master/`
 Do next:
 
 1. Task 041 is merged. Its pushed branch is the old history with a 15 MB binary in it (`origin/task/041-console-shell`): it can go, with Marco's yes. The frame test failed because the console's policy refuses a `style` attribute: the test's iframe stayed at 300 by 150 and Studio showed its phone layout.
-2. Tasks 042 to 044, briefs in `docs/tasks/`. The upgrade of an install comes before the new console can reach the server.
+2. Tasks 042 and 043 are merged. 044 is the last of milestone 4, brief in `docs/tasks/`, worktree `.worktrees/console`, pi sessions `sib-04N`, files in `.cache/runs/`. The upgrade of an install comes before the new console can reach the server.
+   A Docker network made or removed on this machine (any other project's tests) makes Chromium drop its requests (`ERR_NETWORK_CHANGED`): `console-studio.test.ts` recognises it, the other browser files do not yet.
 
 Marco's preferences met today: no VM on the PC (it is loaded, the check moved to the test server), explain names before using them, the PC may suspend and cut a local pi run.
 
