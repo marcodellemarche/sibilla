@@ -8,7 +8,7 @@ import { ApiError, studioAddress } from '../api.ts'
 import { isARef } from '../ref.ts'
 import { healthy } from '../status.ts'
 import { gone, useProject } from '../queries.ts'
-import { tabsOf, viewOf, type StudioView } from '../studio.ts'
+import { studioHandOff, tabsOf, viewOf, type StudioView } from '../studio.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
@@ -117,12 +117,6 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 			</div>
 		</Shell>
 	)
-}
-
-// studioHandOff is the console's route that opens the whole Studio in a tab of
-// its own: the same page, with Studio's own header and menu.
-function studioHandOff(ref: string, view: StudioView): string {
-	return `/projects/${ref}/studio?section=${encodeURIComponent(view.section)}`
 }
 
 // SectionHeader is the thin header of a section: the project, the section, its

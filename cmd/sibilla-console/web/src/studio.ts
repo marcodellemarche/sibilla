@@ -32,3 +32,8 @@ export function viewOf(section: string): StudioView | undefined {
 export function tabsOf(view: StudioView): StudioView[] {
 	return studioViews.filter((one) => one.label === view.label)
 }
+
+/** studioHandOff is the console's route that opens a section's Studio whole, in a tab. */
+export function studioHandOff(ref: string, view: StudioView): string {
+	return `/projects/${ref}/studio?section=${encodeURIComponent(view.section)}`
+}

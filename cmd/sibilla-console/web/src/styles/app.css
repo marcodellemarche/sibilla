@@ -962,37 +962,50 @@ dialog.dialog::backdrop {
 
 /* --- a backend section: Studio in a frame ------------------------------------- */
 
-/* The page is the window: the header takes its own height, and the frame takes
-   what is left, so the page never scrolls and the frame is the only scroll
-   bar. The shell's own grid is what gives the sidebar its full height. */
-.section-page {
+/* The page is the window: a thin header, and the frame takes all that is left,
+   from edge to edge, so the frame's is the only scroll bar. */
+.shell:has(.section-page) {
+	height: 100vh;
+	height: 100dvh;
+	overflow: hidden;
+}
+
+.shell:has(.section-page) .shell-main {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sib-space-4);
-	/* The shell's main padding is the frame's margin, and nothing else: the
-	   header sits where every other page's header does. */
 	min-height: 0;
-	height: 100%;
+	padding: 0;
+	overflow: hidden;
+}
+
+.section-page {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
 }
 
 .section-header {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: flex-end;
-	gap: var(--sib-space-3) var(--sib-space-6);
-	padding-bottom: var(--sib-space-3);
+	align-items: center;
+	gap: var(--sib-space-2) var(--sib-space-6);
+	padding: var(--sib-space-3) var(--sib-space-6);
 	border-bottom: 1px solid var(--sib-border);
 }
 
 .section-title {
 	display: flex;
-	flex-direction: column;
-	gap: var(--sib-space-1);
+	flex: 1;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--sib-space-1) var(--sib-space-3);
 	min-width: 0;
 }
 
 .section-title h1 {
 	margin: 0;
+	font-size: var(--sib-text-lg);
 }
 
 .section-title .muted {
@@ -1000,12 +1013,11 @@ dialog.dialog::backdrop {
 }
 
 /* The tabs of a section: a row of links, the current one marked by its weight
-   and by the line under it, never by its color alone. */
+   too, never by its color alone. */
 .section-tabs {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--sib-space-1);
-	margin-left: auto;
 }
 
 .section-tab {
@@ -1034,26 +1046,28 @@ dialog.dialog::backdrop {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--sib-space-2);
-	margin-left: auto;
 }
 
-.section-page > .notice {
-	margin: 0;
+/* What a section says instead of its frame. */
+.section-page > .notice,
+.section-page > p,
+.section-page > .button,
+.section-page > .section-actions {
+	align-self: flex-start;
+	margin: var(--sib-space-4) var(--sib-space-6) 0;
 }
 
-/* The frame fills what the header leaves. A fixed height and not a percentage:
-   the shell's rows are as tall as their content, so the height is the window's
-   minus what the page already takes, and the frame scrolls inside it. */
 .studio-frame {
 	position: relative;
-	flex: 1;
-	min-height: 24rem;
 	display: flex;
+	flex: 1;
 	flex-direction: column;
-	border: 1px solid var(--sib-border);
-	border-radius: var(--sib-radius);
-	overflow: hidden;
+	min-height: 0;
 	background: var(--sib-surface);
+}
+
+.studio-frame > .notice {
+	margin: var(--sib-space-3) var(--sib-space-6);
 }
 
 .studio-iframe {
@@ -1076,16 +1090,22 @@ dialog.dialog::backdrop {
 	pointer-events: none;
 }
 
-/* A section page is the window: the frame takes what the header leaves, and the
-   page itself never scrolls, so the frame is the only scroll bar on it. */
-.shell:has(.section-page) {
-	height: 100vh;
-	overflow: hidden;
-}
+@media (max-width: 48rem) {
+	.section-header {
+		padding: var(--sib-space-2) var(--sib-space-4);
+	}
 
-.shell:has(.section-page) .shell-main {
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
-	overflow: hidden;
+	.section-title {
+		flex-direction: column;
+		gap: 0;
+	}
+
+	.section-tabs {
+		order: 1;
+		width: 100%;
+	}
+
+	.section-tab {
+		min-height: var(--sib-space-12);
+	}
 }

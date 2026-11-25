@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { studioViews, tabsOf, viewOf } from './studio.ts'
+import { studioHandOff, studioViews, tabsOf, viewOf } from './studio.ts'
 
 test('the seven pages are the five entries of the menu and the two tabs of Database', () => {
 	assert.deepEqual(
@@ -46,4 +46,10 @@ test('the paths are under the project and never repeat the menu entry', () => {
 		assert.match(view.path, /^[a-z]+(\/[a-z]+)?$/, `${view.path} is not a path of one or two segments`)
 	}
 	assert.equal(new Set(studioViews.map((view) => view.path)).size, studioViews.length, 'two pages share an address')
+})
+
+test('the whole Studio is asked for by the server’s name, not by the console’s address', () => {
+	const users = studioViews.find((view) => view.path === 'authentication')
+	assert.ok(users !== undefined)
+	assert.equal(studioHandOff('a'.repeat(20), users), `/projects/${'a'.repeat(20)}/studio?section=users`)
 })

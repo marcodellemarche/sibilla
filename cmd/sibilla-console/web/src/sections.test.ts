@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { menu, pagePath, studioHandOff } from './sections.ts'
+import { menu, pagePath } from './sections.ts'
 import { studioViews } from './studio.ts'
 
 const everySection = () => menu.flatMap((group) => group.sections)
@@ -54,10 +54,4 @@ test('an entry of the application is a route of the router', () => {
 	assert.equal(pagePath(ref, site), `/projects/${ref}/site`)
 	assert.equal(database.kind, 'studio')
 	assert.equal(pagePath(ref, database), `/projects/${ref}/database`)
-})
-
-test('the way to the whole Studio names the server’s section and leaves the application', () => {
-	const database = everySection().find((section) => section.label === 'Database')
-	assert.ok(database !== undefined)
-	assert.equal(studioHandOff(ref, database), `/projects/${ref}/studio?section=database`)
 })

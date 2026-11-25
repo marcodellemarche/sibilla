@@ -168,7 +168,8 @@ function MenuEntry({ section, ref, usable }: { section: Section; ref: string; us
 			<path d={icons[section.slug] ?? icons[''] ?? ''} />
 		</svg>
 	)
-	if (!usable) {
+	// Our own pages say what they wait for; a backend section has nothing to show.
+	if (!usable && section.kind === 'studio') {
 		return (
 			<span className="menu-entry" aria-disabled="true">
 				{icon}

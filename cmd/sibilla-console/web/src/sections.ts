@@ -38,8 +38,3 @@ export const menu: MenuGroup[] = [
 export function pagePath(ref: string, section: Section): string {
 	return section.slug === '' ? `/projects/${ref}` : `/projects/${ref}/${section.slug}`
 }
-
-/** studioHandOff is the console's route that opens a section's Studio whole, in a tab. */
-export function studioHandOff(ref: string, section: Section): string {
-	return `/projects/${ref}/studio?section=${encodeURIComponent(section.slug)}`
-}

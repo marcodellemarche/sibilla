@@ -48,8 +48,10 @@ const pages: Section[] = [
 	{ page: 'realtime', studio: '/project/default/realtime/inspector', studioTitle: 'Realtime Inspector', title: 'Realtime', heading: 'Realtime', word: 'Join a channel' },
 ]
 
-// The table the migration of the suite makes, and the bucket it creates.
+// The table the migration of the suite makes, the one row this file writes into
+// it, and the bucket the migration creates.
 const table = 'notes'
+const row = `a row of the sections ${Date.now()}`
 const bucket = 'notes-files'
 
 let browser: Browser
@@ -181,6 +183,11 @@ async function shown(frame: Frame, selector: string): Promise<boolean> {
 	}, selector)
 }
 
+// ticketOfTheFrame is the address the frame on screen was opened with.
+async function ticketOfTheFrame(): Promise<string> {
+	return (await page.getAttribute('iframe.studio-iframe', 'src')) ?? ''
+}
+
 // stepBack and stepForward move the browser's history one entry and answer the
 // backend page the console shows, or null. history.back() and not page.goBack():
 // a route loads nothing, and Studio's own frame shares that history.
@@ -265,11 +272,36 @@ async function aComingProject(name: string): Promise<string> {
 	return ref
 }
 
+// writeRow puts the row in the table the way a person's app would have, through
+// the platform's own SQL route.
+async function writeRow(): Promise<void> {
+	const answer = await fetch(`${platform.apiUrl}/v1/projects/${projectRef}/database/query`, {
+		method: 'POST',
+		headers: { Authorization: `Bearer ${platform.platformToken()}`, 'Content-Type': 'application/json' },
+		body: JSON.stringify({ query: `insert into public.${table} (owner, body) values (gen_random_uuid(), '${row}')` }),
+		signal: AbortSignal.timeout(30000),
+	})
+	assert.ok(answer.ok, `writing a row answered ${answer.status}: ${await answer.text()}`)
+}
+
+// waitForText waits until a frame shows a text, and fails with what it shows.
+async function waitForText(frame: Frame, text: string, where: string): Promise<void> {
+	const deadline = Date.now() + 90_000
+	let seen = ''
+	while (Date.now() < deadline) {
+		seen = await frame.evaluate(() => document.body?.innerText ?? '').catch(() => '')
+		if (seen.includes(text)) return
+		await page.waitForTimeout(500)
+	}
+	throw new Error(`${where} never shows ${JSON.stringify(text)}:\n${seen.slice(0, 600)}`)
+}
+
 test('each backend page frames its own Studio page, with none of Studio’s chrome', async () => {
 	await signIn()
 	for (const one of pages) {
 		const frame = await openSection(one)
 		assert.match(new URL(frame.url()).pathname, new RegExp(`^${one.studio}(/|$)`), `the frame of ${one.page} landed on ${frame.url()}`)
+		await waitForText(frame, one.word, `the frame of ${one.page}`)
 		// What the proxy's stylesheet hides, at this width: Studio's own header,
 		// its icon rail and its promotion card.
 		assert.equal(await shown(frame, 'header.h-11'), false, `Studio's header is shown on ${one.page}`)
@@ -317,21 +349,14 @@ test('each backend page frames its own Studio page, with none of Studio’s chro
 })
 
 test('a table the migration made is listed and opened in the frame, with its rows', async () => {
+	await writeRow()
 	const frame = await openSection(pages[0] as typeof pages[number])
 	// The editor lists the project's tables, each a link to its own page.
 	const entry = tableEntry(frame, table)
 	await entry.waitFor({ timeout: 60_000 })
 	await entry.click()
-	// The rows of the table, which the migration's own columns name.
-	const rows = Date.now() + 90_000
-	let text = ''
-	while (Date.now() < rows) {
-		text = await frame.evaluate(() => document.body?.innerText ?? '')
-		if (text.includes('body') && new URL(frame.url()).pathname.startsWith('/project/default/editor/')) break
-		await page.waitForTimeout(500)
-	}
+	await waitForText(frame, row, 'the table')
 	assert.match(frame.url(), /\/project\/default\/editor\/\d+/, `the table was not opened: the frame is at ${frame.url()}`)
-	assert.ok(text.includes('body'), `the table's rows are not there:\n${text.slice(0, 600)}`)
 })
 
 test('the tabs of Database are three pages of the console, and each opens a working frame', async () => {
@@ -370,22 +395,19 @@ test('back and forward go through the console’s pages, each time with a workin
 	await frameOf(page, '/project/default/storage/files', 'Files')
 
 
-	// Back and forward walk the console's own pages, each time with a working frame
-	// and never the same spent ticket. Two steps and no more: the entry before the
-	// Database page is the project list, a load of its own.
-	const walkedBack: (string | null)[] = []
-	for (let step = 0; step < 2; step++) {
-		walkedBack.push(await stepBack())
+	// Two steps each way, in order, and a ticket of its own for every frame: a
+	// spent one would show the API's refusal.
+	const tickets = [await ticketOfTheFrame()]
+	for (const [move, expected] of [
+		[stepBack, 'authentication'],
+		[stepBack, 'database'],
+		[stepForward, 'authentication'],
+		[stepForward, 'storage'],
+	] as const) {
+		assert.equal(await move(), expected, `a step of the history does not land on ${expected}`)
+		tickets.push(await ticketOfTheFrame())
 	}
-	assert.ok(walkedBack.includes('authentication'), `going back walked ${JSON.stringify(walkedBack)}, not the Authentication page`)
-	assert.ok(walkedBack.includes('database'), `going back walked ${JSON.stringify(walkedBack)}, not the Database page`)
-
-	const walkedForward: (string | null)[] = []
-	for (let step = 0; step < 2; step++) {
-		walkedForward.push(await stepForward())
-	}
-	assert.ok(walkedForward.includes('authentication'), `going forward walked ${JSON.stringify(walkedForward)}, not the Authentication page`)
-	assert.ok(walkedForward.includes('storage'), `going forward walked ${JSON.stringify(walkedForward)}, not the Storage page`)
+	assert.equal(new Set(tickets).size, tickets.length, 'two frames were opened with the same ticket')
 })
 
 test('the menu marks the section that is open, and every backend entry is a link of the application', async () => {
@@ -409,6 +431,11 @@ test('a project that comes up opens its Database page by itself', async () => {
 		// While it is not healthy the page says so, keeps polling, and has no frame.
 		await page.waitForSelector('.notice-info:has-text("healthy")', { timeout: 60_000 })
 		assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame was put over a project that is not healthy')
+		assert.deepEqual(
+			await page.$$eval('a.menu-entry', (all) => all.map((each) => each.textContent?.trim())),
+			['Overview', 'Site'],
+			'the menu of a project that is coming up does not open the console’s own pages, and those alone',
+		)
 		assert.match((await page.textContent('.notice-info')) ?? '', /coming up|healthy/, 'the notice does not say why')
 
 		// The page polls on its own: no reload, and the frame arrives by itself.
@@ -565,15 +592,8 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		const entry = tableEntry(editor, table)
 		await entry.waitFor({ timeout: 60_000 })
 		await entry.click()
-		const deadline = Date.now() + 90_000
-		let text = ''
-		while (Date.now() < deadline) {
-			text = await editor.evaluate(() => document.body?.innerText ?? '')
-			if (new URL(editor.url()).pathname.startsWith('/project/default/editor/') && text.includes('body')) break
-			await page.waitForTimeout(500)
-		}
+		await waitForText(editor, row, 'the table at 390 px')
 		assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened at 390 px: ${editor.url()}`)
-		assert.ok(text.includes('body'), `the table's rows are not there at 390 px:\n${text.slice(0, 400)}`)
 
 		// The users, one of them the file's own, so the list has a row of its own. The
 		// list is wider than the frame here, so the rows are read by their ids.
