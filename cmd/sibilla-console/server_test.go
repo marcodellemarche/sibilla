@@ -335,6 +335,21 @@ func TestStudioHandOff(t *testing.T) {
 		}
 	})
 
+	t.Run("an address on another host is a 502, never a redirect", func(t *testing.T) {
+		fake.mu.Lock()
+		fake.ticketURL = "https://evil.example/_sibilla/enter?ticket=ticket-for-" + ref
+		fake.mu.Unlock()
+		defer func() {
+			fake.mu.Lock()
+			fake.ticketURL = ""
+			fake.mu.Unlock()
+		}()
+		answer := b.get("/projects/" + ref + "/studio")
+		if answer.Code != http.StatusBadGateway || answer.Header().Get("Location") != "" {
+			t.Fatalf("another host answered %d to %q, want 502 and no redirect", answer.Code, answer.Header().Get("Location"))
+		}
+	})
+
 	t.Run("every section opens its own Studio page", func(t *testing.T) {
 		for _, known := range studioSections {
 			answer := b.get("/projects/" + ref + "/studio?section=" + known.name)
