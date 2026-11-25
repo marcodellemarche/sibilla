@@ -382,7 +382,7 @@ test('a project that comes up opens its Database page by itself', async () => {
 		assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame was put over a project that is not healthy')
 		assert.deepEqual(
 			await page.$$eval('a.menu-entry', (all) => all.map((each) => each.textContent?.trim())),
-			['Overview', 'Site'],
+			['Overview', 'Site', 'Settings'],
 			'the menu of a project that is coming up does not open the console’s own pages, and those alone',
 		)
 		assert.match((await page.textContent('.notice-info')) ?? '', /coming up|healthy/, 'the notice does not say why')

@@ -286,6 +286,9 @@ test('every page of the console is a route, so a link reaches it without a reloa
 })
 
 test('the delete dialog keeps the focus it was given while the page polls', async () => {
+	// The delete is on the settings page, and a route reaches it without a reload.
+	await page.click('.menu-entry:has-text("Settings")')
+	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 30_000 })
 	await page.click(`button:has-text("Delete ${projectName}")`)
 	await page.waitForSelector('dialog[open]')
 	// The second button of the dialog takes the focus; two polls of the page
@@ -305,6 +308,8 @@ test('the delete dialog keeps the focus it was given while the page polls', asyn
 })
 
 test('deleting asks for the name, and a wrong one does nothing', async () => {
+	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/settings`)
+	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 30_000 })
 	await page.click(`button:has-text("Delete ${projectName}")`)
 	await page.waitForSelector('dialog[open]')
 	const submit = page.locator('dialog[open] button[type="submit"]')
