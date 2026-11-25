@@ -230,8 +230,14 @@ func TestExpiredSession(t *testing.T) {
 	if rec := b.get("/_console/session"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("an expired session answered %d, want 401", rec.Code)
 	}
-	if rec := b.get("/access-tokens"); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/sign-in") {
-		t.Fatalf("an expired session on a page answered %d %q", rec.Code, rec.Header().Get("Location"))
+	if rec := b.get("/access-tokens"); rec.Code != http.StatusOK {
+		t.Fatalf("an expired session on the application's page answered %d, want the entry point", rec.Code)
+	}
+	// The Studio hand-off is the one route of the server that needs a session, so
+	// an expired one lands on the sign-in form with the page it was going to.
+	rec := b.get("/projects/" + strings.Repeat("a", 20) + "/studio")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/sign-in") {
+		t.Fatalf("an expired session on the Studio route answered %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -252,8 +258,9 @@ func TestReplacedPages(t *testing.T) {
 		}
 	}
 
-	t.Run("a page of the application answers its entry point", func(t *testing.T) {
-		for _, path := range []string{"/", "/sign-in", "/projects", "/projects/" + strings.Repeat("a", 20)} {
+	t.Run("every page of the application answers its entry point", func(t *testing.T) {
+		ref := strings.Repeat("a", 20)
+		for _, path := range []string{"/", "/sign-in", "/projects", "/projects/" + ref, "/projects/" + ref + "/site", "/access-tokens"} {
 			rec := b.get(path)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
@@ -271,7 +278,12 @@ func TestReplacedPages(t *testing.T) {
 	})
 
 	t.Run("a path that is not a page of the application is a page of its own", func(t *testing.T) {
-		for _, path := range []string{"/nowhere", "/projects/aaaaaaaaaaaaaaaaaaaa/database/deeper", "/a/b/c"} {
+		for _, path := range []string{
+			"/nowhere",
+			"/projects/" + strings.Repeat("a", 20) + "/anything-else",
+			"/projects/" + strings.Repeat("a", 20) + "/site/deeper",
+			"/a/b/c",
+		} {
 			rec := b.get(path)
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("GET %s = %d, want 404", path, rec.Code)
@@ -281,6 +293,9 @@ func TestReplacedPages(t *testing.T) {
 			}
 			if strings.Contains(rec.Body.String(), `<div id="root">`) {
 				t.Fatalf("GET %s answered the application", path)
+			}
+			if !strings.Contains(rec.Body.String(), `<a href="/projects">`) {
+				t.Fatalf("GET %s has no way back to the projects:\n%s", path, rec.Body.String())
 			}
 		}
 	})
@@ -297,33 +312,6 @@ func TestReplacedPages(t *testing.T) {
 			if rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), `<div id="root">`) {
 				t.Fatalf("GET %s fell back to the application", path)
 			}
-		}
-	})
-}
-
-// The pages that keep their templates get a way back into the application.
-func TestKeptPages(t *testing.T) {
-	fake := newFakeAPI(t, "console@example.com", "a good password")
-	handler, _, _ := consoleFor(t, fake)
-	b := newBrowser(t, handler).signedIn("console@example.com", "a good password")
-	ref := b.createProject("notes")
-
-	t.Run("every kept page links back to the projects", func(t *testing.T) {
-		for _, path := range []string{"/access-tokens", "/projects/" + ref + "/site"} {
-			body := b.get(path).Body.String()
-			if !strings.Contains(body, `href="/projects"`) {
-				t.Fatalf("%s has no way back to the application:\n%s", path, body)
-			}
-		}
-	})
-
-	t.Run("the project menu of the kept pages names the overview and the site", func(t *testing.T) {
-		body := b.get("/projects/" + ref + "/site").Body.String()
-		if !strings.Contains(body, `href="/projects/`+ref+`">Overview</a>`) {
-			t.Fatalf("the menu has no Overview entry:\n%s", body)
-		}
-		if !strings.Contains(body, `href="/projects/`+ref+`/site" aria-current="page"`) {
-			t.Fatalf("the Site entry is not marked current:\n%s", body)
 		}
 	})
 }
@@ -360,18 +348,18 @@ func TestStudioHandOff(t *testing.T) {
 
 	t.Run("a section that is not one of them is refused before the API is called", func(t *testing.T) {
 		before := fake.studioTickets()
-		for _, section := range []string{"settings", "DATABASE", "", "/project/default/editor"} {
+		for _, section := range []string{"settings", "DATABASE", "/project/default/editor"} {
 			answer := b.get("/projects/" + ref + "/studio?section=" + url.QueryEscape(section))
-			if section == "" {
-				// An empty section is Studio's own home page, which is not a refusal.
-				if answer.Code != http.StatusSeeOther {
-					t.Fatalf("no section answered %d", answer.Code)
-				}
-				continue
-			}
 			if answer.Code != http.StatusBadRequest {
 				t.Fatalf("section %q answered %d, want 400", section, answer.Code)
 			}
+			if !strings.Contains(answer.Body.String(), "database, sql, policies, users, storage, functions and realtime") {
+				t.Fatalf("the refusal does not list the sections:\n%s", answer.Body.String())
+			}
+		}
+		// No section at all is Studio's own home page, which is not a refusal.
+		if answer := b.get("/projects/" + ref + "/studio?section="); answer.Code != http.StatusSeeOther {
+			t.Fatalf("no section answered %d", answer.Code)
 		}
 		if after := fake.studioTickets(); after != before+1 {
 			t.Fatalf("%d tickets were asked for and one was expected", after-before)
@@ -386,74 +374,50 @@ func TestStudioHandOff(t *testing.T) {
 		}
 	})
 
-	t.Run("a refused ticket is shown, not swallowed", func(t *testing.T) {
+	t.Run("a hand-off the API refuses is a page that says what happened", func(t *testing.T) {
+		for _, failure := range []struct {
+			status int
+			want   int
+		}{
+			{http.StatusConflict, http.StatusConflict},
+			{http.StatusNotFound, http.StatusNotFound},
+			{http.StatusBadGateway, http.StatusBadGateway},
+			{http.StatusInternalServerError, http.StatusBadGateway},
+		} {
+			fake.mu.Lock()
+			fake.failNext["POST /platform/projects/"+ref+"/studio-ticket"] = fakeFailure{
+				status: failure.status, message: "project " + ref + " is COMING_UP, its Studio is not ready",
+			}
+			fake.mu.Unlock()
+			answer := b.get("/projects/" + ref + "/studio")
+			if answer.Code != failure.want {
+				t.Fatalf("a %d hand-off answered %d, want %d", failure.status, answer.Code, failure.want)
+			}
+			body := answer.Body.String()
+			if !strings.Contains(body, "The Studio did not open") {
+				t.Fatalf("a %d hand-off does not say what happened:\n%s", failure.status, body)
+			}
+			if failure.status != http.StatusInternalServerError && !strings.Contains(body, "its Studio is not ready") {
+				t.Fatalf("a %d hand-off does not show the API's message:\n%s", failure.status, body)
+			}
+			if !strings.Contains(body, `<a href="/projects/`+ref+`">`) {
+				t.Fatalf("a %d hand-off has no way back to the project:\n%s", failure.status, body)
+			}
+		}
+	})
+
+	t.Run("a hand-off whose token the API refuses ends the session", func(t *testing.T) {
 		fake.mu.Lock()
 		fake.failNext["POST /platform/projects/"+ref+"/studio-ticket"] = fakeFailure{
-			status: http.StatusConflict, message: "project " + ref + " is COMING_UP, its Studio is not ready",
+			status: http.StatusUnauthorized, message: "the access token is not valid",
 		}
 		fake.mu.Unlock()
 		answer := b.get("/projects/" + ref + "/studio")
-		if answer.Code != http.StatusBadGateway {
-			t.Fatalf("the Studio route answered %d, want 502", answer.Code)
+		if answer.Code != http.StatusSeeOther || !strings.HasPrefix(answer.Header().Get("Location"), "/sign-in") {
+			t.Fatalf("a refused token answered %d %q, want the sign-in page", answer.Code, answer.Header().Get("Location"))
 		}
-		if !strings.Contains(answer.Body.String(), "its Studio is not ready") {
-			t.Fatalf("the page does not show the API's message:\n%s", answer.Body.String())
-		}
-	})
-}
-
-func TestAccessTokensPages(t *testing.T) {
-	fake := newFakeAPI(t, "console@example.com", "a good password")
-	handler, _, _ := consoleFor(t, fake)
-	b := newBrowser(t, handler).signedIn("console@example.com", "a good password")
-
-	t.Run("creating shows the plaintext once", func(t *testing.T) {
-		page := b.get("/access-tokens")
-		rec := b.post("/access-tokens", url.Values{
-			"csrf": {csrfFrom(t, page.Body.String())},
-			"name": {"laptop"},
-		})
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-		}
-		shown := b.get("/access-tokens")
-		if !strings.Contains(shown.Body.String(), "sbp_laptop") {
-			t.Fatalf("the token is not shown after creating it:\n%s", shown.Body.String())
-		}
-		again := b.get("/access-tokens")
-		if strings.Contains(again.Body.String(), "sbp_laptop") {
-			t.Fatalf("the token is still there on the next page load")
-		}
-	})
-
-	t.Run("revoking a token works and the API is asked", func(t *testing.T) {
-		page := b.get("/access-tokens")
-		body := page.Body.String()
-		// The console's own token is on the list too; revoking that one would
-		// end this session, so the laptop one is the one to revoke.
-		if !strings.Contains(body, `action="/access-tokens/token-laptop/revoke"`) {
-			t.Fatalf("no revoke form for the laptop token:\n%s", body)
-		}
-		rec := b.post("/access-tokens/token-laptop/revoke", url.Values{"csrf": {csrfFrom(t, body)}})
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("the revoke = %d: %s", rec.Code, rec.Body.String())
-		}
-		fake.mu.Lock()
-		revoked := len(fake.revoked)
-		fake.mu.Unlock()
-		if revoked == 0 {
-			t.Fatalf("the API was never asked to revoke")
-		}
-	})
-
-	t.Run("a name is required", func(t *testing.T) {
-		page := b.get("/access-tokens")
-		rec := b.post("/access-tokens", url.Values{"csrf": {csrfFrom(t, page.Body.String())}, "name": {"  "}})
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/access-tokens" {
-			t.Fatalf("an empty name = %d %q", rec.Code, rec.Header().Get("Location"))
-		}
-		if !strings.Contains(b.get("/access-tokens").Body.String(), "a token needs a name") {
-			t.Fatalf("the page does not say why the token was not made")
+		if b.jar[sessionCookie] != "" {
+			t.Fatalf("the session survives a token the API refuses")
 		}
 	})
 }
@@ -464,8 +428,22 @@ func TestNoSecretsInTheConsoleLog(t *testing.T) {
 	b := newBrowser(t, handler).signedIn("console@example.com", "a very secret password")
 	b.get("/access-tokens")
 	b.json(http.MethodPost, "/api/v1/projects", map[string]string{"name": "logged", "organization_slug": "personal"})
+	// The one answer a token's plaintext is ever in: it must not reach a log line.
+	created := b.json(http.MethodPost, "/api/platform/access-tokens", map[string]string{"name": "logged-token"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("creating a token answered %d: %s", created.Code, created.Body.String())
+	}
+	var answer struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("the created token is not JSON: %v", err)
+	}
+	if answer.AccessToken == "" {
+		t.Fatalf("the create answer carries no plaintext")
+	}
 
-	for _, secret := range []string{"a very secret password", "sbp_console", b.jar[sessionCookie], b.csrf} {
+	for _, secret := range []string{"a very secret password", "sbp_console", answer.AccessToken, b.jar[sessionCookie], b.csrf} {
 		if secret == "" {
 			continue
 		}
@@ -475,5 +453,30 @@ func TestNoSecretsInTheConsoleLog(t *testing.T) {
 	}
 	if logs.String() == "" {
 		t.Fatalf("the console logged nothing at all")
+	}
+}
+
+func TestTheTokenAnswerIsNoStore(t *testing.T) {
+	fake := newFakeAPI(t, "console@example.com", "a good password")
+	handler, _, _ := consoleFor(t, fake)
+	b := newBrowser(t, handler).signedIn("console@example.com", "a good password")
+
+	// The plaintext exists once, in one answer of the proxy, and that answer is
+	// never kept by anything between the console and the browser.
+	rec := b.json(http.MethodPost, "/api/platform/access-tokens", map[string]string{"name": "laptop"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("creating a token answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("the answer that carries a plaintext has Cache-Control %q", got)
+	}
+	if !strings.Contains(rec.Body.String(), "sbp_laptop") {
+		t.Fatalf("the answer carries no plaintext:\n%s", rec.Body.String())
+	}
+	// And no other answer of the proxy does.
+	for _, path := range []string{"/api/platform/access-tokens", "/api/v1/projects"} {
+		if body := b.json(http.MethodGet, path, nil).Body.String(); strings.Contains(body, "sbp_laptop") {
+			t.Fatalf("GET %s carries a plaintext:\n%s", path, body)
+		}
 	}
 }

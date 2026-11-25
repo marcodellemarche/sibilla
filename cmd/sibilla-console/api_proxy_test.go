@@ -62,8 +62,10 @@ func TestAllowList(t *testing.T) {
 			"/api/v1/projects/" + ref + "/secrets",
 			"/api/v1/projects/" + ref + "/config/auth",
 			"/api/v1/projects/" + ref + "/database/query",
-			"/api/platform/access-tokens",
 			"/api/platform/projects/" + ref + "/studio-ticket",
+			"/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000",
+			"/api/platform/access-tokens/not-a-uuid",
+			"/api/platform/projects/" + ref + "/site/deploys",
 			"/api/v1/projects/" + ref + "/api-keys/legacy",
 			"/api/",
 			"/api",
@@ -85,6 +87,9 @@ func TestAllowList(t *testing.T) {
 			{http.MethodDelete, "/api/v1/projects"},
 			{http.MethodPost, "/api/v1/projects/" + ref + "/api-keys"},
 			{http.MethodDelete, "/api/platform/projects/" + ref + "/site"},
+			{http.MethodGet, "/api/platform/projects/" + ref + "/site/rollback"},
+			{http.MethodPost, "/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000"},
+			{http.MethodDelete, "/api/platform/access-tokens"},
 		} {
 			rec := b.json(call.method, call.path, nil)
 			if rec.Code != http.StatusForbidden {
@@ -93,6 +98,35 @@ func TestAllowList(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), "does not take") && !strings.Contains(rec.Body.String(), "not one the console forwards") {
 				t.Fatalf("%s %s says %q, which is not why", call.method, call.path, rec.Body.String())
 			}
+		}
+	})
+
+	t.Run("a token id of another shape is not a token's path", func(t *testing.T) {
+		// The delete is the only route that takes an id, and the id has the shape
+		// the API mints: anything else is refused before it reaches the API.
+		for _, id := range []string{
+			"not-a-uuid",
+			"00000000000040008000000000000000",
+			"00000000-0000-4000-8000-00000000000",
+			"00000000-0000-4000-8000-0000000000000",
+			"0000000A-0000-4000-8000-000000000000",
+			"00000000-0000-4000-8000-00000000000g",
+			"00000000-0000-4000-8000-000000000000/extra",
+		} {
+			before := len(fake.requests())
+			rec := b.json(http.MethodDelete, "/api/platform/access-tokens/"+id, nil)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("DELETE with the id %q = %d, want 403", id, rec.Code)
+			}
+			if after := len(fake.requests()); after != before {
+				t.Fatalf("the id %q reached the API", id)
+			}
+		}
+		// The id the API mints is forwarded, so the shape is not a refusal of
+		// every id.
+		rec := b.json(http.MethodDelete, "/api/platform/access-tokens/"+fake.tokenID("console"), nil)
+		if rec.Code == http.StatusForbidden {
+			t.Fatalf("a real token id was refused: %s", rec.Body.String())
 		}
 	})
 

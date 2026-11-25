@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,14 +28,14 @@ type fakeAPI struct {
 	// tokens is every token the fake issued, by plaintext.
 	tokens map[string]*fakeToken
 	// projects is the project list, by ref.
-	projects map[string]*project
+	projects map[string]*fakeProject
 	// revoked records the revoke calls, so a test can prove one happened.
 	revoked []string
 	// failNext makes the next request to a path answer with a status and a
 	// message, for the error paths.
 	failNext map[string]fakeFailure
 	// sites is each project's site, by ref.
-	sites map[string]*site
+	sites map[string]*fakeSite
 	// paths is the escaped path of every request the fake received, so a test
 	// can prove a ref is escaped.
 	paths []string
@@ -61,6 +60,43 @@ type fakeAPI struct {
 	rollbackRedirects []string
 	// server is the httptest server the console talks to.
 	server *httptest.Server
+	// issued counts the tokens made, so each gets an id of its own.
+	issued int
+}
+
+// fakeProject is one element of GET /v1/projects.
+type fakeProject struct {
+	Ref              string `json:"ref"`
+	Name             string `json:"name"`
+	Status           string `json:"status"`
+	OrganizationSlug string `json:"organization_slug"`
+}
+
+// fakeSite is the answer of GET /platform/projects/{ref}/site.
+type fakeSite struct {
+	URL     string       `json:"url"`
+	Live    *int         `json:"live"`
+	Deploys []fakeDeploy `json:"deploys"`
+}
+
+// fakeDeploy is one deploy of that answer.
+type fakeDeploy struct {
+	Number    int       `json:"number"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy *string   `json:"created_by"`
+	Files     int       `json:"files"`
+	Bytes     int64     `json:"bytes"`
+	Live      bool      `json:"live"`
+}
+
+// fakeAccessToken is one element of GET /platform/access-tokens.
+type fakeAccessToken struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	ExpiresAt  *time.Time `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
 }
 
 type fakeToken struct {
@@ -95,23 +131,38 @@ func newFakeAPI(t *testing.T, email, password string) *fakeAPI {
 		email:    email,
 		password: password,
 		tokens:   map[string]*fakeToken{},
-		projects: map[string]*project{},
+		projects: map[string]*fakeProject{},
 		failNext: map[string]fakeFailure{},
-		sites:    map[string]*site{},
+		sites:    map[string]*fakeSite{},
 	}
 	fake.server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.server.Close)
 	return fake
 }
 
-// issue adds a token the fake knows about and returns its plaintext.
+// issue adds a token the fake knows about and returns its plaintext. Its id is a
+// UUID of the shape the API mints, which is what the console's allow list takes.
 func (f *fakeAPI) issue(name string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	plaintext := "sbp_" + strings.Repeat(name, 1) + strings.Repeat("0", 40-len(name))
-	id := "token-" + name
+	plaintext := "sbp_" + name + strings.Repeat("0", 40-len(name))
+	f.issued++
+	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", f.issued)
 	f.tokens[plaintext] = &fakeToken{id: id, name: name}
 	return plaintext
+}
+
+// tokenID is the id of the token issued for this name, in the shape the API
+// mints.
+func (f *fakeAPI) tokenID(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, token := range f.tokens {
+		if token.name == name {
+			return token.id
+		}
+	}
+	return ""
 }
 
 // userOf resolves a bearer token to its plaintext, refusing unknown and
@@ -162,7 +213,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
 			return
 		}
-		writeFakeJSON(w, http.StatusOK, []organization{{ID: "personal", Name: "Personal"}})
+		writeFakeJSON(w, http.StatusOK, []map[string]string{{"id": "personal", "name": "Personal"}})
 	case r.URL.Path == "/v1/projects" && r.Method == http.MethodGet:
 		if _, ok := f.userOf(r); !ok {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
@@ -178,7 +229,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		list := make([]project, 0, len(f.projects))
+		list := make([]fakeProject, 0, len(f.projects))
 		for _, p := range f.projects {
 			list = append(list, *p)
 		}
@@ -196,7 +247,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		ref := fmt.Sprintf("ref%017d", len(f.projects))
-		created := &project{Ref: ref, Name: body.Name, Status: "COMING_UP", OrganizationSlug: body.OrganizationSlug}
+		created := &fakeProject{Ref: ref, Name: body.Name, Status: "COMING_UP", OrganizationSlug: body.OrganizationSlug}
 		f.projects[ref] = created
 		f.mu.Unlock()
 		writeFakeJSON(w, http.StatusCreated, created)
@@ -223,6 +274,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			"ticket": "ticket-for-" + ref,
 			"url":    "http://" + ref + ".studio.sibilla.localhost:18000/_sibilla/enter?ticket=ticket-for-" + ref,
 		})
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site/rollback"):
+		f.serveRollback(w, r)
 	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site"):
 		if _, ok := f.userOf(r); !ok {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
@@ -239,82 +292,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		case known.Status != "ACTIVE_HEALTHY":
 			writeFakeError(w, http.StatusConflict, "project "+ref+" is "+known.Status+", its site cannot be changed")
 		case shownSite == nil:
-			writeFakeJSON(w, http.StatusOK, site{URL: "https://" + ref + ".site.sibilla.localhost:18443"})
+			writeFakeJSON(w, http.StatusOK, fakeSite{URL: "https://" + ref + ".site.sibilla.localhost:18443"})
 		default:
 			writeFakeJSON(w, http.StatusOK, shownSite)
-		}
-	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site/rollback"):
-		if _, ok := f.userOf(r); !ok {
-			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
-			return
-		}
-		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/site/rollback")
-		var body struct {
-			Number int `json:"number"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		f.mu.Lock()
-		f.rollbacks = append(f.rollbacks, fakeRollback{ref: ref, number: body.Number})
-		if len(f.rollbackFailures) > 0 {
-			failure := f.rollbackFailures[0]
-			f.rollbackFailures = f.rollbackFailures[1:]
-			f.mu.Unlock()
-			if failure.status == 0 {
-				// No answer at all: the connection dies with nothing written.
-				hijacked, _, err := w.(http.Hijacker).Hijack()
-				if err == nil {
-					_ = hijacked.Close()
-				}
-				return
-			}
-			writeFakeError(w, failure.status, failure.message)
-			return
-		}
-		if len(f.rollbackRedirects) > 0 {
-			target := f.rollbackRedirects[0]
-			f.rollbackRedirects = f.rollbackRedirects[1:]
-			f.mu.Unlock()
-			w.Header().Set("Location", target)
-			w.WriteHeader(http.StatusTemporaryRedirect)
-			return
-		}
-		if len(f.rollbackAnswers) > 0 {
-			answer := f.rollbackAnswers[0]
-			f.rollbackAnswers = f.rollbackAnswers[1:]
-			f.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(answer))
-			return
-		}
-		known, ok := f.projects[ref]
-		shownSite := f.sites[ref]
-		f.mu.Unlock()
-		switch {
-		case !ok:
-			writeFakeError(w, http.StatusNotFound, "project not found")
-			return
-		case known.Status != "ACTIVE_HEALTHY":
-			writeFakeError(w, http.StatusConflict, "project "+ref+" is "+known.Status+", its site cannot be changed")
-			return
-		case shownSite == nil:
-			writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
-			return
-		}
-		found := false
-		for i := range shownSite.Deploys {
-			deploy := &shownSite.Deploys[i]
-			if deploy.Number != body.Number {
-				deploy.Live = false
-				continue
-			}
-			deploy.Live = true
-			found = true
-			shownSite.Live = &deploy.Number
-			writeFakeJSON(w, http.StatusOK, deploy)
-		}
-		if !found {
-			writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
 		}
 	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/api-keys"):
 		if _, ok := f.userOf(r); !ok {
@@ -372,9 +352,11 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		list := make([]accessToken, 0, len(f.tokens))
+		list := make([]fakeAccessToken, 0, len(f.tokens))
 		for _, token := range f.tokens {
-			list = append(list, accessToken{ID: token.id, Name: token.name, CreatedAt: time.Now()})
+			list = append(list, fakeAccessToken{
+				ID: token.id, Name: token.name, CreatedAt: time.Now(), ExpiresAt: token.expires, RevokedAt: revokedAt(token),
+			})
 		}
 		f.mu.Unlock()
 		writeFakeJSON(w, http.StatusOK, list)
@@ -384,15 +366,25 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var body struct {
-			Name string `json:"name"`
+			Name           string `json:"name"`
+			ExpiresInHours int    `json:"expires_in_hours"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if strings.TrimSpace(body.Name) == "" {
+			writeFakeError(w, http.StatusBadRequest, "a token needs a name")
+			return
+		}
 		plaintext := f.issue(body.Name)
 		f.mu.Lock()
 		token := f.tokens[plaintext]
+		if body.ExpiresInHours > 0 {
+			expires := time.Now().Add(time.Duration(body.ExpiresInHours) * time.Hour)
+			token.expires = &expires
+		}
 		f.mu.Unlock()
 		writeFakeJSON(w, http.StatusCreated, map[string]any{
-			"id": token.id, "name": token.name, "created_at": time.Now(), "access_token": plaintext,
+			"id": token.id, "name": token.name, "created_at": time.Now(),
+			"expires_at": token.expires, "access_token": plaintext,
 		})
 	case strings.HasPrefix(r.URL.Path, "/platform/access-tokens/") && r.Method == http.MethodDelete:
 		if _, ok := f.userOf(r); !ok {
@@ -418,6 +410,91 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeFakeError(w, http.StatusNotFound, "no such route")
 	}
+}
+
+// revokedAt is when a token of the fake was revoked, for the list's answer.
+func revokedAt(token *fakeToken) *time.Time {
+	if !token.revoked {
+		return nil
+	}
+	at := time.Now()
+	return &at
+}
+
+// serveRollback makes a deploy live, with the failures and the odd answers a
+// test asks for.
+func (f *fakeAPI) serveRollback(w http.ResponseWriter, r *http.Request) {
+	if _, ok := f.userOf(r); !ok {
+		writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+		return
+	}
+	ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/site/rollback")
+	var body struct {
+		Number int `json:"number"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.mu.Lock()
+	f.rollbacks = append(f.rollbacks, fakeRollback{ref: ref, number: body.Number})
+	if len(f.rollbackFailures) > 0 {
+		failure := f.rollbackFailures[0]
+		f.rollbackFailures = f.rollbackFailures[1:]
+		f.mu.Unlock()
+		if failure.status == 0 {
+			// No answer at all: the connection dies with nothing written.
+			hijacked, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = hijacked.Close()
+			}
+			return
+		}
+		writeFakeError(w, failure.status, failure.message)
+		return
+	}
+	if len(f.rollbackRedirects) > 0 {
+		target := f.rollbackRedirects[0]
+		f.rollbackRedirects = f.rollbackRedirects[1:]
+		f.mu.Unlock()
+		w.Header().Set("Location", target)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
+	if len(f.rollbackAnswers) > 0 {
+		answer := f.rollbackAnswers[0]
+		f.rollbackAnswers = f.rollbackAnswers[1:]
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(answer))
+		return
+	}
+	known, ok := f.projects[ref]
+	shownSite := f.sites[ref]
+	f.mu.Unlock()
+	switch {
+	case !ok:
+		writeFakeError(w, http.StatusNotFound, "project not found")
+		return
+	case known.Status != "ACTIVE_HEALTHY":
+		writeFakeError(w, http.StatusConflict, "project "+ref+" is "+known.Status+", its site cannot be changed")
+		return
+	case shownSite == nil:
+		writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range shownSite.Deploys {
+		deploy := &shownSite.Deploys[i]
+		if deploy.Number != body.Number {
+			deploy.Live = false
+			continue
+		}
+		deploy.Live = true
+		shownSite.Live = &deploy.Number
+		writeFakeJSON(w, http.StatusOK, deploy)
+		return
+	}
+	writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
 }
 
 func (f *fakeAPI) serveSignIn(w http.ResponseWriter, r *http.Request) {
@@ -511,8 +588,7 @@ func (b *syncBuffer) String() string {
 }
 
 // browser is a client with a cookie jar, the way a browser behaves: the
-// application's routes are JSON with an Origin and a forgery token, and the
-// pages that are still forms are forms.
+// application's routes are JSON with an Origin and a forgery token.
 type browser struct {
 	t       *testing.T
 	handler http.Handler
@@ -586,14 +662,6 @@ func (b *browser) get(path string) *httptest.ResponseRecorder {
 	return b.do(req)
 }
 
-// post runs a form POST with the jar's cookies.
-func (b *browser) post(path string, form url.Values) *httptest.ResponseRecorder {
-	b.t.Helper()
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return b.do(req)
-}
-
 func (b *browser) do(req *http.Request) *httptest.ResponseRecorder {
 	b.t.Helper()
 	for name, value := range b.jar {
@@ -609,22 +677,6 @@ func (b *browser) do(req *http.Request) *httptest.ResponseRecorder {
 		b.jar[cookie.Name] = cookie.Value
 	}
 	return rec
-}
-
-// csrfFrom reads the forgery token out of a page's forms.
-func csrfFrom(t *testing.T, body string) string {
-	t.Helper()
-	const marker = `name="csrf" value="`
-	start := strings.Index(body, marker)
-	if start < 0 {
-		t.Fatalf("the page carries no forgery token:\n%s", body)
-	}
-	rest := body[start+len(marker):]
-	end := strings.Index(rest, `"`)
-	if end < 0 {
-		t.Fatalf("the forgery token is not quoted:\n%s", body)
-	}
-	return rest[:end]
 }
 
 // signIn signs the browser in the way the application does, and reads the
@@ -656,7 +708,7 @@ func (b *browser) createProject(name string) string {
 	if rec.Code != http.StatusCreated {
 		b.t.Fatalf("POST /api/v1/projects = %d: %s", rec.Code, rec.Body.String())
 	}
-	var created project
+	var created fakeProject
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		b.t.Fatalf("the created project is not JSON: %v", err)
 	}
@@ -666,13 +718,13 @@ func (b *browser) createProject(name string) string {
 // deploySite records a site for a project, with the deploys given newest first,
 // the way the API lists them. live is the number of the deploy that is serving,
 // nil when none is.
-func (f *fakeAPI) deploySite(ref string, live *int, deploys ...siteDeploy) {
+func (f *fakeAPI) deploySite(ref string, live *int, deploys ...fakeDeploy) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range deploys {
 		deploys[i].Live = live != nil && deploys[i].Number == *live
 	}
-	f.sites[ref] = &site{
+	f.sites[ref] = &fakeSite{
 		URL:     "https://" + ref + ".site.sibilla.localhost:18443",
 		Live:    live,
 		Deploys: deploys,
@@ -759,7 +811,7 @@ func (f *fakeAPI) escapedPaths() []string {
 	return append([]string(nil), f.paths...)
 }
 
-// rollbacksMade is how many rollbacks the fake was asked for.
+// rollbacksMade is every rollback the fake was asked for.
 func (f *fakeAPI) rollbacksMade() []fakeRollback {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -767,8 +819,8 @@ func (f *fakeAPI) rollbacksMade() []fakeRollback {
 }
 
 // aDeploy is one deploy of a fake site, with the fields the page shows.
-func aDeploy(number int, by string, at time.Time, files int, bytes int64) siteDeploy {
-	deploy := siteDeploy{Number: number, CreatedAt: at, Files: files, Bytes: bytes}
+func aDeploy(number int, by string, at time.Time, files int, bytes int64) fakeDeploy {
+	deploy := fakeDeploy{Number: number, CreatedAt: at, Files: files, Bytes: bytes}
 	if by != "" {
 		deploy.CreatedBy = &by
 	}
