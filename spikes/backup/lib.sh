@@ -292,3 +292,217 @@ counter_report() {
 		{ n++; split($0, a, " "); sent += a[6]; req += a[7] }
 		END { printf "requests=%d bytes_up=%d bytes_down=%d\n", n, req, sent }'
 }
+
+# --- the database containers ------------------------------------------------------
+# The container runs the stock image exactly as the operator does (postgres
+# -D /etc/postgresql), plus the arguments a sidecar setup needs: our hba file
+# (the stock one has no replication lines), archive_mode=always so archiving
+# also starts on a restored cluster, and our settings by -c, never by editing
+# files. "always" is fine here (a single archiver); pgBackRest wants
+# archive_mode-check disabled for it.
+
+db_password="backup-spike"
+rep_user="backup_rep"
+rep_password="backup-rep"
+hba_file_path="/etc/postgresql-custom/hba-backup.conf"
+db_extra_volumes=("")
+
+write_hba() { # file
+	cat >"$1" <<EOF
+local   all   all                     trust
+host    all   all   127.0.0.1/32      trust
+host    all   all   ::1/128          trust
+host    replication   $rep_user   all   scram-sha-256
+host    all   all   all               scram-sha-256
+EOF
+}
+
+# Creates and starts a fresh database container on our network.
+#   name volume-extra-args... postgres-args...
+start_db() { # name datavolume postgres-args... ; extra mounts in db_extra_volumes
+	local name=$1 volume=$2; shift 2
+	rm_container "$name"
+	docker volume create "$volume" >/dev/null
+	docker run -d --name "$name" --network "$netname" \
+		-v "$volume:/var/lib/postgresql/data" $(extra_volumes) \
+		-e POSTGRES_PASSWORD="$db_password" -e POSTGRES_HOST=/var/run/postgresql \
+		"$postgres_image@$postgres_digest" \
+		postgres -D /etc/postgresql -c config_file=/etc/postgresql/postgresql.conf \
+		"$@" >/dev/null ||
+		die "$name: container did not start"
+}
+
+# Extra -v mounts for the next start_db call. Set by each approach.
+extra_volumes() {
+	local v out=""
+	for v in "${db_extra_volumes[@]}"; do [ -n "$v" ] && out="$out -v $v"; done
+	printf '%s' "$out"
+}
+
+# The archive_command every archiving approach uses: copy the segment to the
+# spool volume next to the container. Postgres runs this as the postgres user,
+# so the spool volume is chmod 0777 first (in a pod, fsGroup would do it).
+spool_chmod() { # volume
+	docker run --rm -v "$1:/spool" "$nginx_image@$nginx_digest" chmod 0777 /spool >/dev/null 2>/dev/null
+}
+
+db_sql() { # container sql...
+	local container=$1; shift
+	docker exec "$container" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 "$@" 2>&1
+}
+
+db_sql_file() { # container file
+	docker exec -i "$1" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <"$2" 2>&1
+}
+
+db_ready() { # container
+	local _ slept=0
+	for _ in $(seq 90); do
+		docker exec "$1" pg_isready -U supabase_admin -h /var/run/postgresql >/dev/null 2>&1 && return 0
+		sleep 2
+	done
+	return 1
+}
+
+# Makes an empty fresh cluster useful for the spike: a replication role and
+# pg_cron's schema, if the image provides them.
+prepare_fresh_db() { # container
+	db_sql "$1" \
+		-c "create role $rep_user with login replication password '$rep_password';" \
+		-c "create extension if not exists pg_cron;" >/dev/null ||
+		die "$1: cannot create the replication role"
+}
+
+# The 100 MB app-like database: a notes table with an index and history, an
+# auth-like users table with a couple of roles, some uuid/bytea variety, and
+# a pg_cron job.
+seed_app_data() { # container
+	db_sql "$1" \
+		-c "drop schema if exists app cascade;" \
+		-c "drop role if exists app_reader;" \
+		-c "create schema app;" \
+		-c "create table app.users (id uuid primary key default gen_random_uuid(), email text unique not null, pass_hash text, created_at timestamptz default now());" \
+		-c "insert into app.users (email, pass_hash) select 'user'||n||'@example.test', md5(random()::text) from generate_series(1,2000) n;" \
+		-c "create table app.notes (id bigserial primary key, user_id uuid references app.users, title text, body text, created_at timestamptz default now(), updated_at timestamptz default now());" \
+		-c "insert into app.notes (user_id, title, body) select (select id from app.users order by (select 1) limit 1), 'note '||n, repeat(md5(n::text)||' ', 400) from generate_series(1, 60000) n;" \
+		-c "create index on app.notes (user_id, created_at desc);" \
+		-c "create index on app.notes (to_tsvector('english', body));" \
+		-c "create table app.events (id bigserial primary key, user_id uuid, kind text, payload bytea default gen_random_bytes(64), at timestamptz default now());" \
+		-c "insert into app.events (user_id, kind) select id, 'login' from app.users, generate_series(1,3);" \
+		-c "create role app_reader nologin; grant select on all tables in schema app to app_reader;" \
+		-c "alter role app_reader password 'reader-pass-123';" \
+		-c "grant usage on schema cron to supabase_admin;" >/dev/null ||
+		die "$1: seeding failed"
+	# A pg_cron job like a real project has one (Notes's push, for example).
+	db_sql "$1" -c "select cron.schedule('spike-tick', '* * * * *', 'select 1') as jobid;" >/dev/null 2>&1 ||
+		note "$1: pg_cron job not created"
+	db_sql "$1" -tc "select pg_size_pretty(pg_database_size('postgres'));"
+}
+
+# The -c settings each archiving approach runs the server with: the command is
+# the archive_command (a shell string with Postgres's %p/%f), the timeout its
+# archive_timeout (Postgres time syntax).
+run_with_archiving() { # archive_command archive_timeout name volume extra-args...
+	local cmd=$1 tmo=$2 name=$3 volume=$4; shift 4
+	start_db "$name" "$volume" \
+		-c hba_file=/etc/postgresql-custom/hba-backup.conf \
+		-c archive_mode=always \
+		-c "archive_command=$cmd" \
+		-c "archive_timeout=$tmo" \
+		-c summarize_wal=on \
+		"$@"
+}
+
+# The two mounts every approach needs: our hba file in the container's slot
+# for custom files, and the spool volume for archive_command.
+mount_common() {
+	write_hba "$cache/hba-backup.conf"
+	docker volume create "$prefix-spool" >/dev/null
+	spool_chmod "$prefix-spool"
+	db_extra_volumes=("$cache/hba-backup.conf:$hba_file_path:ro" "$prefix-spool:/var/lib/postgresql/spool")
+}
+
+# --- the measurement registry ----------------------------------------------------
+
+result() { # metric value unit
+	printf '%-38s %12s %s\n' "$1" "$2" "$3" | tee -a "$resdir/measurements.txt"
+}
+
+measure_seconds() { # label command...
+	local label=$1 start end
+	shift
+	start=$(date +%s)
+	"$@"
+	end=$(date +%s)
+	echo $((end - start)) | tee "$resdir/$label.seconds"
+}
+
+# Samples a container's CPU and memory every 5 s into the results file.
+# Usage: procmon start <container> <idle.csv> ; procmon stop
+procmon_pid=""
+procmon_start() { # container outfile
+	[ -n "${procmon_pid:-}" ] && kill "$procmon_pid" 2>/dev/null
+	: >"$2"
+	(
+		while sleep 5; do
+			docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "$1" 2>/dev/null >>"$2" || break
+		done
+	) &
+	procmon_pid=$!
+}
+
+procmon_stop() {
+	[ -n "${procmon_pid:-}" ] && kill "$procmon_pid" 2>/dev/null
+	procmon_pid=""
+}
+
+# --- the automatic restore check --------------------------------------------------
+# A restore is good when: the row committed just before the chosen second is
+# there, the row committed after it is not, amcheck is clean, the cluster
+# accepts writes, and the extra role still knows its password.
+
+# Writes a row with its timestamp every second until stopped. Prints the pid.
+start_committer() { # container
+	(
+		while sleep 1; do
+			docker exec "$1" psql -U supabase_admin -d postgres \
+				-c "insert into app.events (user_id, kind) values (null, 'commit-tick');" >/dev/null 2>&1 ||
+				break
+		done
+	) &
+	echo $!
+}
+
+stop_committer() { # pid
+	kill "$1" 2>/dev/null
+	wait "$1" 2>/dev/null
+}
+
+check_restore() { # container target_iso8601 before_rows after_rows
+	local container=$1 target=$2 before=$3 after=$4 bad=0
+	db_sql "$container" -tc "select count(*) from app.events where kind='commit-tick' and at <= timestamptz '$target';" |
+		grep -qE "^\s*$before\s*$" || { fail "$container rows-before $target" "expected $before, got other"; bad=1; }
+	db_sql "$container" -tc "select count(*) from app.events where kind='commit-tick' and at > timestamptz '$target';" |
+		grep -qE "^\s*$after\s*$" || { fail "$container rows-after $target" "expected $after, got other"; bad=1; }
+	db_sql "$container" -c "create extension if not exists amcheck; select bt_index_check('app_notes_user_id_idx');" >/dev/null 2>&1 ||
+		{ fail "$container amcheck" "not clean"; bad=1; }
+	db_sql "$container" -c "create table restore_write_check (n int); insert into restore_write_check values (1); drop table restore_write_check;" >/dev/null 2>&1 ||
+		{ fail "$container writable" "cluster is not writable"; bad=1; }
+	docker exec -e PGPASSWORD=reader-pass-123 "$container" psql -U app_reader -d postgres -h 127.0.0.1 -c "select 1" >/dev/null 2>&1 ||
+		{ fail "$container role-password" "app_reader cannot log in with its old password"; bad=1; }
+	[ $bad = 0 ] && pass "$container restore" "rows, amcheck, writable, role password all good"
+}
+
+# Kills everything the spike owns. No other container, volume or network is
+# ever touched, and nothing is ever pruned by pattern.
+down_all() {
+	local name
+	for name in $(docker ps -a --format '{{.Names}}' | grep '^sibilla-backup'); do
+		rm_container "$name"
+	done
+	for name in $(docker volume ls --format '{{.Name}}' | grep '^sibilla-backup'); do
+		rm_volume "$name"
+	done
+	docker network inspect "$netname" >/dev/null 2>&1 && docker network rm "$netname" >/dev/null
+	note "all sibilla-backup containers, volumes and the network are gone"
+}
