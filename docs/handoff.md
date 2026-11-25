@@ -10,19 +10,11 @@ On the server: nginx and Notes Master are off (dump in `~/backups/notes-master/`
 
 ## Where the session of 2026-11-25 stopped (read this first)
 
-Tasks 041, 042 and 043 are merged and pushed, each with a from scratch `make e2e` of the planner's (043 only after two fixes: see `status.md`). Task 044, Settings, the last of milestone 4, is written by Model B and not reviewed to the end: branch `task/044-console-settings`, worktree `.worktrees/console`, all committed (`ef455a4`), not merged, not pushed. The planner stopped Model B during its last `make e2e`, so there is no report: its notes are in `.worktrees/console/.cache/044-report.md`, its session is `sib-044`. The local environment is down, nothing is running.
+Tasks 041 to 044 are merged and pushed, each with a from scratch `make e2e` of the planner's. Task 044 was finished in the night of 2026-11-25: what its review found is in the implementer table of `status.md`.
 
-Do next:
+In progress: 047 (a throwaway server in a container, `make box-*`) and 048 (`install.sh --upgrade`) on the worktree `.worktrees/upgrade`, decision 0022 there; 049 (the database backup spike) on `.worktrees/backup`. Sessions `sib-04N`.
 
-1. Finish the review of 044. Found by the planner and not fixed yet, small enough to fix without a round:
-   - Switching project with the switcher keeps the page mounted, so what it holds in its state stays: a revealed secret key and the addresses typed for project A show on project B, and Save writes them to B. Give every project page `key={ref}` (`SettingsPage`, `OverviewPage`, `SitePage`, and look at `StudioPage`), with a browser test that reveals, switches and finds neither the key nor the typed text.
-   - "The platform keeps only its digest" under a secret's value is false: the platform keeps the value and answers only the digest. Drop the second half.
-   - `aSecretName` and `secretNames` in `web/src/settings.ts` are used by nothing but tests.
-   - Not read yet: `secret_key.go` and its test, `App.tsx` (now a data router), `e2e/src/frames.ts` (the helpers moved out of `console-studio.test.ts`), `console-settings.test.ts`, `console-exit.test.ts`, the docs. Look at the screenshots next to `mockups/settings.png`.
-   - The `console-studio` run that failed 11 of 13 at 21:59 was against a project deleted with its cluster, so it proves nothing. Model B's last whole run was stopped: do the first one.
-   - The brief's breaks, then `make check`, then `make e2e` from scratch. Read the result in one command and merge in the next: 043 was merged with a red test because both were in the same one.
-2. Close milestone 4 in `roadmap.md` and `status.md`. Its exit asks for a fresh server: no VM on Marco's PC, so it waits for the upgrade or a server.
-3. Then, in Marco's order: the upgrade of an install (so the new console reaches the test server with the projects there), backups to the S3 provider S3 with a tested restore, the real Notes (which needs custom domains for sites, or another address).
+Backups, found on 2026-11-25 with the keys (a throwaway bucket `sibilla-spike-backup`, scripts in `.cache/backup-spike/`, `with-keys.sh` runs a command with the keys in its environment and prints nothing): the keys see all the buckets of Marco's account (35), so they must not go on a server as they are; the gateway ignores `If-None-Match`; restic works (100 MB in 30 s, 0 bytes for no change, 0.7 MB for one byte changed in a 100 MB file, a restore in 1 minute, identical).
 
 How to run things: pi with `bash ~/sibilla/.cache/logs/run-pi.sh <worktree> <timeout> <log> -p --model model-b --thinking high --session-id sib-0NN @<brief> </dev/null`, as a background task (a `nohup` dies with the shell). Files in `.cache/runs/` (a reboot empties `/tmp`, and the PC went down twice). `env -u LD_LIBRARY_PATH` before anything that starts Chromium. One browser test file against a kept project: `.worktrees/console/.cache/043/one2.sh` shows how (set the project's ref).
 
