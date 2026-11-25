@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { BrowserContext, Page } from 'playwright'
 import { e2eRoot, repoRoot } from './env.ts'
 
 // browsersPath is where Playwright keeps its browsers: the repository's own
@@ -32,4 +33,28 @@ export function ensureChromium(): void {
 function downloaded(): boolean {
 	if (!existsSync(browsersPath)) return false
 	return readdirSync(browsersPath).some((name) => name.startsWith('chromium-'))
+}
+
+// countNetworkChanges counts the requests Chromium drops when an address of the host changes,
+// as a Docker network made or removed does: a page that lost some may wait forever.
+export function countNetworkChanges(context: BrowserContext): () => number {
+	let lost = 0
+	context.on('requestfailed', (request) => {
+		if (request.failure()?.errorText === 'net::ERR_NETWORK_CHANGED') lost++
+	})
+	return () => lost
+}
+
+// visit opens a page, again when the host's network changed while it was loading.
+export async function visit(page: Page, url: string): Promise<void> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await page.goto(url)
+			return
+		} catch (error) {
+			if (attempt === 5 || !/net::ERR_NETWORK_CHANGED|chrome-error:/.test(String(error))) throw error
+			console.log(`   > the host's network changed while ${new URL(url).pathname} was loading: opening it again`)
+			await page.waitForTimeout(500)
+		}
+	}
 }

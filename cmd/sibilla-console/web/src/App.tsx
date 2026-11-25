@@ -8,6 +8,8 @@ import { SignInPage } from './pages/SignIn.tsx'
 import { ProjectsPage } from './pages/Projects.tsx'
 import { OverviewPage } from './pages/Overview.tsx'
 import { SitePage } from './pages/Site.tsx'
+import { StudioPage } from './pages/Studio.tsx'
+import { studioViews } from './studio.ts'
 import { AccessTokensPage } from './pages/AccessTokens.tsx'
 import { NotFoundPage } from './pages/NotFound.tsx'
 
@@ -54,6 +56,19 @@ export function App(): ReactNode {
 					</RequireSession>
 				}
 			/>
+			{/* The backend sections: each is its own page, so the browser's back and
+			    forward go through the console and never through a spent ticket. */}
+			{studioViews.map((view) => (
+				<Route
+					key={view.path}
+					path={`/projects/:ref/${view.path}`}
+					element={
+						<RequireSession>
+							<StudioPage section={view.section} />
+						</RequireSession>
+					}
+				/>
+			))}
 			<Route
 				path="/access-tokens"
 				element={

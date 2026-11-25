@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router'
 import { healthy } from '../status.ts'
-import { menu, pagePath, studioPath, type Section } from '../sections.ts'
+import { menu, pagePath, type Section } from '../sections.ts'
 import { useProjects, useProject } from '../queries.ts'
 import { useSession } from '../session.tsx'
 import { Status } from './ui.tsx'
@@ -156,7 +156,7 @@ const icons: Record<string, string> = {
 	'': 'M2 13 L6 5 L9 10 L11 7 L14 13 Z',
 	site: 'M2 3 H14 V13 H2 Z M2 6 H14',
 	database: 'M3 4 C3 2 13 2 13 4 V12 C13 14 3 14 3 12 Z M3 4 C3 6 13 6 13 4 M3 8 C3 10 13 10 13 8',
-	users: 'M8 8 A3 3 0 1 0 8 2 A3 3 0 1 0 8 8 M2 14 C2 9 14 9 14 14',
+	authentication: 'M8 8 A3 3 0 1 0 8 2 A3 3 0 1 0 8 8 M2 14 C2 9 14 9 14 14',
 	storage: 'M2 4 H6 L8 6 H14 V13 H2 Z',
 	functions: 'M6 3 L2 8 L6 13 M10 3 L14 8 L10 13',
 	realtime: 'M9 1 L3 9 H8 L7 15 L13 7 H8 Z',
@@ -168,32 +168,20 @@ function MenuEntry({ section, ref, usable }: { section: Section; ref: string; us
 			<path d={icons[section.slug] ?? icons[''] ?? ''} />
 		</svg>
 	)
-	if (section.kind === 'page') {
-		// A section of ours is a route of the router, so the menu entry is a link
-		// the browser never reloads the page for.
-		return (
-			<NavLink className="menu-entry" to={pagePath(ref, section)} end={section.slug === ''}>
-				{icon}
-				<span>{section.label}</span>
-			</NavLink>
-		)
-	}
-	if (!usable) {
+	// Our own pages say what they wait for; a backend section has nothing to show.
+	if (!usable && section.kind === 'studio') {
 		return (
 			<span className="menu-entry" aria-disabled="true">
 				{icon}
 				<span>{section.label}</span>
-				<span className="new-tab">Studio</span>
 			</span>
 		)
 	}
+	// Every entry is a page of the application, so no navigation is a reload.
 	return (
-		<a className="menu-entry" href={studioPath(ref, section)} target="_blank" rel="noreferrer">
+		<NavLink className="menu-entry" to={pagePath(ref, section)} end={section.slug === ''}>
 			{icon}
 			<span>{section.label}</span>
-			<span className="new-tab">
-				Studio<span className="visually-hidden">, opens in a new tab</span> ↗
-			</span>
-		</a>
+		</NavLink>
 	)
 }

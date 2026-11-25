@@ -889,8 +889,12 @@ dialog.dialog::backdrop {
 /* --- phone width --------------------------------------------------------------- */
 
 @media (max-width: 48rem) {
+	/* One column: the menu row is as tall as the menu, and the page takes the
+	   rest of the window. Without the second row the grid gives the folded menu
+	   all the height the page does not use. */
 	.shell[data-sidebar='true'] {
 		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
 	}
 
 	.site-header {
@@ -953,5 +957,155 @@ dialog.dialog::backdrop {
 
 	.sign-in {
 		padding: var(--sib-space-6) var(--sib-space-4);
+	}
+}
+
+/* --- a backend section: Studio in a frame ------------------------------------- */
+
+/* The page is the window: a thin header, and the frame takes all that is left,
+   from edge to edge, so the frame's is the only scroll bar. */
+.shell:has(.section-page) {
+	height: 100vh;
+	height: 100dvh;
+	overflow: hidden;
+}
+
+.shell:has(.section-page) .shell-main {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	padding: 0;
+	overflow: hidden;
+}
+
+.section-page {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.section-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sib-space-2) var(--sib-space-6);
+	padding: var(--sib-space-3) var(--sib-space-6);
+	border-bottom: 1px solid var(--sib-border);
+}
+
+.section-title {
+	display: flex;
+	flex: 1;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--sib-space-1) var(--sib-space-3);
+	min-width: 0;
+}
+
+.section-title h1 {
+	margin: 0;
+	font-size: var(--sib-text-lg);
+}
+
+.section-title .muted {
+	margin: 0;
+}
+
+/* The tabs of a section: a row of links, the current one marked by its weight
+   too, never by its color alone. */
+.section-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sib-space-1);
+}
+
+.section-tab {
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--sib-control-height);
+	padding: 0 var(--sib-space-3);
+	border-radius: var(--sib-radius-sm);
+	color: var(--sib-muted);
+	text-decoration: none;
+	font-size: var(--sib-text-sm);
+}
+
+.section-tab:hover {
+	background: var(--sib-raised);
+	color: var(--sib-text);
+}
+
+.section-tab[aria-current='page'] {
+	background: var(--sib-raised);
+	color: var(--sib-text);
+	font-weight: var(--sib-weight-bold);
+}
+
+.section-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sib-space-2);
+}
+
+/* What a section says instead of its frame. */
+.section-page > .notice,
+.section-page > p,
+.section-page > .button,
+.section-page > .section-actions {
+	align-self: flex-start;
+	margin: var(--sib-space-4) var(--sib-space-6) 0;
+}
+
+.studio-frame {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--sib-surface);
+}
+
+.studio-frame > .notice {
+	margin: var(--sib-space-3) var(--sib-space-6);
+}
+
+.studio-iframe {
+	flex: 1;
+	width: 100%;
+	min-height: 0;
+	border: 0;
+	background: var(--sib-surface);
+}
+
+.studio-opening {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin: 0;
+	color: var(--sib-muted);
+	font-size: var(--sib-text-sm);
+	pointer-events: none;
+}
+
+@media (max-width: 48rem) {
+	.section-header {
+		padding: var(--sib-space-2) var(--sib-space-4);
+	}
+
+	.section-title {
+		flex-direction: column;
+		gap: 0;
+	}
+
+	.section-tabs {
+		order: 1;
+		width: 100%;
+	}
+
+	.section-tab {
+		min-height: var(--sib-space-12);
 	}
 }

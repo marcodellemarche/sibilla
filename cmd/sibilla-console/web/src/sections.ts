@@ -1,6 +1,6 @@
-// The project's menu: what each entry is called and which section of the
-// console it is. A section's name is the server's, because it is the name the
-// Studio hand-off takes; the application knows no Studio path of its own.
+// The project's menu: what each entry is called and which page of the console it
+// is. The backend entries are pages of the application, each with Studio in a
+// frame; a section's name is the server's, because a ticket is asked for by name.
 
 export type SectionKind = 'page' | 'studio'
 
@@ -26,7 +26,7 @@ export const menu: MenuGroup[] = [
 		label: 'Backend',
 		sections: [
 			{ label: 'Database', slug: 'database', kind: 'studio' },
-			{ label: 'Authentication', slug: 'users', kind: 'studio' },
+			{ label: 'Authentication', slug: 'authentication', kind: 'studio' },
 			{ label: 'Storage', slug: 'storage', kind: 'studio' },
 			{ label: 'Functions', slug: 'functions', kind: 'studio' },
 			{ label: 'Realtime', slug: 'realtime', kind: 'studio' },
@@ -37,9 +37,4 @@ export const menu: MenuGroup[] = [
 /** pagePath is the address of a section of one project. */
 export function pagePath(ref: string, section: Section): string {
 	return section.slug === '' ? `/projects/${ref}` : `/projects/${ref}/${section.slug}`
-}
-
-/** studioPath is the console's route that hands the browser to a section's Studio. */
-export function studioPath(ref: string, section: Section): string {
-	return `/projects/${ref}/studio?section=${encodeURIComponent(section.slug)}`
 }

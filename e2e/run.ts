@@ -20,6 +20,7 @@ const testFiles = [
 	'test/console-app.test.ts',
 	'test/studio.test.ts',
 	'test/cli.test.ts',
+	'test/console-studio.test.ts',
 	'test/functions.test.ts',
 	'test/keys.test.ts',
 	'test/auth-config.test.ts',

@@ -27,14 +27,15 @@ const shots = join(repoRoot, '.cache', 'console-app')
 // The project this file makes and deletes, so two runs never collide.
 const projectName = `app-${Date.now()}`
 
-// The Studio page each backend entry of the menu lands on, by its label. The
-// names are the server's and the paths are the ones self-hosted Studio answers.
-const backendEntries: { label: string; path: string }[] = [
-	{ label: 'Database', path: '/project/default/editor' },
-	{ label: 'Authentication', path: '/project/default/auth/users' },
-	{ label: 'Storage', path: '/project/default/storage/files' },
-	{ label: 'Functions', path: '/project/default/functions' },
-	{ label: 'Realtime', path: '/project/default/realtime/inspector' },
+// The page of the console each backend entry of the menu opens, by its label.
+// Every entry is a route now: the section itself is checked in
+// e2e/test/console-studio.test.ts.
+const backendEntries: { label: string; page: string }[] = [
+	{ label: 'Database', page: 'database' },
+	{ label: 'Authentication', page: 'authentication' },
+	{ label: 'Storage', page: 'storage' },
+	{ label: 'Functions', page: 'functions' },
+	{ label: 'Realtime', page: 'realtime' },
 ]
 
 let browser: Browser
@@ -237,17 +238,22 @@ test('the application creates a project and watches it become healthy', async ()
 	assert.ok(!(text ?? '').includes('sibilla login'), 'the overview repeats the login command')
 })
 
-test('every backend entry of the menu opens its own Studio page in a tab', async () => {
+test('every backend entry of the menu opens its own page of the console', async () => {
+	await markRoute(page, 'the menu')
 	for (const entry of backendEntries) {
-		const [tab] = await Promise.all([
-			context.waitForEvent('page'),
-			page.click(`a.menu-entry:has-text("${entry.label}")`),
-		])
-		await tab.waitForURL(new RegExp(`${entry.path.replaceAll('/', '\\/')}$`), { timeout: 120_000 })
-		assert.match(tab.url(), studioHost, `the ${entry.label} tab is at ${tab.url()}`)
-		assert.equal(new URL(tab.url()).pathname, entry.path, `the ${entry.label} entry landed on ${new URL(tab.url()).pathname}`)
-		await tab.close()
+		await page.click(`a.menu-entry:has-text("${entry.label}")`)
+		await page.waitForURL(new RegExp(`/projects/${projectRef}/${entry.page}$`), { timeout: 60_000 })
+		await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+		assert.equal(
+			(await page.textContent('.section-header h1')) ?? '',
+			entry.label,
+			`the ${entry.label} entry landed on a page called ${await page.textContent('.section-header h1')}`,
+		)
+		assert.equal(await sameDocument(page, 'the menu'), true, `the ${entry.label} entry was a full navigation`)
 	}
+	// Back on the overview, which is where the tests after this one are.
+	await page.click('.menu-entry:has-text("Overview")')
+	await page.waitForSelector(`h1:has-text("${projectName}")`)
 })
 
 test('every page of the console is a route, so a link reaches it without a reload', async () => {

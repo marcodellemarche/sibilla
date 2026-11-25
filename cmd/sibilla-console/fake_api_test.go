@@ -48,6 +48,9 @@ type fakeAPI struct {
 	hugeAnswer bool
 	// studioPaths is the page every Studio ticket was asked for, in order.
 	studioPaths []string
+	// ticketURL is the address the ticket route answers instead of the one it
+	// builds, so a test can answer another host.
+	ticketURL string
 	// rollbacks is every rollback the fake was asked for, in order.
 	rollbacks []fakeRollback
 	// rollbackFailures makes the next rollback answer with a status and a
@@ -265,14 +268,18 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.studioPaths = append(f.studioPaths, ticket.Path)
 		_, ok := f.projects[ref]
+		answered := f.ticketURL
 		f.mu.Unlock()
 		if !ok {
 			writeFakeError(w, http.StatusNotFound, "project not found")
 			return
 		}
+		if answered == "" {
+			answered = "https://" + ref + ".studio.sibilla.localhost:18443/_sibilla/enter?ticket=ticket-for-" + ref
+		}
 		writeFakeJSON(w, http.StatusOK, map[string]string{
 			"ticket": "ticket-for-" + ref,
-			"url":    "http://" + ref + ".studio.sibilla.localhost:18000/_sibilla/enter?ticket=ticket-for-" + ref,
+			"url":    answered,
 		})
 	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site/rollback"):
 		f.serveRollback(w, r)

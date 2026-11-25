@@ -151,6 +151,10 @@ export const projectKeys = (ref: string): Promise<Key[]> => request('GET', `/api
 
 export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
 
+/** studioAddress is the address a section's frame loads: one ticket, once. */
+export const studioAddress = (ref: string, section: string): Promise<string> =>
+	request<{ url: string }>('POST', `/_console/projects/${ref}/studio`, { section }).then((answer) => answer.url)
+
 /** rollbackSite makes a deploy live. It is called once and never retried. */
 export const rollbackSite = (ref: string, number: number): Promise<Deploy> =>
 	request('POST', `/api/platform/projects/${ref}/site/rollback`, { number })

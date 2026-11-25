@@ -1,9 +1,10 @@
 // The project's menu: what each entry is called, where it goes, and that a
-// backend entry hands the browser to the server's Studio route.
+// backend entry is a page of the application with Studio inside it.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { menu, pagePath, studioPath } from './sections.ts'
+import { menu, pagePath } from './sections.ts'
+import { studioViews } from './studio.ts'
 
 const everySection = () => menu.flatMap((group) => group.sections)
 
@@ -24,17 +25,27 @@ test('the menu is the mockups: App and Backend, in that order', () => {
 	)
 })
 
-test('the backend entries are the server’s section names', () => {
-	// The hand-off takes these names and nothing else: the application keeps no
-	// Studio path of its own, so a name that is not one of the server's is a 400.
-	const server = new Set(['database', 'sql', 'policies', 'users', 'storage', 'functions', 'realtime'])
+test('every backend entry is a page of the application', () => {
+	const paths = new Set(studioViews.map((view) => view.path))
 	for (const section of everySection()) {
 		if (section.kind !== 'studio') continue
-		assert.ok(server.has(section.slug), `${section.label} asks for ${section.slug}, which the server does not know`)
+		assert.ok(paths.has(section.slug), `${section.label} goes to ${section.slug}, which is no page`)
 	}
 })
 
-test('an entry of ours is a route of the router, a backend one the server’s hand-off', () => {
+test('the backend entries are the server’s section names', () => {
+	// A ticket is asked for by name and the server knows these and no others, so
+	// a name that is not one of them would be a 400 on the page it opens.
+	const server = new Set(['database', 'sql', 'policies', 'users', 'storage', 'functions', 'realtime'])
+	for (const section of everySection()) {
+		if (section.kind !== 'studio') continue
+		const view = studioViews.find((one) => one.path === section.slug)
+		assert.ok(view !== undefined, `${section.label} has no view`)
+		assert.ok(server.has(view.section), `${section.label} asks for ${view.section}, which the server does not know`)
+	}
+})
+
+test('an entry of the application is a route of the router', () => {
 	const [overview, site, database] = everySection()
 	assert.ok(overview !== undefined && site !== undefined && database !== undefined)
 	assert.equal(overview.kind, 'page')
@@ -42,5 +53,5 @@ test('an entry of ours is a route of the router, a backend one the server’s ha
 	assert.equal(site.kind, 'page')
 	assert.equal(pagePath(ref, site), `/projects/${ref}/site`)
 	assert.equal(database.kind, 'studio')
-	assert.equal(studioPath(ref, database), `/projects/${ref}/studio?section=database`)
+	assert.equal(pagePath(ref, database), `/projects/${ref}/database`)
 })

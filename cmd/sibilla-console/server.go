@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -119,9 +120,16 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /access-tokens", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}/site", s.handleApp)
+	// A backend section is a page of the application too: the router owns its
+	// address, so a reload and a link both land on it.
+	mux.HandleFunc("GET /projects/{ref}/{section}", s.handleSection)
+	mux.HandleFunc("GET /projects/{ref}/{section}/{page}", s.handleSection)
 	mux.HandleFunc("GET /_console/session", s.handleSession)
 	mux.HandleFunc("POST /_console/sign-in", s.handleSignIn)
 	mux.HandleFunc("POST /_console/sign-out", s.handleSignOut)
+	// The address a section's frame loads, as JSON: the application asks for it
+	// and shows a refusal as it is.
+	mux.HandleFunc("POST /_console/projects/{ref}/studio", s.handleStudioSection)
 
 	// The application's own files, and the design system's.
 	mux.HandleFunc("GET /assets/{file...}", s.handleAsset)
@@ -187,6 +195,21 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- the application --------------------------------------------------------------
+
+// handleSection answers one of the backend sections, whose addresses are the
+// application's: anything else under a project is the console's own 404, so a
+// path of another kind never reaches the application's entry point.
+func (s *server) handleSection(w http.ResponseWriter, r *http.Request) {
+	path := r.PathValue("section")
+	if page := r.PathValue("page"); page != "" {
+		path += "/" + page
+	}
+	if !isASectionPage(path) {
+		s.handleNotFound(w, r)
+		return
+	}
+	s.handleApp(w, r)
+}
 
 // handleApp answers one of the application's pages with its entry point. The
 // routes above are the shapes a page has, so the API, the session routes, the
@@ -451,17 +474,138 @@ func (s *server) isSecure(r *http.Request) bool {
 
 // --- the Studio hand-off ----------------------------------------------------------
 
-// studioSections is the Studio page each section of the project's menu opens.
-// The paths are the ones self-hosted Studio answers, which are not the hosted
-// dashboard's.
-var studioSections = map[string]string{
-	"database":  "/project/default/editor",
-	"sql":       "/project/default/sql/new",
-	"policies":  "/project/default/database/policies",
-	"users":     "/project/default/auth/users",
-	"storage":   "/project/default/storage/files",
-	"functions": "/project/default/functions",
-	"realtime":  "/project/default/realtime/inspector",
+// studioSections is the seven pages of a project's backend, in the menu's order:
+// the name a ticket asks for, the Studio page it opens, and the console's address.
+var studioSections = []struct {
+	name   string
+	studio string
+	page   string
+}{
+	{"database", "/project/default/editor", "database"},
+	{"sql", "/project/default/sql/new", "database/sql"},
+	{"policies", "/project/default/database/policies", "database/policies"},
+	{"users", "/project/default/auth/users", "authentication"},
+	{"storage", "/project/default/storage/files", "storage"},
+	{"functions", "/project/default/functions", "functions"},
+	{"realtime", "/project/default/realtime/inspector", "realtime"},
+}
+
+// studioPage is the Studio page a section opens, and whether it is one.
+func studioPage(section string) (string, bool) {
+	for _, known := range studioSections {
+		if known.name == section {
+			return known.studio, true
+		}
+	}
+	return "", false
+}
+
+// isASectionPage says whether a path under a project is one of the application's
+// backend pages.
+func isASectionPage(path string) bool {
+	for _, known := range studioSections {
+		if known.page == path {
+			return true
+		}
+	}
+	return false
+}
+
+// sectionNames is the sections a refusal lists, as a sentence reads them.
+func sectionNames() string {
+	names := make([]string, len(studioSections))
+	for index, known := range studioSections {
+		names[index] = known.name
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// handleStudioSection answers the address a section's frame loads. The ticket is
+// asked for here and never kept: it works once, so every frame gets its own.
+func (s *server) handleStudioSection(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(r)
+	if !ok {
+		writeRefusal(w, http.StatusUnauthorized, "this console has no session: sign in again")
+		return
+	}
+	if !s.ownOrigin(r) {
+		s.logger.Printf("POST %s refused: the origin is not the console's", r.URL.Path)
+		writeRefusal(w, http.StatusForbidden, "this request does not come from the console's own page")
+		return
+	}
+	if !session.validCSRF(r.Header.Get(csrfHeader)) {
+		s.logger.Printf("POST %s refused: no forgery token", r.URL.Path)
+		writeRefusal(w, http.StatusForbidden, "this request carries no forgery token")
+		return
+	}
+	if contentType(r) != "application/json" {
+		writeRefusal(w, http.StatusBadRequest, `the Studio section takes a JSON body of {"section": "database"}`)
+		return
+	}
+	var body struct {
+		Section string `json:"section"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSignInBody)).Decode(&body); err != nil {
+		writeRefusal(w, http.StatusBadRequest, `the Studio section takes a JSON body of {"section": "database"}`)
+		return
+	}
+	studioPath, known := studioPage(body.Section)
+	if !known {
+		writeRefusal(w, http.StatusBadRequest,
+			"there is no Studio section called "+strconv.Quote(body.Section)+": the sections are "+sectionNames())
+		return
+	}
+
+	ref := r.PathValue("ref")
+	if !refShape.MatchString(ref) {
+		writeRefusal(w, http.StatusNotFound, "there is no project with that ref")
+		return
+	}
+	target, err := s.api.studioTicket(r.Context(), session.token, ref, studioPath)
+	if err != nil {
+		s.logger.Printf("open the Studio of %q: %v", ref, err)
+		var refused *apiError
+		switch {
+		case errors.As(err, &refused) && refused.unauthorized():
+			s.endSession(w, session)
+			writeRefusal(w, http.StatusUnauthorized, refused.Message)
+		case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
+			writeRefusal(w, http.StatusNotFound, refused.Message)
+		case errors.As(err, &refused) && refused.Status == http.StatusConflict:
+			writeRefusal(w, http.StatusConflict, refused.Message)
+		default:
+			writeRefusal(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	// The frame loads one address, and it is the project's own Studio host: an
+	// address anywhere else is a ticket handed to another site.
+	if !s.isStudioAddress(ref, target) {
+		s.logger.Printf("POST %s: the platform API answered %q, which is not the Studio of %s", r.URL.Path, target, ref)
+		writeRefusal(w, http.StatusBadGateway, "the platform API answered an address that is not this project's Studio")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": target})
+}
+
+// studioOrigin is the origin a project's Studio answers on: the platform's own
+// scheme and port, with the ref and studio in front of its host.
+func (s *server) studioOrigin(ref string) string {
+	platform, err := url.Parse(s.platform.String())
+	if err != nil {
+		return ""
+	}
+	return platform.Scheme + "://" + ref + ".studio." + platform.Host
+}
+
+// isStudioAddress says whether a ticket's address is on that project's Studio
+// host and nowhere else.
+func (s *server) isStudioAddress(ref, target string) bool {
+	parsed, err := url.Parse(target)
+	if err != nil {
+		return false
+	}
+	return parsed.Scheme+"://"+parsed.Host == s.studioOrigin(ref)
 }
 
 // handleStudio hands the browser to the project's Studio: the API makes a
@@ -473,10 +617,10 @@ func (s *server) handleStudio(w http.ResponseWriter, r *http.Request, session *s
 	back := "/projects/" + url.PathEscape(ref)
 	studioPath := ""
 	if raw := r.URL.Query().Get("section"); raw != "" {
-		known, ok := studioSections[raw]
+		known, ok := studioPage(raw)
 		if !ok {
 			s.writeSmallPage(w, r, http.StatusBadRequest, "Studio", "There is no Studio section called "+strconv.Quote(raw),
-				"The sections are database, sql, policies, users, storage, functions and realtime.", back, "Back to the project")
+				"The sections are "+sectionNames()+".", back, "Back to the project")
 			return
 		}
 		studioPath = known
@@ -500,7 +644,13 @@ func (s *server) handleStudio(w http.ResponseWriter, r *http.Request, session *s
 		}
 		return
 	}
-	// The address is the API's, not the user's: no open redirect.
+	// The address is the API's, not the user's: no open redirect to another host.
+	if !s.isStudioAddress(ref, target) {
+		s.logger.Printf("GET %s: the platform API answered %q, which is not the Studio of %s", r.URL.Path, target, ref)
+		s.writeSmallPage(w, r, http.StatusBadGateway, "Studio", "The Studio did not open",
+			"The platform API answered an address that is not this project's Studio.", back, "Back to the project")
+		return
+	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
