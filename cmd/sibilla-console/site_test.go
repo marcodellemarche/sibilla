@@ -38,6 +38,10 @@ func siteWithLive(t *testing.T) (*fakeAPI, http.Handler, *browser, string) {
 // aTime is when the fake's deploys were made.
 var aTime = time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC)
 
+// listedDeploys is how many deploys the API answers at most, which is the
+// application's own limit and the API's.
+const listedDeploys = 100
+
 func TestSiteIsRead(t *testing.T) {
 	fake, _, b, ref := siteFixture(t)
 	live := 2
@@ -66,6 +70,61 @@ func TestSiteIsRead(t *testing.T) {
 		}
 		if answer.Deploys[1].CreatedBy != nil {
 			t.Fatalf("the deploy with no creator names %q", *answer.Deploys[1].CreatedBy)
+		}
+	})
+
+	t.Run("a live deploy outside the listed ones still reaches the page", func(t *testing.T) {
+		// The API names a deploy that is not among the newest hundred it lists:
+		// the page's own words for that are its, but the number has to get there.
+		outside := 42
+		fake.deploySite(ref, &outside,
+			aDeploy(3, "ada@example.com", aTime, 1, 1),
+			aDeploy(2, "ada@example.com", aTime, 1, 1),
+		)
+		rec := b.json(http.MethodGet, "/api/platform/projects/"+ref+"/site", nil)
+		var answer fakeSite
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("the answer is not JSON: %v", err)
+		}
+		if answer.Live == nil || *answer.Live != 42 {
+			t.Fatalf("the answer names %v live, want 42", answer.Live)
+		}
+		for _, deploy := range answer.Deploys {
+			if deploy.Live {
+				t.Fatalf("deploy %d is marked live and none of the listed ones is", deploy.Number)
+			}
+		}
+	})
+
+	t.Run("a hundred deploys reach the page whole", func(t *testing.T) {
+		deploys := make([]fakeDeploy, 0, listedDeploys)
+		for number := listedDeploys; number >= 1; number-- {
+			deploys = append(deploys, aDeploy(number, "ada@example.com", aTime, 1, 1))
+		}
+		live := 1
+		fake.deploySite(ref, &live, deploys...)
+		rec := b.json(http.MethodGet, "/api/platform/projects/"+ref+"/site", nil)
+		var answer fakeSite
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("the answer is not JSON: %v", err)
+		}
+		if len(answer.Deploys) != listedDeploys {
+			t.Fatalf("the answer holds %d deploys, want %d", len(answer.Deploys), listedDeploys)
+		}
+		if answer.Deploys[0].Number != listedDeploys || answer.Deploys[listedDeploys-1].Number != 1 {
+			t.Fatalf("the answer is not newest first: %d ... %d", answer.Deploys[0].Number, answer.Deploys[listedDeploys-1].Number)
+		}
+	})
+
+	t.Run("nothing deployed reaches the page as an empty list", func(t *testing.T) {
+		fake.deploySite(ref, nil)
+		rec := b.json(http.MethodGet, "/api/platform/projects/"+ref+"/site", nil)
+		var answer fakeSite
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("the answer is not JSON: %v", err)
+		}
+		if answer.Live != nil || len(answer.Deploys) != 0 {
+			t.Fatalf("the answer names %v live with %d deploys", answer.Live, len(answer.Deploys))
 		}
 	})
 
