@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
 import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Frame, type Page } from 'playwright'
-import { ensureChromium } from '../src/browser.ts'
+import { countNetworkChanges, ensureChromium, visit } from '../src/browser.ts'
 import { signInWithMagicLink } from '../src/clients.ts'
 import { Browser as HTTPClient, consoleCredentials, signIn as signInThroughHTTP } from '../src/console.ts'
 import { repoRoot, suiteContext } from '../src/env.ts'
@@ -68,6 +68,10 @@ const requests: string[] = []
 const errors: string[] = []
 const frameErrors: string[] = []
 const notices: string[] = []
+// networkChanges is how many requests the host's own network took away so far, and
+// settledChanges how many when a frame last reached its page.
+let networkChanges: () => number
+let settledChanges = 0
 
 before(async () => {
 	ensureChromium()
@@ -85,6 +89,7 @@ before(async () => {
 		}
 		void route.abort()
 	})
+	networkChanges = countNetworkChanges(context)
 	page = await context.newPage()
 	watch(page)
 })
@@ -116,25 +121,30 @@ function watch(one: Page): void {
 
 // signIn signs the page in through the form, or finds it already signed in.
 async function signIn(): Promise<void> {
-	await page.goto(`${platform.consolePublicUrl}/sign-in`)
+	await visit(page, `${platform.consolePublicUrl}/sign-in`)
 	const form = page.locator('#email')
 	await form.or(page.locator('h1:has-text("Projects")')).first().waitFor({ state: 'visible', timeout: 60_000 })
-	// A session sends the sign-in page on to the projects, which can happen while
-	// the form is still there: the form is what says nobody is signed in.
 	if (!(await form.isVisible())) {
 		await page.waitForSelector('h1:has-text("Projects")', { timeout: 60_000 })
 		return
 	}
 	await page.fill('#email', credentials.email)
-	await page.fill('#password', credentials.password)
-	await page.click('button[type="submit"]')
-	await page.waitForSelector('h1:has-text("Projects")', { timeout: 60_000 })
+	const projects = page.locator('h1:has-text("Projects")')
+	for (;;) {
+		const lost = networkChanges()
+		await page.fill('#password', credentials.password)
+		await page.click('button[type="submit"]')
+		await projects.or(page.locator('.notice-danger')).first().waitFor({ timeout: 60_000 })
+		if (networkChanges() === lost || (await projects.isVisible())) break
+		console.log("   > the host's network changed and the sign-in was lost: sending it again")
+	}
+	await projects.waitFor({ timeout: 60_000 })
 }
 
 // openSection opens one of the console's backend pages and answers the frame it
 // put Studio in, once Studio has reached the page asked for.
 async function openSection(one: Section): Promise<Frame> {
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 	return await frameOf(page, one.studio, one.studioTitle)
 }
@@ -145,7 +155,14 @@ async function openSection(one: Section): Promise<Frame> {
 async function frameOf(one: Page, studio: string, title: string): Promise<Frame> {
 	const deadline = Date.now() + 120_000
 	let seen = { path: '', title: '', text: '' }
+	let opened = Date.now()
 	while (Date.now() < deadline) {
+		if (networkChanges() > settledChanges && Date.now() - opened > 8_000) {
+			console.log(`   > the host's network changed and the page lost ${networkChanges() - settledChanges} request(s): reloading the frame`)
+			settledChanges = networkChanges()
+			opened = Date.now()
+			await one.click('.section-actions button:has-text("Reload")')
+		}
 		// The handle is read again every round: a frame that follows the ticket's
 		// redirect is a document of its own, and its address changes with it.
 		const element = await one.$('iframe.studio-iframe')
@@ -158,7 +175,10 @@ async function frameOf(one: Page, studio: string, title: string): Promise<Frame>
 			// Studio's title is the page's own name, the thing open inside it and the
 			// project, and a page still starting says only the product: what is open
 			// is remembered between frames, so the name is looked for anywhere in it.
-			if (found.path.startsWith(studio) && (found.title.includes(title) || found.text.includes(title))) return frame
+			if (found.path.startsWith(studio) && (found.title.includes(title) || found.text.includes(title))) {
+				settledChanges = networkChanges()
+				return frame
+			}
 		}
 		await one.waitForTimeout(500)
 	}
@@ -361,7 +381,7 @@ test('a table the migration made is listed and opened in the frame, with its row
 
 test('the tabs of Database are three pages of the console, and each opens a working frame', async () => {
 	await signIn()
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 	await frameOf(page, '/project/default/editor', 'Table Editor')
 	assert.deepEqual(
@@ -382,7 +402,7 @@ test('the tabs of Database are three pages of the console, and each opens a work
 
 test('back and forward go through the console’s pages, each time with a working frame', async () => {
 	await signIn()
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 	await frameOf(page, '/project/default/editor', 'Table Editor')
 
@@ -412,7 +432,7 @@ test('back and forward go through the console’s pages, each time with a workin
 
 test('the menu marks the section that is open, and every backend entry is a link of the application', async () => {
 	await signIn()
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/storage`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/storage`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 	await page.waitForSelector('.menu-entry[aria-current="page"]', { timeout: 30_000 })
 	const current = await page.$$eval('.menu-entry[aria-current="page"]', (all) => all.map((each) => each.textContent?.trim()))
@@ -427,7 +447,7 @@ test('a project that comes up opens its Database page by itself', async () => {
 	const ref = await aComingProject(`sections-${Date.now()}`)
 	try {
 		await signIn()
-		await page.goto(`${platform.consolePublicUrl}/projects/${ref}/database`)
+		await visit(page, `${platform.consolePublicUrl}/projects/${ref}/database`)
 		// While it is not healthy the page says so, keeps polling, and has no frame.
 		await page.waitForSelector('.notice-info:has-text("healthy")', { timeout: 60_000 })
 		assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame was put over a project that is not healthy')
@@ -454,7 +474,7 @@ test('a project that comes up opens its Database page by itself', async () => {
 
 test('Open in Studio is the whole Studio, in a tab of its own', async () => {
 	await signIn()
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 	const [tab] = await Promise.all([context.waitForEvent('page'), page.click('a:has-text("Open in Studio")')])
 	try {
@@ -504,7 +524,7 @@ test('a refused ticket is the API’s message and a way to try again', async () 
 		}),
 	)
 	try {
-		await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+		await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 		await page.waitForSelector('.notice-danger', { timeout: 60_000 })
 		assert.match(
 			(await page.textContent('.notice-danger')) ?? '',
@@ -529,7 +549,7 @@ test('a frame that never answers says so, with the two ways out', async () => {
 		// Never continued: the frame is loading for as long as the test runs.
 	})
 	try {
-		await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+		await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 		await page.waitForSelector('.notice-warning:has-text("did not answer")', { timeout: 90_000 })
 		assert.equal(await page.locator('.notice-warning button:has-text("Reload")').count(), 1, 'the notice offers no Reload')
 		assert.equal(await page.locator('.notice-warning a:has-text("open it in Studio")').count(), 1, 'the notice offers no way to Studio')
@@ -540,14 +560,14 @@ test('a frame that never answers says so, with the two ways out', async () => {
 
 test('signing out closes the frame', async () => {
 	await signIn()
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 	await frameOf(page, '/project/default/editor', 'Table Editor')
 
 	await page.click('.sidebar-account button:has-text("Sign out")')
 	await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
 	// The page that framed Studio is gone with the session.
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForURL(/\/sign-in\?next=/, { timeout: 30_000 })
 	assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame survived the sign-out')
 })
@@ -631,7 +651,7 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		// Every one of the seven pages is a page of the console that does not
 		// scroll sideways at this width.
 		for (const one of pages) {
-			await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
+			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 			await noSidewaysScroll(`${one.page} at 390 px`)
 			const box = await page.locator('iframe.studio-iframe').boundingBox()
@@ -650,7 +670,7 @@ test('every page is shot at both widths, and the run reached no host but the con
 	for (const one of pages) {
 		for (const width of [1440, 390]) {
 			await page.setViewportSize({ width, height: 900 })
-			await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
+			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 			await frameOf(page, one.studio, one.studioTitle)
 			await noSidewaysScroll(`${one.page} at ${width} px`)

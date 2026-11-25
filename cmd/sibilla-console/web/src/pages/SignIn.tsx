@@ -23,6 +23,9 @@ export function SignInPage(): ReactNode {
 		return <Navigate to={next} replace />
 	}
 
+	// Until the answer is in, nobody knows whether the form is needed.
+	if (loading) return <p className="shell-main muted">Loading…</p>
+
 	// A console that cannot be asked is not a console nobody signed in to: saying
 	// so is the difference between "sign in again" and "the platform is down".
 	if (unreachable !== null) {
