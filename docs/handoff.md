@@ -8,11 +8,21 @@ A copy of Notes runs there since 2026-11-25, with Marco's yes, for trying, with 
 
 On the server: nginx and Notes Master are off (dump in `~/backups/notes-master/`), cv-studio, Hermes, opencode and the Cloudflare tunnel work. Tailscale keeps 443 on `tailscale0` (a rule in `nat PREROUTING`). `ntfy` over the tailnet was broken before: `tailscale serve` is set for the old machine name. The host is Ubuntu 20.04 on cgroup v1. Longruns and `env-up` do not go on that server any more: 5432 and the memory are the platform's. Remote commands go through `bash -s`, its login shell is zsh.
 
-Do next:
+## Where the session of 2026-11-25 stopped (read this first)
 
-1. Task 041 is merged. Its pushed branch is the old history with a 15 MB binary in it (`origin/task/041-console-shell`): it can go, with Marco's yes. The frame test failed because the console's policy refuses a `style` attribute: the test's iframe stayed at 300 by 150 and Studio showed its phone layout.
-2. Tasks 042 and 043 are merged. 044 is the last of milestone 4, brief in `docs/tasks/`, worktree `.worktrees/console`, pi sessions `sib-04N`, files in `.cache/runs/`. The upgrade of an install comes before the new console can reach the server.
-   A Docker network made or removed on this machine (any other project's tests) makes Chromium drop its requests (`ERR_NETWORK_CHANGED`): `console-studio.test.ts` recognises it, the other browser files do not yet.
+Tasks 041 to 044 are merged and pushed, each with a from scratch `make e2e` of the planner's. Task 044 was finished in the night of 2026-11-25: what its review found is in the implementer table of `status.md`.
+
+In progress: 047 (a throwaway server in a container, `make box-*`) and 048 (`install.sh --upgrade`) on the worktree `.worktrees/upgrade`, decision 0022 there; 049 (the database backup spike) on `.worktrees/backup`. Sessions `sib-04N`.
+
+Backups, found on 2026-11-25 with the keys (a throwaway bucket `sibilla-spike-backup`, scripts in `.cache/backup-spike/`, `with-keys.sh` runs a command with the keys in its environment and prints nothing): the keys see all the buckets of Marco's account (35), so they must not go on a server as they are; the gateway ignores `If-None-Match`; restic works (100 MB in 30 s, 0 bytes for no change, 0.7 MB for one byte changed in a 100 MB file, a restore in 1 minute, identical).
+
+How to run things: pi with `bash ~/sibilla/.cache/logs/run-pi.sh <worktree> <timeout> <log> -p --model model-b --thinking high --session-id sib-0NN @<brief> </dev/null`, as a background task (a `nohup` dies with the shell). Files in `.cache/runs/` (a reboot empties `/tmp`, and the PC went down twice). `env -u LD_LIBRARY_PATH` before anything that starts Chromium. One browser test file against a kept project: `.worktrees/console/.cache/043/one2.sh` shows how (set the project's ref).
+
+A Docker network made or removed on this machine, by any other project's tests, makes Chromium drop its requests (`ERR_NETWORK_CHANGED`): the Studio frames stay on the title "Supabase". `e2e/src/browser.ts` has `visit` and `countNetworkChanges`; only the newer browser files use them.
+
+After milestone 4, in Marco's order (2026-11-25): first upgrading an install to a newer bundle, then backups with a tested restore, then the real Notes. Backups go to the S3 provider S3, endpoint `s3.example.com`; the bucket does not exist, Marco wants us to create it. The keys (access key, then secret key, one per line) are on Marco's PC in `~/.local/state/sibilla/s3-credentials`, 0600, to be used without reading or printing them; nothing is on the test server and they were never tried. Today everything a project keeps is on the server's disk: the database, and the Storage files too (`STORAGE_BACKEND=file`, seen on the server).
+
+What Marco asked of backups on 2026-11-25: as continuous as possible, and differential, so that a day with no change uploads nothing and a changed comma uploads little more than a comma. Seen so far, to be researched in a decision and a spike, nothing decided: the pinned `supabase/postgres:17.6.1.136` has `pg_basebackup` and `pg_combinebackup` (Postgres 17 does incremental base backups, which need `summarize_wal`), `wal_level = logical`, and a leftover `/etc/postgresql-custom/wal-g.conf` with no `wal-g` binary, and neither pgBackRest nor restic. Candidates: continuous WAL plus Postgres 17 incrementals through a receiver of ours outside the image; pgBackRest or WAL-G in a container of their own; a deduplicating and encrypting tool such as restic or kopia for the Storage files, the platform database and the secrets. The image is never modified. Encryption before upload, with a key kept off the server, was proposed and not answered; so were 7 daily and 4 weekly copies.
 
 Marco's preferences met today: no VM on the PC (it is loaded, the check moved to the test server), explain names before using them, the PC may suspend and cut a local pi run.
 
