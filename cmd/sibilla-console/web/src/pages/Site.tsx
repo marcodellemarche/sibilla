@@ -18,7 +18,7 @@ import { CopyButton, Notice, Status } from '../components/ui.tsx'
 export function SitePage(): ReactNode {
 	const { ref = '' } = useParams()
 	if (!isARef(ref)) return <UnknownProjectPage />
-	return <SiteView ref={ref} />
+	return <SiteView key={ref} ref={ref} />
 }
 
 function SiteView({ ref }: { ref: string }): ReactNode {

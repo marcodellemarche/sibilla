@@ -2,12 +2,13 @@
 // follows: no session, no page.
 
 import type { ReactNode } from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router'
+import { Navigate, useLocation, type RouteObject } from 'react-router'
 import { useSession } from './session.tsx'
 import { SignInPage } from './pages/SignIn.tsx'
 import { ProjectsPage } from './pages/Projects.tsx'
 import { OverviewPage } from './pages/Overview.tsx'
 import { SitePage } from './pages/Site.tsx'
+import { SettingsPage } from './pages/Settings.tsx'
 import { StudioPage } from './pages/Studio.tsx'
 import { studioViews } from './studio.ts'
 import { AccessTokensPage } from './pages/AccessTokens.tsx'
@@ -27,74 +28,27 @@ function RequireSession({ children }: { children: ReactNode }): ReactNode {
 	return children
 }
 
-export function App(): ReactNode {
-	return (
-		<Routes>
-			<Route path="/sign-in" element={<SignInPage />} />
-			<Route path="/" element={<Navigate to="/projects" replace />} />
-			<Route
-				path="/projects"
-				element={
-					<RequireSession>
-						<ProjectsPage />
-					</RequireSession>
-				}
-			/>
-			<Route
-				path="/projects/:ref"
-				element={
-					<RequireSession>
-						<OverviewPage />
-					</RequireSession>
-				}
-			/>
-			<Route
-				path="/projects/:ref/site"
-				element={
-					<RequireSession>
-						<SitePage />
-					</RequireSession>
-				}
-			/>
-			{/* The backend sections: each is its own page, so the browser's back and
-			    forward go through the console and never through a spent ticket. */}
-			{studioViews.map((view) => (
-				<Route
-					key={view.path}
-					path={`/projects/:ref/${view.path}`}
-					element={
-						<RequireSession>
-							<StudioPage section={view.section} />
-						</RequireSession>
-					}
-				/>
-			))}
-			<Route
-				path="/access-tokens"
-				element={
-					<RequireSession>
-						<AccessTokensPage />
-					</RequireSession>
-				}
-			/>
-			{/* A project's own address with anything after it is a page that does
-			    not exist, not a project that does not: the ref is still a project's. */}
-			<Route
-				path="/projects/:ref/*"
-				element={
-					<RequireSession>
-						<NotFoundPage />
-					</RequireSession>
-				}
-			/>
-			<Route
-				path="*"
-				element={
-					<RequireSession>
-						<NotFoundPage />
-					</RequireSession>
-				}
-			/>
-		</Routes>
-	)
+/** guarded is a page of the console, which nobody without a session sees. */
+function guarded(element: ReactNode): ReactNode {
+	return <RequireSession>{element}</RequireSession>
 }
+
+export const routes: RouteObject[] = [
+	{ path: '/sign-in', element: <SignInPage /> },
+	{ path: '/', element: <Navigate to="/projects" replace /> },
+	{ path: '/projects', element: guarded(<ProjectsPage />) },
+	{ path: '/projects/:ref', element: guarded(<OverviewPage />) },
+	{ path: '/projects/:ref/site', element: guarded(<SitePage />) },
+	{ path: '/projects/:ref/settings', element: guarded(<SettingsPage />) },
+	// The backend sections: each is its own page, so the browser's back and
+	// forward go through the console and never through a spent ticket.
+	...studioViews.map((view) => ({
+		path: `/projects/:ref/${view.path}`,
+		element: guarded(<StudioPage section={view.section} />),
+	})),
+	{ path: '/access-tokens', element: guarded(<AccessTokensPage />) },
+	// A project's own address with anything after it is a page that does not
+	// exist, not a project that does not: the ref is still a project's.
+	{ path: '/projects/:ref/*', element: guarded(<NotFoundPage />) },
+	{ path: '*', element: guarded(<NotFoundPage />) },
+]

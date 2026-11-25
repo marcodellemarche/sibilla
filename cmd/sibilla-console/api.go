@@ -138,3 +138,20 @@ func (c *client) studioTicket(ctx context.Context, token, ref, studioPath string
 	}
 	return answer.URL, nil
 }
+
+// secretKey is one project's secret key, read from the keys route with
+// reveal=true: the API answers the whole list and the console keeps the one key
+// and drops the rest, so nothing else of the list reaches the browser.
+func (c *client) secretKey(ctx context.Context, token, ref string) (string, error) {
+	var keys []key
+	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref)+"/api-keys?reveal=true", token, nil, &keys)
+	if err != nil {
+		return "", err
+	}
+	for _, one := range keys {
+		if one.Type == "secret" && one.APIKey != nil && *one.APIKey != "" {
+			return *one.APIKey, nil
+		}
+	}
+	return "", fmt.Errorf("the platform API answered no secret key for %s", ref)
+}

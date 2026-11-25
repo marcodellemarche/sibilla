@@ -10,10 +10,10 @@ const everySection = () => menu.flatMap((group) => group.sections)
 
 const ref = 'kxwqnbrmtzvphlgdacfe'
 
-test('the menu is the mockups: App and Backend, in that order', () => {
+test('the menu is the mockups: App, Backend and Project, in that order', () => {
 	assert.deepEqual(
 		menu.map((group) => group.label),
-		['App', 'Backend'],
+		['App', 'Backend', 'Project'],
 	)
 	assert.deepEqual(
 		menu[0]?.sections.map((section) => section.label),
@@ -23,6 +23,17 @@ test('the menu is the mockups: App and Backend, in that order', () => {
 		menu[1]?.sections.map((section) => section.label),
 		['Database', 'Authentication', 'Storage', 'Functions', 'Realtime'],
 	)
+	assert.deepEqual(
+		menu[2]?.sections.map((section) => section.label),
+		['Settings'],
+	)
+})
+
+test('Settings is a page of the application, and the only entry of its group', () => {
+	const settings = menu[2]?.sections[0]
+	assert.ok(settings !== undefined)
+	assert.equal(settings.kind, 'page')
+	assert.equal(pagePath(ref, settings), `/projects/${ref}/settings`)
 })
 
 test('every backend entry is a page of the application', () => {

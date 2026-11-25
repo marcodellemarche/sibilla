@@ -3,7 +3,7 @@
 // folds behind one button.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router'
 import { healthy } from '../status.ts'
 import { menu, pagePath, type Section } from '../sections.ts'
 import { useProjects, useProject } from '../queries.ts'
@@ -14,12 +14,13 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 	const { session, signOut, signOutError } = useSession()
 	const navigate = useNavigate()
 	const listed = useProjects()
+	const { pathname } = useLocation()
 	const [menuOpen, setMenuOpen] = useState(false)
 
 	// A new page starts with the menu folded, which is how it opens on a phone.
 	useEffect(() => {
 		setMenuOpen(false)
-	}, [projectRef])
+	}, [pathname])
 
 	async function leave(): Promise<void> {
 		if (await signOut()) navigate('/sign-in', { replace: true })
@@ -160,6 +161,7 @@ const icons: Record<string, string> = {
 	storage: 'M2 4 H6 L8 6 H14 V13 H2 Z',
 	functions: 'M6 3 L2 8 L6 13 M10 3 L14 8 L10 13',
 	realtime: 'M9 1 L3 9 H8 L7 15 L13 7 H8 Z',
+	settings: 'M2 5 H14 M2 11 H14 M5 3.5 A1.5 1.5 0 1 0 5 6.5 A1.5 1.5 0 1 0 5 3.5 M11 9.5 A1.5 1.5 0 1 0 11 12.5 A1.5 1.5 0 1 0 11 9.5',
 }
 
 function MenuEntry({ section, ref, usable }: { section: Section; ref: string; usable: boolean }): ReactNode {

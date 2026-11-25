@@ -2,7 +2,7 @@
 // through the platform API, then the tests, then the project goes away again.
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureChromium } from './src/browser.ts'
@@ -37,6 +37,9 @@ const testFiles = [
 	'test/console-site.test.ts',
 	'test/studio-frame.test.ts',
 	'test/realtime.test.ts',
+	// Last: the first changes the project's sign-in addresses, the second makes projects of its own.
+	'test/console-settings.test.ts',
+	'test/console-exit.test.ts',
 ]
 
 function note(message: string): void {
@@ -51,6 +54,15 @@ function buildCLI(): void {
 		throw new Error(`make cli exited ${built.status}:\n${built.stdout ?? ''}${built.stderr ?? ''}`)
 	}
 	if (!existsSync(sibillaPath)) throw new Error(`make cli wrote no binary at ${sibillaPath}`)
+}
+
+// everyFileRuns refuses a test file the list above does not name: it would never run.
+function everyFileRuns(): void {
+	const missing = readdirSync(join(e2eRoot, 'test'))
+		.filter((file) => file.endsWith('.test.ts'))
+		.map((file) => `test/${file}`)
+		.filter((file) => !testFiles.includes(file))
+	if (missing.length > 0) throw new Error(`run.ts does not name ${missing.join(', ')}`)
 }
 
 function projectName(): string {
@@ -137,6 +149,7 @@ function summarise(results: fileResult[]): number {
 let running: ChildProcess | null = null
 
 async function main(): Promise<number> {
+	everyFileRuns()
 	const platform = target()
 	const name = projectName()
 	let ref: string | null = null

@@ -1,10 +1,10 @@
-// A project's overview: its status, its site, the key an app is configured with,
-// the commands that carry it, and the way to delete it.
+// A project's overview: its status, its site, the key an app is configured with
+// and the commands that carry it. Deleting is on the settings page.
 
-import { useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, deleteProject, projectKeys, projectSite, publishableKey } from '../api.ts'
+import type { ReactNode } from 'react'
+import { Link, useParams } from 'react-router'
+import { useQuery } from '@tanstack/react-query'
+import { ApiError, projectKeys, projectSite, publishableKey } from '../api.ts'
 import { formatSize, relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
 import { isARef } from '../ref.ts'
@@ -16,14 +16,14 @@ import { serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
-import { CopyButton, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
+import { CopyButton, Notice, PageHeader, Status } from '../components/ui.tsx'
 
 export function OverviewPage(): ReactNode {
 	const { ref = '' } = useParams()
 	// A segment that is not a ref is not a project's page, and no request is sent
 	// for it: the proxy would only refuse the path.
 	if (!isARef(ref)) return <UnknownProjectPage />
-	return <Overview ref={ref} />
+	return <Overview key={ref} ref={ref} />
 }
 
 function Overview({ ref }: { ref: string }): ReactNode {
@@ -33,7 +33,6 @@ function Overview({ ref }: { ref: string }): ReactNode {
 
 	const keys = useQuery({ queryKey: ['keys', ref], queryFn: () => projectKeys(ref), enabled: healthy(status), retry: false })
 	const site = useQuery({ queryKey: ['site', ref], queryFn: () => projectSite(ref), enabled: healthy(status), retry: false })
-	const [deleting, setDeleting] = useState(false)
 	useTitle(shown.data?.name ?? 'Project')
 
 	if (shown.isPending) {
@@ -173,17 +172,6 @@ function Overview({ ref }: { ref: string }): ReactNode {
 				</div>
 			</section>
 
-			<section className="card">
-				<div className="card-header">
-					<h2>Delete this project</h2>
-				</div>
-				<p className="muted">The project and everything in it is removed. This cannot be undone.</p>
-				<button type="button" className="button button-danger" onClick={() => setDeleting(true)}>
-					Delete {project.name}
-				</button>
-			</section>
-
-			{deleting && <DeleteDialog project={project.name} ref={project.ref} onClose={() => setDeleting(false)} />}
 		</Shell>
 	)
 }
@@ -221,57 +209,5 @@ function RidgeHeader({
 				</a>
 			)}
 		</header>
-	)
-}
-
-function DeleteDialog({ project, ref, onClose }: { project: string; ref: string; onClose: () => void }): ReactNode {
-	const navigate = useNavigate()
-	const client = useQueryClient()
-	const [typed, setTyped] = useState('')
-	const [error, setError] = useState<string | null>(null)
-	const [busy, setBusy] = useState(false)
-
-	async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
-		event.preventDefault()
-		setBusy(true)
-		setError(null)
-		try {
-			await deleteProject(ref)
-			await client.invalidateQueries({ queryKey: ['projects'] })
-			navigate('/projects')
-		} catch (failure) {
-			setError(failure instanceof ApiError ? failure.message : 'the project could not be deleted')
-			setBusy(false)
-		}
-	}
-
-	return (
-		<Dialog title={`Delete ${project}?`} onClose={onClose}>
-			{error !== null && <Notice kind="danger">{error}</Notice>}
-			<form onSubmit={(event) => void submit(event)}>
-				<p>
-					The project <span className="mono">{ref}</span> and everything in it is removed. This cannot be undone.
-				</p>
-				<div className="field">
-					<label htmlFor="confirm-name">Type {project} to confirm</label>
-					<input
-						id="confirm-name"
-						name="name"
-						type="text"
-						autoComplete="off"
-						value={typed}
-						onChange={(event) => setTyped(event.target.value)}
-					/>
-				</div>
-				<div className="dialog-actions">
-					<button type="button" className="button button-secondary" onClick={onClose}>
-						Keep it
-					</button>
-					<button type="submit" className="button button-danger" disabled={busy || typed !== project}>
-						{busy ? 'Deleting' : `Delete ${project}`}
-					</button>
-				</div>
-			</form>
-		</Dialog>
 	)
 }

@@ -660,6 +660,12 @@ td.when {
 	margin-top: var(--sib-space-6);
 }
 
+/* The card's own gap is the space between its parts. */
+.card > .field,
+.card > p:last-child {
+	margin-bottom: 0;
+}
+
 .card > .button,
 .card > .notice {
 	align-self: flex-start;
@@ -937,7 +943,9 @@ dialog.dialog::backdrop {
 
 	.menu-entry,
 	.switcher-face,
-	.button {
+	.button,
+	.field input,
+	.field select {
 		min-height: var(--sib-space-12);
 	}
 
@@ -1108,4 +1116,112 @@ dialog.dialog::backdrop {
 	.section-tab {
 		min-height: var(--sib-space-12);
 	}
+}
+
+/* --- settings ----------------------------------------------------------------- */
+
+/* A key: what it is called and its value on the left, what a person does with it
+   on the right, so the button stays where the eye looks for it. */
+.key-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--sib-space-3);
+	padding-top: var(--sib-space-4);
+	border-top: 1px solid var(--sib-border);
+}
+
+.key-text {
+	display: flex;
+	flex: 1 1 20rem;
+	flex-direction: column;
+	gap: var(--sib-space-1);
+	min-width: 0;
+}
+
+.key-row:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+
+.key-text h3 {
+	margin: 0;
+	font-size: var(--sib-text-sm);
+	font-weight: var(--sib-weight-bold);
+}
+
+.key-text p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.key-note {
+	max-width: 46rem;
+}
+
+.key-actions {
+	display: flex;
+	gap: var(--sib-space-2);
+}
+
+/* A secret: its name, when it was written, and the way to remove it. */
+.secret-list {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.secret-list li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sib-space-2) var(--sib-space-4);
+	padding: var(--sib-space-3) 0;
+	border-top: 1px solid var(--sib-border);
+}
+
+.secret-list li:first-child {
+	border-top: 0;
+	padding-top: 0;
+}
+
+.secret-name {
+	flex: 1 1 12rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: var(--sib-text-sm);
+}
+
+.secret-list .when {
+	font-size: var(--sib-text-xs);
+	white-space: nowrap;
+}
+
+/* A field nobody can write in does not look like one. */
+.field input:read-only {
+	color: var(--sib-muted);
+	border-color: var(--sib-border);
+}
+
+/* The delete is the one card that says what it takes with it, so it is drawn
+   with the color of what it destroys. */
+.card-danger {
+	border-color: var(--sib-danger);
+}
+
+/* The textarea of the sign-in addresses and of a secret's value: as tall as the
+   rows it is given, and the same border as an input. */
+.field textarea {
+	font-family: inherit;
+	font-size: var(--sib-text-sm);
+	padding: var(--sib-space-2);
+	background: var(--sib-bg);
+	color: var(--sib-text);
+	border: 1px solid var(--sib-control);
+	border-radius: var(--sib-radius-sm);
+	resize: vertical;
 }

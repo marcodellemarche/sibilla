@@ -120,6 +120,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /access-tokens", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}/site", s.handleApp)
+	mux.HandleFunc("GET /projects/{ref}/settings", s.handleApp)
 	// A backend section is a page of the application too: the router owns its
 	// address, so a reload and a link both land on it.
 	mux.HandleFunc("GET /projects/{ref}/{section}", s.handleSection)
@@ -130,6 +131,9 @@ func (s *server) routes() http.Handler {
 	// The address a section's frame loads, as JSON: the application asks for it
 	// and shows a refusal as it is.
 	mux.HandleFunc("POST /_console/projects/{ref}/studio", s.handleStudioSection)
+	// The one answer a project's secret key is ever in: asked for by Reveal, and
+	// kept by the component that asked.
+	mux.HandleFunc("POST /_console/projects/{ref}/secret-key", s.handleSecretKey)
 
 	// The application's own files, and the design system's.
 	mux.HandleFunc("GET /assets/{file...}", s.handleAsset)
@@ -501,7 +505,7 @@ func studioPage(section string) (string, bool) {
 }
 
 // isASectionPage says whether a path under a project is one of the application's
-// backend pages.
+// backend pages: the settings are the application's own route, above.
 func isASectionPage(path string) bool {
 	for _, known := range studioSections {
 		if known.page == path {

@@ -32,6 +32,10 @@ export const menu: MenuGroup[] = [
 			{ label: 'Realtime', slug: 'realtime', kind: 'studio' },
 		],
 	},
+	{
+		label: 'Project',
+		sections: [{ label: 'Settings', slug: 'settings', kind: 'page' }],
+	},
 ]
 
 /** pagePath is the address of a section of one project. */
