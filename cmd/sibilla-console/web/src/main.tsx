@@ -2,9 +2,10 @@
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router'
+import { createBrowserRouter } from 'react-router'
+import { RouterProvider } from 'react-router/dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { App } from './App.tsx'
+import { routes } from './App.tsx'
 import { SessionProvider } from './session.tsx'
 import './styles/tokens.ts'
 import './styles/app.css'
@@ -23,14 +24,16 @@ const queries = new QueryClient({
 const root = document.getElementById('root')
 if (root === null) throw new Error('the page has no root element')
 
+// A data router, not a `<BrowserRouter>`: the sign-in addresses ask before they
+// are left unsaved, and a blocker only works inside one.
+const router = createBrowserRouter(routes)
+
 createRoot(root).render(
 	<StrictMode>
 		<QueryClientProvider client={queries}>
-			<BrowserRouter>
-				<SessionProvider>
-					<App />
-				</SessionProvider>
-			</BrowserRouter>
+			<SessionProvider>
+				<RouterProvider router={router} />
+			</SessionProvider>
 		</QueryClientProvider>
 	</StrictMode>,
 )

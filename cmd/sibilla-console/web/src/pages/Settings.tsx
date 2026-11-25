@@ -375,7 +375,10 @@ function FunctionSecrets({ ref }: { ref: string }): ReactNode {
 					ref={ref}
 					name={removing.name}
 					onClose={() => setRemoving(null)}
-					onRemoved={() => setRemoving(null)}
+					onRemoved={() => {
+						setRemoving(null)
+						setWritten(null)
+					}}
 				/>
 			)}
 		</section>
