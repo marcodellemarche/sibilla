@@ -28,10 +28,13 @@ There is no sign-up: an administrator runs `sibilla-api admin bootstrap`, which 
 | `POST /_console/sign-in` | 200 with the same body; the API's own message for a refused one; 403 for another origin or a body that is not JSON |
 | `POST /_console/sign-out` | 200, the token revoked; 403 without the forgery token or from another origin |
 | `POST /_console/projects/{ref}/studio` | 200 with `url`, the address a section's frame loads, `no-store`; the API's own message and status for a refused one (409, 404, 502); 502 when the address is not on that project's Studio host |
+| `POST /_console/projects/{ref}/secret-key` | 200 with `api_key` and nothing else, `no-store`; 401 without a session, 403 without the forgery token or from another origin, the API's own message and status for a refused project (404, 409, 502) |
 | `/api/v1/organizations` | `GET`, forwarded |
 | `/api/v1/projects` | `GET` and `POST`, forwarded |
 | `/api/v1/projects/{ref}` | `GET` and `DELETE`, forwarded |
 | `/api/v1/projects/{ref}/api-keys` | `GET`, forwarded, with `reveal=true` kept and every other argument dropped |
+| `/api/v1/projects/{ref}/config/auth` | `GET` and `PATCH`, forwarded |
+| `/api/v1/projects/{ref}/secrets` | `GET`, `POST` and `DELETE`, forwarded |
 | `/api/platform/projects/{ref}/site` | `GET`, forwarded |
 | `/api/platform/projects/{ref}/site/rollback` | `POST`, forwarded |
 | `/api/platform/access-tokens` | `GET` and `POST`, forwarded |
@@ -41,7 +44,9 @@ Nothing else is forwarded, whatever it is. The list is checked against the **esc
 
 The session's token is added server side, so the browser never sees it: no cookie goes to the API and no header of its answer comes back but the content type. Bodies are bounded (64 KiB in, 4 MiB out), and an answer over the bound is a 502. A 401 of the API ends the session.
 
-**The secret keys never reach the browser.** `reveal=true` answers the publishable key and the secret one in the same body, so the console keeps only the publishable keys and the legacy `anon` one, and drops everything else: it is an allow list, so a key type the API grows later does not reach the browser by being unknown. An element without a name or without a type, and a body that is not the list, are a 502, never something passed through.
+**The secret keys never reach the browser on the keys route.** `reveal=true` answers the publishable key and the secret one in the same body, so the console keeps only the publishable keys and the legacy `anon` one, and drops everything else: it is an allow list, so a key type the API grows later does not reach the browser by being unknown. An element without a name or without a type, and a body that is not the list, are a 502, never something passed through.
+
+The secret key has a route of its own, `POST /_console/projects/{ref}/secret-key`, which a page asks for when a person presses Reveal. It is checked like a write (the session, the session's forgery token and the console's own `Origin`), so another site cannot read a key through a page the person happens to have open. It answers `{"api_key": "..."}` and nothing else of the list: not the publishable key, not the legacy pair, and no other field. The console asks the API for `api-keys?reveal=true` and keeps the one `secret` key; a list with no secret key in it is a 502, never an empty 200. The answer is `no-store`, and neither the key nor the list it came from reaches a log line.
 
 Every request that is not `GET` or `HEAD` needs the session's forgery token in `X-Sibilla-CSRF` **and** an `Origin` that is the console's own. Neither is enough alone: the token is what a page reads from its own session, the origin is what a browser sends and another site cannot forge.
 
@@ -53,7 +58,8 @@ The answer of `POST /api/platform/access-tokens` carries the new token's plainte
 |---|---|---|
 | Sign in | `/sign-in` | Email and password; a refusal is the API's own message, the password is emptied and the email kept; signing in lands on the page the person was going to, when it is a page of this console |
 | Projects | `/projects` | One table per organization when there is more than one: name, ref, status, site address and last deploy. "New project" opens a dialog with the name (and the organization, when there is more than one) and lands on the project's overview. The `sibilla login` command is at the bottom |
-| Overview | `/projects/{ref}` | The name, the status and the ref over the ridge, "Visit site" when a deploy is live, the site (address, live deploy, who and when, how big), "Connect your app" (project URL and publishable key side by side, the three `sibilla` commands in a row, each with a Copy that says it copied), and delete at the bottom behind a dialog where the name has to be typed |
+| Overview | `/projects/{ref}` | The name, the status and the ref over the ridge, "Visit site" when a deploy is live, the site (address, live deploy, who and when, how big), and "Connect your app" (project URL and publishable key side by side, the three `sibilla` commands in a row, each with a Copy that says it copied) |
+| Settings | `/projects/{ref}/settings` | General (the name and the ref, read-only, the ref with Copy), the sign-in addresses, the API keys, the function secrets and the delete |
 | Site | `/projects/{ref}/site` | The project's name, the site's address (a link only when something is live), "Visit site" when it is, which deploy is live with when, who, how many files and how big, the command to deploy from a machine with a Copy, and "Deploys": the newest 100 the API answers, number, state, content, when and the button each row earns. A project that is not healthy, one with nothing deployed and a live deploy outside the listed ones have their own words |
 | Database | `/projects/{ref}/database`, `/database/sql`, `/database/policies` | Studio's table editor, its SQL editor and its policies, in a frame, with the three tabs in the header |
 | Authentication | `/projects/{ref}/authentication` | Studio's users, in a frame |
@@ -70,9 +76,23 @@ A poll that fails keeps the page it has, and says the refresh did not happen wit
 
 Signing in and signing out both empty the query cache, so the next person in the same tab never sees the first one's projects.
 
-The project's menu is the mockups': App (Overview, Site) and Backend (Database, Authentication, Storage, Functions, Realtime), each with its icon. The sidebar reaches from the top of the page to its bottom on `--sib-surface`, carries the brand, the project switcher (a native `<select>` under its look, so the keyboard works) and the account at its bottom; the pages without a project carry the account in the top header. Every entry is a page of the application, current when it is open, and while the project is not healthy the backend ones are disabled and the menu says why. Each asks the server for a section by the server's own name (`database`, `users`, `storage`, `functions`, `realtime`): the application keeps no Studio path of its own.
+The project's menu is the mockups': App (Overview, Site), Backend (Database, Authentication, Storage, Functions, Realtime) and Project (Settings), each with its icon. The sidebar reaches from the top of the page to its bottom on `--sib-surface`, carries the brand, the project switcher (a native `<select>` under its look, so the keyboard works) and the account at its bottom; the pages without a project carry the account in the top header. Every entry is a page of the application, current when it is open, and while the project is not healthy the backend ones are disabled and the menu says why: Settings stays, with General and the delete, and says there why the rest is not there yet. Each asks the server for a section by the server's own name (`database`, `users`, `storage`, `functions`, `realtime`): the application keeps no Studio path of its own.
 
-The router owns every address. A link between pages of the console is a `<Link>`, so no navigation is a reload. The one route that leaves the application is the Studio hand-off, `/projects/{ref}/studio`, which is a redirect to the project's own Studio host.
+The router owns every address. A link between pages of the console is a `<Link>`, so no navigation is a reload. The application's router is a data router (`createBrowserRouter`), because the sign-in addresses ask before they are left unsaved and a blocker only works inside one. The one route that leaves the application is the Studio hand-off, `/projects/{ref}/studio`, which is a redirect to the project's own Studio host.
+
+### The settings page
+
+`/projects/{ref}/settings` is the project's settings, in the mockup's five cards: General, the sign-in addresses, the API keys, the function secrets and the delete.
+
+General is read-only: the name, and the ref with a Copy. There is no rename, because there is no route that renames a project.
+
+The sign-in addresses are `site_url` and `uri_allow_list`, the API's comma-separated string shown as one address per line. Save sends only the fields whose value differs from what `GET` answered, and is disabled with nothing changed: what a person typed is compared as the API would keep it, so a space or an empty line is not a change. A refusal is the API's own message, next to the form, and what was typed stays where it is. After a save the page says the change is being applied, which takes about a minute: the API stores a revision and the reconciler rolls the project's auth. Leaving with a change not saved asks first, by the router (a dialog, Stay or Leave) and by the browser (`beforeunload`, on a reload or a closed tab). Two PATCHes at the same moment are last writer wins on the pair, so a person who saves one field while another tab saves the other can lose one of them.
+
+The API keys are the publishable key with a Copy, and the secret key behind Reveal. The secret key is in that component's state only: not in the query cache, not in browser storage, and gone when the page is left or Hide is pressed. One line says what it can do (it passes row-level security) and that it belongs on a server. The keys route the proxy forwards answers without it, as it always has.
+
+The function secrets are the names, when each was last written, in the order the API answers. "Add secret" is a dialog with a name and a value (the value in a `textarea`, never shown again), which says when the name exists that the write replaces its value. Remove asks by a dialog that names the secret. The API's refusals (a `SUPABASE_` name, a name that is not a variable) are shown as they are. After a write one line says a function picks it up within seconds. The value lives in the dialog's state and is in the write's body only: it is never in the query cache, which keeps the names and the digests.
+
+The delete is here, and not on the overview: a card that says what goes with the project (the database, the files, the functions and the site) and a dialog where the name has to be typed.
 
 ### The backend sections
 

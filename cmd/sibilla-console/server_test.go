@@ -709,7 +709,7 @@ func TestSectionPagesAreTheApplications(t *testing.T) {
 	b := newBrowser(t, handler)
 	ref := strings.Repeat("a", 20)
 
-	for _, page := range []string{"database", "database/sql", "database/policies", "authentication", "storage", "functions", "realtime"} {
+	for _, page := range []string{"database", "database/sql", "database/policies", "authentication", "storage", "functions", "realtime", "settings"} {
 		answer := b.get("/projects/" + ref + "/" + page)
 		if answer.Code != http.StatusOK {
 			t.Fatalf("GET /projects/{ref}/%s answered %d: %s", page, answer.Code, answer.Body.String())
@@ -723,7 +723,6 @@ func TestSectionPagesAreTheApplications(t *testing.T) {
 	}
 
 	for _, path := range []string{
-		"/projects/" + ref + "/settings",
 		"/projects/" + ref + "/database/nothing",
 		"/projects/" + ref + "/database/sql/more",
 		"/projects/" + ref + "/nothing/here",
