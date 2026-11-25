@@ -92,7 +92,8 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | `ca2572e`, the merges of tasks 045 and 046, and the install fixes after it | `make check`; arm64, from scratch: `make e2e` 90 of 90 with mail credentials; the fixes by the real install |
 | the merge of task 041 | amd64 machine, from scratch: `make check`, `make e2e` 107 of 108 (the mail credentials test is off by default), then two lines of CSS; not on a VM |
 | the merge of task 042 | amd64 machine, from scratch: `make check`, `make e2e` 117 of 118 (the mail credentials test is off by default); not on a VM |
-| the merge of task 043 | amd64 machine, from scratch: `make check`, `make e2e` 129 of 131: merged by mistake with one failure (a script of Studio answered 503 by Envoy), fixed right after |
+| the merge of task 043 | amd64 machine, from scratch: `make check`, `make e2e` 129 of 131: merged by mistake with one failure (a script of Studio answered 503 by Envoy) |
+| the merge of the fixes after task 043 | amd64 machine, from scratch: `make check`, `make e2e` 130 of 131 (the mail credentials test is off by default); not on a VM |
 
 ## Open questions
 
