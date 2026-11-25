@@ -568,10 +568,8 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened at 390 px: ${editor.url()}`)
 		assert.ok(text.includes('body'), `the table's rows are not there at 390 px:\n${text.slice(0, 400)}`)
 
-		// The users, one of them the file's own, so the list has something to show
-		// whatever the files before this one left. The list is wider than the frame
-		// at this width, so the email column is off to the right and the rows are
-		// read by their ids: the frame scrolls sideways, which is Studio's own.
+		// The users, one of them the file's own, so the list has a row of its own. The
+		// list is wider than the frame here, so the rows are read by their ids.
 		const user = await signInWithMagicLink('studio390')
 		const users = await openSection(pages[3] as typeof pages[number])
 		await noSidewaysScroll('the Authentication page at 390 px')
