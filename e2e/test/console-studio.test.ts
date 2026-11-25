@@ -7,6 +7,7 @@ import test, { after, before } from 'node:test'
 import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Frame, type Page } from 'playwright'
 import { countNetworkChanges, ensureChromium, visit } from '../src/browser.ts'
+import { frameOf, noSidewaysScroll, shown, tableEntry, waitForText } from '../src/frames.ts'
 import { signInWithMagicLink } from '../src/clients.ts'
 import { Browser as HTTPClient, consoleCredentials, signIn as signInThroughHTTP } from '../src/console.ts'
 import { repoRoot, suiteContext } from '../src/env.ts'
@@ -146,61 +147,7 @@ async function signIn(): Promise<void> {
 async function openSection(one: Section): Promise<Frame> {
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-	return await frameOf(page, one.studio, one.studioTitle)
-}
-
-// frameOf waits for the frame of a section to reach its page and say which page it
-// is. Studio's own routing adds to a section's path, so the path is the one the
-// frame starts with, and Studio's document title is what names the page.
-async function frameOf(one: Page, studio: string, title: string): Promise<Frame> {
-	const deadline = Date.now() + 120_000
-	let seen = { path: '', title: '', text: '' }
-	let opened = Date.now()
-	while (Date.now() < deadline) {
-		if (networkChanges() > settledChanges && Date.now() - opened > 8_000) {
-			console.log(`   > the host's network changed and the page lost ${networkChanges() - settledChanges} request(s): reloading the frame`)
-			settledChanges = networkChanges()
-			opened = Date.now()
-			await one.click('.section-actions button:has-text("Reload")')
-		}
-		// The handle is read again every round: a frame that follows the ticket's
-		// redirect is a document of its own, and its address changes with it.
-		const element = await one.$('iframe.studio-iframe')
-		const frame = element === null ? null : await element.contentFrame()
-		if (frame !== null) {
-			const found = await frame
-				.evaluate(() => ({ path: location.pathname, title: document.title, text: document.body?.innerText ?? '' }))
-				.catch(() => ({ path: '', title: '', text: '' }))
-			seen = found
-			// Studio's title is the page's own name, the thing open inside it and the
-			// project, and a page still starting says only the product: what is open
-			// is remembered between frames, so the name is looked for anywhere in it.
-			if (found.path.startsWith(studio) && (found.title.includes(title) || found.text.includes(title))) {
-				settledChanges = networkChanges()
-				return frame
-			}
-		}
-		await one.waitForTimeout(500)
-	}
-	const frames = await one.$$eval('iframe.studio-iframe', (all) => all.map((each) => each.getAttribute('src') ?? ''))
-	throw new Error(
-		`the frame never reached ${studio} (${title}); the frames are ${JSON.stringify(frames)}, the frame says ${JSON.stringify({ path: seen.path, title: seen.title })}`,
-	)
-}
-
-// tableEntry is a table of the project in the frame's list: a link to the
-// editor's own page of it, which is what opening it is. The name is anchored, so
-// `notes` is not the tail of another table's name.
-function tableEntry(frame: Frame, name: string) {
-	return frame.locator('a[href*="/project/default/editor/"]').filter({ hasText: new RegExp(`^${name}`) }).first()
-}
-
-// shown says whether the first element a selector matches takes room on a page.
-async function shown(frame: Frame, selector: string): Promise<boolean> {
-	return await frame.evaluate((one) => {
-		const element = document.querySelector(one)
-		return element !== null && element.getClientRects().length > 0
-	}, selector)
+	return await frameOf(page, one.studio, one.studioTitle, networkChanges)
 }
 
 // ticketOfTheFrame is the address the frame on screen was opened with.
@@ -265,12 +212,6 @@ async function waitForPath(path: string, timeout = 30_000): Promise<void> {
 	throw new Error(`the console is at ${page.url()}, not at ${path}`)
 }
 
-// noSidewaysScroll fails on the sideways scroll a phone must not have.
-async function noSidewaysScroll(where: string): Promise<void> {
-	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-	assert.ok(overflow <= 0, `${where} scrolls sideways by ${overflow} px`)
-}
-
 // aComingProject makes a project of this file's own and answers its ref at
 // once, without waiting for it: the page is what waits, and it is the thing
 // this file checks.
@@ -304,24 +245,12 @@ async function writeRow(): Promise<void> {
 	assert.ok(answer.ok, `writing a row answered ${answer.status}: ${await answer.text()}`)
 }
 
-// waitForText waits until a frame shows a text, and fails with what it shows.
-async function waitForText(frame: Frame, text: string, where: string): Promise<void> {
-	const deadline = Date.now() + 90_000
-	let seen = ''
-	while (Date.now() < deadline) {
-		seen = await frame.evaluate(() => document.body?.innerText ?? '').catch(() => '')
-		if (seen.includes(text)) return
-		await page.waitForTimeout(500)
-	}
-	throw new Error(`${where} never shows ${JSON.stringify(text)}:\n${seen.slice(0, 600)}`)
-}
-
 test('each backend page frames its own Studio page, with none of Studio’s chrome', async () => {
 	await signIn()
 	for (const one of pages) {
 		const frame = await openSection(one)
 		assert.match(new URL(frame.url()).pathname, new RegExp(`^${one.studio}(/|$)`), `the frame of ${one.page} landed on ${frame.url()}`)
-		await waitForText(frame, one.word, `the frame of ${one.page}`)
+		await waitForText(page, frame, one.word, `the frame of ${one.page}`)
 		// What the proxy's stylesheet hides, at this width: Studio's own header,
 		// its icon rail and its promotion card.
 		assert.equal(await shown(frame, 'header.h-11'), false, `Studio's header is shown on ${one.page}`)
@@ -364,7 +293,7 @@ test('each backend page frames its own Studio page, with none of Studio’s chro
 		// its height.
 		const box = await page.locator('iframe.studio-iframe').boundingBox()
 		assert.ok(box !== null && box.width > 700 && box.height > 400, `the frame of ${one.page} is ${JSON.stringify(box)}`)
-		await noSidewaysScroll(one.page)
+		await noSidewaysScroll(page, one.page)
 	}
 })
 
@@ -375,7 +304,7 @@ test('a table the migration made is listed and opened in the frame, with its row
 	const entry = tableEntry(frame, table)
 	await entry.waitFor({ timeout: 60_000 })
 	await entry.click()
-	await waitForText(frame, row, 'the table')
+	await waitForText(page, frame, row, 'the table')
 	assert.match(frame.url(), /\/project\/default\/editor\/\d+/, `the table was not opened: the frame is at ${frame.url()}`)
 })
 
@@ -580,7 +509,7 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		// A table: the menu button of the frame is the only way to a section's
 		// pages at this width, and the table is one tap further.
 		const editor = await openSection(pages[0] as typeof pages[number])
-		await noSidewaysScroll('the Database page at 390 px')
+		await noSidewaysScroll(page, 'the Database page at 390 px')
 		// At this width Studio's header is a bar of its own, and it keeps only the two
 		// buttons a finger needs: the console's sidebar has the rest.
 		const topBar = 'nav[class*="h-12"]'
@@ -616,14 +545,14 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		}
 		assert.equal(await entry.isVisible(), true, 'the menu of the frame does not list the table at 390 px')
 		await entry.click()
-		await waitForText(editor, row, 'the table at 390 px')
+		await waitForText(page, editor, row, 'the table at 390 px')
 		assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened at 390 px: ${editor.url()}`)
 
 		// The users, one of them the file's own, so the list has a row of its own. The
 		// list is wider than the frame here, so the rows are read by their ids.
 		const user = await signInWithMagicLink('studio390')
 		const users = await openSection(pages[3] as typeof pages[number])
-		await noSidewaysScroll('the Authentication page at 390 px')
+		await noSidewaysScroll(page, 'the Authentication page at 390 px')
 		const usersDeadline = Date.now() + 90_000
 		let usersText = ''
 		while (Date.now() < usersDeadline) {
@@ -636,7 +565,7 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 
 		// A bucket, and the files inside it.
 		const storage = await openSection(pages[4] as typeof pages[number])
-		await noSidewaysScroll('the Storage page at 390 px')
+		await noSidewaysScroll(page, 'the Storage page at 390 px')
 		// A bucket's row is a cell of a table that opens the bucket, not a link: the
 		// name is what a finger taps.
 		const bucketEntry = storage.getByText(bucket, { exact: true }).first()
@@ -657,7 +586,7 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		for (const one of pages) {
 			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-			await noSidewaysScroll(`${one.page} at 390 px`)
+			await noSidewaysScroll(page, `${one.page} at 390 px`)
 			const box = await page.locator('iframe.studio-iframe').boundingBox()
 			assert.ok(box !== null && box.width > 300, `the frame of ${one.page} is ${JSON.stringify(box)} at 390 px`)
 		}
@@ -677,7 +606,7 @@ test('every page is shot at both widths, and the run reached no host but the con
 			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
 			await frameOf(page, one.studio, one.studioTitle)
-			await noSidewaysScroll(`${one.page} at ${width} px`)
+			await noSidewaysScroll(page, `${one.page} at ${width} px`)
 			await page.screenshot({
 				path: join(shots, `${one.page.replaceAll('/', '-')}-${width}-dark.png`),
 				fullPage: false,
