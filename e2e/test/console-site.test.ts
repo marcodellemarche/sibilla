@@ -151,6 +151,13 @@ test('the page lists the deploys the CLI made and says which one is live', async
 	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
 	await page.waitForSelector('h1:has-text("' + suiteContext().projectName + '")', { timeout: 60_000 })
 	assert.equal(await page.title(), `Site of ${suiteContext().projectName} · Sibilla`, 'the tab does not name the page and the project')
+	// The menu's own entry is marked current, which is the browser's job to say.
+	assert.equal(
+		await page.locator('.menu-entry[aria-current="page"]').textContent(),
+		'Site',
+		'the Site entry of the menu is not marked current',
+	)
+	assert.equal(await page.locator('.menu-entry[aria-current="page"]').count(), 1, 'more than one entry is marked current')
 
 	const rows = await rowsOf(page)
 	assert.ok(rows.length >= 2, `the page lists ${JSON.stringify(rows)}, want at least two deploys`)

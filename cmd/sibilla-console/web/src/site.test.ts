@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError, type Deploy } from './api.ts'
-import { deployRows, rollbackOutcome, siteLimit, truncated, unconfirmedRollback } from './site.ts'
+import { contentOf, deployRows, rollbackOutcome, siteLimit, truncated, unconfirmedRollback } from './site.ts'
 
 function aDeploy(number: number, live = false): Deploy {
 	return { number, created_at: '2026-11-24T09:30:00Z', created_by: 'ada@example.com', files: 1, bytes: 1, live }
@@ -33,6 +33,11 @@ test('with nothing live every row is the one to make live', () => {
 
 test('a live deploy outside the listed ones leaves every row below it', () => {
 	assert.deepEqual(labels([aDeploy(3), aDeploy(2)], 42), ['Roll back to deploy 3', 'Roll back to deploy 2'])
+})
+
+test('a deploy of one file reads one file, not one files', () => {
+	assert.equal(contentOf(aDeploy(1)), '1 file, 1 B')
+	assert.equal(contentOf({ ...aDeploy(2), files: 3, bytes: 2048 }), '3 files, 2 KiB')
 })
 
 test('a list of exactly the limit says only the newest are shown', () => {

@@ -5,8 +5,8 @@ import { useState, type ReactNode } from 'react'
 import { useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, projectSite, rollbackSite, type Site } from '../api.ts'
-import { formatSize, relativeTime, utcTime } from '../format.ts'
-import { deployRows, rollbackOutcome, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
+import { relativeTime, utcTime } from '../format.ts'
+import { contentOf, deployRows, rollbackOutcome, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
 import { isARef } from '../ref.ts'
 import { healthy } from '../status.ts'
 import { useProject } from '../queries.ts'
@@ -142,7 +142,7 @@ function LiveLine({ site }: { site: Site }): ReactNode {
 				{relativeTime(live.created_at, new Date())}
 				<span className="visually-hidden"> ({utcTime(live.created_at)})</span>
 			</time>{' '}
-			by {live.created_by ?? 'unknown'}, {live.files} {live.files === 1 ? 'file' : 'files'}, {formatSize(live.bytes)}
+			by {live.created_by ?? 'unknown'}, {contentOf(live)}
 		</p>
 	)
 }
@@ -227,7 +227,7 @@ function SiteBody({
 											<td className="mono">{row.deploy.number}</td>
 											<td>{row.deploy.live ? <Status status="LIVE" /> : <span className="muted">kept</span>}</td>
 											<td className="when">
-												{row.deploy.files} {row.deploy.files === 1 ? 'file' : 'files'}, {formatSize(row.deploy.bytes)}
+												{contentOf(row.deploy)}
 												<div className="muted">{row.deploy.created_by ?? 'unknown'}</div>
 											</td>
 											<td className="when">

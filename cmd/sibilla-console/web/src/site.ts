@@ -1,6 +1,7 @@
 // The Site page's rules: the button each row earns, and what a rollback reads.
 
 import { ApiError, type Deploy } from './api.ts'
+import { formatSize } from './format.ts'
 
 /** siteLimit is how many deploys the API lists: the newest ones only. */
 export const siteLimit = 100
@@ -18,6 +19,11 @@ export function deployRows(deploys: Deploy[], live: number | null): DeployRow[] 
 		if (live !== null && deploy.number < live) return { deploy, label: `Roll back to deploy ${deploy.number}` }
 		return { deploy, label: `Make deploy ${deploy.number} live` }
 	})
+}
+
+/** contentOf is what a deploy holds, in the words of the design system. */
+export function contentOf(deploy: Deploy): string {
+	return `${deploy.files} ${deploy.files === 1 ? 'file' : 'files'}, ${formatSize(deploy.bytes)}`
 }
 
 /** truncated says the API answered its whole limit, so older deploys are not shown. */
