@@ -16,12 +16,16 @@ export function statusWord(status: string): string {
 			return 'failed'
 		case 'REMOVED':
 			return 'removed'
+		// Not a project's status: the state of a deploy that is serving, which the
+		// design system words like the rest of them.
+		case 'LIVE':
+			return 'live'
 		default:
 			return status.toLowerCase()
 	}
 }
 
-/** The class of a status' dot color, one rule each in console.css. */
+/** The class of a status' dot color, one rule each in app.css. */
 export function statusKind(status: string): string {
 	switch (status) {
 		case 'ACTIVE_HEALTHY':
@@ -34,6 +38,8 @@ export function statusKind(status: string): string {
 			return 'going-down'
 		case 'INIT_FAILED':
 			return 'failed'
+		case 'LIVE':
+			return 'live'
 		default:
 			return 'removed'
 	}
