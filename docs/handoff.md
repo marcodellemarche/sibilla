@@ -14,6 +14,8 @@ Do next:
 2. Tasks 042 and 043 are merged. 044 is the last of milestone 4, brief in `docs/tasks/`, worktree `.worktrees/console`, pi sessions `sib-04N`, files in `.cache/runs/`. The upgrade of an install comes before the new console can reach the server.
    A Docker network made or removed on this machine (any other project's tests) makes Chromium drop its requests (`ERR_NETWORK_CHANGED`): `console-studio.test.ts` recognises it, the other browser files do not yet.
 
+After milestone 4, in Marco's order (2026-11-25): first upgrading an install to a newer bundle, then backups with a tested restore, then the real Notes. Backups go to the S3 provider S3: the keys (access key, then secret key, one per line) are on Marco's PC in `~/.local/state/sibilla/s3-credentials`, to be used without printing them; the endpoint and the bucket are still to be said. Today everything a project keeps is on the server's disk: the database, and the Storage files too (`STORAGE_BACKEND=file`). How often and how much is kept are Marco's to confirm: proposed every night, before every upgrade and on demand, 7 daily and 4 weekly copies.
+
 Marco's preferences met today: no VM on the PC (it is loaded, the check moved to the test server), explain names before using them, the PC may suspend and cut a local pi run.
 
 ## After the longrun (2026-11-24, on Marco's amd64 machine)
