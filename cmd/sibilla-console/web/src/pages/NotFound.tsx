@@ -2,7 +2,7 @@
 // does not exist or that this person cannot see.
 
 import type { ReactNode } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { Shell } from '../components/Shell.tsx'
 import { PageHeader } from '../components/ui.tsx'
 import { useTitle } from '../useTitle.ts'
@@ -15,7 +15,7 @@ export function NotFoundPage(): ReactNode {
 			<div className="empty">
 				<p>The console has no page at this address.</p>
 				<p>
-					<a href="/projects">Go to your projects</a>
+					<Link to="/projects">Go to your projects</Link>
 				</p>
 			</div>
 		</Shell>
@@ -33,7 +33,7 @@ export function UnknownProjectPage(): ReactNode {
 					There is no project <span className="mono">{ref}</span> here, or it belongs to another organization.
 				</p>
 				<p>
-					<a href="/projects">Go to your projects</a>
+					<Link to="/projects">Go to your projects</Link>
 				</p>
 			</div>
 		</Shell>

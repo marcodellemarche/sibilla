@@ -1,22 +1,13 @@
 // Where a person lands after signing in: the page they were going to, and only
-// a page of the console.
+// a page of this console.
 
-/** The pages the console serves: the application's own, and the ones it renders. */
+/** The pages the console serves, all of them the application's own. */
 const pageShapes = [
 	/^\/projects$/,
 	/^\/projects\/[a-z0-9]{20}$/,
 	/^\/projects\/[a-z0-9]{20}\/site$/,
 	/^\/access-tokens$/,
 ]
-
-/**
- * isServerPage says whether the console's Go server renders the page, which the
- * router does not own: landing there is a full navigation, not a route.
- */
-export function isServerPage(path: string): boolean {
-	const only = path.split('?')[0] ?? ''
-	return only === '/access-tokens' || /^\/projects\/[a-z0-9]{20}\/site$/.test(only)
-}
 
 /** landingPath is the `next` of a sign-in when it is a page of this console. */
 export function landingPath(next: string | null | undefined): string {

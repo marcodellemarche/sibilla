@@ -1,5 +1,5 @@
-// Package main is the console: server-rendered pages over the platform API,
-// with the signed-in user's access token kept server side.
+// Package main is the console: the platform API's client, with the signed-in
+// user's access token kept server side.
 package main
 
 import (
@@ -13,30 +13,6 @@ import (
 	"strings"
 	"time"
 )
-
-// organization is one element of GET /v1/organizations. The id is the slug.
-type organization struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// project is one element of GET /v1/projects, with the fields the pages show.
-type project struct {
-	Ref              string `json:"ref"`
-	Name             string `json:"name"`
-	Status           string `json:"status"`
-	OrganizationSlug string `json:"organization_slug"`
-}
-
-// accessToken is one element of GET /platform/access-tokens.
-type accessToken struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	ExpiresAt  *time.Time `json:"expires_at"`
-	RevokedAt  *time.Time `json:"revoked_at"`
-}
 
 // apiError is an answer from the platform API that is not what we asked for.
 // The message is the API's own, so a page can show it as it is.
@@ -142,12 +118,6 @@ func (c *client) signOut(ctx context.Context, token string) error {
 	return c.do(ctx, http.MethodPost, "/platform/sign-out", token, nil, nil)
 }
 
-func (c *client) project(ctx context.Context, token, ref string) (project, error) {
-	var answer project
-	err := c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(ref), token, nil, &answer)
-	return answer, err
-}
-
 // studioTicket asks the platform API for a one-time Studio ticket for a
 // project, and answers the address the browser has to take it to. An empty path
 // is Studio's own home page.
@@ -167,63 +137,4 @@ func (c *client) studioTicket(ctx context.Context, token, ref, studioPath string
 		return "", fmt.Errorf("the platform API answered no Studio address")
 	}
 	return answer.URL, nil
-}
-
-func (c *client) accessTokens(ctx context.Context, token string) ([]accessToken, error) {
-	var answer []accessToken
-	err := c.do(ctx, http.MethodGet, "/platform/access-tokens", token, nil, &answer)
-	return answer, err
-}
-
-// createAccessToken makes a token and returns it with its plaintext, the only
-// time the plaintext exists.
-func (c *client) createAccessToken(ctx context.Context, token, name string) (accessToken, string, error) {
-	var answer struct {
-		accessToken
-		Plaintext string `json:"access_token"`
-	}
-	if err := c.do(ctx, http.MethodPost, "/platform/access-tokens", token,
-		map[string]string{"name": name}, &answer); err != nil {
-		return accessToken{}, "", err
-	}
-	return answer.accessToken, answer.Plaintext, nil
-}
-
-func (c *client) revokeAccessToken(ctx context.Context, token, id string) error {
-	return c.do(ctx, http.MethodDelete, "/platform/access-tokens/"+url.PathEscape(id), token, nil, nil)
-}
-
-// site is the answer of GET /platform/projects/{ref}/site: where the site is,
-// which deploy is live and the latest deploys, newest first.
-type site struct {
-	URL     string       `json:"url"`
-	Live    *int         `json:"live"`
-	Deploys []siteDeploy `json:"deploys"`
-}
-
-// siteDeploy is one deploy of that list.
-type siteDeploy struct {
-	Number    int       `json:"number"`
-	CreatedAt time.Time `json:"created_at"`
-	CreatedBy *string   `json:"created_by"`
-	Files     int       `json:"files"`
-	Bytes     int64     `json:"bytes"`
-	Live      bool      `json:"live"`
-}
-
-// siteLimit is how many deploys the API lists: the newest ones only.
-const siteLimit = 100
-
-func (c *client) site(ctx context.Context, token, ref string) (site, error) {
-	var answer site
-	err := c.do(ctx, http.MethodGet, "/platform/projects/"+url.PathEscape(ref)+"/site", token, nil, &answer)
-	return answer, err
-}
-
-// rollbackSite makes a deploy live and answers it.
-func (c *client) rollbackSite(ctx context.Context, token, ref string, number int) (siteDeploy, error) {
-	var answer siteDeploy
-	err := c.do(ctx, http.MethodPost, "/platform/projects/"+url.PathEscape(ref)+"/site/rollback", token,
-		map[string]int{"number": number}, &answer)
-	return answer, err
 }

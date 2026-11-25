@@ -2,7 +2,7 @@
 // the commands that carry it, and the way to delete it.
 
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteProject, projectKeys, projectSite, publishableKey } from '../api.ts'
 import { formatSize, relativeTime } from '../format.ts'
@@ -12,6 +12,7 @@ import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { gone, useProject } from '../queries.ts'
+import { serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
@@ -72,7 +73,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 				name={project.name}
 				status={project.status}
 				ref={project.ref}
-				visit={live === undefined ? null : (site.data?.url ?? null)}
+				visit={site.data !== undefined && serving(site.data) ? site.data.url : null}
 			/>
 
 			{/* A poll that fails keeps the page it has: the facts are still the last
@@ -89,14 +90,14 @@ function Overview({ ref }: { ref: string }): ReactNode {
 			<section className="card">
 				<div className="card-header">
 					<h2>Site</h2>
-					<a href={`/projects/${project.ref}/site`}>All deploys</a>
+					<Link to={`/projects/${project.ref}/site`}>All deploys</Link>
 				</div>
 				{!healthy(project.status) && <p className="muted">A site shows up once the project is healthy.</p>}
 				{healthy(project.status) && site.isError && <p className="muted">The site could not be read.</p>}
 				{healthy(project.status) && site.data !== undefined && (
 					<>
 						<p className="site-address">
-							{live === undefined ? (
+							{!serving(site.data) ? (
 								<span className="muted">No site yet</span>
 							) : (
 								<a href={site.data.url} target="_blank" rel="noreferrer">
@@ -104,7 +105,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 								</a>
 							)}
 						</p>
-						{live === undefined && (
+						{!serving(site.data) && (
 							<p className="muted">
 								Deploy a built folder with <span className="mono">sibilla deploy ./dist</span>.
 							</p>

@@ -49,16 +49,6 @@ export function CopyButton({ value, label }: { value: string; label: string }): 
 	)
 }
 
-/** CopyRow is a value a person copies, with the button that copies it. */
-export function CopyRow({ value, label }: { value: string; label: string }): ReactNode {
-	return (
-		<div className="copy-row">
-			<span className="copy-value">{value}</span>
-			<CopyButton value={value} label={label} />
-		</div>
-	)
-}
-
 /** PageHeader is the title of a page and the actions it offers. */
 export function PageHeader({ title, eyebrow, actions }: { title: string; eyebrow?: string; actions?: ReactNode }): ReactNode {
 	return (

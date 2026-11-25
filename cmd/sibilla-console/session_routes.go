@@ -133,19 +133,6 @@ func (s *server) handleSignOut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "signed out"})
 }
 
-// handleSignOutForm is the sign-out of the template pages' header.
-func (s *server) handleSignOutForm(w http.ResponseWriter, r *http.Request, session *session) {
-	if err := s.api.signOut(r.Context(), session.token); err != nil {
-		s.logger.Printf("sign out: %v", err)
-		s.render(w, r, session, http.StatusBadGateway, "error.html", page{
-			Error: "the platform API could not sign you out: " + err.Error(),
-		})
-		return
-	}
-	s.endSession(w, session)
-	http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
-}
-
 // ownOrigin reports whether a request comes from the console's own page, which
 // is what a browser sends and another site cannot forge without the browser
 // refusing to send its body.

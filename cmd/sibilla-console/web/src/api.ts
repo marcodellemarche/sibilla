@@ -25,6 +25,8 @@ export function onExpired(listener: ExpiredListener): () => void {
 	return () => expiredListeners.delete(listener)
 }
 
+const REQUEST_TIMEOUT = 60000
+
 let csrf = ''
 
 /** setCSRF keeps the token every write carries. */
@@ -53,6 +55,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		method,
 		headers,
 		credentials: 'same-origin',
+		// Longer than the console waits for the API, so its own answer comes first.
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 	})
 	if (response.status === 401) {
@@ -119,6 +123,19 @@ export type Deploy = {
 /** site is the answer of GET /platform/projects/{ref}/site. */
 export type Site = { url: string; live: number | null; deploys: Deploy[] }
 
+/** accessToken is one element of GET /platform/access-tokens. It never holds the token itself. */
+export type AccessToken = {
+	id: string
+	name: string
+	created_at: string
+	last_used_at: string | null
+	expires_at: string | null
+	revoked_at: string | null
+}
+
+/** createdToken is the one answer a token's plaintext is ever in. */
+export type CreatedToken = AccessToken & { access_token: string }
+
 export const organizations = (): Promise<Organization[]> => request('GET', '/api/v1/organizations')
 
 export const projects = (): Promise<Project[]> => request('GET', '/api/v1/projects')
@@ -133,6 +150,19 @@ export const deleteProject = (ref: string): Promise<void> => request('DELETE', `
 export const projectKeys = (ref: string): Promise<Key[]> => request('GET', `/api/v1/projects/${ref}/api-keys?reveal=true`)
 
 export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
+
+/** rollbackSite makes a deploy live. It is called once and never retried. */
+export const rollbackSite = (ref: string, number: number): Promise<Deploy> =>
+	request('POST', `/api/platform/projects/${ref}/site/rollback`, { number })
+
+export const accessTokens = (): Promise<AccessToken[]> => request('GET', '/api/platform/access-tokens')
+
+/** createAccessToken answers the new token's plaintext, the only time it exists. */
+export const createAccessToken = (name: string, expiresInHours: number): Promise<CreatedToken> =>
+	request('POST', '/api/platform/access-tokens', { name, expires_in_hours: expiresInHours })
+
+export const revokeAccessToken = (id: string): Promise<void> =>
+	request('DELETE', `/api/platform/access-tokens/${id}`)
 
 /** publishableKey is the key an app is configured with, when the project has one. */
 export function publishableKey(keys: Key[]): string | null {

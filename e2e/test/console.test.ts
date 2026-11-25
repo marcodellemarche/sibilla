@@ -1,5 +1,6 @@
-// The console over HTTP, the way its application calls it, and the pages that
-// keep their templates. console-app.test.ts drives the application itself.
+// The console over HTTP, the way its application calls it: the JSON routes, the
+// allow list of the platform API, and the headers every answer carries.
+// console-app.test.ts drives the application itself, in a browser.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
@@ -41,9 +42,21 @@ test('a write without the forgery token or from another origin is refused', asyn
 	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 
-	const withoutToken = await browser.post('/access-tokens', { name: 'no forgery token' })
-	assert.equal(withoutToken.status, 403, `a form without the token answered ${withoutToken.status}:\n${withoutToken.body}`)
-	assert.match(withoutToken.body, /cross-site request forgery/)
+	// The session's own cookie and the right origin, and no forgery token: the
+	// token is the one thing a browser reads from the session, and it is what
+	// keeps another site's page from writing with this person's session.
+	const withoutToken = await fetch(`${target().consoleUrl}/api/v1/projects`, {
+		method: 'POST',
+		headers: {
+			Origin: target().consolePublicUrl,
+			'Content-Type': 'application/json',
+			Cookie: `sibilla_session=${browser.cookie('sibilla_session') ?? ''}`,
+		},
+		body: JSON.stringify({ name: 'no forgery token', organization_slug: 'personal' }),
+		signal: AbortSignal.timeout(30000),
+	})
+	assert.equal(withoutToken.status, 403, `a write without the token answered ${withoutToken.status}`)
+	assert.match(await withoutToken.text(), /forgery token/)
 
 	// The application's own route, with the session's token but from another site.
 	const foreign = await browser.call(
@@ -103,27 +116,26 @@ test('the console signs in, creates a project that becomes healthy, and deletes 
 	})
 	assert.equal(health.status, 200, `GET /auth/v1/health with the publishable key answered ${health.status}`)
 
-	// A token made through the console's page works with the CLI.
-	const tokensPage = await browser.get('/access-tokens')
-	const tokenName = `console-e2e-${Date.now()}`
-	const made = await browser.post('/access-tokens', { csrf: browser.csrf(tokensPage.body), name: tokenName })
-	assert.equal(made.status, 303, `creating the token answered ${made.status}:\n${made.body}`)
-
-	const shownTokens = await browser.get('/access-tokens')
-	const tokenMatch = /(sbp_[0-9a-f]{40})/.exec(shownTokens.body)
-	assert.ok(tokenMatch !== null, `the new token is not shown:\n${shownTokens.body}`)
-	const accessToken = tokenMatch[1] ?? ''
+	// A token made through the console's own route works with the CLI, and stops
+	// working when the route revokes it. The browser drives the page itself:
+	// console-app.test.ts is where the dialog and its notice are.
+	const made = await browser.call('POST', '/api/platform/access-tokens', {
+		name: `console-e2e-${Date.now()}`,
+		expires_in_hours: 0,
+	})
+	assert.equal(made.status, 201, `creating the token answered ${made.status}:\n${made.body}`)
+	const issued = JSON.parse(made.body) as { id: string; access_token: string }
+	assert.match(issued.access_token, /^sbp_/, `the create answer holds no plaintext:\n${made.body}`)
 
 	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-console-'))
-	const listed = cli(['projects', 'list', '--output-format', 'json'], { token: accessToken, workdir })
+	const listed = cli(['projects', 'list', '--output-format', 'json'], { token: issued.access_token, workdir })
 	assert.equal(listed.status, 0, `projects list with the console token exited ${listed.status}:\n${listed.output}`)
 	assert.match(listed.output, new RegExp(project.ref), `the CLI does not list project ${project.ref}:\n${listed.output}`)
 
-	const revokeId = browser.link(shownTokens.body, /action="\/access-tokens\/([^"/]+)\/revoke"/)
-	const revoked = await browser.post(`/access-tokens/${revokeId}/revoke`, { csrf: browser.csrf(shownTokens.body) })
-	assert.equal(revoked.status, 303, `revoking the token answered ${revoked.status}:\n${revoked.body}`)
+	const revoked = await browser.call('DELETE', `/api/platform/access-tokens/${issued.id}`)
+	assert.equal(revoked.status, 200, `revoking the token answered ${revoked.status}:\n${revoked.body}`)
 
-	const refused = cli(['projects', 'list', '--output-format', 'json'], { token: accessToken, workdir })
+	const refused = cli(['projects', 'list', '--output-format', 'json'], { token: issued.access_token, workdir })
 	assert.notEqual(refused.status, 0, `the CLI still accepts the revoked token:\n${refused.output}`)
 	assert.match(refused.output, /the access token is not valid/, `the failure is not the platform refusing:\n${refused.output}`)
 
@@ -158,7 +170,7 @@ test('the console signs in, creates a project that becomes healthy, and deletes 
 	assert.equal(browser.cookie('sibilla_session'), undefined, 'the session cookie survives signing out')
 })
 
-test('the pages the application replaced redirect to it, and the ones it kept are there', async () => {
+test('the pages the application replaced redirect to it, and every page is the application\'s', async () => {
 	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 
@@ -175,9 +187,13 @@ test('the pages the application replaced redirect to it, and the ones it kept ar
 	assert.match(application.body, /<div id="root">/, 'the application is not served')
 	assert.equal(application.headers.get('cache-control'), 'no-store', 'the application is cached')
 
-	const tokens = await browser.get('/access-tokens')
-	assert.equal(tokens.status, 200, `GET /access-tokens answered ${tokens.status}`)
-	assert.match(tokens.body, /href="\/projects"/, 'the kept page has no way back to the application')
+	// Site and access tokens are the application's pages now, so the server
+	// answers its entry point for both and the router renders them.
+	for (const path of ['/access-tokens', `/projects/${suiteContext().projectRef}/site`]) {
+		const page = await browser.get(path)
+		assert.equal(page.status, 200, `GET ${path} answered ${page.status}`)
+		assert.match(page.body, /<div id="root">/, `GET ${path} is not the application`)
+	}
 })
 
 test('a Studio section the menu does not have is refused before the API is called', async () => {

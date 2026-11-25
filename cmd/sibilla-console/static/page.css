@@ -1,0 +1,65 @@
+/* The console's own small pages: the not-found one and a Studio hand-off that
+   did not work. They carry no script, so they cannot use the application's
+   stylesheet, which is built for it; these are the few rules they need, read
+   from the tokens and from nothing else. */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--sib-bg);
+	color: var(--sib-text);
+	font-family: var(--sib-font-sans);
+	font-size: var(--sib-text-base);
+	line-height: var(--sib-leading);
+}
+
+a {
+	color: var(--sib-link);
+}
+
+a:hover {
+	color: var(--sib-text);
+}
+
+.page-header {
+	display: flex;
+	align-items: center;
+	padding: var(--sib-space-3) var(--sib-space-6);
+	border-bottom: 1px solid var(--sib-border);
+}
+
+.brand {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sib-space-2);
+	color: var(--sib-text);
+	font-weight: var(--sib-weight-bold);
+	text-decoration: none;
+}
+
+.page {
+	max-width: 40rem;
+	margin: 0 auto;
+	padding: var(--sib-space-10) var(--sib-space-6);
+}
+
+h1 {
+	margin: 0 0 var(--sib-space-3);
+	font-size: var(--sib-text-xl);
+	font-weight: var(--sib-weight-bold);
+	line-height: var(--sib-leading-tight);
+}
+
+p {
+	margin: 0 0 var(--sib-space-3);
+}
+
+:focus-visible {
+	outline: var(--sib-focus-width) solid var(--sib-link);
+	outline-offset: var(--sib-focus-offset);
+}

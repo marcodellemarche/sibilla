@@ -395,27 +395,12 @@ if (/\b(?:src|href)\s*=\s*["']https?:/i.test(html)) {
 
 // --- the console ----------------------------------------------------------
 
-// The console is the second place with a look of its own: its stylesheet reads
-// the tokens and nothing else, and no template carries a color or a style.
+// The console is the second place with a look of its own: its stylesheets read
+// the tokens and nothing else, and no source of it carries a color or a style.
 
 const consoleDir = join(repoRoot, 'cmd', 'sibilla-console')
-const templatesDir = join(consoleDir, 'templates')
-
-const consoleCSS = join(consoleDir, 'static', 'console.css')
-reportColors(consoleCSS, readFileSync(consoleCSS, 'utf8'))
-
-// A template holds no style of its own: no <style> block, no style attribute,
-// and no color either, since a color there is one tokens.css does not know.
-for (const name of readdirSync(templatesDir)) {
-	if (!name.endsWith('.html')) continue
-	const where = join(templatesDir, name)
-	const text = readFileSync(where, 'utf8')
-	text.split('\n').forEach((line, index) => {
-		if (/<style/i.test(line)) fail(`${relative(repoRoot, where)}: line ${index + 1} has a <style> block, the console's stylesheet is /static/console.css`)
-		if (/\sstyle\s*=/i.test(line)) fail(`${relative(repoRoot, where)}: line ${index + 1} has a style attribute, the console's stylesheet is /static/console.css`)
-	})
-	reportColors(where, text)
-}
+const smallPagesCSS = join(consoleDir, 'static', 'page.css')
+reportColors(smallPagesCSS, readFileSync(smallPagesCSS, 'utf8'))
 
 // --- the console's application --------------------------------------------
 
@@ -449,7 +434,7 @@ reportColors(join(webDir, 'index.html'), readFileSync(join(webDir, 'index.html')
 // draws a dot nobody can see. The classes are the ones system.md lists, plus
 // the deploy's own live state, and each one is a `.status-<kind> i` rule.
 const statusKinds = new Set()
-for (const sheet of [consoleCSS, webStyles]) {
+for (const sheet of [smallPagesCSS, webStyles]) {
 	for (const match of readFileSync(sheet, 'utf8').matchAll(/\.status-([a-z-]+)\s+i\b/g)) {
 		statusKinds.add(match[1])
 	}
@@ -457,7 +442,7 @@ for (const sheet of [consoleCSS, webStyles]) {
 for (const match of readFileSync(join(designDir, 'system.md'), 'utf8').matchAll(/^\|\s*`([a-z- ]+)`\s*\|\s*`(success|info|warning|danger|muted)`\s*\|/gm)) {
 	const kind = match[1].replaceAll(' ', '-')
 	if (!statusKinds.has(kind)) {
-		fail(`${relative(repoRoot, consoleCSS)}: there is no .status-${kind} i rule, and system.md has that status`)
+		fail(`${relative(repoRoot, webStyles)}: there is no .status-${kind} i rule, and system.md has that status`)
 	}
 }
 

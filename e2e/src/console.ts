@@ -1,6 +1,5 @@
-// The console over HTTP, the way its application calls it: a cookie jar, the
-// JSON routes with the Origin and the forgery token, and the pages that are
-// still forms.
+// The console over HTTP, the way its application calls it: a cookie jar, and the
+// JSON routes with the Origin and the forgery token a write carries.
 
 import { target } from './target.ts'
 
@@ -26,10 +25,9 @@ export class Browser {
 		return this.request('GET', path)
 	}
 
-	// post sends a form, the way the pages that keep their templates take one.
-	async post(path: string, form: Record<string, string>): Promise<Answer> {
-		const body = new URLSearchParams(form).toString()
-		return this.request('POST', path, body, 'application/x-www-form-urlencoded')
+	// delete calls the console the way the application does, with no body.
+	async delete(path: string): Promise<Answer> {
+		return this.call('DELETE', path)
 	}
 
 	// call sends a JSON call of the application's own routes, with the Origin and
@@ -51,22 +49,6 @@ export class Browser {
 		const session = JSON.parse(answer.body) as { email: string; csrf: string; platform: string }
 		this.csrfToken = session.csrf
 		return session
-	}
-
-	// csrf reads the forgery token of the first form on a page.
-	csrf(body: string): string {
-		const match = /name="csrf" value="([^"]+)"/.exec(body)
-		const token = match?.[1]
-		if (token === undefined) throw new Error(`the page carries no forgery token:\n${body}`)
-		return token
-	}
-
-	// link reads the first href that matches, for a test that follows a link the
-	// page rendered instead of building the path itself.
-	link(body: string, pattern: RegExp): string {
-		const found = pattern.exec(body)?.[1]
-		if (found === undefined) throw new Error(`no link matching ${String(pattern)} in:\n${body}`)
-		return found
 	}
 
 	cookie(name: string): string | undefined {

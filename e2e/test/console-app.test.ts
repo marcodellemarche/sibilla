@@ -138,6 +138,19 @@ async function settled(one: Page): Promise<void> {
 	await one.waitForTimeout(250)
 }
 
+// markRoute leaves a value on the document, so a later step can tell the same
+// document from a new one: a route keeps it, a reload loses it.
+async function markRoute(one: Page, value: string): Promise<void> {
+	await one.evaluate((mark: string) => {
+		window.__route = mark
+	}, value)
+}
+
+// sameDocument says the page is still the one that was marked.
+async function sameDocument(one: Page, value: string): Promise<boolean> {
+	return await one.evaluate((mark: string) => window.__route === mark, value)
+}
+
 // navigationCount is how many documents the page loaded: one means it never
 // reloaded.
 async function navigationCount(one: Page): Promise<number> {
@@ -237,21 +250,31 @@ test('every backend entry of the menu opens its own Studio page in a tab', async
 	}
 })
 
-test('the pages the server renders are reached, and the tab lands on them', async () => {
-	// A client-side link to a page the server renders ends on the not-found page,
-	// so these are full navigations, and the person ends on the page they asked.
+test('every page of the console is a route, so a link reaches it without a reload', async () => {
+	// The router owns every address now: the Site page and the access tokens page
+	// are pages of the application, and reaching one is a route, not a reload.
 	const allDeploys = page.locator('a:has-text("All deploys")')
 	assert.equal(await allDeploys.count(), 1, 'the overview has no link to the deploys')
+	await markRoute(page, 'a route')
 	await allDeploys.click()
 	await page.waitForURL(/\/projects\/[a-z0-9]{20}\/site$/, { timeout: 60_000 })
-	assert.match((await page.textContent('body')) ?? '', /Deploys|deploy/, 'the site page did not render')
-	await page.goBack()
+	await page.waitForSelector('h2:has-text("Deploys")', { timeout: 30_000 })
+	assert.equal(await sameDocument(page, 'a route'), true, 'the Site page was a full navigation instead of a route')
+
+	// The menu's own entry, which is a link of the router too.
+	await page.click('.menu-entry:has-text("Overview")')
 	await page.waitForSelector(`h1:has-text("${projectName}")`)
+	await page.click('.menu-entry:has-text("Site")')
+	await page.waitForSelector('h2:has-text("Deploys")', { timeout: 30_000 })
+	assert.equal(await sameDocument(page, 'a route'), true, 'the Site entry was a full navigation')
 
 	// The access tokens page, from the sidebar's account block.
 	await page.click('.sidebar-account a:has-text("Access tokens")')
 	await page.waitForURL(/\/access-tokens$/, { timeout: 60_000 })
-	assert.match((await page.textContent('body')) ?? '', /Create an access token/, 'the access tokens page did not render')
+	await page.waitForSelector('h1:has-text("Access tokens")', { timeout: 30_000 })
+	assert.equal(await sameDocument(page, 'a route'), true, 'the access tokens page was a full navigation')
+	await page.goBack()
+	await page.waitForSelector('h2:has-text("Deploys")', { timeout: 30_000 })
 	await page.goBack()
 	await page.waitForSelector(`h1:has-text("${projectName}")`)
 })
@@ -309,8 +332,10 @@ test('a ref that is not one is the unknown project page, and no request is sent'
 })
 
 test('signing out closes the pages and forgets what the first person read', async () => {
-	// The list is where a person is after a delete, and its header is the one
-	// with the account.
+	// The list carries the account, and it is where a person lands from the
+	// not-found page the test before this one ends on.
+	await page.goto(`${platform.consolePublicUrl}/projects`)
+	await page.waitForSelector('h1:has-text("Projects")')
 	await page.click('.site-header button:has-text("Sign out")')
 	await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
 	await page.goto(`${platform.consolePublicUrl}/projects`)
@@ -330,7 +355,7 @@ test('signing out closes the pages and forgets what the first person read', asyn
 
 test('a sign-in lands on the access tokens page when that is where the person was going', async () => {
 	const { email, password } = consoleCredentials()
-	// Signed out first: a page of the server sends nobody to the sign-in form.
+	// Signed out first: a page of the console sends nobody to the sign-in form.
 	await page.goto(`${platform.consolePublicUrl}/projects`)
 	await page.waitForSelector('h1:has-text("Projects")')
 	await page.click('.site-header button:has-text("Sign out")')
@@ -341,13 +366,16 @@ test('a sign-in lands on the access tokens page when that is where the person wa
 	await page.fill('#password', password)
 	await page.click('button[type="submit"]')
 	await page.waitForURL(/\/access-tokens$/, { timeout: 60_000 })
-	assert.match((await page.textContent('body')) ?? '', /Create an access token/, 'the sign-in did not land on the access tokens page')
+	await page.waitForSelector('h1:has-text("Access tokens")', { timeout: 30_000 })
+	assert.equal(await page.locator('button:has-text("Create token")').count(), 1, 'the sign-in did not land on the access tokens page')
 })
 
 test('a poll that fails keeps the page and says the refresh did not happen', async () => {
 	const one = await aHealthyProject()
 	await page.goto(`${platform.consolePublicUrl}/projects/${one}`)
-	await page.waitForSelector('h1')
+	// The overview names the ref while it reads the project, so the name it is
+	// given is the one once it is no longer the ref.
+	await page.waitForFunction((ref: string) => (document.querySelector('h1')?.textContent ?? '') !== ref, one, { timeout: 30_000 })
 	const name = (await page.textContent('h1')) ?? ''
 
 	// The next polls of this project fail: the page keeps what it read and says

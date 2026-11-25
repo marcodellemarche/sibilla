@@ -62,9 +62,9 @@ test('the console opens the project’s Studio with no second login', async () =
 	await signIn(console, credentials.email, credentials.password)
 
 	// The application's menu opens the Studio route, which is what the hand-off
-	// starts from; a page of the server still renders the same link.
-	const projectPage = await console.get(`/projects/${projectRef}/site`)
-	assert.equal(projectPage.status, 200, `the site page answered ${projectPage.status}`)
+	// starts from: a link of the router, since every page is the application's.
+	const projectPage = await console.get(`/projects/${projectRef}`)
+	assert.equal(projectPage.status, 200, `the project page answered ${projectPage.status}`)
 
 	const studio = new Studio(studioOrigin(projectRef))
 	const landed = await followHandOff(console, studio)
