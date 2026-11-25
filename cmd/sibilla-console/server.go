@@ -130,6 +130,9 @@ func (s *server) routes() http.Handler {
 	// The address a section's frame loads, as JSON: the application asks for it
 	// and shows a refusal as it is.
 	mux.HandleFunc("POST /_console/projects/{ref}/studio", s.handleStudioSection)
+	// The one answer a project's secret key is ever in: asked for by Reveal, and
+	// kept by the component that asked.
+	mux.HandleFunc("POST /_console/projects/{ref}/secret-key", s.handleSecretKey)
 
 	// The application's own files, and the design system's.
 	mux.HandleFunc("GET /assets/{file...}", s.handleAsset)

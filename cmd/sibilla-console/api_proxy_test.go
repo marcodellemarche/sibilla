@@ -37,8 +37,12 @@ func TestAllowList(t *testing.T) {
 			{http.MethodGet, "/api/v1/projects", nil},
 			{http.MethodPost, "/api/v1/projects", map[string]string{"name": "another", "organization_slug": "personal"}},
 			{http.MethodGet, "/api/v1/projects/" + ref, nil},
-			{http.MethodGet, "/api/v1/projects/" + ref, nil},
 			{http.MethodGet, "/api/platform/projects/" + ref + "/site", nil},
+			{http.MethodGet, "/api/v1/projects/" + ref + "/config/auth", nil},
+			{http.MethodPatch, "/api/v1/projects/" + ref + "/config/auth", map[string]string{"site_url": "https://app.example.test"}},
+			{http.MethodGet, "/api/v1/projects/" + ref + "/secrets", nil},
+			{http.MethodPost, "/api/v1/projects/" + ref + "/secrets", []map[string]string{{"name": "A_NAME", "value": "a value"}}},
+			{http.MethodDelete, "/api/v1/projects/" + ref + "/secrets", []string{"A_NAME"}},
 		} {
 			rec := b.json(call.method, call.path, call.body)
 			if rec.Code < 200 || rec.Code >= 300 {
@@ -59,8 +63,7 @@ func TestAllowList(t *testing.T) {
 		for _, path := range []string{
 			"/api/v1/profile",
 			"/api/v1/organizations/personal",
-			"/api/v1/projects/" + ref + "/secrets",
-			"/api/v1/projects/" + ref + "/config/auth",
+			"/api/v1/projects/" + ref + "/config/auth/signing-keys",
 			"/api/v1/projects/" + ref + "/database/query",
 			"/api/platform/projects/" + ref + "/studio-ticket",
 			"/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000",
@@ -86,6 +89,8 @@ func TestAllowList(t *testing.T) {
 			{http.MethodPost, "/api/v1/organizations"},
 			{http.MethodDelete, "/api/v1/projects"},
 			{http.MethodPost, "/api/v1/projects/" + ref + "/api-keys"},
+			{http.MethodDelete, "/api/v1/projects/" + ref + "/config/auth"},
+			{http.MethodPut, "/api/v1/projects/" + ref + "/secrets"},
 			{http.MethodDelete, "/api/platform/projects/" + ref + "/site"},
 			{http.MethodGet, "/api/platform/projects/" + ref + "/site/rollback"},
 			{http.MethodPost, "/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000"},

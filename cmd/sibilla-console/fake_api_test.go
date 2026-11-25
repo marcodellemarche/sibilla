@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +46,12 @@ type fakeAPI struct {
 	seen []fakeRequest
 	// keys is the answer of an api-keys route, when a test sets one.
 	keys []byte
+	// secrets is the project's secrets, in the order the API answers them, and
+	// authConfig what the config/auth routes answer.
+	secrets    []fakeSecret
+	authConfig fakeAuthConfig
+	// authWrites is the body of every PATCH of the auth settings, in order.
+	authWrites []string
 	// hugeAnswer makes every list route answer more than the console reads.
 	hugeAnswer bool
 	// studioPaths is the page every Studio ticket was asked for, in order.
@@ -112,6 +120,20 @@ type fakeToken struct {
 type fakeFailure struct {
 	status  int
 	message string
+}
+
+// fakeSecret is one element of GET /v1/projects/{ref}/secrets: the name and the
+// digest of the value, never the value.
+type fakeSecret struct {
+	Name      string `json:"name"`
+	Value     string `json:"value"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// fakeAuthConfig is the answer of the auth settings' two routes.
+type fakeAuthConfig struct {
+	SiteURL      string `json:"site_url"`
+	URIAllowList string `json:"uri_allow_list"`
 }
 
 // fakeRequest is one request the fake received.
@@ -302,6 +324,105 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			writeFakeJSON(w, http.StatusOK, fakeSite{URL: "https://" + ref + ".site.sibilla.localhost:18443"})
 		default:
 			writeFakeJSON(w, http.StatusOK, shownSite)
+		}
+	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/config/auth"):
+		if _, ok := f.userOf(r); !ok {
+			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+			return
+		}
+		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/config/auth")
+		f.mu.Lock()
+		_, known := f.projects[ref]
+		f.mu.Unlock()
+		if !known {
+			writeFakeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if r.Method == http.MethodPatch {
+			body, _ := io.ReadAll(r.Body)
+			f.mu.Lock()
+			f.authWrites = append(f.authWrites, string(body))
+			f.mu.Unlock()
+			var update fakeAuthConfig
+			if err := json.Unmarshal(body, &update); err != nil {
+				writeFakeError(w, http.StatusBadRequest, "the request body is not valid JSON")
+				return
+			}
+			if strings.Contains(update.SiteURL, "refused") {
+				writeFakeError(w, http.StatusBadRequest, "site_url is not a URL the platform can use")
+				return
+			}
+			f.mu.Lock()
+			f.authConfig = update
+			answer := f.authConfig
+			f.mu.Unlock()
+			writeFakeJSON(w, http.StatusOK, answer)
+			return
+		}
+		f.mu.Lock()
+		answer := f.authConfig
+		f.mu.Unlock()
+		writeFakeJSON(w, http.StatusOK, answer)
+	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/secrets"):
+		if _, ok := f.userOf(r); !ok {
+			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+			return
+		}
+		ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/secrets")
+		f.mu.Lock()
+		_, known := f.projects[ref]
+		f.mu.Unlock()
+		if !known {
+			writeFakeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		switch r.Method {
+		case http.MethodPost:
+			var body []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				writeFakeError(w, http.StatusBadRequest, "the request body is not a list of secrets")
+				return
+			}
+			for _, secret := range body {
+				if strings.HasPrefix(secret.Name, "SUPABASE_") {
+					writeFakeError(w, http.StatusBadRequest, "a secret name cannot start with SUPABASE_")
+					return
+				}
+				if strings.Contains(secret.Name, "-") {
+					writeFakeError(w, http.StatusBadRequest, "a secret name must be a variable name: letters, digits and underscores, not starting with a digit")
+					return
+				}
+			}
+			f.mu.Lock()
+			for _, secret := range body {
+				f.putSecret(secret.Name, secret.Value)
+			}
+			f.mu.Unlock()
+			writeFakeJSON(w, http.StatusCreated, nil)
+		case http.MethodDelete:
+			var names []string
+			if err := json.NewDecoder(r.Body).Decode(&names); err != nil {
+				writeFakeError(w, http.StatusBadRequest, "the request body is not a list of secret names")
+				return
+			}
+			f.mu.Lock()
+			kept := f.secrets[:0]
+			for _, secret := range f.secrets {
+				if !slices.Contains(names, secret.Name) {
+					kept = append(kept, secret)
+				}
+			}
+			f.secrets = kept
+			f.mu.Unlock()
+			writeFakeJSON(w, http.StatusOK, nil)
+		default:
+			f.mu.Lock()
+			answer := append([]fakeSecret(nil), f.secrets...)
+			f.mu.Unlock()
+			writeFakeJSON(w, http.StatusOK, answer)
 		}
 	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/api-keys"):
 		if _, ok := f.userOf(r); !ok {
@@ -766,6 +887,20 @@ func (f *fakeAPI) revokeAll() {
 	for _, token := range f.tokens {
 		token.revoked = true
 	}
+}
+
+// putSecret writes one secret of the fake, replacing a name it already has, and
+// keeps the order of the first write. The caller holds the lock.
+func (f *fakeAPI) putSecret(name, value string) {
+	digest := "sha256:" + fmt.Sprintf("%064x", len(value))
+	for index := range f.secrets {
+		if f.secrets[index].Name == name {
+			f.secrets[index].Value = digest
+			f.secrets[index].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			return
+		}
+	}
+	f.secrets = append(f.secrets, fakeSecret{Name: name, Value: digest, UpdatedAt: time.Now().UTC().Format(time.RFC3339)})
 }
 
 // lastRequest is the last request the fake received.

@@ -45,6 +45,8 @@ var allowedRoutes = []route{
 	routeOf(`/v1/projects`, http.MethodGet, http.MethodPost),
 	routeOf(`/v1/projects/`+refPattern, http.MethodGet, http.MethodDelete),
 	routeOf(`/v1/projects/`+refPattern+`/api-keys`, http.MethodGet),
+	routeOf(`/v1/projects/`+refPattern+`/config/auth`, http.MethodGet, http.MethodPatch),
+	routeOf(`/v1/projects/`+refPattern+`/secrets`, http.MethodGet, http.MethodPost, http.MethodDelete),
 	routeOf(`/platform/projects/`+refPattern+`/site`, http.MethodGet),
 	routeOf(`/platform/projects/`+refPattern+`/site/rollback`, http.MethodPost),
 	routeOf(`/platform/access-tokens`, http.MethodGet, http.MethodPost),
