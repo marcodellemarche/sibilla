@@ -158,3 +158,137 @@ build_pgbackrest() {
 	rm -rf "$bins/pgbackrest-$pgbackrest_version"
 	echo "$image"
 }
+
+# --- S3: Garage behind a counting proxy -----------------------------------------
+# Garage is the S3 server: its compatibility list has the endpoints the S3 provider has
+# (sigv4, path-style, multipart, lists) and not the ones it lacks, and it
+# ignores conditional writes like the S3 provider does (verified in this spike). The
+# nginx proxy in front counts every request and byte both ways, which is how
+# every "bytes and requests" number in FINDINGS is measured.
+
+s3_region="backup"
+s3_bucket="sibilla-backup"
+counter_dir="$cache/s3-counts"
+counter_log="$counter_dir/counts.log"
+mkdir -p "$counter_dir"
+
+# Endpoint, bucket and keys come from the environment so the same scripts run
+# against the S3 provider. Locally a random pair is generated once and kept in the cache
+# (git-ignored), like the local environment does for its passwords.
+s3_env_keys() {
+	if [ -n "${SIBILLA_BACKUP_S3_ENDPOINT:-}" ]; then
+		[ -n "${SIBILLA_BACKUP_S3_ACCESS_KEY:-}" ] || die "SIBILLA_BACKUP_S3_ENDPOINT set without SIBILLA_BACKUP_S3_ACCESS_KEY"
+		[ -n "${SIBILLA_BACKUP_S3_SECRET_KEY:-}" ] || die "missing SIBILLA_BACKUP_S3_SECRET_KEY"
+		return 0
+	fi
+	local f="$cache/s3-local-keys"
+	if [ ! -f "$f" ]; then
+		umask 077
+		printf 'access=%s\nsecret=%s\n' \
+			"GK$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+			"$(head -c32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$f"
+	fi
+	# shellcheck disable=SC1090
+	. "$f"
+	SIBILLA_BACKUP_S3_ACCESS_KEY=$access
+	SIBILLA_BACKUP_S3_SECRET_KEY=$secret
+	export SIBILLA_BACKUP_S3_ACCESS_KEY SIBILLA_BACKUP_S3_SECRET_KEY
+}
+
+# The address tools inside containers use: the proxy, through the network.
+s3_upstream() { echo "$prefix-proxy:3900"; }
+
+write_garage_config() { # file
+	cat >"$1" <<EOF
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+replication_factor = 1
+consistency_mode = "consistent"
+rpc_bind_addr = "[::]:3991"
+rpc_secret = "13f07f0ddfeb172944138f0b9ab4b0c75b0b3ca8e0b3f3b0c7a911e92b9d7f80"
+s3_api.api_bind_addr = "[::]:3900"
+s3_api.s3_region = "$s3_region"
+s3_api.root_domain = ".s3.backup.internal"
+admin.api_bind_addr = "[::]:3902"
+EOF
+}
+
+start_s3() {
+	rm_container "$prefix-garage" "$prefix-proxy"
+	docker network inspect "$netname" >/dev/null 2>&1 || docker network create "$netname" >/dev/null
+	rm -f "$counter_log"
+
+	docker volume create "$prefix-garage-meta" >/dev/null
+	docker volume create "$prefix-garage-data" >/dev/null
+	local cfg="$cache/garage.toml"
+	write_garage_config "$cfg"
+	docker run -d --name "$prefix-garage" --network "$netname" \
+		-v "$cfg:/etc/garage.toml:ro" \
+		-v "$prefix-garage-meta:/var/lib/garage/meta" \
+		-v "$prefix-garage-data:/var/lib/garage/data" \
+		"$garage_image@$garage_digest" >/dev/null ||
+		die "garage did not start"
+
+	nginx_conf="$cache/nginx-count.conf"
+	cat >"$nginx_conf" <<EOF
+error_log /dev/stderr error;
+pid /tmp/nginx.pid;
+events { worker_connections 1024; }
+http {
+	log_format counts '\$remote_addr [\$time_local] \$request_method \$uri \$status \$bytes_sent \$request_length';
+	access_log /var/log/nginx/counts.log counts buffer=1k flush=1s;
+	client_max_body_size 0;
+	server {
+		listen 3900;
+		location / {
+			proxy_pass http://$prefix-garage:3900;
+			proxy_http_version 1.1;
+			proxy_set_header Host \$http_host;
+			proxy_set_header Connection "";
+			proxy_request_buffering off;
+			proxy_buffering off;
+			proxy_pass_header Authorization;
+		}
+	}
+}
+EOF
+	docker run -d --name "$prefix-proxy" --network "$netname" -p "$((20000)):3900" \
+		-v "$nginx_conf:/etc/nginx/nginx.conf:ro" -v "$counter_dir:/var/log/nginx" \
+		"$nginx_image@$nginx_digest" >/dev/null ||
+		die "nginx counting proxy did not start"
+
+	# Register the node, apply the layout, import the key, make the bucket.
+	# The node id is only known once Garage runs.
+	local node_id
+	for _ in $(seq 30); do
+		node_id=$(docker exec "$prefix-garage" /garage status 2>/dev/null | awk '$1 ~ /^[0-9a-f]{16}$/ {print $1; exit}')
+		[ -n "$node_id" ] && break
+		sleep 1
+	done
+	[ -n "$node_id" ] || die "garage: no healthy node"
+	docker exec "$prefix-garage" /garage layout assign "$node_id" -c 10GB -z spike >/dev/null 2>&1 || true
+	docker exec "$prefix-garage" /garage layout apply --version 1 >/dev/null 2>&1
+	s3_env_keys
+	if ! docker exec "$prefix-garage" /garage key info "$SIBILLA_BACKUP_S3_ACCESS_KEY" >/dev/null 2>&1; then
+		docker exec "$prefix-garage" /garage key import --yes -n spike-key \
+			"$SIBILLA_BACKUP_S3_ACCESS_KEY" "$SIBILLA_BACKUP_S3_SECRET_KEY" >/dev/null ||
+			die "garage: key import failed"
+	fi
+	docker exec "$prefix-garage" /garage bucket create "$s3_bucket" 2>&1 | grep -qv "exists" || true
+	docker exec "$prefix-garage" /garage bucket allow --key "$SIBILLA_BACKUP_S3_ACCESS_KEY" --read --write --owner "$s3_bucket" >/dev/null 2>&1 ||
+		die "garage: cannot allow key on bucket"
+	note "s3 ready: garage + counting proxy on :20000, bucket $s3_bucket"
+}
+
+# Requests and bytes as seen by the proxy since the last reset. The log lives
+# on the host through the mount, so it is readable without docker exec.
+counter_reset() { : >"$counter_log"; }
+counter_report() {
+	local out
+	out=$(cat "$counter_log" 2>/dev/null)
+	[ -n "$out" ] || { echo "requests=0 bytes_up=0 bytes_down=0"; return; }
+	echo "$out" | awk '
+		{ n++; split($0, a, " "); sent += a[6]; req += a[7] }
+		END { printf "requests=%d bytes_up=%d bytes_down=%d\n", n, req, sent }'
+}
