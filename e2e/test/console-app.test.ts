@@ -19,9 +19,13 @@ declare const document: any
 declare const window: any
 
 const platform = target()
-const consoleOrigin = new URL(platform.consoleUrl).origin
+// A browser follows the addresses the platform prints, which on a server carry
+// no port: the suite reaches the same hosts on 18443 instead.
+const consoleOrigin = new URL(platform.consolePublicUrl).origin
 // The Studio hosts a page may reach: the frame and the tab of the same project.
-const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|:)`)
+// A Studio host, with whatever follows it: a port on the local environment, the
+// path alone on a server, whose printed addresses carry no port.
+const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|[:/])`)
 const shots = join(repoRoot, '.cache', 'console-app')
 
 // The project this file makes and deletes, so two runs never collide.

@@ -324,10 +324,18 @@ class LocalTarget extends BaseTarget {
 	}
 }
 
-// vmTarget is the platform `make vm-install` installs on the throwaway VM. The
-// suite reaches it through the VM's forwarded ports: HTTPS on 18443 for the
-// VM's 443, HTTP on 18080 for its 80, the router on 5432 and the Kubernetes API
-// on 6443.
+// boxRunning says whether the throwaway server is the container rather than the
+// VM: both keep their kubeconfig in .cache/vm, so only one of them can be up.
+function boxRunning(): boolean {
+	const result = spawnSync('docker', ['inspect', '-f', '{{.State.Running}}', 'sibilla-box'], { encoding: 'utf8' })
+	return result.status === 0 && result.stdout.trim() === 'true'
+}
+
+// vmTarget is the platform the bundle installs on a throwaway server: the VM
+// `make vm-install` installs on, or the container `make box-install` installs
+// on. The suite reaches either through the same published ports: HTTPS on 18443
+// for its 443, HTTP on 18080 for its 80, the router on 5432 and the Kubernetes
+// API on 6443.
 class VmTarget extends BaseTarget {
 	readonly name = 'vm'
 
@@ -347,11 +355,12 @@ class VmTarget extends BaseTarget {
 	kubeconfigPath(): string {
 		const file = join(this.cacheDir, 'kubeconfig')
 		if (existsSync(file)) return file
-		// scripts/vm.sh owns how to reach the VM; it copies the k3s kubeconfig,
-		// whose server is 127.0.0.1:6443, the port it forwards.
-		const result = spawnSync(join(repoRoot, 'scripts', 'vm.sh'), ['kubeconfig'], { cwd: repoRoot, encoding: 'utf8' })
+		// Whichever throwaway server runs owns how to reach it: both copy the
+		// k3s kubeconfig here, with its server on the port they publish.
+		const script = boxRunning() ? 'box.sh' : 'vm.sh'
+		const result = spawnSync(join(repoRoot, 'scripts', script), ['kubeconfig'], { cwd: repoRoot, encoding: 'utf8' })
 		if (result.status !== 0) {
-			throw new Error(`scripts/vm.sh kubeconfig exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
+			throw new Error(`scripts/${script} kubeconfig exited ${result.status}:\n${result.stdout ?? ''}${result.stderr ?? ''}`)
 		}
 		return file
 	}

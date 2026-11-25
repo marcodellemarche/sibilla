@@ -24,9 +24,11 @@ type HTMLElement = any
 const { projectRef } = suiteContext()
 const credentials = consoleCredentials()
 const platform = target()
-const consoleOrigin = new URL(platform.consoleUrl).origin
+// The origins a browser sees, which on a server are the ones with no port.
+const consoleOrigin = new URL(platform.consolePublicUrl).origin
 const sitePath = `/projects/${projectRef}/site`
 const siteOrigin = target().siteOrigin(projectRef)
+const siteBrowserOrigin = new URL(target().sitePublicOrigin(projectRef)).origin
 const shots = join(repoRoot, '.cache', 'console-app')
 
 let browser: Browser
@@ -47,7 +49,7 @@ before(async () => {
 	})
 	await context.route('**/*', (route) => {
 		const url = route.request().url()
-		if (url.startsWith(consoleOrigin) || url.startsWith(siteOrigin) || url.startsWith('data:')) {
+		if (url.startsWith(consoleOrigin) || url.startsWith(siteBrowserOrigin) || url.startsWith('data:')) {
 			void route.continue()
 			return
 		}

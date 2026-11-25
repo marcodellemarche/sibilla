@@ -23,8 +23,10 @@ declare const sessionStorage: any
 type Element = any
 
 const platform = target()
-const consoleOrigin = new URL(platform.consoleUrl).origin
+// The origin a browser sees, which on a server is the one with no port.
+const consoleOrigin = new URL(platform.consolePublicUrl).origin
 const { projectRef, projectName, publishableKey } = suiteContext()
+const projectBrowserOrigin = new URL(platform.projectPublicUrl(projectRef)).origin
 const credentials = consoleCredentials()
 const settingsPath = `/projects/${projectRef}/settings`
 const shots = join(repoRoot, '.cache', 'console-settings')
@@ -62,7 +64,7 @@ before(async () => {
 	await context.route('**/*', (route) => {
 		const url = route.request().url()
 		requests.push(url)
-		if (url.startsWith(consoleOrigin) || url.startsWith(platform.projectUrl(projectRef)) || url.startsWith('data:')) {
+		if (url.startsWith(consoleOrigin) || url.startsWith(projectBrowserOrigin) || url.startsWith('data:')) {
 			void route.continue()
 			return
 		}
@@ -570,7 +572,7 @@ test('the page is shot at both widths and both schemes, and nothing logged an er
 	assert.deepEqual(unexpected, [], `the browser complained about something else:\n${unexpected.join('\n')}`)
 	// No host but the console's and the project's own was reached.
 	for (const url of requests) {
-		const allowed = url.startsWith(consoleOrigin) || url.startsWith(platform.projectUrl(projectRef)) || url.startsWith('data:')
+		const allowed = url.startsWith(consoleOrigin) || url.startsWith(projectBrowserOrigin) || url.startsWith('data:')
 		assert.ok(allowed, `the page reached ${url}`)
 	}
 })

@@ -24,8 +24,11 @@ declare const window: any
 type Element = any
 
 const platform = target()
-const consoleOrigin = new URL(platform.consoleUrl).origin
-const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|:)`)
+// The origin a browser sees, which on a server is the one with no port.
+const consoleOrigin = new URL(platform.consolePublicUrl).origin
+// A Studio host, with whatever follows it: a port on the local environment, the
+// path alone on a server, whose printed addresses carry no port.
+const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|[:/])`)
 const credentials = consoleCredentials()
 const shots = join(repoRoot, '.cache', 'console-exit')
 
@@ -62,7 +65,7 @@ before(async () => {
 		const allowed =
 			url.startsWith(consoleOrigin) ||
 			studioHost.test(url) ||
-			url.startsWith(platform.siteOrigin(projectRef === '' ? 'aaaaaaaaaaaaaaaaaaaa' : projectRef)) ||
+			url.startsWith(new URL(platform.sitePublicOrigin(projectRef === '' ? 'aaaaaaaaaaaaaaaaaaaa' : projectRef)).origin) ||
 			url.startsWith('data:') ||
 			url.startsWith('blob:')
 		if (allowed) {
@@ -405,7 +408,7 @@ test('the walk left no page of the console broken, and reached no host but the c
 		const allowed =
 			url.startsWith(consoleOrigin) ||
 			studioHost.test(url) ||
-			url.startsWith(platform.siteOrigin(projectRef)) ||
+			url.startsWith(new URL(platform.sitePublicOrigin(projectRef)).origin) ||
 			url.startsWith('data:') ||
 			url.startsWith('blob:')
 		assert.ok(allowed, `the walk reached ${url}`)
