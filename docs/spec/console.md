@@ -76,7 +76,7 @@ The router owns every address. A link between pages of the console is a `<Link>`
 
 ### The backend sections
 
-Database, Authentication, Storage, Functions and Realtime are pages of the console with the project's own Studio in a frame: `/projects/{ref}/database` (with the tabs Tables, SQL and Policies, at `/database`, `/database/sql` and `/database/policies`), `/authentication`, `/storage`, `/functions` and `/realtime`. Each has a thin header (the section as the `h1`, the project's name under it, the tabs, "Reload" and "Open in Studio") and the frame filling what is left of the window, so the page itself never scrolls and the frame is the only scroll bar. The frame has a `title`, a line says Studio is opening until its `load` arrives, and the focus is never taken.
+Database, Authentication, Storage, Functions and Realtime are pages of the console with the project's own Studio in a frame: `/projects/{ref}/database` (with the tabs Tables, SQL and Policies, at `/database`, `/database/sql` and `/database/policies`), `/authentication`, `/storage`, `/functions` and `/realtime`. Each has a thin header (the section as the `h1`, the project's name beside it, the tabs, "Reload" and "Open in Studio") and the frame filling what is left of the window, so the page itself never scrolls and the frame is the only scroll bar. The frame has a `title`, a line says Studio is opening until its `load` arrives, and the focus is never taken.
 
 A ticket works once, so a page mounts one frame: leaving and coming back, the back and forward buttons and "Reload" all ask for a new address. That is why the browser's back button walks the console's pages and never a spent ticket.
 
