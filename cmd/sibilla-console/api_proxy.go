@@ -32,6 +32,10 @@ func routeOf(pattern string, methods ...string) route {
 // is not a project's does not become one here.
 const refPattern = `[a-z0-9]{20}`
 
+// refShape is a ref on its own, for the routes the allow list does not cover: a
+// segment of any other shape never becomes a project here either.
+var refShape = regexp.MustCompile(`^` + refPattern + `$`)
+
 // tokenIDPattern is a token's id: the version-4 UUID the API mints and renders,
 // in lower case. A segment of any other shape is not a token's.
 const tokenIDPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
