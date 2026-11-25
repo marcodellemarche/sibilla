@@ -533,6 +533,23 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		// pages at this width, and the table is one tap further.
 		const editor = await openSection(pages[0] as typeof pages[number])
 		await noSidewaysScroll('the Database page at 390 px')
+		// At this width Studio's header is a bar of its own, and it keeps only the two
+		// buttons a finger needs: the console's sidebar has the rest.
+		assert.equal(
+			await editor.locator('nav a[href="/project/default"]').count(),
+			0,
+			'the frame keeps a link back to Studio at 390 px',
+		)
+		assert.equal(
+			await editor.locator('nav ul[data-sidebar="menu"]').count(),
+			0,
+			'the frame keeps the project switcher of Studio at 390 px',
+		)
+		assert.equal(
+			await editor.locator('nav button:has(figure)').count(),
+			0,
+			'the frame keeps the account of Studio at 390 px',
+		)
 		const menu = editor.locator('nav button[aria-label="Open menu"]').first()
 		assert.equal(await menu.count(), 1, 'the frame has no button to open its menu at 390 px')
 		await menu.click()
@@ -597,6 +614,9 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 
 test('every page is shot at both widths, and the run reached no host but the console’s and the Studio’s', async () => {
 	await signIn()
+	// The frame is dark (the proxy sets Studio's theme), so the shot is taken in
+	// the scheme the console is dark in too: the two halves of one page.
+	await page.emulateMedia({ colorScheme: 'dark' })
 	for (const one of pages) {
 		for (const width of [1440, 390]) {
 			await page.setViewportSize({ width, height: 900 })
