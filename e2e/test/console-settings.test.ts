@@ -439,9 +439,12 @@ test('a function secret is added, read by a function, replaced and removed', asy
 		assert.equal(await invokeTheFunction(), firstValue, `the function answers ${JSON.stringify(await invokeTheFunction())}`)
 	}, 60_000, 'the function did not read the secret the page wrote')
 
-	// A second write of the same name says it replaces the value, and it does.
+	// A second write of the same name says it replaces the value, and it does. The
+	// dialog opens empty: the value of the first write is not kept anywhere.
 	await page.click('button:has-text("Add secret")')
 	await page.waitForSelector('dialog[open]:has-text("Add a secret")', { timeout: 30_000 })
+	assert.equal(await page.inputValue('dialog[open] #secret-value'), '', 'the dialog kept the value of the last secret')
+	assert.equal(await page.inputValue('dialog[open] #secret-name'), '', 'the dialog kept the name of the last secret')
 	await page.fill('dialog[open] #secret-name', theSecret)
 	await page.waitForSelector('dialog[open] .notice-info:has-text("replaces its value")', { timeout: 10_000 })
 	await page.fill('dialog[open] #secret-value', secondValue)
