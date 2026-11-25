@@ -142,7 +142,7 @@ async function openSection(one: Section): Promise<Frame> {
 // frame starts with, and Studio's document title is what names the page.
 async function frameOf(one: Page, studio: string, title: string): Promise<Frame> {
 	const deadline = Date.now() + 120_000
-	let seen = { path: '', title: '' }
+	let seen = { path: '', title: '', text: '' }
 	while (Date.now() < deadline) {
 		// The handle is read again every round: a frame that follows the ticket's
 		// redirect is a document of its own, and its address changes with it.
@@ -150,19 +150,19 @@ async function frameOf(one: Page, studio: string, title: string): Promise<Frame>
 		const frame = element === null ? null : await element.contentFrame()
 		if (frame !== null) {
 			const found = await frame
-				.evaluate(() => ({ path: location.pathname, title: document.title }))
-				.catch(() => ({ path: '', title: '' }))
+				.evaluate(() => ({ path: location.pathname, title: document.title, text: document.body?.innerText ?? '' }))
+				.catch(() => ({ path: '', title: '', text: '' }))
 			seen = found
 			// Studio's title is the page's own name, the thing open inside it and the
-			// project: what is open is remembered between frames, so the name is
-			// looked for and not at the front.
-			if (found.path.startsWith(studio) && found.title.includes(title)) return frame
+			// project, and a page still starting says only the product: what is open
+			// is remembered between frames, so the name is looked for anywhere in it.
+			if (found.path.startsWith(studio) && (found.title.includes(title) || found.text.includes(title))) return frame
 		}
 		await one.waitForTimeout(500)
 	}
 	const frames = await one.$$eval('iframe.studio-iframe', (all) => all.map((each) => each.getAttribute('src') ?? ''))
 	throw new Error(
-		`the frame never reached ${studio} (${title}); the frames are ${JSON.stringify(frames)}, the frame says ${JSON.stringify(seen)}`,
+		`the frame never reached ${studio} (${title}); the frames are ${JSON.stringify(frames)}, the frame says ${JSON.stringify({ path: seen.path, title: seen.title })}`,
 	)
 }
 
@@ -551,6 +551,13 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 			await shown(editor, `${topBar} button:has(figure)`),
 			false,
 			'the frame keeps the account of Studio at 390 px',
+		)
+		// The bar of shortcuts that floats over the bottom of Studio is over the
+		// content, and every page it leads to is in the console's own menu.
+		assert.equal(
+			await shown(editor, 'nav[class*="cursor-grab"]'),
+			false,
+			'the frame keeps the bar of shortcuts of Studio at 390 px',
 		)
 		const menu = editor.locator('nav button[aria-label="Open menu"]').first()
 		assert.equal(await menu.count(), 1, 'the frame has no button to open its menu at 390 px')

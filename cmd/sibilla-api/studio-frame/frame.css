@@ -47,11 +47,21 @@ div.fixed.bottom-4.right-4 {
    with the logo, the project switcher and the account, all of which the console
    has of its own. The two buttons stay: the one that opens the menu is the only
    way to a section's pages at this width, and the one that shows the project's
-   address and keys is what an app is connected with. */
+   address and keys is what an app is connected with. The bar of shortcuts that
+   floats over the bottom goes too: it is over the content and it leads to pages
+   the console's own menu already has. */
 @media (max-width: 767px) {
 	nav[class*="h-12"] > div:first-child > a[href="/project/default"],
 	nav[class*="h-12"] > div:first-child > ul[data-sidebar="menu"],
-	nav[class*="h-12"] button:has(figure) {
+	nav[class*="h-12"] button:has(figure),
+	nav[class*="cursor-grab"] {
 		display: none !important;
+	}
+
+	/* Studio hides what does not fit at this width. The frame is the one thing
+	   that scrolls then, so a row wider than it, like the inspector's, is
+	   reached by scrolling it and is never a button nobody can press. */
+	main[class*="@container"] {
+		overflow-x: auto !important;
 	}
 }
