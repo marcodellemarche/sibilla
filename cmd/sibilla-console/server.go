@@ -120,6 +120,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /access-tokens", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}/site", s.handleApp)
+	mux.HandleFunc("GET /projects/{ref}/settings", s.handleApp)
 	// A backend section is a page of the application too: the router owns its
 	// address, so a reload and a link both land on it.
 	mux.HandleFunc("GET /projects/{ref}/{section}", s.handleSection)
@@ -504,7 +505,7 @@ func studioPage(section string) (string, bool) {
 }
 
 // isASectionPage says whether a path under a project is one of the application's
-// backend pages.
+// backend pages: the settings are the application's own route, above.
 func isASectionPage(path string) bool {
 	for _, known := range studioSections {
 		if known.page == path {

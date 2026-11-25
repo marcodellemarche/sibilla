@@ -8,6 +8,7 @@ import { SignInPage } from './pages/SignIn.tsx'
 import { ProjectsPage } from './pages/Projects.tsx'
 import { OverviewPage } from './pages/Overview.tsx'
 import { SitePage } from './pages/Site.tsx'
+import { SettingsPage } from './pages/Settings.tsx'
 import { StudioPage } from './pages/Studio.tsx'
 import { studioViews } from './studio.ts'
 import { AccessTokensPage } from './pages/AccessTokens.tsx'
@@ -53,6 +54,14 @@ export function App(): ReactNode {
 				element={
 					<RequireSession>
 						<SitePage />
+					</RequireSession>
+				}
+			/>
+			<Route
+				path="/projects/:ref/settings"
+				element={
+					<RequireSession>
+						<SettingsPage />
 					</RequireSession>
 				}
 			/>

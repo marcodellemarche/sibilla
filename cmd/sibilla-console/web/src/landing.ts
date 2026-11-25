@@ -6,6 +6,7 @@ const pageShapes = [
 	/^\/projects$/,
 	/^\/projects\/[a-z0-9]{20}$/,
 	/^\/projects\/[a-z0-9]{20}\/site$/,
+	/^\/projects\/[a-z0-9]{20}\/settings$/,
 	/^\/access-tokens$/,
 ]
 

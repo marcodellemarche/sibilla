@@ -10,6 +10,7 @@ test('a page of the application is where the person was going', () => {
 	assert.equal(landingPath('/projects'), '/projects')
 	assert.equal(landingPath(`/projects/${ref}`), `/projects/${ref}`)
 	assert.equal(landingPath(`/projects/${ref}/site`), `/projects/${ref}/site`)
+	assert.equal(landingPath(`/projects/${ref}/settings`), `/projects/${ref}/settings`)
 })
 
 test('the access tokens page is one of the pages a sign-in can land on', () => {
@@ -64,7 +65,7 @@ test('an escape or a backslash anywhere is refused', () => {
 })
 
 test('every page of the console is one the sign-in can land on', () => {
-	for (const path of ['/projects', `/projects/${ref}`, `/projects/${ref}/site`, '/access-tokens']) {
+	for (const path of ['/projects', `/projects/${ref}`, `/projects/${ref}/site`, `/projects/${ref}/settings`, '/access-tokens']) {
 		assert.equal(landingPath(path), path, `${path} is not a page of the console`)
 	}
 })

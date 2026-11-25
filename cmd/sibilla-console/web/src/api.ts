@@ -123,6 +123,12 @@ export type Deploy = {
 /** site is the answer of GET /platform/projects/{ref}/site. */
 export type Site = { url: string; live: number | null; deploys: Deploy[] }
 
+/** authConfig is the answer of GET and PATCH /v1/projects/{ref}/config/auth. */
+export type AuthConfig = { site_url: string; uri_allow_list: string }
+
+/** secret is one element of GET /v1/projects/{ref}/secrets: the digest, never the value. */
+export type Secret = { name: string; value: string; updated_at?: string }
+
 /** accessToken is one element of GET /platform/access-tokens. It never holds the token itself. */
 export type AccessToken = {
 	id: string
@@ -148,6 +154,24 @@ export const createProject = (organizationSlug: string, name: string): Promise<P
 export const deleteProject = (ref: string): Promise<void> => request('DELETE', `/api/v1/projects/${ref}`)
 
 export const projectKeys = (ref: string): Promise<Key[]> => request('GET', `/api/v1/projects/${ref}/api-keys?reveal=true`)
+
+/** secretKey asks for one project's secret key: the only answer it is ever in. */
+export const secretKey = (ref: string): Promise<string> =>
+	request<{ api_key: string }>('POST', `/_console/projects/${ref}/secret-key`).then((answer) => answer.api_key)
+
+export const authConfig = (ref: string): Promise<AuthConfig> => request('GET', `/api/v1/projects/${ref}/config/auth`)
+
+/** patchAuthConfig writes the fields it is given and answers what GET would. */
+export const patchAuthConfig = (ref: string, body: { site_url?: string; uri_allow_list?: string }): Promise<AuthConfig> =>
+	request('PATCH', `/api/v1/projects/${ref}/config/auth`, body)
+
+export const secrets = (ref: string): Promise<Secret[]> => request('GET', `/api/v1/projects/${ref}/secrets`)
+
+export const setSecret = (ref: string, name: string, value: string): Promise<void> =>
+	request('POST', `/api/v1/projects/${ref}/secrets`, [{ name, value }])
+
+export const deleteSecret = (ref: string, name: string): Promise<void> =>
+	request('DELETE', `/api/v1/projects/${ref}/secrets`, [name])
 
 export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
 

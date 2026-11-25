@@ -160,6 +160,7 @@ const icons: Record<string, string> = {
 	storage: 'M2 4 H6 L8 6 H14 V13 H2 Z',
 	functions: 'M6 3 L2 8 L6 13 M10 3 L14 8 L10 13',
 	realtime: 'M9 1 L3 9 H8 L7 15 L13 7 H8 Z',
+	settings: 'M2 5 H14 M2 11 H14 M5 5 A1.5 1.5 0 1 0 5 8 A1.5 1.5 0 1 0 5 5 M11 11 A1.5 1.5 0 1 0 11 14 A1.5 1.5 0 1 0 11 11',
 }
 
 function MenuEntry({ section, ref, usable }: { section: Section; ref: string; usable: boolean }): ReactNode {
