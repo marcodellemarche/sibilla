@@ -16,53 +16,6 @@ type session struct {
 	email     string
 	csrf      string
 	expiresAt time.Time
-
-	// mu guards the hand-offs to the next page this session renders: two
-	// requests of one browser can reach the same session at once.
-	mu       sync.Mutex
-	newToken string
-	newName  string
-	notice   notice
-}
-
-// notice is what the next page says about what just happened. The kind is one
-// of info, success, warning and danger, the design system's.
-type notice struct {
-	Kind    string
-	Message string
-}
-
-// keepNotice remembers a notice for the next page load.
-func (s *session) keepNotice(kind, message string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.notice = notice{Kind: kind, Message: message}
-}
-
-// takeNotice returns the remembered notice and forgets it, so a notice is
-// shown once and a reload does not repeat it.
-func (s *session) takeNotice() notice {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	kept := s.notice
-	s.notice = notice{}
-	return kept
-}
-
-// keepToken remembers a just-created token for the next page load.
-func (s *session) keepToken(plaintext, name string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.newToken, s.newName = plaintext, name
-}
-
-// takeToken returns the remembered token and forgets it.
-func (s *session) takeToken() (string, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	plaintext, name := s.newToken, s.newName
-	s.newToken, s.newName = "", ""
-	return plaintext, name
 }
 
 // sessionStore keeps the sessions in memory: a restart signs everyone out,

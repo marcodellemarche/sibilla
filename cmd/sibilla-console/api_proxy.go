@@ -32,12 +32,19 @@ func routeOf(pattern string, methods ...string) route {
 // is not a project's does not become one here.
 const refPattern = `[a-z0-9]{20}`
 
+// tokenIDPattern is a token's id: the version-4 UUID the API mints and renders,
+// in lower case. A segment of any other shape is not a token's.
+const tokenIDPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
+
 var allowedRoutes = []route{
 	routeOf(`/v1/organizations`, http.MethodGet),
 	routeOf(`/v1/projects`, http.MethodGet, http.MethodPost),
 	routeOf(`/v1/projects/`+refPattern, http.MethodGet, http.MethodDelete),
 	routeOf(`/v1/projects/`+refPattern+`/api-keys`, http.MethodGet),
 	routeOf(`/platform/projects/`+refPattern+`/site`, http.MethodGet),
+	routeOf(`/platform/projects/`+refPattern+`/site/rollback`, http.MethodPost),
+	routeOf(`/platform/access-tokens`, http.MethodGet, http.MethodPost),
+	routeOf(`/platform/access-tokens/`+tokenIDPattern, http.MethodDelete),
 }
 
 // maxAPIRequest and maxAPIAnswer bound the two bodies: a write of ours is a name
@@ -145,6 +152,13 @@ func (s *server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 		writeRefusal(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	// A redirect never reaches the browser: a fetch would follow it and send the
+	// body again, and a rollback would happen twice.
+	if answer.Status >= 300 && answer.Status < 400 {
+		s.logger.Printf("%s %s: the platform API answered a redirect, and the console follows none", r.Method, r.URL.Path)
+		writeRefusal(w, http.StatusBadGateway, "the platform API answered a redirect, and the console follows none")
 		return
 	}
 	if answer.Status == http.StatusUnauthorized {
