@@ -6,10 +6,10 @@ import { useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, projectSite, rollbackSite, type Site } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
-import { contentOf, deployRows, rollbackOutcome, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
+import { contentOf, deployRows, rollbackOutcome, serving, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
 import { isARef } from '../ref.ts'
 import { healthy } from '../status.ts'
-import { useProject } from '../queries.ts'
+import { gone, useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
@@ -31,7 +31,7 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 		// A deploy made from a terminal shows up without a reload: the list is
 		// read again every 30 s while the tab is visible, and when it becomes so.
 		refetchInterval: 30000,
-		refetchIntervalInBackground: false,
+		refetchOnWindowFocus: 'always',
 		retry: false,
 	})
 	useTitle(shown.data === undefined ? 'Site' : `Site of ${shown.data.name}`)
@@ -39,29 +39,34 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 	if (shown.isPending) {
 		return (
 			<Shell ref={ref}>
-				<header className="page-header">
-					<div className="page-header-text">
-						<h1>Site</h1>
-					</div>
-				</header>
-				<p className="muted">Reading the project…</p>
+				<div className="page-column">
+					<header className="page-header">
+						<div className="page-header-text">
+							<h1>Site</h1>
+						</div>
+					</header>
+					<p className="muted">Reading the project…</p>
+				</div>
 			</Shell>
 		)
 	}
+	if (gone(shown.error)) return <UnknownProjectPage />
 	if (shown.data === undefined) {
 		return (
 			<Shell ref={ref}>
-				<header className="page-header">
-					<div className="page-header-text">
-						<h1>Site</h1>
-					</div>
-				</header>
-				<Notice kind="danger">
-					{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
-				</Notice>
-				<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
-					Try again
-				</button>
+				<div className="page-column">
+					<header className="page-header">
+						<div className="page-header-text">
+							<h1>Site</h1>
+						</div>
+					</header>
+					<Notice kind="danger">
+						{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
+					</Notice>
+					<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
+						Try again
+					</button>
+				</div>
 			</Shell>
 		)
 	}
@@ -69,26 +74,28 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 	const project = shown.data
 	return (
 		<Shell ref={ref}>
-			<SiteHeader name={project.name} site={healthy(project.status) ? site.data : undefined} />
-			{!healthy(project.status) && (
-				<>
-					<Status status={project.status} />
-					<Notice kind="info">A site shows up once the project is healthy, so there is nothing to deploy to yet.</Notice>
-				</>
-			)}
-			{/* A read that fails with nothing to show is the page's failure; one that
-			    fails after the list arrived keeps the list and only says so. */}
-			{healthy(project.status) && site.isError && site.data === undefined && (
-				<Notice kind="danger">
-					{site.error instanceof ApiError ? site.error.message : 'the site could not be read'}{' '}
-					<button type="button" className="button button-plain" onClick={() => void site.refetch()}>
-						Try again
-					</button>
-				</Notice>
-			)}
-			{healthy(project.status) && site.data !== undefined && (
-				<SiteBody ref={ref} site={site.data} failure={site.isError ? site.error : null} onRetry={() => void site.refetch()} />
-			)}
+			<div className="page-column">
+				<SiteHeader name={project.name} site={healthy(project.status) ? site.data : undefined} />
+				{!healthy(project.status) && (
+					<>
+						<Status status={project.status} />
+						<Notice kind="info">A site shows up once the project is healthy, so there is nothing to deploy to yet.</Notice>
+					</>
+				)}
+				{/* A read that fails with nothing to show is the page's failure; one that
+				    fails after the list arrived keeps the list and only says so. */}
+				{healthy(project.status) && site.isError && site.data === undefined && (
+					<Notice kind="danger">
+						{site.error instanceof ApiError ? site.error.message : 'the site could not be read'}{' '}
+						<button type="button" className="button button-plain" onClick={() => void site.refetch()}>
+							Try again
+						</button>
+					</Notice>
+				)}
+				{healthy(project.status) && site.data !== undefined && (
+					<SiteBody ref={ref} site={site.data} failure={site.isError ? site.error : null} onRetry={() => void site.refetch()} />
+				)}
+			</div>
 		</Shell>
 	)
 }
@@ -96,14 +103,13 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 // SiteHeader is the page's title, the address, and the way to the site: a link
 // only while something is live, since nothing else is there to open.
 function SiteHeader({ name, site }: { name: string; site: Site | undefined }): ReactNode {
-	const live = site?.deploys.find((deploy) => deploy.live)
 	return (
 		<header className="page-header">
 			<div className="page-header-text">
 				<h1>{name}</h1>
 				{site !== undefined && (
 					<p className="site-address">
-						{live === undefined ? (
+						{!serving(site) ? (
 							<span className="muted">{site.url}</span>
 						) : (
 							<a href={site.url} target="_blank" rel="noreferrer">
@@ -114,7 +120,7 @@ function SiteHeader({ name, site }: { name: string; site: Site | undefined }): R
 				)}
 				{site !== undefined && <LiveLine site={site} />}
 			</div>
-			{live !== undefined && site !== undefined && (
+			{site !== undefined && serving(site) && (
 				<a className="button button-primary" href={site.url} target="_blank" rel="noreferrer">
 					Visit site
 				</a>
@@ -201,7 +207,7 @@ function SiteBody({
 				<CopyButton value={`sibilla deploy ./dist --project ${ref}`} label="Copy" />
 			</section>
 
-			<section>
+			<section className="stack">
 				<h2>Deploys</h2>
 				{rows.length === 0 ? (
 					<div className="empty">

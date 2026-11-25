@@ -12,6 +12,7 @@ import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { gone, useProject } from '../queries.ts'
+import { serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
@@ -72,7 +73,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 				name={project.name}
 				status={project.status}
 				ref={project.ref}
-				visit={live === undefined ? null : (site.data?.url ?? null)}
+				visit={site.data !== undefined && serving(site.data) ? site.data.url : null}
 			/>
 
 			{/* A poll that fails keeps the page it has: the facts are still the last
@@ -96,7 +97,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 				{healthy(project.status) && site.data !== undefined && (
 					<>
 						<p className="site-address">
-							{live === undefined ? (
+							{!serving(site.data) ? (
 								<span className="muted">No site yet</span>
 							) : (
 								<a href={site.data.url} target="_blank" rel="noreferrer">
@@ -104,7 +105,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 								</a>
 							)}
 						</p>
-						{live === undefined && (
+						{!serving(site.data) && (
 							<p className="muted">
 								Deploy a built folder with <span className="mono">sibilla deploy ./dist</span>.
 							</p>

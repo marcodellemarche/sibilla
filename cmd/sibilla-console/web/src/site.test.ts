@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError, type Deploy } from './api.ts'
-import { contentOf, deployRows, rollbackOutcome, siteLimit, truncated, unconfirmedRollback } from './site.ts'
+import { contentOf, deployRows, rollbackOutcome, serving, siteLimit, truncated, unconfirmedRollback } from './site.ts'
 
 function aDeploy(number: number, live = false): Deploy {
 	return { number, created_at: '2026-11-24T09:30:00Z', created_by: 'ada@example.com', files: 1, bytes: 1, live }
@@ -82,4 +82,14 @@ test('a 401 is a session that is over, not a refusal to show', () => {
 test('the unconfirmed sentence says it may have happened', () => {
 	assert.match(unconfirmedRollback, /may have happened/)
 	assert.match(unconfirmedRollback, /which deploy is live/)
+})
+
+test('a site whose live deploy is older than the listed ones is serving', () => {
+	assert.equal(serving({ url: 'https://x', live: 3, deploys: [] }), true)
+	assert.equal(serving({ url: 'https://x', live: null, deploys: [] }), false)
+	assert.equal(serving(undefined), false)
+})
+
+test('a rollback answered with nothing is not a confirmation', () => {
+	assert.deepEqual(rollbackOutcome(3, { deploy: null }), { kind: 'unconfirmed' })
 })

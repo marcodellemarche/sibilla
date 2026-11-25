@@ -351,6 +351,13 @@ input.mono {
 	gap: var(--sib-space-2);
 }
 
+/* A heading and what it heads. */
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-3);
+}
+
 /* --- the overview's header, with the ridge ------------------------------------ */
 
 .ridge-header {

@@ -264,6 +264,26 @@ test('a deploy made while the page is open appears without a reload', async () =
 	assert.equal(await servedMarker(), 'console-site three', 'the site does not serve the deploy made from the terminal')
 })
 
+test('the list is read again when the tab becomes visible, before its 30 seconds', async () => {
+	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
+	const newest = Math.max(...(await rowsOf(page)).map((row) => row.number))
+	const show = (state: string): Promise<void> =>
+		page.evaluate((now: string) => {
+			Object.defineProperty(document, 'visibilityState', { value: now, configurable: true })
+			Object.defineProperty(document, 'hidden', { value: now === 'hidden', configurable: true })
+			window.dispatchEvent(new window.Event('visibilitychange'))
+			document.dispatchEvent(new window.Event('visibilitychange'))
+		}, state)
+	await show('hidden')
+	deployFolder('console-site four')
+	await show('visible')
+	await page.waitForFunction(
+		(number: number) => (document.querySelector('table tbody tr td')?.textContent ?? '').trim() === String(number),
+		newest + 1,
+		{ timeout: 10_000 },
+	)
+})
+
 test('a rollback the platform does not confirm says it may have happened, and is not sent twice', async () => {
 	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
 	const rows = await rowsOf(page)

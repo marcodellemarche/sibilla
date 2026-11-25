@@ -1,10 +1,18 @@
 // The Site page's rules: the button each row earns, and what a rollback reads.
 
-import { ApiError, type Deploy } from './api.ts'
+import { ApiError, type Deploy, type Site } from './api.ts'
 import { formatSize } from './format.ts'
 
 /** siteLimit is how many deploys the API lists: the newest ones only. */
 export const siteLimit = 100
+
+/**
+ * serving says whether the site answers: the live deploy may be older than the
+ * ones the API lists, so the list alone does not say.
+ */
+export function serving(site: Site | undefined): boolean {
+	return site !== undefined && site.live !== null
+}
 
 /** A row of the deploys' table: one deploy and the button that moves to it. */
 export type DeployRow = { deploy: Deploy; label: string | null }
@@ -46,9 +54,9 @@ export type RollbackOutcome =
  * rollbackOutcome reads one attempt: a refusal is the API's own message, and a
  * 5xx, no answer or a 2xx about another deploy all leave the same doubt.
  */
-export function rollbackOutcome(asked: number, result: { deploy: Deploy } | { error: unknown }): RollbackOutcome {
+export function rollbackOutcome(asked: number, result: { deploy: Deploy | null } | { error: unknown }): RollbackOutcome {
 	if ('deploy' in result) {
-		if (result.deploy.number === asked) return { kind: 'confirmed', number: asked }
+		if (result.deploy?.number === asked) return { kind: 'confirmed', number: asked }
 		return { kind: 'unconfirmed' }
 	}
 	const failure = result.error

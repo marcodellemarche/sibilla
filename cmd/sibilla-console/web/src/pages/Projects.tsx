@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, createProject, organizations, projectSite, type Project } from '../api.ts'
 import { relativeTime } from '../format.ts'
 import { loginCommand } from '../platform.ts'
+import { serving } from '../site.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { useProjects } from '../queries.ts'
@@ -140,7 +141,7 @@ function ProjectRow({ project }: { project: Project }): ReactNode {
 				<Status status={project.status} />
 			</td>
 			<td className="site-cell">
-				{live !== undefined && site.data !== undefined ? (
+				{site.data !== undefined && serving(site.data) ? (
 					<a href={site.data.url} target="_blank" rel="noreferrer">
 						{hostOf(site.data.url)}
 					</a>
@@ -154,7 +155,7 @@ function ProjectRow({ project }: { project: Project }): ReactNode {
 				) : (
 					// A site that could not be read says nothing about the deploys, so
 					// its last deploy is a dash and not "Never".
-					<span className="muted">{site.isError ? '—' : 'Never'}</span>
+					<span className="muted">{site.isError || serving(site.data) ? '—' : 'Never'}</span>
 				)}
 			</td>
 		</tr>

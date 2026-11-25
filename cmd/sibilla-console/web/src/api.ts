@@ -25,6 +25,8 @@ export function onExpired(listener: ExpiredListener): () => void {
 	return () => expiredListeners.delete(listener)
 }
 
+const REQUEST_TIMEOUT = 60000
+
 let csrf = ''
 
 /** setCSRF keeps the token every write carries. */
@@ -53,6 +55,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		method,
 		headers,
 		credentials: 'same-origin',
+		// Longer than the console waits for the API, so its own answer comes first.
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT),
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 	})
 	if (response.status === 401) {

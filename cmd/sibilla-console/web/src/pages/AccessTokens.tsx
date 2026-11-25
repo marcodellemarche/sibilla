@@ -24,7 +24,6 @@ export function AccessTokensPage(): ReactNode {
 	const [created, setCreated] = useState<CreatedToken | null>(null)
 	const [creating, setCreating] = useState(false)
 	const [revoking, setRevoking] = useState<AccessToken | null>(null)
-	const [error, setError] = useState<string | null>(null)
 	useTitle('Access tokens')
 
 	return (
@@ -39,7 +38,6 @@ export function AccessTokensPage(): ReactNode {
 					}
 				/>
 				{created !== null && <NewToken token={created} onDone={() => setCreated(null)} />}
-				{error !== null && <Notice kind="danger">{error}</Notice>}
 				{listed.isError && (
 					<Notice kind="danger">
 						{listed.error instanceof ApiError ? listed.error.message : 'the access tokens could not be read'}{' '}
@@ -73,7 +71,6 @@ export function AccessTokensPage(): ReactNode {
 										key={token.id}
 										token={token}
 										onRevoke={() => {
-											setError(null)
 											setRevoking(token)
 										}}
 									/>
@@ -88,7 +85,6 @@ export function AccessTokensPage(): ReactNode {
 					onClose={() => setCreating(false)}
 					onCreated={(token) => {
 						setCreating(false)
-						setError(null)
 						setCreated(token)
 					}}
 				/>
