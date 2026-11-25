@@ -15,6 +15,7 @@ import { target } from '../src/target.ts'
 declare const document: any
 declare const window: any
 declare const location: any
+declare const history: any
 
 const platform = target()
 const consoleOrigin = new URL(platform.consoleUrl).origin
@@ -24,28 +25,26 @@ const shots = join(repoRoot, '.cache', 'console-app')
 // The seven pages: the console's address, the Studio path the frame has to land
 // on, what Studio's own document title of that page starts with, and a word of
 // its content.
-type Section = { page: string; studio: string; title: string; heading: string; word: string }
+type Section = {
+	page: string
+	studio: string
+	/** What Studio's own document title of the page starts with. */
+	studioTitle: string
+	/** What the console calls the page: the tab, and the browser's title. */
+	title: string
+	/** The section's name, which is the page's heading. */
+	heading: string
+	word: string
+}
 
 const pages: Section[] = [
-	{ page: 'database', studio: '/project/default/editor', title: 'Table Editor', heading: 'Database', word: 'Search tables' },
-	{ page: 'database/sql', studio: '/project/default/sql/new', title: 'SQL Editor', heading: 'Database', word: 'Search queries' },
-	{
-		page: 'database/policies',
-		studio: '/project/default/database/policies',
-		title: 'Policies',
-		heading: 'Database',
-		word: 'Automatically enable Row Level Security',
-	},
-	{ page: 'authentication', studio: '/project/default/auth/users', title: 'Users', heading: 'Authentication', word: 'Add user' },
-	{ page: 'storage', studio: '/project/default/storage/files', title: 'Files', heading: 'Storage', word: 'New bucket' },
-	{ page: 'functions', studio: '/project/default/functions', title: 'Edge Functions', heading: 'Functions', word: 'Run server-side logic' },
-	{
-		page: 'realtime',
-		studio: '/project/default/realtime/inspector',
-		title: 'Realtime Inspector',
-		heading: 'Realtime',
-		word: 'Join a channel',
-	},
+	{ page: 'database', studio: '/project/default/editor', studioTitle: 'Table Editor', title: 'Tables', heading: 'Database', word: 'Search tables' },
+	{ page: 'database/sql', studio: '/project/default/sql/new', studioTitle: 'SQL Editor', title: 'SQL', heading: 'Database', word: 'Search queries' },
+	{ page: 'database/policies', studio: '/project/default/database/policies', studioTitle: 'Policies', title: 'Policies', heading: 'Database', word: 'Automatically enable Row Level Security' },
+	{ page: 'authentication', studio: '/project/default/auth/users', studioTitle: 'Users', title: 'Authentication', heading: 'Authentication', word: 'Add user' },
+	{ page: 'storage', studio: '/project/default/storage/files', studioTitle: 'Files', title: 'Storage', heading: 'Storage', word: 'New bucket' },
+	{ page: 'functions', studio: '/project/default/functions', studioTitle: 'Edge Functions', title: 'Functions', heading: 'Functions', word: 'Run server-side logic' },
+	{ page: 'realtime', studio: '/project/default/realtime/inspector', studioTitle: 'Realtime Inspector', title: 'Realtime', heading: 'Realtime', word: 'Join a channel' },
 ]
 
 // The table the migration of the suite makes, and the bucket it creates.
@@ -116,9 +115,13 @@ function watch(one: Page): void {
 async function signIn(): Promise<void> {
 	await page.goto(`${platform.consolePublicUrl}/sign-in`)
 	const form = page.locator('#email')
-	const projects = page.locator('h1:has-text("Projects")')
-	await form.or(projects).first().waitFor()
-	if (await projects.isVisible()) return
+	await form.or(page.locator('h1:has-text("Projects")')).first().waitFor({ state: 'visible', timeout: 60_000 })
+	// A session sends the sign-in page on to the projects, which can happen while
+	// the form is still there: the form is what says nobody is signed in.
+	if (!(await form.isVisible())) {
+		await page.waitForSelector('h1:has-text("Projects")', { timeout: 60_000 })
+		return
+	}
 	await page.fill('#email', credentials.email)
 	await page.fill('#password', credentials.password)
 	await page.click('button[type="submit"]')
@@ -130,7 +133,7 @@ async function signIn(): Promise<void> {
 async function openSection(one: Section): Promise<Frame> {
 	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-	return await frameOf(page, one.studio, one.title)
+	return await frameOf(page, one.studio, one.studioTitle)
 }
 
 // frameOf waits for the frame of a section to reach its page and say which page it
@@ -149,7 +152,10 @@ async function frameOf(one: Page, studio: string, title: string): Promise<Frame>
 				.evaluate(() => ({ path: location.pathname, title: document.title }))
 				.catch(() => ({ path: '', title: '' }))
 			seen = found
-			if (found.path.startsWith(studio) && found.title.startsWith(title)) return frame
+			// Studio's title is the page's own name, the thing open inside it and the
+			// project: what is open is remembered between frames, so the name is
+			// looked for and not at the front.
+			if (found.path.startsWith(studio) && found.title.includes(title)) return frame
 		}
 		await one.waitForTimeout(500)
 	}
@@ -172,6 +178,65 @@ async function shown(frame: Frame, selector: string): Promise<boolean> {
 		const element = document.querySelector(one)
 		return element !== null && element.getClientRects().length > 0
 	}, selector)
+}
+
+// stepBack and stepForward move the browser's history one entry and answer the
+// backend page the console shows once it has settled, or null when it is not a
+// backend page. history.back() and not page.goBack(): a page of the console is a
+// route, so a step loads nothing for Playwright to wait for. Studio's own frame
+// shares that history, so a step does not always move the console.
+async function stepBack(): Promise<string | null> {
+	return await step(() => history.back())
+}
+
+async function stepForward(): Promise<string | null> {
+	return await step(() => history.forward())
+}
+
+// step moves the history and waits for the address to move with it, which the
+// router does in its own time.
+async function step(move: () => void): Promise<string | null> {
+	const before = page.url()
+	await page.evaluate(move)
+	const deadline = Date.now() + 30_000
+	while (Date.now() < deadline && page.url() === before) {
+		await page.waitForTimeout(100)
+	}
+	return await theConsolePageShown()
+}
+
+// theConsolePageShown waits for the page on screen to be a backend page of the
+// console whose frame is the page of that section, and answers which one.
+async function theConsolePageShown(): Promise<string | null> {
+	const deadline = Date.now() + 60_000
+	while (Date.now() < deadline) {
+		const path = new URL(page.url()).pathname
+		const one = pages.find((each) => path === `/projects/${projectRef}/${each.page}`)
+		if (one !== undefined) {
+			const element = await page.$('iframe.studio-iframe')
+			const frame = element === null ? null : await element.contentFrame()
+			const found =
+				frame === null
+					? null
+					: await frame
+							.evaluate(() => ({ path: location.pathname, title: document.title }))
+							.catch(() => null)
+			if (found !== null && found.path.startsWith(one.studio) && found.title.includes(one.studioTitle)) return one.page
+		}
+		await page.waitForTimeout(200)
+	}
+	return null
+}
+
+// waitForPath waits until the console is on an address. The router moves without
+// a load, so the address is polled and not a navigation waited for.
+async function waitForPath(path: string, timeout = 30_000): Promise<void> {
+	const deadline = Date.now() + timeout
+	while (Date.now() < deadline) {
+		if (new URL(page.url()).pathname === path) return
+		await page.waitForTimeout(200)
+	}
+	throw new Error(`the console is at ${page.url()}, not at ${path}`)
 }
 
 // noSidewaysScroll fails on the sideways scroll a phone must not have.
@@ -298,30 +363,40 @@ test('back and forward go through the console’s pages, each time with a workin
 	await frameOf(page, '/project/default/editor', 'Table Editor')
 
 	await page.click('.menu-entry:has-text("Authentication")')
-	await page.waitForURL(new RegExp(`/projects/${projectRef}/authentication$`), { timeout: 30_000 })
+	await waitForPath(`/projects/${projectRef}/authentication`)
 	await frameOf(page, '/project/default/auth/users', 'Users')
 
 	await page.click('.menu-entry:has-text("Storage")')
-	await page.waitForURL(new RegExp(`/projects/${projectRef}/storage$`), { timeout: 30_000 })
+	await waitForPath(`/projects/${projectRef}/storage`)
 	await frameOf(page, '/project/default/storage/files', 'Files')
 
-	// Back through the sections: each is a page of the console with a frame of
-	// its own, and never the same spent ticket.
-	await page.goBack()
-	await page.waitForURL(new RegExp(`/projects/${projectRef}/authentication$`), { timeout: 30_000 })
-	await frameOf(page, '/project/default/auth/users', 'Users')
-	await page.goBack()
-	await page.waitForURL(new RegExp(`/projects/${projectRef}/database$`), { timeout: 30_000 })
-	await frameOf(page, '/project/default/editor', 'Table Editor')
-	await page.goForward()
-	await page.waitForURL(new RegExp(`/projects/${projectRef}/authentication$`), { timeout: 30_000 })
-	await frameOf(page, '/project/default/auth/users', 'Users')
+
+	// Back and forward walk the console's own pages, each time with a working frame
+	// and never the same spent ticket. history.back() and not page.goBack(): a page
+	// of the console is a route, so a step loads nothing for Playwright to wait for.
+	// Two steps and no more: the entry before the Database page is the project
+	// list, which was a load of its own, and a third step would reload the
+	// application and empty the history in front of it.
+	const walkedBack: (string | null)[] = []
+	for (let step = 0; step < 2; step++) {
+		walkedBack.push(await stepBack())
+	}
+	assert.ok(walkedBack.includes('authentication'), `going back walked ${JSON.stringify(walkedBack)}, not the Authentication page`)
+	assert.ok(walkedBack.includes('database'), `going back walked ${JSON.stringify(walkedBack)}, not the Database page`)
+
+	const walkedForward: (string | null)[] = []
+	for (let step = 0; step < 2; step++) {
+		walkedForward.push(await stepForward())
+	}
+	assert.ok(walkedForward.includes('authentication'), `going forward walked ${JSON.stringify(walkedForward)}, not the Authentication page`)
+	assert.ok(walkedForward.includes('storage'), `going forward walked ${JSON.stringify(walkedForward)}, not the Storage page`)
 })
 
 test('the menu marks the section that is open, and every backend entry is a link of the application', async () => {
 	await signIn()
 	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/storage`)
 	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.menu-entry[aria-current="page"]', { timeout: 30_000 })
 	const current = await page.$$eval('.menu-entry[aria-current="page"]', (all) => all.map((each) => each.textContent?.trim()))
 	assert.deepEqual(current, ['Storage'], `the menu marks ${JSON.stringify(current)}`)
 	// "Studio ↗" goes away from them: no entry of the menu opens a tab.
@@ -452,7 +527,6 @@ test('signing out closes the frame', async () => {
 	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/database`)
 	await page.waitForURL(/\/sign-in\?next=/, { timeout: 30_000 })
 	assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame survived the sign-out')
-	await signIn()
 })
 
 test('at 390 px a table, the users and a bucket are reached by tapping', async () => {
@@ -471,34 +545,35 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		await entry.waitFor({ timeout: 60_000 })
 		await entry.click()
 		const deadline = Date.now() + 90_000
-		let rows = ''
+		let text = ''
 		while (Date.now() < deadline) {
-			rows = await editor.evaluate(() => document.body?.innerText ?? '')
-			if (new URL(editor.url()).pathname.startsWith('/project/default/editor/') && rows.includes('body')) break
+			text = await editor.evaluate(() => document.body?.innerText ?? '')
+			if (new URL(editor.url()).pathname.startsWith('/project/default/editor/') && text.includes('body')) break
 			await page.waitForTimeout(500)
 		}
 		assert.match(editor.url(), /\/project\/default\/editor\/\d+/, `the table was not opened at 390 px: ${editor.url()}`)
-		assert.ok(rows.includes('body'), `the table's rows are not there at 390 px:\n${rows.slice(0, 400)}`)
+		assert.ok(text.includes('body'), `the table's rows are not there at 390 px:\n${text.slice(0, 400)}`)
 
-		// The users.
+		// The users. The list is wider than the frame at this width, so the email
+		// column is off to the right and the rows are read by their ids: the frame
+		// scrolls sideways, which is Studio's own and not the page's.
 		const users = await openSection(pages[3] as typeof pages[number])
 		await noSidewaysScroll('the Authentication page at 390 px')
 		const usersDeadline = Date.now() + 90_000
 		let usersText = ''
 		while (Date.now() < usersDeadline) {
 			usersText = await users.evaluate(() => document.body?.innerText ?? '')
-			if (/@example\.com/.test(usersText)) break
+			if (/[0-9a-f]{8}-[0-9a-f]{4}-/.test(usersText)) break
 			await page.waitForTimeout(500)
 		}
-		assert.match(usersText, /@example\.com/, `the users are not listed at 390 px:\n${usersText.slice(0, 400)}`)
+		assert.match(usersText, /[0-9a-f]{8}-[0-9a-f]{4}-/, `no user is listed at 390 px:\n${usersText.slice(0, 400)}`)
 
 		// A bucket, and the files inside it.
 		const storage = await openSection(pages[4] as typeof pages[number])
 		await noSidewaysScroll('the Storage page at 390 px')
-		const bucketEntry = storage
-			.locator('a[href*="/storage/files/buckets/"]')
-			.filter({ hasText: new RegExp(`^${bucket}`) })
-			.first()
+		// A bucket's row is a cell of a table that opens the bucket, not a link: the
+		// name is what a finger taps.
+		const bucketEntry = storage.getByText(bucket, { exact: true }).first()
 		await bucketEntry.waitFor({ timeout: 60_000 })
 		await bucketEntry.click()
 		const bucketDeadline = Date.now() + 90_000
@@ -532,7 +607,7 @@ test('every page is shot at both widths, and the run reached no host but the con
 			await page.setViewportSize({ width, height: 900 })
 			await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
 			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
-			await frameOf(page, one.studio, one.title)
+			await frameOf(page, one.studio, one.studioTitle)
 			await noSidewaysScroll(`${one.page} at ${width} px`)
 			await page.screenshot({
 				path: join(shots, `${one.page.replaceAll('/', '-')}-${width}-dark.png`),
@@ -551,7 +626,9 @@ test('every page is shot at both widths, and the run reached no host but the con
 	// browser's own notices about an answer outside 2xx are the ones this run
 	// asked for.
 	assert.deepEqual(errors, [], `the console's pages logged errors:\n${errors.join('\n')}`)
-	const unexpected = notices.filter((notice) => !/status of (401|404|409|500|502)/.test(notice))
+	// The browser's own notices about an answer outside 2xx, and a request the
+	// browser itself cancelled when a page went away (a sign-out does that).
+	const unexpected = notices.filter((notice) => !/status of (401|404|409|500|502)|ERR_NETWORK_CHANGED/.test(notice))
 	assert.deepEqual(unexpected, [], `the browser complained about something else:\n${unexpected.join('\n')}`)
 	// Studio's own errors are counted apart and written down, so a frame that is
 	// broken shows up in the log of the run and not as a silent pass.
