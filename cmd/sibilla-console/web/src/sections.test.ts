@@ -34,12 +34,12 @@ test('the backend entries are the server’s section names', () => {
 	}
 })
 
-test('an entry of ours is a page of the application, a backend one the server’s route', () => {
+test('an entry of ours is a route of the router, a backend one the server’s hand-off', () => {
 	const [overview, site, database] = everySection()
 	assert.ok(overview !== undefined && site !== undefined && database !== undefined)
-	assert.equal(overview.kind, 'overview')
+	assert.equal(overview.kind, 'page')
 	assert.equal(pagePath(ref, overview), `/projects/${ref}`)
-	assert.equal(site.kind, 'server')
+	assert.equal(site.kind, 'page')
 	assert.equal(pagePath(ref, site), `/projects/${ref}/site`)
 	assert.equal(database.kind, 'studio')
 	assert.equal(studioPath(ref, database), `/projects/${ref}/studio?section=database`)

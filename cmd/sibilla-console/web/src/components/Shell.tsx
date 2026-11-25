@@ -35,7 +35,7 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 					</Link>
 					<nav aria-label="Your account">
 						<span className="email">{session?.email}</span>
-						<a href="/access-tokens">Access tokens</a>
+						<Link to="/access-tokens">Access tokens</Link>
 						<button type="button" className="button button-secondary" onClick={() => void leave()}>
 							Sign out
 						</button>
@@ -141,7 +141,7 @@ function ProjectMenu({
 				)}
 				<div className="sidebar-account">
 					<span className="email">{email}</span>
-					<a href="/access-tokens">Access tokens</a>
+					<Link to="/access-tokens">Access tokens</Link>
 					<button type="button" className="button button-secondary" onClick={onSignOut}>
 						Sign out
 					</button>
@@ -168,22 +168,14 @@ function MenuEntry({ section, ref, usable }: { section: Section; ref: string; us
 			<path d={icons[section.slug] ?? icons[''] ?? ''} />
 		</svg>
 	)
-	if (section.kind === 'overview') {
+	if (section.kind === 'page') {
+		// A section of ours is a route of the router, so the menu entry is a link
+		// the browser never reloads the page for.
 		return (
-			<NavLink className="menu-entry" to={pagePath(ref, section)} end>
+			<NavLink className="menu-entry" to={pagePath(ref, section)} end={section.slug === ''}>
 				{icon}
 				<span>{section.label}</span>
 			</NavLink>
-		)
-	}
-	if (section.kind === 'server') {
-		// The Site page is one the server renders, so it is a full navigation: the
-		// router does not own that address.
-		return (
-			<a className="menu-entry" href={pagePath(ref, section)}>
-				{icon}
-				<span>{section.label}</span>
-			</a>
 		)
 	}
 	if (!usable) {

@@ -2,7 +2,7 @@
 // console it is. A section's name is the server's, because it is the name the
 // Studio hand-off takes; the application knows no Studio path of its own.
 
-export type SectionKind = 'overview' | 'server' | 'studio'
+export type SectionKind = 'page' | 'studio'
 
 export type Section = {
 	/** The name in the menu. */
@@ -18,8 +18,8 @@ export const menu: MenuGroup[] = [
 	{
 		label: 'App',
 		sections: [
-			{ label: 'Overview', slug: '', kind: 'overview' },
-			{ label: 'Site', slug: 'site', kind: 'server' },
+			{ label: 'Overview', slug: '', kind: 'page' },
+			{ label: 'Site', slug: 'site', kind: 'page' },
 		],
 	},
 	{

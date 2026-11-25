@@ -501,7 +501,10 @@ input.mono {
 
 /* --- table -------------------------------------------------------------------- */
 
+/* Positioned, so a screen-reader-only text inside a cell is laid out against
+   the table and not against the page, where it would make the page scroll. */
 .table-scroll {
+	position: relative;
 	overflow-x: auto;
 	background: var(--sib-surface);
 	border: 1px solid var(--sib-border);
@@ -762,6 +765,28 @@ td.when {
 
 .code-block span {
 	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* --- a value to copy --------------------------------------------------------- */
+
+/* A notice that shows a token's plaintext once: the value wraps, so a long one is
+   readable at any width, and the button sits under it. */
+.copy-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sib-space-2);
+	margin: var(--sib-space-2) 0 var(--sib-space-3);
+}
+
+.copy-value {
+	flex: 1 1 20rem;
+	min-width: 0;
+	padding: var(--sib-space-2) var(--sib-space-3);
+	background: var(--sib-surface);
+	border: 1px solid var(--sib-border);
+	border-radius: var(--sib-radius-sm);
 	overflow-wrap: anywhere;
 }
 

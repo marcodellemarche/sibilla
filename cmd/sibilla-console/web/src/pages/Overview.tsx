@@ -2,7 +2,7 @@
 // the commands that carry it, and the way to delete it.
 
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, deleteProject, projectKeys, projectSite, publishableKey } from '../api.ts'
 import { formatSize, relativeTime } from '../format.ts'
@@ -89,7 +89,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 			<section className="card">
 				<div className="card-header">
 					<h2>Site</h2>
-					<a href={`/projects/${project.ref}/site`}>All deploys</a>
+					<Link to={`/projects/${project.ref}/site`}>All deploys</Link>
 				</div>
 				{!healthy(project.status) && <p className="muted">A site shows up once the project is healthy.</p>}
 				{healthy(project.status) && site.isError && <p className="muted">The site could not be read.</p>}

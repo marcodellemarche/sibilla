@@ -7,6 +7,8 @@ import { useSession } from './session.tsx'
 import { SignInPage } from './pages/SignIn.tsx'
 import { ProjectsPage } from './pages/Projects.tsx'
 import { OverviewPage } from './pages/Overview.tsx'
+import { SitePage } from './pages/Site.tsx'
+import { AccessTokensPage } from './pages/AccessTokens.tsx'
 import { NotFoundPage } from './pages/NotFound.tsx'
 
 /** RequireSession sends a person without a session to the sign-in page. */
@@ -41,6 +43,22 @@ export function App(): ReactNode {
 				element={
 					<RequireSession>
 						<OverviewPage />
+					</RequireSession>
+				}
+			/>
+			<Route
+				path="/projects/:ref/site"
+				element={
+					<RequireSession>
+						<SitePage />
+					</RequireSession>
+				}
+			/>
+			<Route
+				path="/access-tokens"
+				element={
+					<RequireSession>
+						<AccessTokensPage />
 					</RequireSession>
 				}
 			/>
