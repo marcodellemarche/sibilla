@@ -55,8 +55,8 @@ before(async () => {
 	})
 	page = await context.newPage()
 	// The browser writes a "Failed to load resource" line for every answer outside
-	// 2xx: the session route's 401 to a page nobody signed in to and the 502 the
-	// unconfirmed-rollback test breaks on purpose are both expected.
+	// 2xx: the session route's 401 to a page nobody signed in to and the two 502s
+	// the tests break on purpose are all expected.
 	page.on('console', (message) => {
 		if (message.type() !== 'error') return
 		if (message.text().startsWith('Failed to load resource:')) {
@@ -70,6 +70,9 @@ before(async () => {
 after(async () => {
 	await browser?.close()
 	assert.deepEqual(errors, [], `the page logged errors:\n${errors.join('\n')}`)
+	// The answers this run breaks on purpose are the two its tests name, and the
+	// browser's notices about them are the ones the console error check allows.
+	assert.equal(broken, 2, `the run broke ${broken} answers, and the count is written for two`)
 })
 
 // deployFolder writes a folder whose index.html carries the marker, which is how
@@ -291,9 +294,33 @@ test('a rollback the platform does not confirm says it may have happened, and is
 		await context.unroute('**/api/platform/projects/*/site/rollback')
 	}
 	assert.equal(sent, 1, `the rollback was sent ${sent} time(s)`)
-	assert.equal(broken, 1, `the run broke ${broken} answers, and the count is written for one`)
 	// And the page is still the list, with a button on every row that is not live.
 	assert.ok((await rowsOf(page)).length >= 2, 'the list is gone after a rollback that was not confirmed')
+})
+
+test('a background read that fails keeps the list and says the refresh did not happen', async () => {
+	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
+	const before = await rowsOf(page)
+	assert.ok(before.length >= 2, `the page lists ${before.length} deploys before the read is broken`)
+
+	// The next read of the list fails: the page keeps what it has and says the
+	// refresh did not happen, with a way to try again.
+	broken++
+	await context.route('**/api/platform/projects/*/site', (route) =>
+		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform is having a bad day' }) }),
+	)
+	try {
+		await page.waitForSelector('.notice-warning:has-text("did not happen")', { timeout: 90_000 })
+		assert.match((await page.textContent('.notice-warning')) ?? '', /the platform is having a bad day/, 'the notice is not the API’s message')
+		assert.deepEqual(await rowsOf(page), before, 'the list is gone after a read that failed')
+		assert.equal(await page.locator('.notice-warning button:has-text("Try again")').count(), 1, 'the notice offers no way to try again')
+	} finally {
+		await context.unroute('**/api/platform/projects/*/site')
+	}
+	// With the platform back, the retry reads the list and the notice goes.
+	await page.click('.notice-warning button:has-text("Try again")')
+	await page.waitForSelector('.notice-warning', { state: 'detached', timeout: 30_000 })
+	assert.deepEqual(await rowsOf(page), before, 'the retry changed the list')
 })
 
 test('the plaintext of a new token is shown once and is nowhere after coming back', async () => {

@@ -76,7 +76,9 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 					<Notice kind="info">A site shows up once the project is healthy, so there is nothing to deploy to yet.</Notice>
 				</>
 			)}
-			{healthy(project.status) && site.isError && (
+			{/* A read that fails with nothing to show is the page's failure; one that
+			    fails after the list arrived keeps the list and only says so. */}
+			{healthy(project.status) && site.isError && site.data === undefined && (
 				<Notice kind="danger">
 					{site.error instanceof ApiError ? site.error.message : 'the site could not be read'}{' '}
 					<button type="button" className="button button-plain" onClick={() => void site.refetch()}>
@@ -84,7 +86,9 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 					</button>
 				</Notice>
 			)}
-			{healthy(project.status) && site.data !== undefined && <SiteBody ref={ref} site={site.data} failed={site.isError} />}
+			{healthy(project.status) && site.data !== undefined && (
+				<SiteBody ref={ref} site={site.data} failure={site.isError ? site.error : null} onRetry={() => void site.refetch()} />
+			)}
 		</Shell>
 	)
 }
@@ -143,7 +147,17 @@ function LiveLine({ site }: { site: Site }): ReactNode {
 	)
 }
 
-function SiteBody({ ref, site, failed }: { ref: string; site: Site; failed: boolean }): ReactNode {
+function SiteBody({
+	ref,
+	site,
+	failure,
+	onRetry,
+}: {
+	ref: string
+	site: Site
+	failure: unknown
+	onRetry: () => void
+}): ReactNode {
 	const client = useQueryClient()
 	const [outcome, setOutcome] = useState<RollbackOutcome | null>(null)
 	const [asking, setAsking] = useState(false)
@@ -171,7 +185,15 @@ function SiteBody({ ref, site, failed }: { ref: string; site: Site; failed: bool
 	return (
 		<>
 			{outcome !== null && <RollbackNotice outcome={outcome} />}
-			{failed && <Notice kind="warning">The list may be out of date: the last read did not happen.</Notice>}
+			{failure !== null && (
+				<Notice kind="warning">
+					The list may be out of date, the last read did not happen:{' '}
+					{failure instanceof ApiError ? failure.message : 'the console is not reachable'}.{' '}
+					<button type="button" className="button button-plain" onClick={onRetry}>
+						Try again
+					</button>
+				</Notice>
+			)}
 
 			<section className="terminal-card">
 				<h2>Deploy a built folder</h2>
