@@ -307,6 +307,13 @@ sleep_small 10
 after_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at > timestamptz '$target';")
 note "$after_count ticks committed after the target must be lost"
 stop_committer "$committer"
+# everything up to the target must be on S3 before the restore: force the
+# segment holding it out and wait until the uploader has pushed it.
+db_sql "$db" -c "checkpoint;" >/dev/null
+wait_for_archive "$db" 1 240 || fail "$approach pitr" "the segment holding the target never archived"
+sleep_small 15	# let the uploader push what the archiver just wrote
+pushed_count=$(grep -c '^pushed' "$uploader_log")
+note "the uploader has pushed $pushed_count segments; last archived $(db_sql "$db" -tAc "select last_archived_wal from pg_stat_archiver;")"
 
 restore_volume="$prefix-walg-restore-v"
 wal_volume="$prefix-walg-restore-wals"
