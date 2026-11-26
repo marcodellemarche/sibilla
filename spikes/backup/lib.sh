@@ -369,8 +369,13 @@ db_ready() { # container
 prepare_fresh_db() { # container
 	db_sql "$1" \
 		-c "create role $rep_user with login replication password '$rep_password';" \
-		-c "create extension if not exists pg_cron;" >/dev/null ||
+		-c "create extension if not exists pg_cron;" >/dev/null 2>&1 ||
+		true
+	# The role must really exist and carry its password (idempotency for reruns).
+	db_sql "$1" -tc "select 1 from pg_roles where rolname='$rep_user';" | grep -q 1 ||
 		die "$1: cannot create the replication role"
+	# A logical slot like Realtime leaves on a real project.
+	db_sql "$1" -c "select pg_create_logical_replication_slot('realtime_slot', 'test_decoding') where not exists (select 1 from pg_replication_slots where slot_name='realtime_slot');" >/dev/null 2>&1
 }
 
 # The 100 MB app-like database: a notes table with an index and history, an
