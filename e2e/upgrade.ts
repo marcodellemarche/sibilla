@@ -195,6 +195,19 @@ async function after(): Promise<void> {
 	assert.equal(fresh.projectRef.length, 20)
 	note(`a new project was created after the upgrade: ${fresh.projectRef}`)
 
+	// The sites server now carries the drain pause, which is what a request that
+	// lands on a stopping pod needs: the pod this upgrade replaced was made by
+	// the old bundle's template and could not have it.
+	const pause = spawnSync(
+		'kubectl',
+		['get', 'deploy', 'sibilla-sites', '-n', 'sibilla-system',
+			'-o', 'jsonpath={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}'],
+		{ encoding: 'utf8', env: { ...process.env, KUBECONFIG: target.kubeconfigPath() } },
+	)
+	if (pause.status !== 0) throw new Error(`kubectl get deploy sibilla-sites exited ${pause.status}: ${pause.stderr ?? ''}`)
+	assert.equal(pause.stdout.trim(), '5', `the sites server's drain pause is ${JSON.stringify(pause.stdout)}`)
+	note('the sites server drains for 5s before it stops')
+
 	// The Postgres pod of the project is the same one: the upgrade moves the
 	// platform, not a project's database.
 	const uid = postgresUid(keys.keys.projectRef)
