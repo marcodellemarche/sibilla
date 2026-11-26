@@ -267,6 +267,20 @@ const steps: Record<string, () => Promise<void> | void> = {
 	},
 }
 
+// Node reads NODE_EXTRA_CA_CERTS only when it starts, and the box's hosts are
+// signed by the throwaway CA: a run that does not trust it yet starts itself
+// again with it, the way run.ts does for the suite.
+function rerunTrustingTheCA(): boolean {
+	const ca = target.caCertPath()
+	if (process.env.NODE_EXTRA_CA_CERTS === ca) return false
+	if (!existsSync(ca)) throw new Error(`no CA at ${ca}: is the box installed?`)
+	const child = spawnSync(process.execPath, process.argv.slice(1), {
+		env: { ...process.env, NODE_EXTRA_CA_CERTS: ca },
+		stdio: 'inherit',
+	})
+	process.exit(child.status ?? 1)
+}
+
 async function main(): Promise<void> {
 	const step = process.argv[2] ?? ''
 	const run = steps[step]
@@ -280,4 +294,4 @@ async function main(): Promise<void> {
 	await run()
 }
 
-await main()
+if (!rerunTrustingTheCA()) await main()
