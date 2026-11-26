@@ -165,7 +165,7 @@ broken_bundle() {
 		>"$work/broken/entrypoint"
 	chmod 0755 "$work/broken/entrypoint"
 	cat >"$work/broken/Dockerfile" <<DOCKERFILE
-FROM $image
+FROM sibilla.local/sibilla-api:$version
 COPY entrypoint /entrypoint
 ENTRYPOINT ["/entrypoint"]
 DOCKERFILE
