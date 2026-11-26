@@ -171,7 +171,8 @@ DOCKERFILE
 	sum=$(sha256sum "$work/broken/images.tar" | cut -d' ' -f1)
 	sed -i "s|^[0-9a-f]*  images.tar$|$sum  images.tar|" "$work/broken/SHA256SUMS"
 	tar -czf "$copy" -C "$work/broken" ./images.tar ./SHA256SUMS || die "cannot write $copy"
-	note "the API image of $name is now one that exits at start"
+	# On stderr: this function's stdout is the archive's path.
+	note "the API image of $name is now one that exits at start" >&2
 	printf '%s' "$copy"
 }
 
