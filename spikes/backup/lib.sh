@@ -570,11 +570,19 @@ check_restore() { # container target_iso8601 before_rows after_rows
 		{ fail "$container rows-before" "expected $before, got $got_before"; bad=1; }
 	[ "$got_after" = "$after" ] ||
 		{ fail "$container rows-after" "expected $after, got $got_after"; bad=1; }
-	db_sql "$container" -c "create extension if not exists amcheck; select bt_index_check('app_notes_user_id_idx');" >/dev/null 2>&1 ||
-		{ fail "$container amcheck" "not clean"; bad=1; }
+	# amcheck on every btree of the app schema: a silent page problem after a
+	# restore shows up here and nowhere else.
+	db_sql "$container" -c "create extension if not exists amcheck;" >/dev/null 2>&1
+	local idx checked=0
+	for idx in $(db_sql "$container" -tAc "select indexrelid::regclass from pg_index where indrelid in (select oid from pg_class where relnamespace = 'app'::regnamespace) and indisvalid;"); do
+		db_sql "$container" -c "select bt_index_check('$idx', true);" >/dev/null 2>&1 ||
+			{ fail "$container amcheck" "$idx is not clean"; bad=1; }
+		checked=$((checked + 1))
+	done
+	[ "$checked" -ge 5 ] || { fail "$container amcheck" "only $checked indexes checked"; bad=1; }
 	db_sql "$container" -c "create table restore_write_check (n int); insert into restore_write_check values (1); drop table restore_write_check;" >/dev/null 2>&1 ||
 		{ fail "$container writable" "cluster is not writable"; bad=1; }
-	docker exec "$container" psql -U supabase_admin -d postgres -tAc "select secret from vault.decrypted_secrets where name='spike_secret';" 2>/dev/null |
+	docker exec "$container" psql -U supabase_admin -d postgres -tAc "select decrypted_secret from vault.decrypted_secrets where name='spike_secret';" 2>/dev/null |
 		grep -q "spike-vault-secret-content" ||
 		{ fail "$container vault" "the vault secret does not read back after the restore"; bad=1; }
 	[ $bad = 0 ] && pass "$approach restore-check" "rows, amcheck, writable, role password, vault secret all good" ||
