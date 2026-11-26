@@ -1041,9 +1041,13 @@ check_upgrade_pins() {
 		die "cannot read the version of the installed k3s"
 	[ "$installed_k3s" = "$K3S_VERSION" ] ||
 		die "this bundle carries k3s $K3S_VERSION and this server runs $installed_k3s. Upgrading k3s is not part of this: install a bundle of the same k3s."
+	# The chart names its Deployment <release>-controller-manager and labels it
+	# control-plane, so the label is what finds it whatever the release is called.
 	installed_operator=$(k3s kubectl get deployment -n "$operator_namespace" \
-		"$OPERATOR_CHART" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null) ||
+		-l control-plane=controller-manager -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null) ||
 		die "cannot read the installed operator"
+	[ -n "$installed_operator" ] ||
+		die "there is no operator Deployment in $operator_namespace: the operator chart of this bundle is not installed here"
 	case "$installed_operator" in
 	*"$CHART_VERSION"*) ;;
 	*) die "this bundle carries the operator chart $CHART_VERSION and this server runs $installed_operator. Upgrading the operator is not part of this." ;;

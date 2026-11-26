@@ -965,6 +965,72 @@ else
 	cat "$work/up-newer/state/manifests.previous/platform.yaml" 2>/dev/null || true
 fi
 
+# --- the pins an upgrade refuses to move ----------------------------------------
+
+# fake_k3s <dir> <version> <operator image> <cert-manager image>: a k3s whose
+# version is one line and whose kubectl answers the three reads the pin check
+# makes, so the check runs with no cluster.
+fake_k3s() {
+	local dir=$1 version=$2 operator=$3 certmanager=$4
+	mkdir -p "$dir"
+	cat >"$dir/k3s" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+"--version") printf 'k3s version %s (test), go1.24\n' "$version" ;;
+"kubectl get "*)
+	case "\$*" in
+	*"control-plane=controller-manager"*) [ -z "$operator" ] || printf '%s' "$operator" ;;
+	*"cert-manager"*) [ -z "$certmanager" ] || printf '%s' "$certmanager" ;;
+	esac
+	;;
+esac
+EOF
+	chmod 0755 "$dir/k3s"
+}
+
+operator_image="ghcr.io/supabase-community/supabase-operator:v0.8.4"
+fake_k3s "$work/k3s-good" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" "$operator_image" ""
+expect_passes "the pins of a server running this bundle's k3s and operator are taken" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-good:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-other-k3s" "v1.30.1+k3s1" "$operator_image" ""
+expect_fails "an upgrade refuses to move k3s" \
+	"Upgrading k3s is not part of this" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-k3s:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-other-operator" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" \
+	"ghcr.io/supabase-community/supabase-operator:v0.9.9" ""
+expect_fails "an upgrade refuses to move the operator" \
+	"Upgrading the operator is not part of this" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-operator:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-no-operator" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" "" ""
+expect_fails "an upgrade refuses a server with no operator" \
+	"there is no operator Deployment" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-no-operator:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-other-cm" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" "$operator_image" \
+	"quay.io/jetstack/cert-manager-controller:v1.10.0"
+expect_fails "an upgrade refuses to move cert-manager" \
+	"Upgrading cert-manager is not part of this" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-cm:\$PATH && check_upgrade_pins"
+
+# --- the room the images need ---------------------------------------------------
+
+# check_upgrade_space asks for three times images.tar, which the test bundle
+# makes one line long.
+printf 'images\n' >"$work/up-newer/images.tar"
+expect_passes "a server with room for the images is taken" \
+	run_bundle_check "$work/up-newer" "check_upgrade_space"
+# A bundle whose images.tar is 100 GiB sparse needs 300 GiB free, which no
+# machine this runs on has: the refusal is the same one a full server gets.
+mkdir -p "$work/up-big"
+cp -r "$work/up-newer/." "$work/up-big/"
+truncate -s 100G "$work/up-big/images.tar"
+expect_fails "a server without room for the images is refused" \
+	"free for the images" \
+	run_bundle_check "$work/up-big" "check_upgrade_space"
+
 # --- what --upgrade takes -------------------------------------------------------
 
 expect_fails "--upgrade refuses another option" \
