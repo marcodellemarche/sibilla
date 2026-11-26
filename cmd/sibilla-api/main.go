@@ -41,6 +41,10 @@ func main() {
 		adminMoving()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "pause" {
+		adminPause(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "functions-sync" {
 		runFunctionsSync(os.Args[2:])
 		return
