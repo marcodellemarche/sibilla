@@ -1065,17 +1065,45 @@ check_upgrade_pins() {
 	note "k3s $K3S_VERSION, the operator chart $CHART_VERSION and cert-manager are the installed ones"
 }
 
+# moving_projects prints the ref of every project a Helm run is on or is about to
+# start. It reads the platform database, not the API: an upgrade of an install
+# older than this script has to work too, and that API has no such command.
+moving_projects() {
+	k3s kubectl exec -n "$namespace" "$(db_pod)" -- psql -U sibilla -d sibilla -tAc "$(moving_query)" 2>/dev/null ||
+		die "cannot read which projects are moving"
+}
+
+# db_pod is the name of the platform database's pod.
+db_pod() {
+	local pod
+	pod=$(k3s kubectl get pod -n "$namespace" -l app=sibilla-db -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+	[ -n "$pod" ] || die "there is no platform database pod in $namespace"
+	printf '%s' "$pod"
+}
+
+# moving_query is the statement behind moving_projects. The platform's own
+# generation is a column of a newer schema, so a database that does not have it
+# yet is asked the older question: the projects a Helm run is on.
+moving_query() {
+	local has_platform
+	has_platform=$(k3s kubectl exec -n "$namespace" "$(db_pod)" -- psql -U sibilla -d sibilla -tAc \
+		"select count(*) from information_schema.columns where table_name = 'projects' and column_name = 'platform_applied_revision'" \
+		2>/dev/null) || die "cannot read the schema of the platform database"
+	if [ "${has_platform:-0}" != 0 ]; then
+		printf "select ref from projects where status in ('creating', 'deleting', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision or platform_applied_revision < (select revision from platform_revision))) order by ref"
+	else
+		printf "select ref from projects where status in ('creating', 'deleting', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision)) order by ref"
+	fi
+}
+
 # wait_projects_settled waits for no project to be in a Helm run: one coming up,
 # going away, or behind on something the platform sets. Replacing the API under
 # one of those leaves its release pending, which the next settings change then
 # has to roll back.
 wait_projects_settled() {
-	local pod moving waited=0
-	pod=$(k3s kubectl get pod -n "$namespace" -l app=sibilla-api -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-	[ -n "$pod" ] || die "no API pod to ask about the projects"
+	local moving waited=0
 	while :; do
-		moving=$(k3s kubectl exec -n "$namespace" "$pod" -- /sibilla-api admin moving 2>/dev/null) ||
-			die "cannot ask the API which projects are moving"
+		moving=$(moving_projects)
 		[ -z "$moving" ] && return 0
 		if [ "$waited" -ge "$settle_timeout" ]; then
 			# shellcheck disable=SC2086 # the refs are split on purpose
@@ -1092,8 +1120,7 @@ wait_projects_settled() {
 # and readable by root alone, and checks it is whole before the upgrade goes on.
 dump_database() {
 	local pod dir file
-	pod=$(k3s kubectl get pod -n "$namespace" -l app=sibilla-db -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-	[ -n "$pod" ] || die "no platform database pod to dump"
+	pod=$(db_pod)
 	# A directory nobody else may enter, and a file nobody else may read: a dump
 	# holds every key, every function's source and every site's bytes.
 	mkdir -p "$(backups_dir)"
@@ -1168,18 +1195,23 @@ go_back() {
 	exit 1
 }
 
-# upgrade_projects_are_left prints the projects still behind the platform, which
-# the reconciler brings forward on its own after the command returns.
+# wait_projects_moved waits for the projects to reach the platform the upgrade
+# applied, and records the ones still behind for the summary.
 wait_projects_moved() {
-	local pod left waited=0
-	pod=$(k3s kubectl get pod -n "$namespace" -l app=sibilla-api -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-	[ -n "$pod" ] || return 0
+	local left waited=0 total
+	total=$(k3s kubectl exec -n "$namespace" "$(db_pod)" -- \
+		psql -U sibilla -d sibilla -tAc "select count(*) from projects where status = 'healthy'" 2>/dev/null || printf 0)
+	note "waiting for $total project(s) to move to this platform, one at a time"
 	while :; do
-		left=$(k3s kubectl exec -n "$namespace" "$pod" -- /sibilla-api admin moving 2>/dev/null || true)
-		[ -z "$left" ] && return 0
+		left=$(moving_projects 2>/dev/null || true)
+		if [ -z "$left" ]; then
+			projects_moved=$total
+			return 0
+		fi
 		if [ "$waited" -ge "$platform_timeout" ]; then
 			# shellcheck disable=SC2086 # the refs are split on purpose
 			projects_left=$(printf '%s ' $left)
+			projects_moved=$((total - $(printf '%s\n' "$left" | grep -c .)))
 			return 0
 		fi
 		sleep 10

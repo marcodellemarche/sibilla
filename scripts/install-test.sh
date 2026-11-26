@@ -1015,6 +1015,52 @@ expect_fails "an upgrade refuses to move cert-manager" \
 	"Upgrading cert-manager is not part of this" \
 	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-cm:\$PATH && check_upgrade_pins"
 
+# --- which projects a Helm run is on --------------------------------------------
+
+# fake_db <dir> <has platform generation> <refs>: a k3s whose psql answers the
+# schema question and then the list, so moving_query runs with no cluster.
+fake_db() {
+	local dir=$1 has_platform=$2 refs=$3
+	mkdir -p "$dir"
+	cat >"$dir/k3s" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+*"app=sibilla-db"*) printf '%s' "sibilla-db-0" ;;
+*"information_schema.columns"*) printf '%s\n' "$has_platform" ;;
+*"select ref from projects"*) printf '%s\n' "$refs" ;;
+esac
+EOF
+	chmod 0755 "$dir/k3s"
+}
+
+fake_db "$work/db-new" 1 "aabbbccddeeffgghhiij"
+new_query=$(run_bundle_check "$work/up-newer" "PATH=$work/db-new:\$PATH && moving_query")
+if printf '%s' "$new_query" | grep -q 'platform_applied_revision < (select revision from platform_revision)'; then
+	report pass "a database with the platform's generation is asked about it too"
+else
+	report fail "a database with the platform's generation is asked about it too"
+	printf '%s\n' "$new_query"
+fi
+
+# A database without that column takes the statement as a syntax error, so it is
+# asked the older question instead.
+fake_db "$work/db-old" 0 "aabbbccddeeffgghhiij"
+old_query=$(run_bundle_check "$work/up-newer" "PATH=$work/db-old:\$PATH && moving_query")
+if printf '%s' "$old_query" | grep -q 'platform_applied_revision' ||
+	! printf '%s' "$old_query" | grep -q 'smtp_applied_revision < smtp_revision'; then
+	report fail "a database from before the platform's generation is asked the older question"
+	printf '%s\n' "$old_query"
+else
+	report pass "a database from before the platform's generation is asked the older question"
+fi
+
+moved=$(run_bundle_check "$work/up-newer" "PATH=$work/db-new:\$PATH && moving_projects")
+if [ "$moved" = "aabbbccddeeffgghhiij" ]; then
+	report pass "the projects a Helm run is on are read from the database"
+else
+	report fail "the projects a Helm run is on are read from the database (got '$moved')"
+fi
+
 # --- the room the images need ---------------------------------------------------
 
 # check_upgrade_space asks for three times images.tar, which the test bundle
