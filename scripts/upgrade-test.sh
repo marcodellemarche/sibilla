@@ -158,7 +158,8 @@ broken_bundle() {
 	sed -i "s|^SIBILLA_BUNDLE_VERSION=.*|SIBILLA_BUNDLE_VERSION=$version-broken|" "$work/broken/bundle.env"
 	sed -i "s|^SIBILLA_BUNDLE_BUILT=.*|SIBILLA_BUNDLE_BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)|" "$work/broken/bundle.env"
 	docker load -i "$work/broken/images.tar" >/dev/null || die "cannot load the images of $archive"
-	docker image inspect "$image" >/dev/null 2>&1 || die "$archive carries no $image"
+	docker image inspect "sibilla.local/sibilla-api:$version" >/dev/null 2>&1 ||
+		die "$archive carries no sibilla.local/sibilla-api:$version"
 
 	printf '#!/bin/sh\necho "the API of this bundle exits at start, on purpose" >&2\nexit 1\n' \
 		>"$work/broken/entrypoint"
