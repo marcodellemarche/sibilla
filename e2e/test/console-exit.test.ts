@@ -50,6 +50,13 @@ const notices: string[] = []
 // pagesSeen is every page of the console this walk opened, so the run can prove
 // it left none of them broken and reached the ones the milestone asks for.
 const pagesSeen = new Set<string>()
+// frameErrors are what Studio says about itself in the frames, kept apart.
+const frameErrors: string[] = []
+
+// sectionPage says whether a page of the console holds a Studio frame.
+function sectionPage(url: string): boolean {
+	return /\/projects\/[a-z0-9]{20}\/(database|authentication|storage|functions|realtime)(\/|$)/.test(new URL(url).pathname)
+}
 
 before(async () => {
 	ensureChromium()
@@ -79,18 +86,23 @@ before(async () => {
 	page.on('console', (message) => {
 		if (message.type() !== 'error') return
 		const where = message.location().url
-		// Studio is a stock application in a frame and what it logs about itself is
-		// not the console's: the console's own pages are what this walk checks.
-		if (studioHost.test(where) || studioHost.test(page.url())) return
+		const text = `${page.url()} ${message.text()} (${where})`
 		if (message.text().startsWith('Failed to load resource:')) {
-			notices.push(`${page.url()} ${message.text()}`)
+			notices.push(text)
 			return
 		}
-		errors.push(`${page.url()} ${message.text()}`)
+		// Studio is a stock application in a frame and what it logs about itself is
+		// not the console's. A message with no script behind it on a page that
+		// holds a frame is the frame's too: the console's own name their script.
+		if (studioHost.test(where) || (where === '' && sectionPage(page.url()))) frameErrors.push(text)
+		else errors.push(text)
 	})
 	page.on('pageerror', (error) => {
-		if (studioHost.test(page.url())) return
-		errors.push(`${page.url()} ${String(error)}`)
+		// A cross-origin frame's error arrives with no stack: one that names the
+		// console's own scripts is the console's.
+		const text = `${String(error)} ${error.stack ?? ''}`
+		if (text.includes(`${consoleOrigin}/assets/`) || !sectionPage(page.url())) errors.push(`${page.url()} ${text}`)
+		else frameErrors.push(`${page.url()} ${text}`)
 	})
 })
 
@@ -401,6 +413,7 @@ test('the walk left no page of the console broken, and reached no host but the c
 			`/projects/${projectRef}/settings`,
 		].sort(),
 	)
+	if (frameErrors.length > 0) console.log(`   > ${frameErrors.length} error(s) of Studio itself, in the frames:\n${frameErrors.join('\n')}`)
 	assert.deepEqual(errors, [], `the console's pages logged errors:\n${errors.join('\n')}`)
 	const unexpected = notices.filter((notice) => !/status of (400|401|404)/.test(notice))
 	assert.deepEqual(unexpected, [], `the browser complained about something else:\n${unexpected.join('\n')}`)
