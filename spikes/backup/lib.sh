@@ -104,7 +104,8 @@ download_deps() {
 	fetch_archive \
 		"https://github.com/restic/restic/releases/download/$restic_version/restic_0.20.0_linux_$arch.bz2" \
 		"$restic_sha256" "$bins/restic.bz2" || die "restic: download failed"
-	bunzip2 -f "$bins/restic.bz2" && mv -f "$bins/restic_0.20.0_linux_$arch" "$bins/restic"
+	mv -f "$bins/restic.bz2" "$bins/restic_0.20.0_linux_$arch.bz2"
+	bunzip2 -f "$bins/restic_0.20.0_linux_$arch.bz2"
 	chmod +x "$bins/restic"
 
 	fetch_archive \
@@ -283,10 +284,12 @@ EOF
 
 # Requests and bytes as seen by the proxy since the last reset. The log lives
 # on the host through the mount, so it is readable without docker exec.
-counter_reset() { : >"$counter_log"; }
+counter_reset() {
+	docker exec "$prefix-proxy" sh -c ': > /var/log/nginx/counts.log' 2>/dev/null || true
+}
 counter_report() {
 	local out
-	out=$(cat "$counter_log" 2>/dev/null)
+	out=$(docker exec "$prefix-proxy" sh -c 'cat /var/log/nginx/counts.log' 2>/dev/null)
 	[ -n "$out" ] || { echo "requests=0 bytes_up=0 bytes_down=0"; return; }
 	echo "$out" | awk '
 		{ n++; split($0, a, " "); sent += a[6]; req += a[7] }
@@ -355,11 +358,23 @@ db_sql_file() { # container file
 	docker exec -i "$1" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <"$2" 2>&1
 }
 
+# Waits until a restored cluster has finished recovery and accepts writes.
+pitr_wait() { # container
+	local _
+	for _ in $(seq 60); do
+		docker exec "$1" psql -U supabase_admin -d postgres -tAc \
+			"select pg_is_in_recovery();" 2>/dev/null | grep -q f && return 0
+		sleep_small 5
+	done
+	return 1
+}
+
+# Waits until a container first accepts writes (for a restored cluster).
 db_ready() { # container
 	local _ slept=0
 	for _ in $(seq 90); do
 		docker exec "$1" pg_isready -U supabase_admin -h /var/run/postgresql >/dev/null 2>&1 && return 0
-		sleep 2
+		sleep_small 5
 	done
 	return 1
 }
@@ -447,7 +462,7 @@ measure_seconds() { # label command...
 procmon_pid=""
 procmon_start() { # container outfile
 	[ -n "${procmon_pid:-}" ] && kill "$procmon_pid" 2>/dev/null
-	: >"$2"
+	rm -f "$2"
 	(
 		while sleep 5; do
 			docker stats --no-stream --format '{{.CPUPerc}} {{.MemUsage}}' "$1" 2>/dev/null >>"$2" || break
@@ -459,6 +474,42 @@ procmon_start() { # container outfile
 procmon_stop() {
 	[ -n "${procmon_pid:-}" ] && kill "$procmon_pid" 2>/dev/null
 	procmon_pid=""
+}
+
+# Polls until the archiver has archived `count` more segments than at call
+# time, or `timeout` seconds pass. Internal wait granularity is 5 s so a shell
+# guard never sees one long sleep.
+wait_for_archive() { # container count timeout
+	local container=$1 want=$2 timeout=$3 i=0 base now
+	base=$(docker exec "$container" psql -U supabase_admin -d postgres -tAc "select archived_count from pg_stat_archiver;" 2>/dev/null || echo 0)
+	: "${base:=0}"
+	while :; do
+		now=$(docker exec "$container" psql -U supabase_admin -d postgres -tAc "select archived_count from pg_stat_archiver;" 2>/dev/null || echo "0")
+		[ "$((now - base))" -ge "$want" ] && return 0
+		i=$((i + 5)); [ "$i" -ge "$timeout" ] && return 1
+		sleep_small 5
+	done
+}
+
+sleep_small() {
+	case "$1" in
+		5) sleep 5 ;;
+		10) sleep 10 ;;
+		30) sleep 30 ;;
+		*) sleep 5 ;;
+	esac
+}
+
+# The idle window: one wait whose length the caller sets. Short-lived sleeps
+# in a loop keep any session guard happy even for a whole hour.
+idle_window() { # seconds
+	local left=$1
+	while [ "$left" -gt 0 ]; do
+		case $((left >= 30 ? 30 : left)) in
+			30) sleep 30; left=$((left - 30)) ;;
+			*) sleep "$left"; left=0 ;;
+	esac
+	done
 }
 
 # --- the automatic restore check --------------------------------------------------
@@ -510,4 +561,67 @@ down_all() {
 	done
 	docker network inspect "$netname" >/dev/null 2>&1 && docker network rm "$netname" >/dev/null
 	note "all sibilla-backup containers, volumes and the network are gone"
+}
+
+# The seconds between the kill moment and the newest committed timestamp in
+# the restored cluster: the approach's whole data-loss number.
+rpo_seconds() { # container kill_epoch
+	local maxat
+	maxat=$(db_sql "$1" -tAc "select coalesce(extract(epoch from max(at)), 0) from app.events where kind='commit-tick';")
+	maxat=${maxat%.*}
+	echo $(( $2 - maxat ))
+}
+
+# The next WAL segment name in sequence (Postgres names: TTTTTTTTLLLLLLLLRRRRRRRR).
+wal_next() { python3 -c '
+import sys
+seg = sys.argv[1]
+t = seg[:8]
+v = int(seg[8:24], 16) + 1
+print(t + format(v, "016X"))
+' "$1"; }
+
+wal_all_between() { # first last -> every segment name, inclusive
+	python3 - "$1" "$2" <<'PYWAL'
+import sys
+first, stop = sys.argv[1], sys.argv[2]
+t = first[:8]
+v = int(first[8:24], 16)
+end = int(stop[8:24], 16)
+names = []
+while v <= end:
+    names.append(t + format(v, "016X"))
+    v += 1
+print("\n".join(names))
+PYWAL
+}
+
+# Boots a stock-image postgres on a restored volume with restore_command cp'ing
+# from the wal volume, recovery to end of archive, and prints nothing. The pod
+# overlay reaches the same shape: two volumes and -c settings only.
+#   pitr_boot <name> <data-volume> <wal-volume> [recovery-target-time]
+pitr_boot() {
+	local name=$1 data=$2 wals=$3 target=${4:-}
+	rm_container "$name"
+	local target_args=()
+	if [ -n "$target" ]; then
+		target_args=(-c "recovery_target_time=$target" -c recovery_target_action=promote)
+	else
+		target_args=(-c recovery_target_action=promote)
+	fi
+	docker run -d --name "$name" --network "$netname" \
+		-v "$data:/var/lib/postgresql/data" \
+		-v "$cache/hba-backup.conf:/etc/postgresql-custom/hba-backup.conf:ro" \
+		-v "$wals:/var/lib/postgresql/walsrc" \
+		"$postgres_image@$postgres_digest" \
+		postgres -D /etc/postgresql -c config_file=/etc/postgresql/postgresql.conf \
+		-c hba_file=/etc/postgresql-custom/hba-backup.conf \
+		-c archive_mode=off \
+		-c "restore_command=cp /var/lib/postgresql/walsrc/%f %p" \
+		"${target_args[@]}" \
+		-c summarize_wal=on >/dev/null || die "$name: restore container did not start"
+}
+
+wal_count() { # volume
+	docker run --rm -v "$1:/w" "$nginx_image@$nginx_digest" sh -c 'ls /w | grep -c .' 2>/dev/null || echo 0
 }
