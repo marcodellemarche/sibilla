@@ -1246,6 +1246,7 @@ print_upgrade_summary() {
 	fi
 	if [ -n "${projects_left:-}" ]; then
 		printf '  still to move: %s (the platform tries them again every five minutes)\n' "$projects_left"
+		printf '  why one is behind: k3s kubectl logs -n %s deploy/sibilla-api | grep <ref>\n' "$namespace"
 	fi
 	printf '  the dump from before this upgrade: %s\n' "${dump_file:-none, the upgrade had nothing to do}"
 	printf '  console: %s\n' "$console_url"
