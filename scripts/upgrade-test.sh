@@ -171,9 +171,14 @@ ENTRYPOINT ["/entrypoint"]
 DOCKERFILE
 	docker build -q -t "$image" "$work/broken" >/dev/null || die "cannot build the broken API image"
 	rm -f "$work/broken/Dockerfile" "$work/broken/entrypoint"
-	# All three images of the bundle, as a bundle has them: only the API is broken.
+	# All three images of the bundle, under the version this bundle says it is:
+	# only the API is broken, and the install asks for the three of them.
+	docker tag "sibilla.local/sibilla-router:$version" "sibilla.local/sibilla-router:$version-broken" ||
+		die "cannot tag the router image"
+	docker tag "sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-console:$version-broken" ||
+		die "cannot tag the console image"
 	docker save -o "$work/broken/images.tar" \
-		"$image" "sibilla.local/sibilla-router:$version" "sibilla.local/sibilla-console:$version" >/dev/null ||
+		"$image" "sibilla.local/sibilla-router:$version-broken" "sibilla.local/sibilla-console:$version-broken" >/dev/null ||
 		die "cannot save the broken bundle's images"
 	# The archive's own sums have to match again, or the install refuses it for
 	# the wrong reason: both files this changed are in them.
