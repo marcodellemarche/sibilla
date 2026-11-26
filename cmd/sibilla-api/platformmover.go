@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
 
@@ -72,31 +71,4 @@ func (m *platformMover) done(ref string, ok bool) {
 		return
 	}
 	m.failed[ref] = m.now()
-}
-
-// left lists the projects still behind, for the summary a command prints.
-func (m *platformMover) left(ctx context.Context, projects []store.Project) []store.Project {
-	var behind []store.Project
-	for _, project := range projects {
-		revision, applied, err := m.current(ctx, project.Ref)
-		if err != nil {
-			behind = append(behind, project)
-			continue
-		}
-		if applied < revision {
-			behind = append(behind, project)
-		}
-	}
-	return behind
-}
-
-// engineSettingsAuth is what a project's install gets: the auth settings it
-// stored, or the platform's defaults.
-func engineSettingsAuth(r *reconciler, ctx context.Context, ref string) (engine.AuthSettings, bool) {
-	stored, err := r.backend.ProjectAuthSettings(ctx, ref)
-	if err != nil {
-		r.logger.Printf("reconciler: auth settings of %s: %v", ref, err)
-		return engine.AuthSettings{}, false
-	}
-	return engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(ref), r.engine.SiteURL(ref))), true
 }
