@@ -11,7 +11,7 @@ db="$prefix-db"
 data="$prefix-walg-data"
 spool="$prefix-spool"
 sidecar="$prefix-walg-sidecar"
-tools_image="$prefix-tools:v1"
+tools_image="$prefix-tools:v2"
 walg_prefix="s3://$s3_bucket/walg"
 
 idle=${SIBILLA_SPIKE_IDLE:-3600}
@@ -27,7 +27,8 @@ build_tools_image() {
 	docker build -q -t "$tools_image" -f - "$bins" >/dev/null <<'EOF' ||
 FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client bzip2 xz-utils ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY wal-g restic rclone age age-keygen prefetch-wals-walg.sh /usr/local/bin/
+COPY wal-g restic rclone age age-keygen /usr/local/bin/
+COPY prefetch-wals-walg.sh /usr/local/bin/prefetch-wals-walg
 EOF
 		die "tools image build failed"
 }
