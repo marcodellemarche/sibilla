@@ -234,6 +234,12 @@ metadata:
     app: sibilla-api
 spec:
   replicas: 1
+  # Replaced, not rolled: two APIs at once are two reconcilers, and both would
+  # run Helm on the same project. The null is what lets the change land on a
+  # Deployment the API server has already defaulted rollingUpdate onto.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: sibilla-api

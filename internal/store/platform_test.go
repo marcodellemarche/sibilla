@@ -160,3 +160,59 @@ func TestMarkPlatformAppliedKeepsAHigherRevision(t *testing.T) {
 		t.Errorf("applied %d is not behind revision %d: a move was marked applied that was not", applied, now)
 	}
 }
+
+// The upgrade asks for this before it replaces the platform: a project coming
+// up, going away, or behind on something the platform sets is a Helm run that
+// replacing the API would interrupt.
+func TestProjectsMoving(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	f := newFixture(t, s, 3)
+	settled := healthyProject(t, s, f, "moving-settled")
+	behind := healthyProject(t, s, f, "moving-behind")
+	creating, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
+		OrganizationID: f.org.ID, Name: "moving-creating", Region: "local",
+	})
+	if err != nil {
+		t.Fatalf("create the project: %v", err)
+	}
+
+	moving, err := s.ProjectsMoving(ctx)
+	if err != nil {
+		t.Fatalf("ProjectsMoving: %v", err)
+	}
+	if len(moving) != 1 || moving[0] != creating.Ref {
+		t.Fatalf("the moving projects are %v, want the one coming up %s", moving, creating.Ref)
+	}
+
+	if _, err := s.SetProjectStatus(ctx, store.SystemActor, creating.Ref, store.ProjectHealthy); err != nil {
+		t.Fatalf("move %s to healthy: %v", creating.Ref, err)
+	}
+	if _, err := s.SetPlatformGeneration(ctx, "generation-1"); err != nil {
+		t.Fatalf("SetPlatformGeneration: %v", err)
+	}
+	moving, err = s.ProjectsMoving(ctx)
+	if err != nil {
+		t.Fatalf("ProjectsMoving: %v", err)
+	}
+	if len(moving) != 3 {
+		t.Fatalf("the moving projects are %v, want all three behind the new generation", moving)
+	}
+
+	revision, err := s.CurrentPlatformRevision(ctx)
+	if err != nil {
+		t.Fatalf("CurrentPlatformRevision: %v", err)
+	}
+	for _, project := range []string{settled.Ref, behind.Ref, creating.Ref} {
+		if err := s.MarkPlatformApplied(ctx, project, revision); err != nil {
+			t.Fatalf("MarkPlatformApplied: %v", err)
+		}
+	}
+	moving, err = s.ProjectsMoving(ctx)
+	if err != nil {
+		t.Fatalf("ProjectsMoving: %v", err)
+	}
+	if len(moving) != 0 {
+		t.Errorf("the moving projects are %v, want none", moving)
+	}
+}
