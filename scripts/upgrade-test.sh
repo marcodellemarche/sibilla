@@ -27,12 +27,14 @@ note() { printf '   > %s\n' "$*"; }
 die() { printf 'upgrade-test: %s\n' "$*" >&2; exit 1; }
 
 # background holds the steps that run alongside the upgrade, so a failure stops
-# them instead of leaving them asking a box that is going away.
+# them instead of leaving them asking a box that is going away. The group is the
+# whole thing: a subshell killed alone leaves its Node behind, still asking a
+# host that is gone.
 background=()
 
 cleanup() {
 	local rc=$? pid
-	for pid in "${background[@]}"; do kill "$pid" 2>/dev/null || true; done
+	for pid in "${background[@]}"; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done
 	# A failed run keeps the box, so what went wrong can be looked at: nothing
 	# else of the machine is touched, and the next run removes it.
 	if [ "$rc" -ne 0 ] && [ "${BOX_KEEP:-0}" = 0 ]; then
@@ -231,7 +233,8 @@ upgrade_step uidBefore | tee -a "$state_log"
 # The loop runs from the first second of the upgrade to the last, so a request
 # that failed is one the upgrade caused.
 note "asking the site and the REST API every second while the upgrade runs"
-UPGRADE_LOOP_SECONDS=${UPGRADE_LOOP_SECONDS:-900} upgrade_step loop >"$work/loop.log" 2>&1 &
+setsid env UPGRADE_LOOP_SECONDS="${UPGRADE_LOOP_SECONDS:-900}" bash -c \
+	"cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts loop" >"$work/loop.log" 2>&1 &
 loop_pid=$!
 background+=("$loop_pid")
 sleep 2
@@ -240,7 +243,7 @@ require_floor "before the upgrade"
 note "the upgrade to $(basename "$new_bundle")"
 # The project comes back healthy on its own, which is what the upgrade promises;
 # the wait runs alongside the install so it covers the whole of it.
-upgrade_step healthy >"$work/healthy.log" 2>&1 &
+setsid bash -c "cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts healthy" >"$work/healthy.log" 2>&1 &
 background+=("$!")
 started=$SECONDS
 install_bundle "$new_bundle" --upgrade 2>&1 | tee -a "$state_log" ||
