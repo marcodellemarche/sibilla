@@ -202,8 +202,9 @@ docker cp "$db":/etc/postgresql-custom/pgsodium_root.key "$cache/${approach}-pgs
 	note "no pgsodium root key found in the db container: the custom dir is empty?"
 if [ -s "$cache/${approach}-pgsodium_root.key" ]; then
 	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
-		-i "$tools_image" /usr/local/bin/wal-g st put --read-stdin --no-compress custom/pgsodium_root.key \
-		<"$cache/${approach}-pgsodium_root.key" >/dev/null 2>"$logdir/${approach}-st-put.err" &&
+		-v "$cache/${approach}-pgsodium_root.key:/key:ro" \
+		"$tools_image" /usr/local/bin/wal-g st put --no-encrypt --no-compress -f /key custom/pgsodium_root.key \
+		>/dev/null 2>"$logdir/${approach}-st-put.err" &&
 		note "uploaded the vault root key with the backup" ||
 		fail "$approach custom dir" "could not upload pgsodium_root.key: $(tail -1 "$logdir/${approach}-st-put.err")"
 fi
@@ -260,8 +261,9 @@ result "$approach delta after the writes" "$deltav" "(${delta_secs} s)"
 
 if [ -s "$cache/${approach}-pgsodium_root.key" ]; then
 	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
-		-i "$tools_image" /usr/local/bin/wal-g st put --read-stdin --no-compress custom/pgsodium_root.key \
-		<"$cache/${approach}-pgsodium_root.key" >/dev/null 2>&1
+		-v "$cache/${approach}-pgsodium_root.key:/key:ro" \
+		"$tools_image" /usr/local/bin/wal-g st put --no-encrypt --no-compress -f /key custom/pgsodium_root.key \
+		>/dev/null 2>&1
 fi
 
 stop_uploader
@@ -307,8 +309,9 @@ stop_uploader
 
 mkdir -p "$cache/${approach}-custom"
 timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
-	"$tools_image" /usr/local/bin/wal-g st cat custom/pgsodium_root.key \
-	>"$cache/${approach}-custom/pgsodium_root.key" 2>"$logdir/${approach}-custom-fetch.err" ||
+	-v "$cache/${approach}-custom:/out" \
+	"$tools_image" /usr/local/bin/wal-g st get --no-decompress custom/pgsodium_root.key /out/pgsodium_root.key \
+	>/dev/null 2>"$logdir/${approach}-custom-fetch.err" ||
 	note "custom dir not in storage yet: $(tail -1 "$logdir/${approach}-custom-fetch.err" 2>/dev/null)"
 
 # Every WAL object in storage: segments and timeline history files.
@@ -335,8 +338,10 @@ else
 fi
 RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
 if ! pitr_wait "$prefix-walg-restored"; then
-	fail "$approach pitr" "the restored cluster never reached a writable state" ||
-		docker logs "$prefix-walg-restored" 2>&1 | tail -5 | tee "$logdir/${approach}-pitr-fail.log"
+	fail "$approach pitr" "the restored cluster never reached a writable state"
+	docker logs "$prefix-walg-restored" 2>&1 | tail -20 >"$logdir/${approach}-pitr-fail.log"
+	echo "--- restored cluster log:" >&2
+	tail -6 "$logdir/${approach}-pitr-fail.log" >&2
 else
 	result "$approach restore+PITR total" "$(( $(date +%s) - t0 ))" "seconds since fetch start"
 fi
