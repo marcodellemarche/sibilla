@@ -478,6 +478,9 @@ for round in $(seq 1 "$rounds"); do
 		rm_container "$rpo_container"
 		exit 1
 	fi
+	src_last=$(db_sql "$db" -tAc "select coalesce(max(at)::text,'-') from app.events where kind='commit-tick';" 2>/dev/null || echo lost)
+	rest_last=$(db_sql "$rpo_container" -tAc "select coalesce(max(at)::text,'-') from app.events where kind='commit-tick';")
+	note "kill at $(date -d "@$kill_epoch" -u +%H:%M:%S)Z, source last tick $src_last, restored last tick $rest_last"
 	age=$(rpo_seconds "$rpo_container" "$kill_epoch")
 	result "$approach rpo round $round" "$age" "s since kill of the newest surviving commit"
 	[ "$age" -gt "$age_max" ] && age_max=$age
