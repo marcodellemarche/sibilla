@@ -207,7 +207,10 @@ export function writeFunction(workdir: string): void {
 	mkdirSync(directory, { recursive: true })
 	writeFileSync(
 		join(directory, 'index.ts'),
-		`Deno.serve(() => new Response(JSON.stringify({ secret: Deno.env.get("${secretName}") ?? "unset", kept: true })))\n`,
+		`Deno.serve(() => new Response(
+	JSON.stringify({ secret: Deno.env.get("${secretName}") ?? "unset", kept: true }),
+	{ headers: { "Content-Type": "application/json" } },
+))\n`,
 	)
 }
 

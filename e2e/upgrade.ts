@@ -211,13 +211,22 @@ async function invokeUntil(slug: string, timeoutSeconds: number): Promise<{ secr
 	while (Date.now() < deadline) {
 		const signedIn = await signedInWithPassword(kept().keys, kept().email, kept().password)
 		const invoked = await signedIn.functions.invoke(slug, { body: {} })
-		if (invoked.error === null && invoked.data !== null && typeof invoked.data === 'object') {
-			const answer = invoked.data as { secret?: string; kept?: boolean }
-			if (answer.secret === secretValue) return answer
-			last = JSON.stringify(answer)
-		} else {
-			last = `${invoked.error?.message ?? 'no data'} ${JSON.stringify(invoked.data)}`
+		// supabase-js reads the body as JSON only when the function says it is
+		// JSON, so the body itself is what the test looks at.
+		let answer = invoked.data
+		if (typeof answer === 'string') {
+			try {
+				answer = JSON.parse(answer)
+			} catch {
+				answer = null
+			}
 		}
+		const fields = (typeof answer === 'object' && answer !== null ? answer : {}) as {
+			secret?: string
+			kept?: boolean
+		}
+		if (fields.secret === secretValue) return fields
+		last = `${invoked.error?.message ?? 'no error'} ${JSON.stringify(invoked.data)}`
 		await new Promise((resolve) => setTimeout(resolve, 3000))
 	}
 	throw new Error(`${slug} did not answer with its secret in ${timeoutSeconds}s: ${last}`)
