@@ -138,8 +138,8 @@ host_arch() {
 
 # broken_bundle <archive>: a copy of a bundle whose API image exits at start, so
 # the new platform never comes up and the upgrade has to put the old one back.
-# The broken image is built on the bundle's own, which is already loaded, so
-# nothing is pulled.
+# The copy is the whole bundle with its images and its sums replaced, so it is an
+# install script the box can run.
 broken_bundle() {
 	local archive=$1 name copy version image sum
 	name=$(basename "$archive" .tar.gz)
@@ -148,8 +148,7 @@ broken_bundle() {
 
 	rm -rf "$work/broken"
 	mkdir -p "$work/broken"
-	tar -xzf "$archive" -C "$work/broken" ./bundle.env ./images.tar ./SHA256SUMS ||
-		die "cannot unpack $archive"
+	tar -xzf "$archive" -C "$work/broken" || die "cannot unpack $archive"
 	version=$(sed -n 's/^SIBILLA_BUNDLE_VERSION=//p' "$work/broken/bundle.env")
 	[ -n "$version" ] || die "cannot read the version of $archive"
 	image="sibilla.local/sibilla-api:$version"
@@ -165,12 +164,13 @@ COPY entrypoint /entrypoint
 ENTRYPOINT ["/entrypoint"]
 DOCKERFILE
 	docker build -q -t "$image" "$work/broken" >/dev/null || die "cannot build the broken API image"
+	rm -f "$work/broken/Dockerfile" "$work/broken/entrypoint"
 	docker save -o "$work/broken/images.tar" "$image" >/dev/null || die "cannot save the broken image"
 	# The archive's own sums have to match again, or the install refuses it for
 	# the wrong reason.
 	sum=$(sha256sum "$work/broken/images.tar" | cut -d' ' -f1)
 	sed -i "s|^[0-9a-f]*  images.tar$|$sum  images.tar|" "$work/broken/SHA256SUMS"
-	tar -czf "$copy" -C "$work/broken" ./images.tar ./SHA256SUMS || die "cannot write $copy"
+	tar -czf "$copy" -C "$work/broken" . || die "cannot write $copy"
 	# On stderr: this function's stdout is the archive's path.
 	note "the API image of $name is now one that exits at start" >&2
 	printf '%s' "$copy"
