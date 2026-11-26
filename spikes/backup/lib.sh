@@ -635,6 +635,11 @@ pitr_boot() {
 	else
 		target_args=(-c recovery_target_action=promote)
 	fi
+	# PostgreSQL 17 only enters recovery on a recovery.signal; a base backup
+	# carries backup_label but never the signal, and a target time needs it.
+	docker run --rm -v "$data:/d" "$nginx_image@$nginx_digest" \
+		sh -c 'touch /d/recovery.signal && chown 100:101 /d/recovery.signal' ||
+		die "$name: cannot write recovery.signal"
 	docker run -d --name "$name" --network "$netname" \
 		-v "$data:/var/lib/postgresql/data" \
 		-v "$cache/hba-backup.conf:/var/lib/postgresql/hba-backup.conf:ro" \

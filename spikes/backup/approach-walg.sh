@@ -325,7 +325,7 @@ stop_uploader
 
 mkdir -p "$cache/${approach}-custom"
 rm -f "$cache/${approach}-custom/pgsodium_root.key"
-timeout 60 s3_get_raw custom/pgsodium_root.key "$cache/${approach}-custom" \
+s3_get_raw custom/pgsodium_root.key "$cache/${approach}-custom" \
 	>"$logdir/${approach}-custom-fetch.out" 2>"$logdir/${approach}-custom-fetch.err" ||
 	note "custom dir not in storage yet: $(tail -1 "$logdir/${approach}-custom-fetch.err" 2>/dev/null)"
 
