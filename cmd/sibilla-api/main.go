@@ -37,10 +37,6 @@ func main() {
 		adminTestMail(os.Args[3:])
 		return
 	}
-	if len(os.Args) > 2 && os.Args[1] == "admin" && os.Args[2] == "moving" {
-		adminMoving()
-		return
-	}
 	if len(os.Args) > 1 && os.Args[1] == "functions-sync" {
 		runFunctionsSync(os.Args[2:])
 		return

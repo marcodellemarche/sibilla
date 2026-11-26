@@ -56,15 +56,6 @@ func (s *Store) PlatformRevision(ctx context.Context, ref string) (revision, app
 	return revision, applied, nil
 }
 
-// CurrentPlatformRevision is the revision the platform is at.
-func (s *Store) CurrentPlatformRevision(ctx context.Context) (int, error) {
-	var revision int
-	if err := s.pool.QueryRow(ctx, `select revision from platform_revision`).Scan(&revision); err != nil {
-		return 0, fmt.Errorf("read the platform revision: %w", err)
-	}
-	return revision, nil
-}
-
 // MarkPlatformApplied records that a project's namespace has the platform's
 // revision. A revision that moved on meanwhile stays pending.
 func (s *Store) MarkPlatformApplied(ctx context.Context, ref string, revision int) error {
@@ -101,36 +92,4 @@ func recordSetting(ctx context.Context, tx pgx.Tx, name, value string) (string, 
 		return "", fmt.Errorf("record %s: %w", name, err)
 	}
 	return current, nil
-}
-
-// ProjectsMoving lists the projects a Helm run is on or is about to start: one
-// coming up or going away, and one behind on something the platform sets. The
-// upgrade waits for this to be empty before it replaces the platform, because a
-// Helm run it interrupts is left pending.
-func (s *Store) ProjectsMoving(ctx context.Context) ([]string, error) {
-	rows, err := s.pool.Query(ctx,
-		`select ref from projects p
-		 where status in ($1, $2, $3)
-		    or (status = $4 and (auth_applied_revision < auth_revision
-		        or smtp_applied_revision < smtp_revision
-		        or platform_applied_revision < (select revision from platform_revision)))
-		 order by ref`,
-		ProjectCreating, ProjectDeleting, ProjectUpgrading, ProjectHealthy)
-	if err != nil {
-		return nil, fmt.Errorf("list the projects that are moving: %w", err)
-	}
-	defer rows.Close()
-
-	var refs []string
-	for rows.Next() {
-		var ref string
-		if err := rows.Scan(&ref); err != nil {
-			return nil, fmt.Errorf("list the projects that are moving: %w", err)
-		}
-		refs = append(refs, ref)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list the projects that are moving: %w", err)
-	}
-	return refs, nil
 }

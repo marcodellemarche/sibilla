@@ -168,7 +168,7 @@ A project behind by the platform's revision is brought forward by the same one H
 
 The functions main service is a ConfigMap a pod mounts by `subPath`, so a pod does not see a new one until it restarts. The reconciler writes it before the upgrade that restarts it, which is why the write is part of the move and not of a create.
 
-`/sibilla-api admin moving` prints the ref of every project a Helm run is on or is about to start: one coming up, going away, or behind on something the platform sets. `install.sh --upgrade` asks it before it replaces the API, because a Helm run it interrupts is left `pending-upgrade` (see the limits below).
+`install.sh --upgrade` waits for no project to be in a Helm run, or about to start one (coming up, going away, or behind on something the platform sets), before it replaces the API, because a Helm run it interrupts is left `pending-upgrade` (see the limits below). It asks the platform database itself, with `psql` in its pod, since the API it replaces may be older than the question.
 
 The engine's own values and the local environment's are kept equal by a test, so what a project's auth gets in the local environment is what it gets on a server.
 
