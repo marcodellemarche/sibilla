@@ -696,8 +696,10 @@ seed_custom_volume() { # volume [keyfile]
 		sh -c 'cp -a /etc/postgresql-custom/. /custom/ && chown -R postgres:postgres /custom' ||
 		die "cannot seed the custom volume $volume"
 	if [ -n "$key" ] && [ -s "$key" ]; then
+		# Postgres runs as uid 100 here; in a pod fsGroup does this job, which
+		# is why the overlay already sets fsGroup 101 for the TLS secret.
 		docker run --rm -v "$volume:/custom" -v "$key:/src/key:ro" "$nginx_image@$nginx_digest" \
-			sh -c 'cp /src/key /custom/pgsodium_root.key && chmod 600 /custom/pgsodium_root.key' ||
+			sh -c 'cp /src/key /custom/pgsodium_root.key && chown 100:101 /custom/pgsodium_root.key && chmod 640 /custom/pgsodium_root.key' ||
 			die "cannot put the vault key into $volume"
 	fi
 }
