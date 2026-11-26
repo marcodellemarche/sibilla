@@ -175,10 +175,9 @@ async function after(): Promise<void> {
 	assert.equal(await downloaded.data?.text(), keys.fileBody, 'the file came back changed')
 	note('the file has the same bytes')
 
-	// The function's answer, with its secret.
-	const invoked = await signedIn.functions.invoke('upgradeanswer', { body: {} })
-	assert.equal(invoked.error, null, `invoking upgradeanswer failed: ${invoked.error?.message}`)
-	const answer = invoked.data as { secret?: string; kept?: boolean }
+	// The function's answer, with its secret. Its runtime restarted with the
+	// upgrade, so the first call or two can land before the pool has it.
+	const answer = await invokeUntil('upgradeanswer', 90)
 	assert.equal(answer.secret, secretValue, `the function answered secret ${JSON.stringify(answer.secret)}`)
 	assert.equal(answer.kept, true, `the function answered ${JSON.stringify(answer)}`)
 	note('the function answers with its secret')
@@ -202,6 +201,26 @@ async function after(): Promise<void> {
 	const before = readFileSync(join(repoRoot, '.cache', 'upgrade-test', 'postgres-uid'), 'utf8').trim()
 	assert.equal(uid, before, `the project's Postgres pod is ${uid}, and was ${before} before the upgrade`)
 	note(`the project's Postgres pod is the same one (uid ${uid})`)
+}
+
+// invokeUntil calls a function until it answers the shape the test asked for, or
+// gives up after the timeout and says what came back.
+async function invokeUntil(slug: string, timeoutSeconds: number): Promise<{ secret?: string; kept?: boolean }> {
+	const deadline = Date.now() + timeoutSeconds * 1000
+	let last = ''
+	while (Date.now() < deadline) {
+		const signedIn = await signedInWithPassword(kept().keys, kept().email, kept().password)
+		const invoked = await signedIn.functions.invoke(slug, { body: {} })
+		if (invoked.error === null && invoked.data !== null && typeof invoked.data === 'object') {
+			const answer = invoked.data as { secret?: string; kept?: boolean }
+			if (answer.secret === secretValue) return answer
+			last = JSON.stringify(answer)
+		} else {
+			last = `${invoked.error?.message ?? 'no data'} ${JSON.stringify(invoked.data)}`
+		}
+		await new Promise((resolve) => setTimeout(resolve, 3000))
+	}
+	throw new Error(`${slug} did not answer with its secret in ${timeoutSeconds}s: ${last}`)
 }
 
 // postgresUid is the uid of the container running a project's Postgres.
