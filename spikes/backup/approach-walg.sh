@@ -69,6 +69,22 @@ env_file="$cache/${approach}-env"
 walg_env_flags() { printf ' --env-file %s' "$env_file"; }
 write_env_file() { walg_docker_env >"$env_file"; }
 
+# Raw object download with rclone: wal-g's st get insists on decoding, which
+# mangles an object written with --no-encrypt --no-compress.
+s3_rclone_env() {
+	printf ' -e RCLONE_CONFIG_S3_TYPE=s3 -e RCLONE_CONFIG_S3_PROVIDER=Other'
+	printf ' -e RCLONE_CONFIG_S3_ENDPOINT=%s' "$(s3_endpoint_for_container)"
+	printf ' -e RCLONE_CONFIG_S3_ACCESS_KEY_ID=%s' "${SIBILLA_BACKUP_S3_ACCESS_KEY:-$(local_s3_key access)}"
+	printf ' -e RCLONE_CONFIG_S3_SECRET_ACCESS_KEY=%s' "${SIBILLA_BACKUP_S3_SECRET_KEY:-$(local_s3_key secret)}"
+	printf ' -e RCLONE_CONFIG_S3_REGION=%s' "$s3_region"
+	printf ' -e RCLONE_CONFIG_S3_FORCE_PATH_STYLE=true'
+}
+s3_get_raw() { # remote-path local-dir
+	local remote=$1 outdir=$2
+	docker run --rm --network "$netname" $(s3_rclone_env) -v "$outdir:/out" \
+		"$tools_image" rclone copyto "s3:$s3_bucket/walg/$remote" "/out/$(basename "$remote")"
+}
+
 # wal-g command in a container: walgc <container> <args...>
 walgc() {
 	local c=$1; shift
@@ -308,10 +324,9 @@ docker run --rm --network "$netname" $(walg_env_flags) \
 stop_uploader
 
 mkdir -p "$cache/${approach}-custom"
-timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
-	-v "$cache/${approach}-custom:/out" \
-	"$tools_image" /usr/local/bin/wal-g st get --no-decompress custom/pgsodium_root.key /out/pgsodium_root.key \
-	>/dev/null 2>"$logdir/${approach}-custom-fetch.err" ||
+rm -f "$cache/${approach}-custom/pgsodium_root.key"
+timeout 60 s3_get_raw custom/pgsodium_root.key "$cache/${approach}-custom" \
+	>"$logdir/${approach}-custom-fetch.out" 2>"$logdir/${approach}-custom-fetch.err" ||
 	note "custom dir not in storage yet: $(tail -1 "$logdir/${approach}-custom-fetch.err" 2>/dev/null)"
 
 # Every WAL object in storage: segments and timeline history files.
