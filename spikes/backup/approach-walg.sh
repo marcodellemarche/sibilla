@@ -546,11 +546,14 @@ timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st rm "
 rm_volume "$restore_volume" "$wal_volume"
 restore_to_latest
 idle_window 30
+# A hole in the WAL is either refused outright or stops recovery short. Both
+# are noticed; what must not happen is a restore that looks complete.
 if pitr_wait "$rpo_container"; then
-	fail "$approach missing-wal" "the restore came up despite a missing segment"
+	recovered_to=$(db_sql "$rpo_container" -tAc "select coalesce(max(at)::text,'-') from app.events where kind='commit-tick';")
+	fail "$approach missing-wal" "the restore came up as if complete despite a hole (recovered to $recovered_to)"
 else
-	what=$(docker logs "$rpo_container" 2>&1 | grep -iE 'could not|fatal|not found' | tail -2 | tr '\n' ' ')
-	pass "$approach missing-wal" "refused: $(echo "$what" | head -c 200)"
+	what=$(docker logs "$rpo_container" 2>&1 | grep -iE 'could not|fatal|not found|no such file' | tail -2 | tr '\n' ' ')
+	pass "$approach missing-wal" "refused: $(echo "$what" | head -c 220)"
 fi
 docker logs "$rpo_container" 2>&1 | tail -15 >"$resdir/${approach}-missing-wal-restore.log"
 rm_container "$rpo_container"
