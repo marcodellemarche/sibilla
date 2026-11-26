@@ -448,6 +448,12 @@ run_with_archiving() { # archive_command archive_timeout name volume extra-args.
 mount_common() {
 	docker volume create "$prefix-spool" >/dev/null
 	docker volume create "$prefix-custom" >/dev/null
+	# The custom volume starts as the image's own files, like the operator's
+	# init job leaves it; pgsodium creates its root key there on first boot and
+	# keeps it, so the key and the data it encrypted never drift apart.
+	if ! docker run --rm -v "$prefix-custom:/c" "$nginx_image@$nginx_digest" sh -c 'test -f /c/supautils.conf' 2>/dev/null; then
+		seed_custom_volume "$prefix-custom"
+	fi
 	spool_chmod "$prefix-spool"
 	write_hba "$cache/hba-backup.conf"
 	# /etc/postgresql-custom is a volume of its own, exactly like the
