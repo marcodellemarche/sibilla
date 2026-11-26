@@ -441,12 +441,12 @@ spec:
           imagePullPolicy: __IMAGE_PULL_POLICY__
           args: ["serve-sites"]
           # A pod told to stop keeps answering until the ingress has dropped it:
-          # the image is distroless and has no sleep, so the pause is the binary's
-          # own. Without it a request lands on a pod that is gone and waits.
+          # without the pause a request lands on a pod that is gone and waits. The
+          # kubelet waits, not the image, which is distroless and has no sleep.
           lifecycle:
             preStop:
-              exec:
-                command: ["/sibilla-api", "pause", "--for", "5s"]
+              sleep:
+                seconds: 5
           env:
             - name: SIBILLA_LISTEN_ADDR
               value: 0.0.0.0:8080
