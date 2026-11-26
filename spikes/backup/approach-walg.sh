@@ -472,7 +472,25 @@ restore_to_latest() {
 }
 
 age_max=0
+# A fresh source with its own prefix and a base backup, so each round measures
+# one cluster's own lag and not the lag it inherited.
+fresh_source() { # label
+	rm_volume "$data"
+	docker volume create "$data" >/dev/null
+	use_prefix "$1"
+	run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
+	db_ready "$db" || die "db not ready for $1"
+	prepare_fresh_db "$db"
+	seed_app_data "$db" >/dev/null
+	start_uploader
+	timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
+		backup-push /var/lib/postgresql/data >/dev/null 2>"$logdir/${approach}-rpo-backup.err" ||
+		fail "$approach rpo base" "the base backup of $1 failed: $(tail -1 "$logdir/${approach}-rpo-backup.err")"
+	stop_uploader
+}
+
 for round in $(seq 1 "$rounds"); do
+	fresh_source "rpo$round"
 	committer=$(start_committer "$db")
 	idle_window 15
 	kill_epoch=$(date +%s)
@@ -499,22 +517,6 @@ for round in $(seq 1 "$rounds"); do
 		echo "   round $round: ${age}s"
 	fi
 	rm_container "$rpo_container"
-	# Each round starts from a fresh source: if the next source were the
-	# previous restore, it would already be behind, and the lag would
-	# compound instead of measuring one round.
-	rm_volume "$data"
-	docker volume create "$data" >/dev/null
-	use_prefix "rpo$round"
-	run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
-	db_ready "$db" || die "db not ready after rpo round $round"
-	prepare_fresh_db "$db"
-	seed_app_data "$db" >/dev/null
-	# one fresh backup so the next round has a base close to its own writes
-	start_uploader
-	timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
-		backup-push /var/lib/postgresql/data >/dev/null 2>"$logdir/${approach}-rpo-backup.err" ||
-		fail "$approach rpo base" "the round's base backup failed"
-	stop_uploader
 done
 result "$approach rpo max (worst of $rounds)" "$age_max" "s"
 check_step || exit 1
