@@ -11,7 +11,7 @@ db="$prefix-db"
 data="$prefix-walg-data"
 spool="$prefix-spool"
 sidecar="$prefix-walg-sidecar"
-tools_image="$prefix-tools:v2"
+tools_image="$prefix-tools:$(sha256sum "$here/tools/prefetch-wals-walg.sh" | cut -c1-12)"
 walg_prefix="s3://$s3_bucket/walg"
 
 idle=${SIBILLA_SPIKE_IDLE:-3600}
