@@ -168,12 +168,16 @@ export async function deploySite(keys: Keys, marker: string): Promise<number> {
 	return body.number
 }
 
-// signUp creates a user with a password through the project's own auth, which
-// is the account the upgrade has to keep.
-export async function signUp(keys: Keys, email: string, password: string): Promise<string> {
-	const { data, error } = await client(keys).auth.signUp({ email, password })
-	if (error !== null) throw new Error(`signUp for ${email}: ${error.message}`)
-	if (data.user === null) throw new Error(`signUp for ${email} returned no user`)
+// createUser makes a confirmed user with a password, through the project's own
+// auth and its secret key: the account the upgrade has to keep. A sign-up would
+// wait for a mail, and what the test needs is the password.
+export async function createUser(keys: Keys, email: string, password: string): Promise<string> {
+	const admin = createClient(keys.projectUrl, keys.secretKey, {
+		auth: { persistSession: false, autoRefreshToken: false },
+	})
+	const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true })
+	if (error !== null) throw new Error(`createUser for ${email}: ${error.message}`)
+	if (data.user === null) throw new Error(`createUser for ${email} returned no user`)
 	return data.user.id
 }
 

@@ -17,7 +17,7 @@ import {
 	repoRoot,
 	secretName,
 	secretValue,
-	signUp,
+	createUser,
 	signedInWithPassword,
 	target,
 	waitForHealthy,
@@ -85,7 +85,7 @@ async function before(): Promise<void> {
 
 	const email = `upgrade-${Date.now()}@example.com`
 	const password = `pw-${Date.now()}-a-long-one`
-	const userId = await signUp(keys, email, password)
+	const userId = await createUser(keys, email, password)
 	note(`user ${email} created`)
 
 	// A row, behind row-level security, as the user: it is what the upgrade has
