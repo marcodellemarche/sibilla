@@ -543,7 +543,7 @@ start_committer() { # container
 				-c "insert into app.events (user_id, kind) values (null, 'commit-tick');" >/dev/null 2>&1 ||
 				break
 		done
-	) &
+	) >/dev/null 2>&1 </dev/null &
 	echo $!
 }
 
