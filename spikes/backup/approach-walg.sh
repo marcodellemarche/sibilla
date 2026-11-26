@@ -23,6 +23,7 @@ step() { printf '\n=== %s\n' "$*"; }
 
 build_tools_image() {
 	if docker image inspect "$tools_image" >/dev/null 2>&1; then return 0; fi
+	cp "$here/tools/prefetch-wals-walg.sh" "$bins/"
 	docker build -q -t "$tools_image" -f - "$bins" >/dev/null <<'EOF' ||
 FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client bzip2 xz-utils ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -31,6 +32,7 @@ COPY restic /usr/local/bin/restic
 COPY rclone /usr/local/bin/rclone
 COPY age /usr/local/bin/age
 COPY age-keygen /usr/local/bin/age-keygen
+COPY prefetch-wals-walg.sh /usr/local/bin/prefetch-wals-walg
 EOF
 		die "tools image build failed"
 }
@@ -314,18 +316,10 @@ timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
 
 # Every WAL object in storage: segments and timeline history files.
 counter_reset
-docker run --rm --network "$netname" $(walg_env_flags) \
+timeout 280 docker run --rm --network "$netname" $(walg_env_flags) \
 	-v "$wal_volume:/w" \
-	"$tools_image" /bin/sh -c '
-	/usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-	sed "s#^.*/##; s/\\.[a-z0-9]*$//" |
-	while read -r seg; do
-		case "$seg" in
-			*".history") /usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null || echo "fetch failed: $seg" ;;
-			*[!0-9A-F]*) : ;;
-			*) /usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null || echo "fetch failed: $seg" ;;
-		esac
-	done' >"$logdir/${approach}-wal-prefetch.out" 2>"$logdir/${approach}-wal-prefetch.err"
+	"$tools_image" /usr/local/bin/prefetch-wals-walg /w \
+	>"$logdir/${approach}-wal-prefetch.out" 2>"$logdir/${approach}-wal-prefetch.err"
 walv=$(counter_report)
 grep "fetch failed" "$logdir/${approach}-wal-prefetch.out" | tee -a "$logdir/${approach}-wal-prefetch.err" | head -3
 [ -s "$logdir/${approach}-wal-prefetch.err" ] &&
@@ -415,11 +409,7 @@ restore_to_latest() {
 	docker run --rm --network "$netname" $(walg_env_flags) \
 		-v "$wal_volume:/w" \
 		"$tools_image" /bin/sh -c '
-		/usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-		sed "s#^.*/##; s/\\.[a-z0-9]*$//" |
-		while read -r seg; do
-			/usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null 2>&1 || true
-		done' >/dev/null 2>&1
+		/usr/local/bin/prefetch-wals-walg /w' >"$logdir/${approach}-rpo-prefetch.out" 2>&1
 	stop_uploader
 	RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$rpo_container" "$restore_volume" "$wal_volume"
 }
@@ -488,7 +478,7 @@ start_uploader
 
 # a missing middle segment: delete it from storage, restore must not come up
 missing_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-	sed 's#^.*/##; s/\.[a-z0-9]*$//' | grep -E '^[0-9A-F]{24}$' | sort | sed -n 3p)
+	awk '$1=="obj" {print $4}' | sed 's/\.zst//' | sort | sed -n 3p)
 note "deleting segment $missing_seg from storage"
 timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st rm "wal_005/${missing_seg}.zst" >/dev/null 2>"$logdir/${approach}-st-rm.err"
 rm_volume "$restore_volume" "$wal_volume"
@@ -508,7 +498,7 @@ rm_container "$rpo_container"
 
 # a corrupted segment: valid name, garbage content
 corrupt_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-	sed 's#^.*/##' | grep -E '^[0-9A-F]{24}\.zst$' | sort | tail -1)
+	awk '$1=="obj" {print $4}' | sort | tail -1)
 note "corrupting $corrupt_seg"
 rm_volume "$restore_volume" "$wal_volume"
 # wal-fetch first (decrypt+decompress fails or yields garbage), then restore
