@@ -474,7 +474,7 @@ start_uploader
 
 # a missing middle segment: delete it from storage, restore must not come up
 missing_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-	awk '$1=="obj" {print $4}' | sed 's/\.zst//' | sort | sed -n 3p)
+	awk '$1=="obj" {print $NF}' | sed 's/\.zst//' | sort | sed -n 3p)
 note "deleting segment $missing_seg from storage"
 timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st rm "wal_005/${missing_seg}.zst" >/dev/null 2>"$logdir/${approach}-st-rm.err"
 rm_volume "$restore_volume" "$wal_volume"
@@ -494,7 +494,7 @@ rm_container "$rpo_container"
 
 # a corrupted segment: valid name, garbage content
 corrupt_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-	awk '$1=="obj" {print $4}' | sort | tail -1)
+	awk '$1=="obj" {print $NF}' | sort | tail -1)
 note "corrupting $corrupt_seg"
 rm_volume "$restore_volume" "$wal_volume"
 # wal-fetch first (decrypt+decompress fails or yields garbage), then restore
