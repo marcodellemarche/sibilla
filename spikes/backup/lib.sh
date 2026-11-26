@@ -421,8 +421,8 @@ seed_app_data() { # container
 		-c "insert into app.events (user_id, kind) select id, 'login' from app.users, generate_series(1,3);" \
 		-c "create role app_reader nologin; grant select on all tables in schema app to app_reader;" \
 		-c "alter role app_reader password 'reader-pass-123';" \
-		-c "grant usage on schema cron to supabase_admin;" >/dev/null ||
-		die "$1: seeding failed"
+		-c "grant usage on schema cron to supabase_admin;" >/dev/null 2>"$logdir/seed.err" ||
+		die "$1: seeding failed: $(grep -i error "$logdir/seed.err" | head -1)"
 	# A pg_cron job like a real project has one (Notes's push, for example).
 	db_sql "$1" -c "select cron.schedule('spike-tick', '* * * * *', 'select 1') as jobid;" >/dev/null 2>&1 ||
 		note "$1: pg_cron job not created"
