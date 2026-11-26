@@ -722,3 +722,9 @@ seed_custom_volume() { # volume [keyfile]
 			die "cannot put the vault key into $volume"
 	fi
 }
+
+# Segments waiting in the spool: files, not the done/ directory.
+spool_queued() { # db-container
+	timeout 30 docker exec "$1" sh -c 'ls -p /var/lib/postgresql/spool | grep -v / | wc -l' 2>/dev/null |
+		tr -d ' \n'
+}
