@@ -499,10 +499,12 @@ check_step || exit 1
 step "retention"
 start_sidecar
 start_uploader
-for _ in 1 2 3 4 5; do
-	timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
-		backup-push /var/lib/postgresql/data >/dev/null 2>"$logdir/${approach}-filler.err" ||
-		fail "$approach retention fillers" "a filler backup failed"
+# Full backups only, so `retain FULL 2` has something to expire.
+for _ in 1 2 3 4; do
+	timeout 280 docker exec -e WALG_DELTA_MAX_STEPS=0 $(walg_env_flags) "$sidecar" \
+		/usr/local/bin/wal-g backup-push /var/lib/postgresql/data \
+		>/dev/null 2>"$logdir/${approach}-filler.err" ||
+		fail "$approach retention fillers" "a filler backup failed: $(tail -1 "$logdir/${approach}-filler.err")"
 	db_sql "$db" -c "insert into app.events (kind) values ('filler');" >/dev/null
 done
 list_before=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g backup-list --json 2>/dev/null | jq 'length')
