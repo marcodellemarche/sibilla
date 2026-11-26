@@ -401,7 +401,12 @@ test('the secret key is revealed on the page, and found nowhere else', async () 
 	await page.waitForURL(new RegExp(`/projects/${projectRef}$`), { timeout: 30_000 })
 	await page.goBack()
 	await page.waitForSelector('h1:has-text("settings")', { timeout: 30_000 })
-	await page.waitForSelector('.key-row:has-text("Secret") button:has-text("Reveal")', { timeout: 30_000 })
+	// The page reads the project again on the way back, and the keys with it: on
+	// a loaded machine that is the same wait openSettings gives it.
+	await page.waitForFunction(() => !(document.body?.innerText ?? '').includes('Reading the project'), undefined, {
+		timeout: 60_000,
+	})
+	await page.waitForSelector('.key-row:has-text("Secret") button:has-text("Reveal")', { timeout: 60_000 })
 	assert.equal((await page.textContent('body'))?.includes(key), false, 'the key came back with the page')
 
 	// The answers the page read hold the key in exactly one of them: the route
