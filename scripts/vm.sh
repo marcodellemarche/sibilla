@@ -8,6 +8,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
 # the versions file is part of the repository
 source "$here/deploy/versions.env"
+# shellcheck disable=SC1091
+# the domain, the ports, the certificate and the bundle, shared with scripts/box.sh
+source "$here/scripts/throwaway.sh"
 
 vm_dir="$here/.cache/vm"
 # The base image is 600 MB and the same for every VM, so it lives outside
@@ -23,19 +26,17 @@ known_hosts="$vm_dir/known_hosts"
 qemu_link="$vm_dir/qemu"
 
 ssh_port=2222
-http_port=18080
-https_port=18443
-pg_port=5432
-api_port=6443
+# The ports both throwaway servers publish, from scripts/throwaway.sh.
+http_port=$THROWAWAY_HTTP_PORT
+https_port=$THROWAWAY_HTTPS_PORT
+pg_port=$THROWAWAY_PG_PORT
+api_port=$THROWAWAY_API_PORT
 # The IPv4 forwards QEMU makes; vm-forwards.mjs repeats them on ::1, where a
 # name under .localhost resolves first.
 forwarded_ports=("$ssh_port" "$http_port" "$https_port" "$pg_port" "$api_port")
 forwards_pidfile="$vm_dir/forwards.pid"
 
-# The VM's domain: everything under .localhost resolves to loopback on the host
-# with no DNS server at all. Public DNS failed a smoke run once (sslip.io had no
-# IPv4 answer for a moment and the CLI took the database host for IPv6 only).
-domain=vm.sibilla.localhost
+domain=$THROWAWAY_DOMAIN
 vm_user=ubuntu
 
 note() { printf '   > %s\n' "$*"; }
@@ -200,29 +201,14 @@ bundle_archive() {
 	local archive
 	# The VM boots the pinned amd64 cloud image, so it installs the amd64 bundle
 	# whatever this host is.
-	archive=$(find "$here/dist" -maxdepth 1 -name 'sibilla-*-amd64.tar.gz' -printf '%T@ %p\n' 2>/dev/null |
-		sort -rn | head -1 | cut -d' ' -f2-)
+	archive=$(throwaway_bundle amd64)
 	[ -n "$archive" ] || die "no amd64 bundle in dist/: the VM runs the amd64 image, so run make dist ARCH=amd64"
 	printf '%s' "$archive"
 }
 
-# make_certificate plays the operator who brings a certificate: a CA of the
-# VM's own, which the suite trusts, signs a wildcard for the names install.sh
-# asks for.
 make_certificate() {
-	[ -s "$vm_dir/tls.crt" ] && return 0
 	note "making a CA and a wildcard certificate for $domain"
-	(umask 077 &&
-		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-			-keyout "$vm_dir/ca.key" -out "$vm_dir/ca.crt" -days 30 -subj "/CN=Sibilla VM CA" \
-			-config <(printf '[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n') &&
-		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-			-keyout "$vm_dir/tls.key" -out "$vm_dir/tls.csr" -subj "/CN=*.$domain" &&
-		openssl x509 -req -in "$vm_dir/tls.csr" -CA "$vm_dir/ca.crt" -CAkey "$vm_dir/ca.key" \
-			-CAcreateserial -days 30 -out "$vm_dir/tls.crt" \
-			-extfile <(printf 'subjectAltName=DNS:*.%s,DNS:*.studio.%s,DNS:*.site.%s\nextendedKeyUsage=serverAuth\n' "$domain" "$domain" "$domain")) \
-		>/dev/null 2>&1 || die "cannot make the VM's certificate"
-	rm -f "$vm_dir/tls.csr"
+	throwaway_certificate "$vm_dir" || die "cannot make the VM's certificate"
 }
 
 cmd_install() {
@@ -249,9 +235,8 @@ cmd_kubeconfig() {
 	mkdir -p "$vm_dir"
 	vm_ssh 'sudo cat /etc/rancher/k3s/k3s.yaml' >"$vm_dir/kubeconfig.download" ||
 		die "cannot read the VM's kubeconfig"
-	sed "s#https://127.0.0.1:6443#https://127.0.0.1:$api_port#" "$vm_dir/kubeconfig.download" >"$vm_dir/kubeconfig"
+	throwaway_kubeconfig "$vm_dir/kubeconfig.download" "$vm_dir/kubeconfig"
 	rm -f "$vm_dir/kubeconfig.download"
-	chmod 600 "$vm_dir/kubeconfig"
 	printf 'kubeconfig: %s\n' "$vm_dir/kubeconfig"
 }
 

@@ -180,6 +180,30 @@ The pinned Ubuntu image is kept in `.cache/vm-base`, outside the VM's own direct
 
 The local environment and the VM both use host port 5432: never run both at once.
 
+## A fresh server in a container: the box
+
+`make box-up`, `box-install`, `box-e2e`, `box-down` run the same install on the same bundle in a container instead of a VM, for a machine with no KVM or one too loaded to hold a VM. It is the same server as far as the install can tell: Ubuntu 24.04, systemd as PID 1, root, its own ext4 for k3s, and the same published ports and domain, so `SIBILLA_E2E_TARGET=vm` reaches either and no test file knows which one runs. The image is `deploy/dev/box/Dockerfile`: the pinned `ubuntu:24.04` digest plus what a fresh server has and the base image lacks (systemd, curl, iproute2, iptables, kmod, openssl, ca-certificates, e2fsprogs), and nothing else. It is not our product and it ships nowhere.
+
+| Target | What it does |
+|---|---|
+| `make box-up` | Builds the image, makes `.cache/vm/box-disk.img` (40 GiB sparse, `BOX_DISK=`) and starts the container `sibilla-box` on the network `sibilla-box`, publishing 18443, 18080, 5432 and 6443 on `127.0.0.1` and on `::1`. Waits for systemd. Idempotent. |
+| `make box-install` | The same CA and wildcard certificate, the same bundle (this host's architecture, or `BOX_BUNDLE=<file>`) and the same `install.sh --tls-cert --tls-key --with-test-mail` as `vm-install`, inside the box. The second run changes nothing. |
+| `make box-status`, `box-kubeconfig`, `box-shell` | What is running and what the install recorded; the kubeconfig on the published API port; a shell in the box. |
+| `make box-down` | Stops the container, detaches the loop device of its disk, removes the container, the network and `.cache/vm`, and puts `fs.inotify.max_user_instances` back. Checks each of those is gone. With nothing up it still succeeds. |
+| `make box-e2e` | `dist`, `box-up`, `box-install`, then the whole suite with `SIBILLA_E2E_TARGET=vm`. The box goes away at the end also when the suite fails; `BOX_KEEP=1` keeps it. It refuses while the local environment is up, like `vm-e2e`. |
+
+`kind` runs systemd and a kubelet in a privileged container the same way, so the container's flags are the ones known to work: `--privileged`, a private cgroup namespace, `tmpfs` on `/run` and `/tmp`, and `STOPSIGNAL SIGRTMIN+3` in the image, which is what systemd stops on and what `docker stop` sends.
+
+The box's disk is a file here, formatted ext4 and mounted on `/var/lib/rancher` by the unit `sibilla-box-disk.service`, which the script writes into the box and orders before k3s. Two reasons: the kubelet's eviction watches the filesystem it writes to, and on a host at 91% it would stop starting pods, while the box's own 40 GiB start empty; and a throwaway container then holds the whole server, which `down` removes by removing the container. The unit makes the filesystem the first time and mounts it on every boot, so a restarted box finds its k3s as it left it. `box-down` detaches the loop device by its backing file, never with `losetup -D`, which would take the host's snap loops with it.
+
+The box writes the host's real nameservers into its own `/etc/resolv.conf`: Docker puts its embedded `127.0.0.11` there, which the install drops (a pod cannot ask it) and no pod could reach. It raises `fs.inotify.max_user_instances` to 512 before the install, the same host change `env-up` makes and for the same reason, saves the original in `.cache/vm/inotify-original`, prints `HOST CHANGE`, and puts it back on `down`.
+
+A cold `make box-e2e` takes about 36 minutes here: `make dist` a minute, the box a few seconds, the install 3.5 (the upstream images are pulled by the box's own containerd, as on a real server), and the suite the rest, which is 144 of the 145 tests with the one `SIBILLA_E2E_SMTP_AUTH=1` needs skipped. A second run is the same, because a new box starts from an empty disk: only a `BOX_KEEP=1` box that is still up skips the install.
+
+With one project healthy and idle the box takes 3.1 GiB of memory (1.5 GiB for the install alone) and 9.6 GiB of its 40 GiB disk, which is a 9.9 GB sparse file on the host.
+
+What the box cannot show that a real server can: the box shares the host's kernel, so a kernel module the install would load is already there and a cgroup or iptables setting the host does not have cannot be tried; the box's disk is a file on the host's filesystem, so its speed and its `df` are the host's; the container's network is Docker's bridge, so the host's firewall and a public address behave differently; and a container has no boot, so nothing about a reboot of a real server is covered.
+
 To add a step, add a block to the `check` recipe in the `Makefile`: print a header, run the tool so its own output reaches the terminal, then call `record <step name> <exit code>`. The summary line and the exit code follow from that. A tool that has to be downloaded goes in `.cache/` with its version at the top of the `Makefile`.
 
 `make install-test` runs the install's preflight alone, which `make check` runs too. It sources the functions of `scripts/install.sh` out of a copy with `main` cut off, against bundles it makes in a temporary directory: the architecture refusal both ways, a bundle that records none, the two pins of each architecture and a wrong one of each, the two architectures swapped in `bundle.env`, a bundle that does not match its `SHA256SUMS`, the cgroup decision against the kernel, and the firewall reading of `iptables -S` on the chains of a clean Ubuntu server, of the arm64 test machine this was written for, of a host with ufw on and of one with Docker. It also checks that `--fix-firewall` writes four `INSERT`s and no other change, that a second run adds nothing, and that the refusal changes no rule. The last three cases are breaks: a firewall check that always passes, a pin check that reads the amd64 pin for arm64, and an architecture check that trusts `bundle.env` over the machine. Each must make its case fail, which is how the cases are shown to be able to fail.
@@ -214,7 +238,7 @@ The platform store (`internal/store`) is tested against a real Postgres, so `mak
 
 ## End to end
 
-`make e2e` runs `env-up` first, so it works on a machine where the environment is not up yet, then installs the suite's dependencies when they are missing and runs `e2e/run.ts` with `SIBILLA_E2E_TARGET=local`. `make vm-e2e` runs the same suite against the VM with `SIBILLA_E2E_TARGET=vm`. From no environment it takes about 15 minutes, most of it `env-up` and the project becoming ready; on a running environment it takes about 3 minutes, of which about a minute and a half is the project being created and deleted.
+`make e2e` runs `env-up` first, so it works on a machine where the environment is not up yet, then installs the suite's dependencies when they are missing and runs `e2e/run.ts` with `SIBILLA_E2E_TARGET=local`. `make vm-e2e` and `make box-e2e` run the same suite against a throwaway server with `SIBILLA_E2E_TARGET=vm`, the first on the VM and the second in the container. From no environment it takes about 15 minutes, most of it `env-up` and the project becoming ready; on a running environment it takes about 3 minutes, of which about a minute and a half is the project being created and deleted.
 
 ### The target
 
@@ -225,16 +249,16 @@ The platform store (`internal/store`) is tested against a real Postgres, so `mak
 | domain | `sibilla.localhost` | `vm.sibilla.localhost` |
 | HTTPS port the suite uses | 18443 | 18443 (the VM's 443) |
 | port in the platform's own URLs | 18443 | none |
-| HTTP port, a redirect only | 18000 | 18080 (the VM's 80) |
-| the CA every host is signed with | `.cache/local-env/ca.crt`, cert-manager's CA issuer | `.cache/vm/ca.crt`, the certificate `make vm-install` brought |
-| router | host 5432, `env-up`'s port mapping | host 5432, the VM's forward |
-| kubeconfig | `.cache/local-env/kubeconfig` | `.cache/vm/kubeconfig`, written by `scripts/vm.sh kubeconfig` |
+| HTTP port, a redirect only | 18000 | 18080 (the server's 80) |
+| the CA every host is signed with | `.cache/local-env/ca.crt`, cert-manager's CA issuer | `.cache/vm/ca.crt`, the certificate `make vm-install` or `make box-install` brought |
+| router | host 5432, `env-up`'s port mapping | host 5432, the VM's forward or the box's published port |
+| kubeconfig | `.cache/local-env/kubeconfig` | `.cache/vm/kubeconfig`, written by `scripts/vm.sh kubeconfig` or `scripts/box.sh kubeconfig` |
 | a user | `make env-bootstrap`, which writes the token and the password to `.cache/local-env` | `sibilla-api admin bootstrap` in the API pod through that kubeconfig, the same command |
 | where the token and password are kept | `.cache/local-env/platform-*` | `.cache/vm/platform-*` |
 
 `e2e/run.ts` starts itself again with `NODE_EXTRA_CA_CERTS` set to the target's CA when it is not already, because Node reads it only at startup; the test runner, the CLI and the MCP server inherit it. `e2e/test/https.test.ts` checks that the API, console, project and Studio hosts present a certificate the CA verifies for that name, that port 80 redirects permanently to HTTPS, and that the console's session cookie is `Secure`.
 
-The VM's install puts no port in its URLs, because it is on 443 there. The console builds a Studio hand-off from the platform's own URL, so the suite takes the path and query out of that URL and asks its own Studio origin for it. That is the only place the two addresses differ, and `target.hostUrl` is what bridges them.
+The throwaway server's install puts no port in its URLs, because it is on 443 there. The console builds a Studio hand-off from the platform's own URL, so the suite takes the path and query out of that URL and asks its own Studio origin for it. That is the only place the two addresses differ, and `target.hostUrl` is what bridges them. A browser cannot be bridged that way: it follows the addresses the platform prints, so the browser tests allow the host the console prints (`consolePublicUrl`, `projectPublicUrl`, `sitePublicOrigin`) and not the ported one the suite itself uses.
 
 The suite bootstraps one user for itself (`sibilla-e2e@<domain>`) and keeps its token and password in the target's cache. A cached token the platform refuses (a cluster that was thrown away) is bootstrapped again. A test that needs a second user of another organization calls `target.bootstrapUser`, which leaves the suite's own user and its cached files as they were.
 

@@ -55,7 +55,7 @@ A project serves its app's frontend, and our own CLI makes the whole workflow on
 
 Exit: on a fresh server from one install command, the end-to-end suite deploys a built single-page app with `sibilla deploy`, signs in from it with a magic link against the same project, rolls back to the previous deploy, and the whole backend workflow runs through `sibilla`.
 
-## Milestone 4: one console (done, the fresh server of its exit with task 047)
+## Milestone 4: one console (done)
 
 The console becomes one application for the whole project (decision 0021). Each step is a task.
 

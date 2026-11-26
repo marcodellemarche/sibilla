@@ -62,13 +62,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 4, task 042: Site and access tokens | done: both pages in React, no Go template left in the console; the rollback is sent once and says when the platform did not confirm it, a new token's plaintext lives in its page only. 117 e2e tests |
 | Milestone 4, task 043: the backend sections | done: Database (Tables, SQL, Policies), Authentication, Storage, Functions and Realtime are pages of the console with Studio in a frame from edge to edge, opened by a one-time address checked to be the project's own Studio host; usable at 390 px; "Open in Studio" stays |
 | Milestone 4, task 044: Settings | done: the sign-in addresses, the keys (the secret one asked for on a route of its own, kept by one component), the function secrets and the delete; the suite walks the milestone's exit in a browser at 1440 and 390 px, and refuses a test file nobody runs. 144 of 145 e2e tests (the mail credentials one is off by default) |
+| Task 047: a throwaway server in a container | done: `deploy/dev/box/Dockerfile` (pinned `ubuntu:24.04` with systemd) and `scripts/box.sh up|install|kubeconfig|status|down|shell`, the same bundle, certificate, domain and published ports as the VM, so `SIBILLA_E2E_TARGET=vm` reaches either; the box's own ext4 on a file for `/var/lib/rancher`, which keeps the kubelet's eviction off the host's disk. `make box-e2e` green from nothing twice, then once more by the planner, 144 of 145: milestone 4's exit on a fresh server. Found and fixed in the suite, because a real server has them too: the browser files compared every address with the ported origin, and the Studio host pattern required a `:` or the end of the URL, which only holds when the URL carries a port. Cold run 28 minutes, of which the install 3.5 |
 | Sibilla on a test server | installed on 2026-11-24, for trying. The first project, its site, a sign-in link, a rollback and `db push --remote` from Marco's PC work: see `handoff.md` |
 
 ## Next
 
-The tasks of milestone 4 are done and its exit passes on the local environment. On a fresh server it goes with `make box-e2e` (task 047), because no VM runs on Marco's machine any more.
+The tasks of milestone 4 are done, its exit passes on the local environment, and task 047 gives a fresh server on any machine: `make box-e2e` installs the bundle in a container and runs the whole suite against it.
 
-1. Upgrading an install (decision 0022, tasks 047 and 048), so the console reaches the test server with the projects there. The upgrade of that server itself waits for Marco's yes.
+1. Upgrading an install (decision 0022, task 048), on the box task 047 made. The upgrade of the test server itself waits for Marco's yes.
 2. Backups to the S3 provider S3 with a tested restore: the spike on the database (task 049), then one on the rest of a project, then a decision for Marco.
 3. The real Notes, which needs custom domains for sites, or another address.
 

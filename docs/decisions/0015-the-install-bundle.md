@@ -10,7 +10,7 @@ A fresh server installs from a bundle `make dist` builds: one tarball holding th
 - k3s is the pinned binary from the bundle, not the `get.k3s.io` install script: the install runs as root and must run a binary it checked.
 - The install sets the kubelet's `resolv-conf` to `/etc/sibilla/resolv.conf`, without the host's search domains.
 - The domain is an install argument. The local environment and the install deploy the same `deploy/platform.yaml`, with `__PLACEHOLDER__`s `scripts/manifests.sh` fills.
-- A throwaway QEMU VM (`make vm-up`, `vm-install`, `vm-smoke`, `vm-down`) plays the fresh server. Everything it leaves is under `.cache/vm`.
+- A throwaway QEMU VM (`make vm-up`, `vm-install`, `vm-smoke`, `vm-down`) plays the fresh server. Everything it leaves is under `.cache/vm`. On a machine with no KVM, or one too loaded for a VM, the same install runs in a container instead (`make box-up`, `box-install`, `box-e2e`, `box-down`): same domain, same published ports, so `SIBILLA_E2E_TARGET=vm` reaches either.
 
 ## Why
 

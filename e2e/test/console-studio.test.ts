@@ -20,8 +20,11 @@ declare const location: any
 declare const history: any
 
 const platform = target()
-const consoleOrigin = new URL(platform.consoleUrl).origin
-const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|:)`)
+// The origin a browser sees, which on a server is the one with no port.
+const consoleOrigin = new URL(platform.consolePublicUrl).origin
+// A Studio host, with whatever follows it: a port on the local environment, the
+// path alone on a server, whose printed addresses carry no port.
+const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|[:/])`)
 const shots = join(repoRoot, '.cache', 'console-app')
 
 // The seven pages: the console's address, the Studio path the frame has to land
