@@ -27,12 +27,7 @@ build_tools_image() {
 	docker build -q -t "$tools_image" -f - "$bins" >/dev/null <<'EOF' ||
 FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client bzip2 xz-utils ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY wal-g /usr/local/bin/wal-g
-COPY restic /usr/local/bin/restic
-COPY rclone /usr/local/bin/rclone
-COPY age /usr/local/bin/age
-COPY age-keygen /usr/local/bin/age-keygen
-COPY prefetch-wals-walg.sh /usr/local/bin/prefetch-wals-walg
+COPY wal-g restic rclone age age-keygen prefetch-wals-walg.sh /usr/local/bin/
 EOF
 		die "tools image build failed"
 }

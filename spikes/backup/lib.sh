@@ -98,36 +98,44 @@ download_deps() {
 	fetch_archive \
 		"https://github.com/wal-g/wal-g/releases/download/$walg_version/wal-g-pg-22.04-$arch.tar.gz" \
 		"$walg_sha256" "$bins/wal-g.tar.gz" || die "wal-g: download failed"
-	tar -xzf "$bins/wal-g.tar.gz" -C "$bins" || die "wal-g: extract failed"
-	mv -f "$bins/wal-g-pg-22.04-$arch" "$bins/wal-g"
+	[ -x "$bins/wal-g" ] || { tar -xzf "$bins/wal-g.tar.gz" -C "$bins" && mv -f "$bins/wal-g-pg-22.04-$arch" "$bins/wal-g"; }
 
 	fetch_archive \
 		"https://github.com/restic/restic/releases/download/$restic_version/restic_0.20.0_linux_$arch.bz2" \
 		"$restic_sha256" "$bins/restic.bz2" || die "restic: download failed"
-	mv -f "$bins/restic.bz2" "$bins/restic_0.20.0_linux_$arch.bz2"
-	bunzip2 -f "$bins/restic_0.20.0_linux_$arch.bz2"
+	[ -x "$bins/restic" ] || {
+		mv -f "$bins/restic.bz2" "$bins/restic_0.20.0_linux_$arch.bz2"
+		bunzip2 -f "$bins/restic_0.20.0_linux_$arch.bz2"
+		mv -f "$bins/restic_0.20.0_linux_$arch" "$bins/restic"
+	}
 	chmod +x "$bins/restic"
 
 	fetch_archive \
 		"https://github.com/FiloSottile/age/releases/download/$age_version/age-$age_version-linux-$arch.tar.gz" \
 		"$age_sha256" "$bins/age.tar.gz" || die "age: download failed"
-	tar -xzf "$bins/age.tar.gz" -C "$bins" && mv -f "$bins/age" "$bins/age-dir" 2>/dev/null
-	mv -f "$bins/age-dir/age" "$bins/age" && mv -f "$bins/age-dir/age-keygen" "$bins/age-keygen"
-	rm -rf "$bins/age-dir"
+	[ -x "$bins/age-keygen" ] || {
+		local tmpd
+		tmpd=$(mktemp -d)
+		tar -xzf "$bins/age.tar.gz" -C "$tmpd"
+		mv -f "$tmpd/age/age" "$bins/age" && mv -f "$tmpd/age/age-keygen" "$bins/age-keygen"
+		rm -rf "$tmpd"
+	}
 	chmod +x "$bins/age" "$bins/age-keygen"
 
 	fetch_archive \
 		"https://downloads.rclone.org/$rclone_version/rclone-$rclone_version-linux-$arch.zip" \
 		"$rclone_sha256" "$bins/rclone.zip" || die "rclone: download failed"
-	unzip -o -q "$bins/rclone.zip" -d "$bins" || die "rclone: extract failed"
-	mv -f "$bins/rclone-$rclone_version-linux-$arch/rclone" "$bins/rclone"
-	rm -rf "$bins/rclone-$rclone_version-linux-$arch"
+	[ -x "$bins/rclone" ] || {
+		unzip -o -q "$bins/rclone.zip" -d "$bins"
+		mv -f "$bins/rclone-$rclone_version-linux-$arch/rclone" "$bins/rclone"
+		rm -rf "$bins/rclone-$rclone_version-linux-$arch"
+	}
+	chmod +x "$bins/rclone" "$bins/wal-g"
 
 	fetch_archive \
 		"https://github.com/pgbackrest/pgbackrest/releases/download/release/$pgbackrest_version/pgbackrest-$pgbackrest_version.tar.gz" \
 		"$pgbackrest_sha256" "$bins/pgbackrest-src.tar.gz" || die "pgbackrest: download failed"
-	chmod +x "$bins/wal-g" "$bins/rclone"
-	note "pinned binaries in $bins"
+	note "pinned binaries verified in $bins"
 }
 
 # The engine would ship pgBackRest inside an image of ours; here it is built
