@@ -51,7 +51,7 @@ SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest install-test console-web console-dev env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
+.PHONY: check check-selftest install-test upgrade-test console-web console-dev env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -122,6 +122,13 @@ check-selftest:
 # too; this target is for running it alone while working on install.sh.
 install-test:
 	@scripts/install-test.sh
+
+# The upgrade of a server that has been running: the box installs the bundle of an
+# older commit, a project is filled with everything a project has, then this
+# tree's bundle upgrades it. Everything is still there and works, and a request
+# loop says the site and the REST API never stopped answering.
+upgrade-test:
+	@scripts/upgrade-test.sh
 
 # The application of the console, built on its own: the type check, the unit
 # tests and the build, which is what `make check` runs as its last step.

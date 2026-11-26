@@ -2,7 +2,7 @@
 
 One command installs the platform on a fresh Ubuntu server, 24.04 or 20.04, on amd64 or arm64: k3s, the community operator, the platform database, the API, the console, the 5432 router and, on a test install, Mailpit. After it, a project can be created through the API and reached from another machine, and the CLI links it and pushes a migration through the router.
 
-Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). Upgrades are not part of the install.
+Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). A newer bundle moves an install forward with `sudo ./install.sh --upgrade`.
 
 ## The bundle
 
@@ -21,7 +21,7 @@ Every host answers on HTTPS, port 443; port 80 only redirects to it. The certifi
 | `cli/sibilla-<os>-<arch>` | the `sibilla` CLI for linux and darwin on amd64 and arm64, in `SHA256SUMS` like every other file |
 | `images.tar` | our three images (API, console, router) as one `docker save` archive |
 | `versions.env` | every pin the install reads |
-| `bundle.env` | the version the bundle was built from, which the image tags carry, and its architecture |
+| `bundle.env` | the version the bundle was built from, which the image tags carry, its architecture, and the date of its commit, which an upgrade compares with the install record |
 | `SHA256SUMS` | the checksum of each file, checked before anything runs |
 
 A bundle holds one architecture only: its k3s and its helm are the release binaries of that architecture, and `bundle.env` names it. `install.sh` refuses a bundle of another architecture with one line naming both, before it changes anything. Upstream images (Postgres, GoTrue, PostgREST, Realtime, storage, Studio, Envoy, the operator, cert-manager) are not in the bundle: the server pulls them from their registries, at the versions pinned in `deploy/versions.env`, and every one of them has an arm64 variant.
@@ -152,8 +152,41 @@ On an Ampere machine (arm64) in Oracle Cloud:
 ### What is known not to work
 
 - A host on cgroup v1 runs, with `failCgroupV1: false`, but cgroup v1 is not what k3s 1.37 targets: no cgroup v2 features, and no promise that a later k3s still accepts it.
-- A server that already runs a k3s this install did not make is refused. There is no upgrade path from one version of the platform to another yet, and no uninstall beyond taking the server away.
+- A server that already runs a k3s this install did not make is refused. There is no uninstall beyond taking the server away.
 - The install cannot open the cloud provider's own firewall. On Oracle Cloud that is the security list: without 80 and 443 open there, the platform installs and answers on the server, and nobody outside reaches it. Let's Encrypt then cannot issue either, because it fetches the challenge from the internet.
+
+## Upgrading
+
+A newer bundle moves the install forward with one command, and its projects follow by themselves:
+
+```sh
+tar -xzf sibilla-<newer-version>-<arch>.tar.gz
+cd sibilla-<newer-version>-<arch>
+sudo ./install.sh --upgrade
+```
+
+It takes no other option: the domain, the admin address, the mail settings and the certificate choice are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password is in the Secret. Running it from the bundle the server already runs says the server is already at that version and changes nothing.
+
+What it does, in this order, and nothing before the checks:
+
+1. Refuses a bundle of another architecture, one that does not match its own `SHA256SUMS`, and one whose k3s, operator chart or cert-manager differ from the installed ones. Moving those restarts every project's services, so it is not part of this.
+2. Refuses a bundle older than the one the server was installed or last upgraded with, and an install it did not make.
+3. Checks the date of the bundle, and that there is room for the images (three times `images.tar`).
+4. Waits for the projects to settle: none may be coming up, going away or waiting for settings, because replacing the API under a Helm run leaves it pending. It gives up after ten minutes and changes nothing.
+5. Dumps the platform database to `/var/lib/sibilla/backups/`, gzipped, in a directory only root may enter, and checks the dump is whole. The last five are kept. This is the way back if a migration ever breaks the rule that it leaves the version before it working.
+6. Keeps the manifests the server runs in `/var/lib/sibilla/manifests.previous`, once: a second run does not overwrite them.
+7. Imports the new images, applies the HTTPS manifests and the platform's, and waits for the API, the console, the sites server and the router.
+8. Rewrites the version and the date in the install record, and waits for the projects to move to the new platform, one at a time.
+
+The API's Deployment is `Recreate`, not rolled: two APIs at once are two reconcilers, and both would run Helm on the same project. The API and the console are away for the seconds that takes; the projects, their databases and their sites are not. Each project's Edge Runtime restarts once, because the image of its sidecar is the API's, and nothing else of a project restarts unless its values changed. Open connections through the 5432 router are cut when its pod is replaced.
+
+When the new platform does not come up, the kept manifests are applied again and the command fails saying what was put back, where the dump is and how to see why. The schema does not go back: a migration has to leave the previous version working, add in one release and remove in a later one.
+
+The last lines say the two versions, how many projects moved, and the ones left with what to look at. A project left is a warning, not a failure: the platform tries it again every five minutes.
+
+An upgrade cut half way, by a lost connection or a reboot, is finished by running it again with the same bundle. It picks up where it stopped: the dump and the kept manifests of the first run are not overwritten.
+
+What an upgrade does not do: move k3s, the operator chart, cert-manager, or a project's own service images. Each of those restarts every project's services, and each is its own task (decision 0022).
 
 ## Certificates
 
@@ -181,7 +214,7 @@ The script:
 8. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).
 9. Prints the console URL, the API URL, where the password is, and the `test-mail` command.
 
-Run it a second time with the same arguments and it says the install is already there and changes nothing. Run it with different arguments on a machine that already has Sibilla and it refuses, because changing the domain under a live install would break every project's URLs.
+Run it a second time with the same arguments and it says the install is already there and changes nothing. From a newer bundle it says the command to upgrade instead. Run it with different arguments on a machine that already has Sibilla and it refuses, because changing the domain under a live install would break every project's URLs.
 
 ## After the install
 
@@ -195,7 +228,9 @@ Run it a second time with the same arguments and it says the install is already 
 | A project's database | `db.<ref>.<domain>:5432`, TLS, the server name picks the project |
 | The first user's password | `/var/lib/sibilla/admin-password`, root only |
 | Its access token | `/var/lib/sibilla/admin-token`, root only |
-| What the install recorded | `/var/lib/sibilla/install.env` |
+| What the install recorded | `/var/lib/sibilla/install.env`, with the version and the date of the bundle |
+| What the last upgrade dumped | `/var/lib/sibilla/backups/`, root only, the last five |
+| The manifests the last upgrade replaced | `/var/lib/sibilla/manifests.previous` |
 | One test message, through the platform's own mail settings | `k3s kubectl exec -n sibilla-system deploy/sibilla-api -- /sibilla-api admin test-mail --to <address>` |
 
 The console signs in with the first user's address and that password. An access token for the CLI comes from the console's access-token page, or from `sibilla-api admin bootstrap` in the API pod.

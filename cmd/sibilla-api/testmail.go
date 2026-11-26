@@ -129,4 +129,3 @@ func (c Config) smtpRootCAs() *x509.CertPool {
 	}
 	return pool
 }
-

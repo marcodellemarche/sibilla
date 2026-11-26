@@ -1245,7 +1245,7 @@ run_upgrade() {
 
 	step "importing the images of $SIBILLA_BUNDLE_VERSION"
 	import_images
-	install_https
+	apply_https_manifests
 	step "moving the platform to $SIBILLA_BUNDLE_VERSION"
 	apply_platform_manifests
 	if ! wait_platform_available; then
@@ -1255,6 +1255,40 @@ run_upgrade() {
 	mark_upgrade_finished
 	wait_projects_moved
 	print_upgrade_summary
+}
+
+# apply_https_manifests applies the HTTPS manifests of this bundle again. The
+# domain and the certificate choice are the record's and do not change, and the
+# certificate itself is in the cluster already: an upgrade never asks for the
+# operator's files, and never reinstalls cert-manager.
+apply_https_manifests() {
+	local tls
+	tls=$(state_value TLS)
+	mkdir -p "$(manifests_dir)"
+	render_https "$bundle" "$(manifests_dir)" "$domain" "" "" ||
+		die "cannot render the HTTPS manifests"
+	case "$tls" in
+	acme:*)
+		render_manifest "$bundle/deploy/letsencrypt.yaml" "$(manifests_dir)/letsencrypt.yaml" \
+			"ACME_EMAIL=${tls#acme:}" || die "cannot render the Let's Encrypt issuer"
+		render_https "$bundle" "$(manifests_dir)" "$domain" letsencrypt "$(platform_hosts)" ||
+			die "cannot render the HTTPS manifests"
+		k3s kubectl apply -f "$(manifests_dir)/letsencrypt.yaml" -f "$(manifests_dir)/https.yaml" \
+			-f "$(manifests_dir)/https-certificate.yaml" >/dev/null ||
+			die "cannot apply the HTTPS manifests"
+		;;
+	*)
+		k3s kubectl apply -f "$(manifests_dir)/https.yaml" >/dev/null ||
+			die "cannot apply the HTTPS manifests"
+		;;
+	esac
+}
+
+# platform_hosts is the hosts the platform's own certificate covers.
+platform_hosts() {
+	local hosts="api.$domain, console.$domain"
+	[ "$with_test_mail" = true ] && hosts="$hosts, mail.$domain"
+	printf '%s' "$hosts"
 }
 
 # apply_platform_manifests renders and applies the platform of this bundle with
