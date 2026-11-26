@@ -54,6 +54,7 @@ AWS_ACCESS_KEY_ID=${SIBILLA_BACKUP_S3_ACCESS_KEY:-$(local_s3_key access)}
 AWS_SECRET_ACCESS_KEY=${SIBILLA_BACKUP_S3_SECRET_KEY:-$(local_s3_key secret)}
 AWS_REGION=$s3_region
 WALG_COMPRESSION_METHOD=zstd
+WALG_DELTA_MAX_STEPS=5
 WALG_LIBSODIUM_KEY=$(cat "$cache/walg-libsodium-key")
 WALG_LIBSODIUM_KEY_TRANSFORM=base64
 PGHOST=$db
@@ -201,15 +202,17 @@ result "$approach first full backup" "$first" "(${first_secs} s)"
 docker cp "$db":/etc/postgresql-custom/pgsodium_root.key "$cache/${approach}-pgsodium_root.key" 2>/dev/null ||
 	note "no pgsodium root key found in the db container: the custom dir is empty?"
 if [ -s "$cache/${approach}-pgsodium_root.key" ]; then
-	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) 		-i "$tools_image" /usr/local/bin/wal-g st put custom/pgsodium_root.key 		<"$cache/${approach}-pgsodium_root.key" >/dev/null &&
+	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
+		-i "$tools_image" /usr/local/bin/wal-g st put --read-stdin --no-compress custom/pgsodium_root.key \
+		<"$cache/${approach}-pgsodium_root.key" >/dev/null 2>"$logdir/${approach}-st-put.err" &&
 		note "uploaded the vault root key with the backup" ||
-		fail "$approach custom dir" "could not upload pgsodium_root.key"
+		fail "$approach custom dir" "could not upload pgsodium_root.key: $(tail -1 "$logdir/${approach}-st-put.err")"
 fi
 
 # the custom dir: pgsodium's root key travels with each backup, keyed by the
 # backup name wal-g just made
 last_backup=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g backup-list --detail --json |
-	jq -r '.backups[-1].name // .[length-1].name // .[-1].name' 2>/dev/null || jq -r '.[-1].name' 2>/dev/null)
+	jq -r '.[-1].backup_name' 2>/dev/null || echo "")
 docker cp "$sidecar":/etc/postgresql-custom/pgsodium_root.key "$cache/${approach}-pgsodium_root.key" 2>/dev/null ||
 	true
 step_failures_before=$failures
@@ -258,8 +261,8 @@ result "$approach delta after the writes" "$deltav" "(${delta_secs} s)"
 
 if [ -s "$cache/${approach}-pgsodium_root.key" ]; then
 	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
-		-i "$tools_image" /usr/local/bin/wal-g st put custom/pgsodium_root.key \
-		<"$cache/${approach}-pgsodium_root.key" >/dev/null
+		-i "$tools_image" /usr/local/bin/wal-g st put --read-stdin --no-compress custom/pgsodium_root.key \
+		<"$cache/${approach}-pgsodium_root.key" >/dev/null 2>&1
 fi
 
 stop_uploader
@@ -500,9 +503,8 @@ fi
 docker logs "$rpo_container" 2>&1 | tail -15 >"$resdir/${approach}-missing-wal-restore.log"
 rm_container "$rpo_container"
 
-# restore its previous state: the wheel keeps turning for the corruption test
-missing_ok=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st put "wal_005/${missing_seg}.zst" </dev/null >/dev/null 2>&1; echo $?)
-[ "$missing_ok" = 0 ] || note "re-uploading the removed segment as empty bytes (the slots show the hole)"
+# the hole in storage stays on purpose: the corruption test below restores
+# around it, and the retention reset in a full rerun starts from a clean bucket
 
 # a corrupted segment: valid name, garbage content
 corrupt_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
