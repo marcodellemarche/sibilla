@@ -86,3 +86,24 @@ func TestTheSitesServerIsSurgedNotReplaced(t *testing.T) {
 		t.Errorf("sibilla-sites surges %v pods, want one", got)
 	}
 }
+
+// A pod the ingress has dropped is not one a request can land on: the sites
+// server keeps serving for a few seconds after it is told to stop.
+func TestTheSitesServerKeepsServingWhileItIsTakenAway(t *testing.T) {
+	body, err := os.ReadFile("platform.yaml")
+	if err != nil {
+		t.Fatalf("read platform.yaml: %v", err)
+	}
+	// The container block of the sites Deployment, from its name to the next one.
+	start := strings.Index(string(body), "        - name: sites\n")
+	if start < 0 {
+		t.Fatal("platform.yaml has no sites container")
+	}
+	block := string(body)[start:]
+	if end := strings.Index(block, "          ports:"); end > 0 {
+		block = block[:end]
+	}
+	if !strings.Contains(block, "preStop:") || !strings.Contains(block, "sleep") {
+		t.Errorf("the sites container has no preStop pause:\n%s", block)
+	}
+}
