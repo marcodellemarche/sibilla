@@ -69,6 +69,14 @@ env_file="$cache/${approach}-env"
 walg_env_flags() { printf ' --env-file %s' "$env_file"; }
 write_env_file() { walg_docker_env >"$env_file"; }
 
+# A different cluster (a fresh initdb) has a different system identifier and
+# its own WAL numbering: it needs its own prefix, which is also what a
+# platform would give each project.
+use_prefix() { # prefix-name
+	walg_prefix="s3://$s3_bucket/walg-$1"
+	write_env_file
+}
+
 # Raw object download with rclone: wal-g's st get insists on decoding, which
 # mangles an object written with --no-encrypt --no-compress.
 s3_rclone_env() {
@@ -481,16 +489,22 @@ for round in $(seq 1 "$rounds"); do
 	src_last=$(db_sql "$db" -tAc "select coalesce(max(at)::text,'-') from app.events where kind='commit-tick';" 2>/dev/null || echo lost)
 	rest_last=$(db_sql "$rpo_container" -tAc "select coalesce(max(at)::text,'-') from app.events where kind='commit-tick';")
 	note "kill at $(date -d "@$kill_epoch" -u +%H:%M:%S)Z, source last tick $src_last, restored last tick $rest_last"
-	age=$(rpo_seconds "$rpo_container" "$kill_epoch")
-	result "$approach rpo round $round" "$age" "s since kill of the newest surviving commit"
-	[ "$age" -gt "$age_max" ] && age_max=$age
-	echo "   round $round: ${age}s"
+	if ! age=$(rpo_seconds "$rpo_container" "$kill_epoch"); then
+		fail "$approach rpo $round" "the restored cluster has no committed tick at all"
+		age=""
+	fi
+	if [ -n "$age" ]; then
+		result "$approach rpo round $round" "$age" "s since kill of the newest surviving commit"
+		[ "$age" -gt "$age_max" ] && age_max=$age
+		echo "   round $round: ${age}s"
+	fi
 	rm_container "$rpo_container"
 	# Each round starts from a fresh source: if the next source were the
 	# previous restore, it would already be behind, and the lag would
 	# compound instead of measuring one round.
 	rm_volume "$data"
 	docker volume create "$data" >/dev/null
+	use_prefix "rpo$round"
 	run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
 	db_ready "$db" || die "db not ready after rpo round $round"
 	prepare_fresh_db "$db"

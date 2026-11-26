@@ -607,7 +607,10 @@ down_all() {
 # the restored cluster: the approach's whole data-loss number.
 rpo_seconds() { # container kill_epoch
 	local maxat
-	maxat=$(db_sql "$1" -tAc "select coalesce(extract(epoch from max(at)), 0) from app.events where kind='commit-tick';")
+	maxat=$(db_sql "$1" -tAc "select coalesce(extract(epoch from max(at)), 0) from app.events where kind='commit-tick';" | tr -d ' \n')
+	case "$maxat" in
+		''|0|*[!0-9.]*) echo "" ; return 1 ;;
+	esac
 	maxat=${maxat%.*}
 	echo $(( $2 - maxat ))
 }
