@@ -317,13 +317,38 @@ function uidBefore(): void {
 	writeFileSync(join(repoRoot, '.cache', 'upgrade-test', 'postgres-uid'), `${postgresUid(ref)}\n`)
 }
 
+// waitForPlatform waits until the platform API answers its health check and the
+// project it is asked about, which a server coming back from a failed upgrade
+// does after its pods are up.
+async function waitForPlatform(timeoutMs: number): Promise<void> {
+	const deadline = Date.now() + timeoutMs
+	let last = ''
+	while (Date.now() < deadline) {
+		const health = await fetch(`${target.apiUrl}/healthz`, { signal: AbortSignal.timeout(15000) }).catch(
+			(error: unknown) => error as Error,
+		)
+		if (health instanceof Error) {
+			last = health.message
+		} else if (health.status === 200) {
+			return
+		} else {
+			last = `healthz answered ${health.status}`
+		}
+		await new Promise((resolve) => setTimeout(resolve, 3000))
+	}
+	throw new Error(`the platform did not answer /healthz in ${timeoutMs / 1000}s: ${last}`)
+}
+
 const steps: Record<string, () => Promise<void> | void> = {
 	before,
 	after,
 	uidBefore,
 	loop: () => loop(Number(process.env.UPGRADE_LOOP_SECONDS ?? 600)),
+	// The platform answers again, and the project with it: what a failed upgrade
+	// has to leave behind is a server that works, not one that is starting.
 	healthy: async () => {
 		const ref = (JSON.parse(readFileSync(keysFile, 'utf8')) as Keys).projectRef
+		await waitForPlatform(Number(process.env.UPGRADE_HEALTHY_SECONDS ?? 600) * 1000)
 		await waitForHealthy(ref, Number(process.env.UPGRADE_HEALTHY_SECONDS ?? 600) * 1000)
 	},
 }
