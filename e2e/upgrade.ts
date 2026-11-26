@@ -13,6 +13,7 @@ import {
 	deploySite,
 	linkedProject,
 	note,
+	podReport,
 	pushMigration,
 	repoRoot,
 	secretName,

@@ -63,13 +63,22 @@ export async function createProject(name: string): Promise<Keys> {
 
 	const deadline = Date.now() + 20 * 60 * 1000
 	let status = ''
+	let reported = Date.now()
 	while (status !== 'ACTIVE_HEALTHY') {
-		if (Date.now() > deadline) throw new Error(`project ${ref} was ${status || 'not reported'} after 20 minutes`)
+		if (Date.now() > deadline) {
+			throw new Error(`project ${ref} was ${status || 'not reported'} after 20 minutes${podReport(ref)}`)
+		}
 		await new Promise((resolve) => setTimeout(resolve, 5000))
 		const shown = await api(`/v1/projects/${ref}`)
 		if (shown.status !== 200) throw new Error(`GET /v1/projects/${ref} answered ${shown.status}`)
 		status = (shown.body as { status?: string }).status ?? ''
-		if (status === 'INIT_FAILED') throw new Error(`project ${ref} failed to install`)
+		if (status === 'INIT_FAILED') throw new Error(`project ${ref} failed to install${podReport(ref)}`)
+		// A project coming up pulls its images: half a minute of silence is long
+		// enough that a slow box looks like a stuck one.
+		if (Date.now() - reported > 30000) {
+			reported = Date.now()
+			note(`${ref} is ${status}`)
+		}
 	}
 	note(`project ${status}`)
 
@@ -200,6 +209,22 @@ export function writeFunction(workdir: string): void {
 		join(directory, 'index.ts'),
 		`Deno.serve(() => new Response(JSON.stringify({ secret: Deno.env.get("${secretName}") ?? "unset", kept: true })))\n`,
 	)
+}
+
+// podReport is what the project's namespace holds right now, for a failure that
+// has to say why the project did not come up.
+export function podReport(ref: string): string {
+	const pods = spawnSync('kubectl', ['get', 'pods', '-n', ref, '-o', 'wide'], {
+		encoding: 'utf8',
+		env: { ...process.env, KUBECONFIG: target.kubeconfigPath() },
+	})
+	if (pods.status !== 0) return `\nkubectl get pods -n ${ref}: ${pods.stderr ?? ''}`
+	const events = spawnSync(
+		'kubectl',
+		['get', 'events', '-n', ref, '--sort-by=.lastTimestamp'],
+		{ encoding: 'utf8', env: { ...process.env, KUBECONFIG: target.kubeconfigPath() } },
+	)
+	return `\nthe pods of ${ref}:\n${pods.stdout}\nthe events of ${ref}:\n${(events.stdout ?? '').split('\n').slice(-15).join('\n')}`
 }
 
 export { repoRoot, sibillaPath, target }

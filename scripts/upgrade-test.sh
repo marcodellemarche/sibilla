@@ -26,8 +26,19 @@ floor_wanted=${UPGRADE_FLOOR_GB:-15}
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'upgrade-test: %s\n' "$*" >&2; exit 1; }
 
+# background holds the steps that run alongside the upgrade, so a failure stops
+# them instead of leaving them asking a box that is going away.
+background=()
+
 cleanup() {
-	local rc=$?
+	local rc=$? pid
+	for pid in "${background[@]}"; do kill "$pid" 2>/dev/null || true; done
+	# A failed run keeps the box, so what went wrong can be looked at: nothing
+	# else of the machine is touched, and the next run removes it.
+	if [ "$rc" -ne 0 ] && [ "${BOX_KEEP:-0}" = 0 ]; then
+		printf 'upgrade-test: the box is kept to look at it: make box-shell, or make box-down to remove it\n' >&2
+		BOX_KEEP=1
+	fi
 	if [ "${BOX_KEEP:-0}" = 1 ]; then
 		note "BOX_KEEP=1: keeping the box, make box-down removes it"
 	else
@@ -222,6 +233,7 @@ upgrade_step uidBefore | tee -a "$state_log"
 note "asking the site and the REST API every second while the upgrade runs"
 UPGRADE_LOOP_SECONDS=${UPGRADE_LOOP_SECONDS:-900} upgrade_step loop >"$work/loop.log" 2>&1 &
 loop_pid=$!
+background+=("$loop_pid")
 sleep 2
 
 require_floor "before the upgrade"
@@ -229,6 +241,7 @@ note "the upgrade to $(basename "$new_bundle")"
 # The project comes back healthy on its own, which is what the upgrade promises;
 # the wait runs alongside the install so it covers the whole of it.
 upgrade_step healthy >"$work/healthy.log" 2>&1 &
+background+=("$!")
 started=$SECONDS
 install_bundle "$new_bundle" --upgrade 2>&1 | tee -a "$state_log" ||
 	die "the upgrade failed: see $state_log"
