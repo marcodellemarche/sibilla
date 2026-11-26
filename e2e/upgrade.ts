@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createClient } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import {
 	bucket,
 	createProject,
@@ -97,11 +97,11 @@ async function before(): Promise<void> {
 	const noteRow = inserted.data?.[0] as { id?: number; body?: string } | undefined
 	assert.ok(noteRow?.body !== undefined, 'the insert answered no row')
 
-	// A file in Storage, under the user's own prefix, where the policies allow it.
+	// A file in Storage, under the user's own prefix, where the policies allow
+	// it. The project reports itself healthy a little before its storage does.
 	const filePath = `${userId}/upgrade-${Date.now()}.txt`
 	const fileBody = `the bytes of a file from before the upgrade ${Date.now()}`
-	const uploaded = await signedIn.storage.from(bucket).upload(filePath, fileBody, { contentType: 'text/plain' })
-	assert.equal(uploaded.error, null, `uploading ${filePath} failed: ${uploaded.error?.message}`)
+	await uploadUntil(signedIn, filePath, fileBody, 180)
 
 	// A function that answers with a secret, and the secret itself.
 	writeFunction(workdir)
@@ -201,6 +201,25 @@ async function after(): Promise<void> {
 	const before = readFileSync(join(repoRoot, '.cache', 'upgrade-test', 'postgres-uid'), 'utf8').trim()
 	assert.equal(uid, before, `the project's Postgres pod is ${uid}, and was ${before} before the upgrade`)
 	note(`the project's Postgres pod is the same one (uid ${uid})`)
+}
+
+// uploadUntil uploads a file, trying again while the project's storage is still
+// coming up after the project itself said it was healthy.
+async function uploadUntil(
+	signedIn: SupabaseClient,
+	path: string,
+	body: string,
+	timeoutSeconds: number,
+): Promise<void> {
+	const deadline = Date.now() + timeoutSeconds * 1000
+	let last = ''
+	while (Date.now() < deadline) {
+		const uploaded = await signedIn.storage.from(bucket).upload(path, body, { contentType: 'text/plain' })
+		if (uploaded.error === null) return
+		last = `${uploaded.error.message} (${uploaded.error.name})`
+		await new Promise((resolve) => setTimeout(resolve, 3000))
+	}
+	throw new Error(`uploading ${path} failed for ${timeoutSeconds}s: ${last}`)
 }
 
 // invokeUntil calls a function until it answers the shape the test asked for, or
