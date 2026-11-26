@@ -216,3 +216,33 @@ func TestProjectsMoving(t *testing.T) {
 		t.Errorf("the moving projects are %v, want none", moving)
 	}
 }
+
+// A project made while the platform is at some revision is installed with what
+// the platform renders now, so it is not behind it from its first second: a move
+// right after coming up would restart the pods a person is already using.
+func TestANewProjectIsNotBehindThePlatform(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	f := newFixture(t, s, 3)
+	if _, err := s.SetPlatformGeneration(ctx, "generation-1"); err != nil {
+		t.Fatalf("SetPlatformGeneration: %v", err)
+	}
+	fresh := healthyProject(t, s, f, "platform-fresh")
+
+	revision, applied, err := s.PlatformRevision(ctx, fresh.Ref)
+	if err != nil {
+		t.Fatalf("PlatformRevision: %v", err)
+	}
+	if applied != revision {
+		t.Errorf("a new project is at revision %d applied %d, so it would be moved as soon as it is up", revision, applied)
+	}
+	moving, err := s.ProjectsMoving(ctx)
+	if err != nil {
+		t.Fatalf("ProjectsMoving: %v", err)
+	}
+	for _, ref := range moving {
+		if ref == fresh.Ref {
+			t.Errorf("a project that has just come up is already moving: %v", moving)
+		}
+	}
+}
