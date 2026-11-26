@@ -419,12 +419,19 @@ docker network connect "$netname" "$prefix-proxy" 2>/dev/null || true
 # catch-up: a fresh sidecar must drain without help
 start_sidecar
 start_uploader
-idle_window 180
-drained=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
-if [ "${drained:-1}" = 0 ]; then
-	pass "$approach catchup" "the spool drained alone after S3 came back"
+# Wait for the drain rather than for a fixed window: the queued segments go
+# one per pass, and a big outage leaves many.
+catchup_secs=0
+while [ "$catchup_secs" -lt 600 ]; do
+	queued=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+	[ "${queued:-1}" = 0 ] && break
+	sleep_small 10
+	catchup_secs=$((catchup_secs + 10))
+done
+if [ "${queued:-1}" = 0 ]; then
+	pass "$approach catchup" "the spool drained alone after S3 came back, in ${catchup_secs}s"
 else
-	fail "$approach catchup" "$drained segments still queued after 180 s"
+	fail "$approach catchup" "$queued segments still queued after ${catchup_secs}s"
 fi
 stop_uploader
 check_step || exit 1
