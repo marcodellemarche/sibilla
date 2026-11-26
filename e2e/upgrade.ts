@@ -24,8 +24,8 @@ import {
 	writeFunction,
 	type Kept,
 	type Keys,
-} from '../src/upgrade.ts'
-import { cli, officialCLIPath } from '../src/cli.ts'
+} from './src/upgrade.ts'
+import { cli, officialCLIPath } from './src/cli.ts'
 
 // The file the upgrade test keeps between its steps, so the one after the
 // upgrade asks about what the one before it made.

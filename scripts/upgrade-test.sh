@@ -49,15 +49,16 @@ the_box_is_not_up() {
 # worktree of its own, and prints the archive. A second run reuses it.
 bundle_of() {
 	local commit=$1 tree=$2 archive
+	# The notes go to stderr: this function's stdout is the archive's path.
 	if [ ! -d "$tree" ]; then
-		note "checking out $commit in $tree"
+		note "checking out $commit in $tree" >&2
 		git -C "$here" worktree add --detach "$tree" "$commit" >/dev/null ||
 			die "cannot check out $commit"
 	fi
 	archive=$(find "$tree/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz" -printf '%T@ %p\n' 2>/dev/null |
 		sort -rn | head -1 | cut -d' ' -f2-)
 	if [ -z "$archive" ]; then
-		note "building the bundle of $commit"
+		note "building the bundle of $commit" >&2
 		make -C "$tree" --no-print-directory dist >"$work/dist-$commit.log" 2>&1 ||
 			die "cannot build the bundle of $commit: see $work/dist-$commit.log"
 		archive=$(find "$tree/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz" -printf '%T@ %p\n' |
