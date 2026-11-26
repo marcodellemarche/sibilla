@@ -63,11 +63,11 @@ PGSSLMODE=disable
 ENVVARS
 }
 
+# Written once, after the keys exist: the uploader loop and the driver both
+# read it, and a concurrent rewrite would let one of them see a half file.
 env_file="$cache/${approach}-env"
-walg_env_flags() {
-	walg_docker_env >"$env_file"
-	printf ' --env-file %s' "$env_file"
-}
+walg_env_flags() { printf ' --env-file %s' "$env_file"; }
+write_env_file() { walg_docker_env >"$env_file"; }
 
 # wal-g command in a container: walgc <container> <args...>
 walgc() {
@@ -148,6 +148,7 @@ mount_common
 umask 077
 head -c 32 /dev/urandom | base64 >"$cache/walg-libsodium-key"
 
+write_env_file
 docker volume rm "$data" "$spool" >/dev/null 2>&1 || true
 run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
 db_ready "$db" || die "db not ready"
