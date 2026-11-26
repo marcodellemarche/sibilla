@@ -151,7 +151,12 @@ broken_bundle() {
 	tar -xzf "$archive" -C "$work/broken" || die "cannot unpack $archive"
 	version=$(sed -n 's/^SIBILLA_BUNDLE_VERSION=//p' "$work/broken/bundle.env")
 	[ -n "$version" ] || die "cannot read the version of $archive"
-	image="sibilla.local/sibilla-api:$version"
+	# A version and a date of its own: the same ones would make it the bundle the
+	# server already runs, which the upgrade rightly says there is nothing to do
+	# about.
+	image="sibilla.local/sibilla-api:$version-broken"
+	sed -i "s|^SIBILLA_BUNDLE_VERSION=.*|SIBILLA_BUNDLE_VERSION=$version-broken|" "$work/broken/bundle.env"
+	sed -i "s|^SIBILLA_BUNDLE_BUILT=.*|SIBILLA_BUNDLE_BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)|" "$work/broken/bundle.env"
 	docker load -i "$work/broken/images.tar" >/dev/null || die "cannot load the images of $archive"
 	docker image inspect "$image" >/dev/null 2>&1 || die "$archive carries no $image"
 
