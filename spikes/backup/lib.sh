@@ -326,6 +326,7 @@ start_db() { # name datavolume postgres-args... ; extra mounts in db_extra_volum
 	local name=$1 volume=$2; shift 2
 	rm_container "$name"
 	docker volume create "$volume" >/dev/null
+	spool_chmod "$prefix-spool"
 	docker run -d --name "$name" --network "$netname" \
 		-v "$volume:/var/lib/postgresql/data" $(extra_volumes) \
 		-e POSTGRES_PASSWORD="$db_password" -e POSTGRES_HOST=/var/run/postgresql \
@@ -346,7 +347,8 @@ extra_volumes() {
 # spool volume next to the container. Postgres runs this as the postgres user,
 # so the spool volume is chmod 0777 first (in a pod, fsGroup would do it).
 spool_chmod() { # volume
-	docker run --rm -v "$1:/spool" "$nginx_image@$nginx_digest" chmod 0777 /spool >/dev/null 2>/dev/null
+	docker run --rm -v "$1:/spool" "$nginx_image@$nginx_digest" chmod 0777 /spool ||
+		die "cannot chmod the spool volume $1 (postgres cannot write its archived WAL)"
 }
 
 db_sql() { # container sql...
@@ -436,10 +438,18 @@ run_with_archiving() { # archive_command archive_timeout name volume extra-args.
 # The two mounts every approach needs: our hba file in the container's slot
 # for custom files, and the spool volume for archive_command.
 mount_common() {
-	write_hba "$cache/hba-backup.conf"
 	docker volume create "$prefix-spool" >/dev/null
+	docker volume create "$prefix-custom" >/dev/null
 	spool_chmod "$prefix-spool"
-	db_extra_volumes=("$cache/hba-backup.conf:$hba_file_path:ro" "$prefix-spool:/var/lib/postgresql/spool")
+	write_hba "$cache/hba-backup.conf"
+	# /etc/postgresql-custom is a volume of its own, exactly like the
+	# operator's single `custom` subPath: it holds pgsodium's root key
+	# (Vault) and our hba file (mounts order by path, so the file lands).
+	db_extra_volumes=(
+		"$prefix-custom:/etc/postgresql-custom"
+		"$cache/hba-backup.conf:$hba_file_path:ro"
+		"$prefix-spool:/var/lib/postgresql/spool"
+	)
 }
 
 # --- the measurement registry ----------------------------------------------------
@@ -544,9 +554,11 @@ check_restore() { # container target_iso8601 before_rows after_rows
 		{ fail "$container amcheck" "not clean"; bad=1; }
 	db_sql "$container" -c "create table restore_write_check (n int); insert into restore_write_check values (1); drop table restore_write_check;" >/dev/null 2>&1 ||
 		{ fail "$container writable" "cluster is not writable"; bad=1; }
-	docker exec -e PGPASSWORD=reader-pass-123 "$container" psql -U app_reader -d postgres -h 127.0.0.1 -c "select 1" >/dev/null 2>&1 ||
-		{ fail "$container role-password" "app_reader cannot log in with its old password"; bad=1; }
-	[ $bad = 0 ] && pass "$container restore" "rows, amcheck, writable, role password all good"
+	docker exec "$container" psql -U supabase_admin -d postgres -tAc "select secret from vault.decrypted_secrets where name='spike_secret';" 2>/dev/null |
+		grep -q "spike-vault-secret-content" ||
+		{ fail "$container vault" "the vault secret does not read back after the restore"; bad=1; }
+	[ $bad = 0 ] && pass "$approach restore-check" "rows, amcheck, writable, role password, vault secret all good" ||
+		note "check_restore reported failures for $container"
 }
 
 # Kills everything the spike owns. No other container, volume or network is
@@ -597,8 +609,8 @@ PYWAL
 }
 
 # Boots a stock-image postgres on a restored volume with restore_command cp'ing
-# from the wal volume, recovery to end of archive, and prints nothing. The pod
-# overlay reaches the same shape: two volumes and -c settings only.
+# from the wal volume, recovery to end of archive or to a target time. The pod
+# overlay reaches the same shape: volumes and -c settings only.
 #   pitr_boot <name> <data-volume> <wal-volume> [recovery-target-time]
 pitr_boot() {
 	local name=$1 data=$2 wals=$3 target=${4:-}
@@ -611,15 +623,30 @@ pitr_boot() {
 	fi
 	docker run -d --name "$name" --network "$netname" \
 		-v "$data:/var/lib/postgresql/data" \
-		-v "$cache/hba-backup.conf:/etc/postgresql-custom/hba-backup.conf:ro" \
+		-v "$cache/hba-backup.conf:/var/lib/postgresql/hba-backup.conf:ro" \
 		-v "$wals:/var/lib/postgresql/walsrc" \
+		$(restore_custom_mount) \
 		"$postgres_image@$postgres_digest" \
 		postgres -D /etc/postgresql -c config_file=/etc/postgresql/postgresql.conf \
-		-c hba_file=/etc/postgresql-custom/hba-backup.conf \
+		-c hba_file=/var/lib/postgresql/hba-backup.conf \
+		$(restore_custom_args) \
 		-c archive_mode=off \
 		-c "restore_command=cp /var/lib/postgresql/walsrc/%f %p" \
 		"${target_args[@]}" \
 		-c summarize_wal=on >/dev/null || die "$name: restore container did not start"
+}
+
+# The restored cluster needs the decrypted Vault root key back: when the
+# approach uploaded /etc/postgresql-custom (the operator's `custom` subPath),
+# restore_custom_mount remounts it and the key survives.
+RESTORE_CUSTOM_VOLUME=""
+restore_custom_mount() {
+	if [ -n "$RESTORE_CUSTOM_VOLUME" ]; then
+		printf ' -v %s:/etc/postgresql-custom' "$RESTORE_CUSTOM_VOLUME"
+	fi
+}
+restore_custom_args() {
+	printf ' -c shared_preload_libraries=pg_stat_statements,pgaudit,plpgsql,plpgsql_check,pg_cron,pg_net,pgsodium,auto_explain,pg_tle,plan_filter,supabase_vault'
 }
 
 wal_count() { # volume

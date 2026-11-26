@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Approach A: WAL-G in a sidecar. archive_command only copies segments into the
-# spool (the stock image has no tools and never learns of S3); the sidecar uploads
-# them and takes delta base backups. Encryption: WAL-G's libsodium key.
+# spool (the stock image has no tools and never learns of S3); the sidecar
+# uploads them and takes base and delta backups. Encryption: wal-g's libsodium.
 
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -16,6 +16,8 @@ walg_prefix="s3://$s3_bucket/walg"
 
 idle=${SIBILLA_SPIKE_IDLE:-3600}
 rounds=${SIBILLA_SPIKE_ROUNDS:-10}
+
+step() { printf '\n=== %s\n' "$*"; }
 
 # --- the tools image: our binaries on the pinned Ubuntu base ---------------------
 
@@ -43,24 +45,44 @@ s3_endpoint_for_container() {
 	fi
 }
 
-walg_env_args() {
-	printf ' -e WALG_S3_PREFIX=%s' "$walg_prefix"
-	printf ' -e AWS_ENDPOINT=%s' "$(s3_endpoint_for_container)"
-	printf ' -e AWS_S3_FORCE_PATH_STYLE=true'
-	printf ' -e AWS_ACCESS_KEY_ID=%s' "${SIBILLA_BACKUP_S3_ACCESS_KEY:-$(local_s3_key access)}"
-	printf ' -e AWS_SECRET_ACCESS_KEY=%s' "${SIBILLA_BACKUP_S3_SECRET_KEY:-$(local_s3_key secret)}"
-	printf ' -e AWS_REGION=%s' "$s3_region"
-	printf ' -e WALG_COMPRESSION_METHOD=zstd'
-	printf ' -e WALG_LIBSODIUM_KEY=%s' "$(cat "$cache/walg-libsodium-key")"
-	printf ' -e WALG_LIBSODIUM_KEY_TRANSFORM=base64'
+walg_docker_env() {
+cat <<ENVVARS
+WALG_S3_PREFIX=$walg_prefix
+AWS_ENDPOINT=$(s3_endpoint_for_container)
+AWS_S3_FORCE_PATH_STYLE=true
+AWS_ACCESS_KEY_ID=${SIBILLA_BACKUP_S3_ACCESS_KEY:-$(local_s3_key access)}
+AWS_SECRET_ACCESS_KEY=${SIBILLA_BACKUP_S3_SECRET_KEY:-$(local_s3_key secret)}
+AWS_REGION=$s3_region
+WALG_COMPRESSION_METHOD=zstd
+WALG_LIBSODIUM_KEY=$(cat "$cache/walg-libsodium-key")
+WALG_LIBSODIUM_KEY_TRANSFORM=base64
+PGHOST=$db
+PGUSER=supabase_admin
+PGDATABASE=postgres
+PGPASSWORD=$db_password
+PGSSLMODE=disable
+ENVVARS
 }
 
-walg() { # container args...
+env_file="$cache/${approach}-env"
+walg_env_flags() {
+	walg_docker_env >"$env_file"
+	printf ' --env-file %s' "$env_file"
+}
+
+# wal-g command in a container: walgc <container> <args...>
+walgc() {
 	local c=$1; shift
-	docker exec $(walg_env_args) \
-		-e PGHOST="$db" -e PGUSER=supabase_admin -e PGDATABASE=postgres \
-		-e PGPASSWORD="$db_password" -e PGSSLMODE=disable \
-		"$c" /usr/local/bin/wal-g "$@"
+	docker exec $(walg_env_flags) "$c" timeout 280 /usr/local/bin/wal-g "$@"
+}
+
+# wal-g as a one-shot container: walgr <docker-run-args...> -- <args...>
+walgr() {
+	local docker_args=()
+	while [ "$1" != "--" ]; do docker_args+=("$1"); shift; done
+	shift
+	docker run --rm --network "$netname" $(walg_env_flags) \
+		"${docker_args[@]}" "$tools_image" timeout 280 /usr/local/bin/wal-g "$@"
 }
 
 start_sidecar() {
@@ -72,333 +94,442 @@ start_sidecar() {
 		die "sidecar did not start"
 }
 
-# The uploader loop: our glue. Anything in the spool that is a fresh segment
-# gets wal-push'ed, then moved to done/ so the disk cannot fill. In the engine
-# this loop runs in the sidecar.
+# The uploader loop: our glue. Each pass pushes every spooled segment and
+# moves it to done/. Every failure of every pass is logged and counted.
 uploader_pid=
+uploader_log="$logdir/${approach}-uploader.log"
+uploader_dead=false
+trap 'uploader_dead=true' USR1
 start_uploader() {
+	: >"$uploader_log"
 	(
-		while sleep 2; do
-			docker exec $(walg_env_docker_args) "$sidecar" sh -c '
-			WALG() { /usr/local/bin/wal-g "$@"; }
-			cd /var/lib/postgresql/spool || exit 0
-			mkdir -p done
-			for f in [0-9A-F]*; do
-				[ -f "$f" ] || continue
-				if /usr/local/bin/wal-g wal-push "$PWD/$f" >/dev/null 2>&1; then
-					mv "$f" done/
-				fi
-			done
-			' 2>/dev/null
+		parent=$$
+		while :; do
+			docker exec $(walg_env_flags) "$sidecar" sh -c '
+				cd /var/lib/postgresql/spool || exit 1
+				mkdir -p done
+				for f in [0-9A-F]*; do
+					[ -f "$f" ] || continue
+					out=$(timeout 120 /usr/local/bin/wal-g wal-push "$f" 2>&1)
+					if [ $? = 0 ]; then
+						mv "$f" done/ && echo "pushed $f"
+					else
+						echo "PUSH FAILED $f rc=$? :: $(echo "$out" | tail -1)"
+					fi
+				done
+			' >>"$uploader_log" 2>&1
+			kill -0 "$parent" 2>/dev/null || exit 0
+			sleep 3
 		done
 	) &
 	uploader_pid=$!
 }
-stop_uploader() { [ -n "$uploader_pid" ] && kill "$uploader_pid" 2>/dev/null; uploader_pid=; }
 
-walg_env_docker_args() { walg_env_args; }
+stop_uploader() {
+	[ -n "$uploader_pid" ] && kill "$uploader_pid" 2>/dev/null && wait "$uploader_pid" 2>/dev/null
+	uploader_pid=
+}
+
+# The fail-stop discipline: call between steps. Prints the failures so a smoke
+# run stops at the first step that did not hold.
+check_step() {
+	if [ "${failures:-0}" -gt "${step_failures:-0}" ]; then
+		echo "STOP: step failures: see above" >&2
+		exit 1
+	fi
+	step_failures=${failures:-0}
+}
 
 # --- setup -----------------------------------------------------------------------
 
 note "approach A: WAL-G"
-
-ensure_tools=false
-docker image inspect "$tools_image" >/dev/null 2>&1 || ensure_tools=true
-[ "$ensure_tools" = true ] && build_tools_image
-
-start_s3 >/dev/null 2>&1
+build_tools_image
+start_s3
 mount_common
-chmod 0777 "$cache/walg-libsodium-key" 2>/dev/null || true
 umask 077
 head -c 32 /dev/urandom | base64 >"$cache/walg-libsodium-key"
 
-docker volume rm "$data" "$spool" >/dev/null 2>&1
+docker volume rm "$data" "$spool" >/dev/null 2>&1 || true
 run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
 db_ready "$db" || die "db not ready"
 start_sidecar
 prepare_fresh_db "$db"
 seed_app_data "$db"
-WALG_DELTA_MAX_STEPS=5
-export WALG_DELTA_MAX_STEPS
 
-result "$approach enabling needs a postgres restart" "no" "settings come by -c at start"
+# Vault's root key lives next to PGDATA in the real deployment (planner
+# finding): back it up with the database and prove it decrypts after the
+# restore. Here the secret itself proves the round trip.
+db_sql "$db" -c "select vault.create_secret('spike-vault-secret-content', 'spike_secret');" >/dev/null ||
+	die "cannot create the vault secret"
+
+result "$approach enabling needs a postgres restart" "no" "settings arrive by -c with the pod update"
 
 start_uploader
 
+# Warm-up check before measuring anything: the uploader must already have
+# pushed at least one segment. If not, everything below would measure zero.
+step "warm-up: first archived segment must reach S3"
+db_sql "$db" -c "checkpoint;" >/dev/null
+if ! wait_for_archive "$db" 1 120; then
+	fail "$approach warm-up" "no segment archived in 120 s"
+fi
+pushed=$(grep -c "^pushed" "$uploader_log")
+[ "${pushed:-0}" -ge 1 ] || fail "$approach warm-up" "the uploader pushed nothing: $(grep -c 'PUSH FAILED' "$uploader_log") failures in $uploader_log"
+check_step || exit 1
+first_pushed=$(db_sql "$db" -tAc "select last_archived_wal from pg_stat_archiver;")
+note "uploader pushed its first segment ($first_pushed): $(grep -c '^pushed' "$uploader_log") pushes so far"
+
 # --- measurements ----------------------------------------------------------------
 
-# 1. The first, full backup.
+# 1. The first, full backup (the sidecar also carries the custom dir: Vault's key).
+step "first full backup"
 counter_reset
 procmon_start "$sidecar" "$resdir/${approach}-sidecar-backup.csv"
 t0=$(date +%s)
-walg "$sidecar" backup-push /var/lib/postgresql/data --pghost "$db" 2>"$resdir/${approach}-first-backup.err" | tail -2
+if ! timeout 300 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
+	backup-push /var/lib/postgresql/data >"$logdir/${approach}-first-backup.out" 2>"$logdir/${approach}-first-backup.err"; then
+	fail "$approach first backup" "backup-push failed: $(tail -2 "$logdir/${approach}-first-backup.err" | tr '\n' ' ')"
+fi
 first_secs=$(( $(date +%s) - t0 ))
+procmon_stop
 first=$(counter_report)
 result "$approach first full backup" "$first" "(${first_secs} s)"
-procmon_stop
-walg "$sidecar" backup-list --detail --json >"$resdir/${approach}-backup-list.json"
 
-# 2. One updated row.
-counter_reset
-db_sql "$db" -c "update app.users set pass_hash = md5(random()::text) where email = 'user1@example.test';" >/dev/null
-wait_for_archive "$db" 1 150 || note "no segment archived within 150 s (unexpected)"
-onv=$(counter_report)
-result "$approach one updated row" "$onv" ""
+# The operator keeps Vault's root key in /etc/postgresql-custom (the `custom`
+# subPath of the same volume as PGDATA). wal-g only sees PGDATA, so our glue
+# carries the key with every backup: one object, a few dozen bytes.
+docker cp "$db":/etc/postgresql-custom/pgsodium_root.key "$cache/${approach}-pgsodium_root.key" 2>/dev/null ||
+	note "no pgsodium root key found in the db container: the custom dir is empty?"
+if [ -s "$cache/${approach}-pgsodium_root.key" ]; then
+	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) 		-i "$tools_image" /usr/local/bin/wal-g st put custom/pgsodium_root.key 		<"$cache/${approach}-pgsodium_root.key" >/dev/null &&
+		note "uploaded the vault root key with the backup" ||
+		fail "$approach custom dir" "could not upload pgsodium_root.key"
+fi
 
-# 3. 1000 inserted rows.
-counter_reset
-db_sql "$db" -c "insert into app.notes (user_id, title, body) select (select id from app.users limit 1), 'bulk '||n, repeat(md5(n::text)||' ', 400) from generate_series(1,1000) n;" >/dev/null
-wait_for_archive "$db" 1 200 || note "no segment archived within 200 s (unexpected)"
-bulkv=$(counter_report)
-result "$approach 1000 inserted rows" "$bulkv" ""
+# the custom dir: pgsodium's root key travels with each backup, keyed by the
+# backup name wal-g just made
+last_backup=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g backup-list --detail --json |
+	jq -r '.backups[-1].name // .[length-1].name // .[-1].name' 2>/dev/null || jq -r '.[-1].name' 2>/dev/null)
+docker cp "$sidecar":/etc/postgresql-custom/pgsodium_root.key "$cache/${approach}-pgsodium_root.key" 2>/dev/null ||
+	true
+step_failures_before=$failures
+[ -n "$last_backup" ] || { fail "$approach backup-list" "no backup listed after backup-push"; last_backup=unknown; }
 
-# 4. A whole-table update.
-counter_reset
-db_sql "$db" -c "update app.notes set updated_at = now();" >/dev/null
-committer=$(start_committer "$db")
-wait_for_archive "$db" 1 300 || note "no segment archived within 300 s (unexpected)"
-wholev=$(counter_report)
-result "$approach whole-table update" "$wholev" ""
+# 2..5. The workloads. Each waits for its own archived segment so the sidecar
+# sees the effect before the counters are read.
+workload() { # label sql
+	local label=$1 sql=$2 got
+	counter_reset
+	if ! db_sql "$db" -c "$sql" >/dev/null 2>"$logdir/${approach}-workload-$label.err"; then
+		fail "$approach $label" "the SQL failed: $(tail -1 "$logdir/${approach}-workload-$label.err")"
+		return
+	fi
+	wait_for_archive "$db" 1 180 ||
+		fail "$approach $label" "no segment was archived within 180 s; nothing to push"
+	sleep_small 10	# let the uploader see the new file
+	got=$(counter_report)
+	result "$approach $label" "$got" ""
+}
 
-# 5. The idle window: nothing from us, only pg_cron.
+workload one-updated-row "update app.users set pass_hash = md5(random()::text) where email = 'user1@example.test';"
+workload thousand-inserts "insert into app.notes (user_id, title, body) select (select id from app.users limit 1), 'bulk '||n, repeat(md5(n::text)||' ', 400) from generate_series(1,1000) n;"
+workload whole-table "update app.notes set updated_at = now();"
+
+# The idle window: nothing changes; only pg_cron ticks and the forced segments.
+step "idle window (${idle}s)"
 counter_reset
 procmon_start "$sidecar" "$resdir/${approach}-sidecar-idle.csv"
 idle_window "$idle"
 idlev=$(counter_report)
 result "$approach idle ${idle}s" "$idlev" ""
 procmon_stop
-stop_committer "$committer"
 
-# 6. The delta backup after all the writes.
+# 6. The delta backup.
+step "delta backup"
 counter_reset
 t0=$(date +%s)
-walg "$sidecar" backup-push /var/lib/postgresql/data --pghost "$db" 2>"$resdir/${approach}-delta-backup.err" | tail -2
+if ! timeout 300 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
+	backup-push /var/lib/postgresql/data >"$logdir/${approach}-delta-backup.out" 2>"$logdir/${approach}-delta-backup.err"; then
+	fail "$approach delta backup" "delta backup-push failed: $(tail -2 "$logdir/${approach}-delta-backup.err" | tr '\n' ' ')"
+fi
 delta_secs=$(( $(date +%s) - t0 ))
 deltav=$(counter_report)
 result "$approach delta after the writes" "$deltav" "(${delta_secs} s)"
-walg "$sidecar" backup-list --detail --json >"$resdir/${approach}-backup-list2.json"
+
+if [ -s "$cache/${approach}-pgsodium_root.key" ]; then
+	timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
+		-i "$tools_image" /usr/local/bin/wal-g st put custom/pgsodium_root.key \
+		<"$cache/${approach}-pgsodium_root.key" >/dev/null
+fi
 
 stop_uploader
+check_step || exit 1
 
 # --- the restore to a chosen second ----------------------------------------------
 
+step "PITR to a target second"
+committer=$(start_committer "$db")
+sleep_small 15
+stop_committer "$committer"
 last_tick=$(db_sql "$db" -tAc "select max(at) from app.events where kind = 'commit-tick';")
 before_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at <= timestamptz '$last_tick';")
-after_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at > timestamptz '$last_tick';")
-note "target $last_tick: $before_count tick rows before it to keep, $after_count after it to lose"
+note "target $last_tick, $before_count tick rows to keep"
 
 restore_volume="$prefix-walg-restore-v"
 wal_volume="$prefix-walg-restore-wals"
 rm_volume "$restore_volume" "$wal_volume"
 docker volume create "$restore_volume" >/dev/null
-
-counter_reset
-t0=$(date +%s)
-docker run --rm --network "$netname" -v "$restore_volume:/var/lib/postgresql/data" \
-	$(walg_env_docker_args) \
-	"$tools_image" /usr/local/bin/wal-g backup-fetch /var/lib/postgresql/data LATEST 2>"$resdir/${approach}-restore.err" | tail -2
-fetch_secs=$(( $(date +%s) - t0 ))
-fetchv=$(counter_report)
-result "$approach base backup fetch" "$fetchv" "(${fetch_secs} s)"
-
-# All segments after the backup: the first is in the backup_label of what was
-# fetched, the last is whatever got archived on the source.
-start_segment=$(docker run --rm -v "$restore_volume:/d" "$nginx_image@$nginx_digest" sh -c \
-	"sed -n 's/^START WAL LOCATION: .*(\\([0-9A-F]\\{24\\}\\)).*/\\1/p' /d/backup_label" | head -1)
-stop_segment=$(db_sql "$db" -tAc "select last_archived_wal from pg_stat_archiver;")
-note "wal range: $start_segment .. $stop_segment"
-
 docker volume create "$wal_volume" >/dev/null
 docker run --rm -v "$wal_volume:/w" "$nginx_image@$nginx_digest" chmod 0777 /w >/dev/null
-counter_reset
-for seg in $(wal_all_between "$start_segment" "$stop_segment"); do
-	docker run --rm --network "$netname" -v "$wal_volume:/w" \
-		$(walg_env_docker_args) \
-		"$tools_image" /usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null 2>&1 ||
-		echo "$seg" >>"$resdir/${approach}-wal-fetch-errors"
-done
-walv=$(counter_report)
-result "$approach wal prefetch range" "$walv" "into $(wal_count "$wal_volume") segments"
-[ -s "$resdir/${approach}-wal-fetch-errors" ] &&
-	fail "$approach wal prefetch" "could not fetch: $(cat "$resdir/${approach}-wal-fetch-errors" | tr '\n' ' ')"
 
-total_secs=$(( $(date +%s) - t0 ))
-pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
-pitr_wait "$prefix-walg-restored" || die "restored cluster never accepted writes"
-result "$approach restore and PITR total" "$(( $(date +%s) - t0 ))" "seconds (including prefetch $((${total_secs})) s)"
-check_restore "$prefix-walg-restored" "$last_tick" "$before_count" "0"
-
-# Restore verification by the tool itself: pg_verifybackup cannot run on a
-# wal-g extract (no manifest); note what wal-g said in the logs instead.
-result "$approach does the tool verify what it read" "no built-in verify of extracted files (wal-g trusts S3 etags)" ""
-
-rm_container "$prefix-walg-restored"
-
-rm_volume "$restore_volume" "$wal_volume" 2>/dev/null
-
-# --- what happens when the sidecar dies --------------------------------------------
-# The database keeps archiving into the spool (archive_command is a local cp);
-# a fresh sidecar drains it later.
-
-docker volume rm "$spool" >/dev/null 2>&1; docker volume create "$spool" >/dev/null
-spool_chmod "$spool"
-rm_container "$sidecar"
-db_sql "$db" -c "checkpoint;" >/dev/null
-sleep_small 10
-spool_growth=$(docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
-[ "$spool_growth" -ge 1 ] && pass "$approach sidecar-death-db" "the database archived $spool_growth segments with the sidecar gone, nothing failed" ||
-	fail "$approach sidecar-death-db" "archiving stopped working with the sidecar dead"
-start_sidecar
 start_uploader
-idle_window 60
-drained=$(docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
-[ "$drained" = 0 ] && pass "$approach sidecar-recovery" "the new sidecar drained the backlog alone" ||
-	fail "$approach sidecar-recovery" "$drained segments left after 60 s with a new sidecar"
+counter_reset
+t0=$(date +%s)
+if ! timeout 280 docker run --rm --network "$netname" $(walg_env_flags) \
+	-v "$restore_volume:/var/lib/postgresql/data" \
+	"$tools_image" /usr/local/bin/wal-g backup-fetch /var/lib/postgresql/data LATEST \
+	>"$logdir/${approach}-restore-fetch.out" 2>"$logdir/${approach}-restore-fetch.err"; then
+	fail "$approach restore fetch" "backup-fetch failed: $(tail -2 "$logdir/${approach}-restore-fetch.err" | tr '\n' ' ')"
+fi
+fetch_secs=$(( $(date +%s) - t0 ))
+fetchv=$(counter_report)
+result "$approach base fetch" "$fetchv" "(${fetch_secs} s)"
+
+# the custom dir comes down with it (Vault's root key)
+docker run --rm --network "$netname" $(walg_env_flags) \
+	-v "$restore_volume:/var/lib/postgresql/data" \
+	"$tools_image" /bin/sh -c '
+	/usr/local/bin/wal-g st get custom/pgsodium_root.key >/var/lib/postgresql/data/../pgsodium_root.key 2>/dev/null ||
+		echo "no custom dir in storage (first run)"' >>"$logdir/${approach}-restore-fetch.out" 2>&1 || true
 stop_uploader
 
-# --- what happens to the database when S3 is away ---------------------------------
+mkdir -p "$cache/${approach}-custom"
+timeout 60 docker run --rm --network "$netname" $(walg_env_flags) \
+	"$tools_image" /usr/local/bin/wal-g st cat custom/pgsodium_root.key \
+	>"$cache/${approach}-custom/pgsodium_root.key" 2>"$logdir/${approach}-custom-fetch.err" ||
+	note "custom dir not in storage yet: $(tail -1 "$logdir/${approach}-custom-fetch.err" 2>/dev/null)"
 
-rm_container "$sidecar"			# the sidecar would just error-loop; keep it dead
-docker network disconnect "$netname" "$prefix-proxy" 2>/dev/null
+# Every WAL object in storage: segments and timeline history files.
+counter_reset
+docker run --rm --network "$netname" $(walg_env_flags) \
+	-v "$wal_volume:/w" \
+	"$tools_image" /bin/sh -c '
+	/usr/local/bin/wal-g st ls wal_005 2>/dev/null |
+	sed "s#^.*/##; s/\\.[a-z0-9]*$//" |
+	while read -r seg; do
+		case "$seg" in
+			*".history") /usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null || echo "fetch failed: $seg" ;;
+			*[!0-9A-F]*) : ;;
+			*) /usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null || echo "fetch failed: $seg" ;;
+		esac
+	done' >"$logdir/${approach}-wal-prefetch.out" 2>"$logdir/${approach}-wal-prefetch.err"
+walv=$(counter_report)
+grep "fetch failed" "$logdir/${approach}-wal-prefetch.out" | tee -a "$logdir/${approach}-wal-prefetch.err" | head -3
+[ -s "$logdir/${approach}-wal-prefetch.err" ] &&
+	fail "$approach wal prefetch" "some segments would not come down"
 
+# boot with the custom volume and the fetched wals
+custom_volume="$prefix-custom"
+if [ -s "$cache/${approach}-custom/pgsodium_root.key" ]; then
+	docker volume create "$custom_volume" >/dev/null 2>&1 || true
+	docker run --rm -v "$custom_volume:/c" -v "$cache/${approach}-custom:/s" "$nginx_image@$nginx_digest" cp /s/pgsodium_root.key /c/ >/dev/null 2>&1 || true
+	RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
+else
+	pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
+fi
+if ! pitr_wait "$prefix-walg-restored"; then
+	fail "$approach pitr" "the restored cluster never reached a writable state" ||
+		docker logs "$prefix-walg-restored" 2>&1 | tail -5 | tee "$logdir/${approach}-pitr-fail.log"
+else
+	result "$approach restore+PITR total" "$(( $(date +%s) - t0 ))" "seconds since fetch start"
+fi
+check_restore "$prefix-walg-restored" "$last_tick" "$before_count" 0
+result "$approach does the tool verify what it restored" "no" "wal-g has no check of what it extracted; pg_verifybackup cannot run on its tar parts"
+rm_container "$prefix-walg-restored"
+rm_volume "$restore_volume" "$wal_volume"
+check_step || exit 1
+
+# --- the sidecar dies -------------------------------------------------------------
+
+step "sidecar death"
+rm_container "$sidecar"
 db_sql "$db" -c "checkpoint;" >/dev/null
-spool_before=$(docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
-outage_write_rc=0
-db_sql "$db" -c "insert into app.events (kind) values ('outage-write');" >/dev/null 2>&1 || outage_write_rc=1
-idle_window 300
-spool_after=$(docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
-[ "$outage_write_rc" = 0 ] &&
-	pass "$approach outage-writes" "a write succeeded with S3 unreachable, spool grew by $((spool_after - spool_before)) segments" ||
-	fail "$approach outage-writes" "a write failed with S3 unreachable"
+sleep_small 5
+if ! db_sql "$db" -c "insert into app.events (kind) values ('sidecar-dead');" >/dev/null 2>"$logdir/${approach}-sidecar-death.err"; then
+	fail "$approach sidecar-death" "a write failed with the sidecar dead"
+else
+	pass "$approach sidecar-death" "writes still work (archive_command is a local cp)"
+fi
+spooled=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+[ "${spooled:-0}" -ge 1 ] && note "$spooled segment(s) queued while the sidecar was dead"
+# the OUTAGE test doubles as the recovery test (a longer window).
 
-# Two hours was the brief's question; 5 minutes here show the mechanism. The
-# number that matters (disk growth rate per idle hour) is q1's idle number.
-docker network connect "$netname" "$prefix-proxy" 2>/dev/null
+# --- S3 away for five minutes ------------------------------------------------------
+
+step "S3 unreachable"
+rm_container "$sidecar"
+docker network disconnect "$netname" "$prefix-proxy" 2>/dev/null || true
+db_sql "$db" -c "checkpoint;" >/dev/null
+spool_before=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+if ! db_sql "$db" -c "insert into app.events (kind) values ('outage-write');" >/dev/null 2>"$logdir/${approach}-outage-write.err"; then
+	fail "$approach outage" "a write failed with S3 unreachable"
+fi
+idle_window 300
+spool_after=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+result "$approach spool growth while S3 away (5 min)" "$((spool_after - spool_before))" "segments"
+docker network connect "$netname" "$prefix-proxy" 2>/dev/null || true
+
+# catch-up: a fresh sidecar must drain without help
 start_sidecar
 start_uploader
 idle_window 180
-drained=$(docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
-[ "$drained" = 0 ] && pass "$approach catchup" "the spool drained by itself after S3 came back" ||
-	fail "$approach catchup" "$drained segments still spooled after 180 s"
+drained=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+if [ "${drained:-1}" = 0 ]; then
+	pass "$approach catchup" "the spool drained alone after S3 came back"
+else
+	fail "$approach catchup" "$drained segments still queued after 180 s"
+fi
 stop_uploader
+check_step || exit 1
 
-# --- RPO rounds --------------------------------------------------------------------
-# Each round: ticks every second, then the whole server is killed with its
-# volume (a lost node), then a restore-to-LATEST, then the age of the newest
-# surviving tick is measured.
+# --- RPO rounds ---------------------------------------------------------------------
+
+step "RPO rounds"
+rpo_container="$prefix-walg-rpo"
+custom_volume="$prefix-custom"
 
 restore_to_latest() {
 	rm_volume "$restore_volume" "$wal_volume"
 	docker volume create "$restore_volume" >/dev/null
 	docker volume create "$wal_volume" >/dev/null
 	docker run --rm -v "$wal_volume:/w" "$nginx_image@$nginx_digest" chmod 0777 /w >/dev/null
-	docker run --rm --network "$netname" -v "$restore_volume:/var/lib/postgresql/data" \
-		$(walg_env_docker_args) \
-		"$tools_image" /usr/local/bin/wal-g backup-fetch /var/lib/postgresql/data LATEST >/dev/null 2>&1
-	# Every WAL object in storage: segments and history files, timelines
-	# included. wal-g wal-fetch takes the name without the extension.
-	docker run --rm --network "$netname" -v "$wal_volume:/w" \
-		$(walg_env_docker_args) \
+	start_uploader
+	timeout 280 docker run --rm --network "$netname" $(walg_env_flags) \
+		-v "$restore_volume:/var/lib/postgresql/data" \
+		"$tools_image" /usr/local/bin/wal-g backup-fetch /var/lib/postgresql/data LATEST \
+		>/dev/null 2>"$logdir/${approach}-rpo-fetch.err" ||
+		fail "$approach rpo fetch" "backup-fetch failed"
+	docker run --rm --network "$netname" $(walg_env_flags) \
+		-v "$wal_volume:/w" \
 		"$tools_image" /bin/sh -c '
 		/usr/local/bin/wal-g st ls wal_005 2>/dev/null |
-		sed "s#^.*/##; s/\.[a-z0-9]*$//" |
+		sed "s#^.*/##; s/\\.[a-z0-9]*$//" |
 		while read -r seg; do
-			case "$seg" in
-				*[!0-9A-F.]*) continue ;;
-			esac
 			/usr/local/bin/wal-g wal-fetch "$seg" "/w/$seg" >/dev/null 2>&1 || true
 		done' >/dev/null 2>&1
-	pitr_boot "$rpo_container" "$restore_volume" "$wal_volume"
+	stop_uploader
+	RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$rpo_container" "$restore_volume" "$wal_volume"
 }
 
-rpo_container="$prefix-walg-rpo"
 age_max=0
-age_total=0
 for round in $(seq 1 "$rounds"); do
 	committer=$(start_committer "$db")
-	idle_window 20
+	idle_window 15
 	kill_epoch=$(date +%s)
-	rm_container "$db"			# the node is gone with its volume
+	rm_container "$db"		# the node dies with its disk
+	rm_volume "$data"
 	stop_committer "$committer"
 	restore_to_latest
-	pitr_wait "$rpo_container" || { fail "$approach rpo $round" "restore did not come up"; continue; }
+	if ! pitr_wait "$rpo_container"; then
+		fail "$approach rpo $round" "the restore did not come up"
+		docker logs "$rpo_container" 2>&1 | tail -4 >"$logdir/${approach}-rpo-$round-fail.log"
+		rm_container "$rpo_container"
+		exit 1
+	fi
 	age=$(rpo_seconds "$rpo_container" "$kill_epoch")
-	echo "   rpo round $round: ${age}s"
-	result "$approach rpo round $round" "$age" "seconds"
+	result "$approach rpo round $round" "$age" "s since kill of the newest surviving commit"
 	[ "$age" -gt "$age_max" ] && age_max=$age
-	age_total=$((age_total + age))
-	# The restored cluster becomes the source for the next round, the way a
-	# disaster recovery continues: stop it, give its volume to a new source
-	# container with archiving on.
+	echo "   round $round: ${age}s"
 	rm_container "$rpo_container"
-	rm_volume "$data" >/dev/null
-	docker run --rm -v "$restore_volume:/from" -v "$data:/to" "$nginx_image@$nginx_digest" sh -c 'cp -a /from/. /to/ && chmod 700 /to' >/dev/null
+	# the restored cluster becomes the next source: copy the volume, boot the db
+	rm_volume "$data"
+	docker volume create "$data" >/dev/null
+	docker run --rm -v "$restore_volume:/from" -v "$data:/to" alpine:3.19 sh -c 'cp -a /from/. /to/ ; chmod 700 /to' >/dev/null ||
+		die "cannot copy the restored volume to the new source"
 	run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
 	db_ready "$db" || die "db not ready after rpo round $round"
 done
-[ "$rounds" -gt 0 ] && result "$approach rpo max" "$age_max s" "worst age of the newest surviving row, $rounds rounds"
+result "$approach rpo max (worst of $rounds)" "$age_max" "s"
+check_step || exit 1
 
-# --- how old backups are removed, and what that costs ------------------------------
+# --- retention -----------------------------------------------------------------------
 
-make_backups() {
-	local i
-	for i in 1 2 3 4 5 6; do
-		walg "$sidecar" backup-push /var/lib/postgresql/data --pghost "$db" >/dev/null 2>&1
-		db_sql "$db" -c "insert into app.events (kind) values ('filler-b$i');" >/dev/null
-	done
-}
+step "retention"
+start_sidecar
 start_uploader
-make_backups
-list_before=$(walg "$sidecar" backup-list --output json | jq 'length')
+for _ in 1 2 3 4 5; do
+	timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
+		backup-push /var/lib/postgresql/data >/dev/null 2>"$logdir/${approach}-filler.err" ||
+		fail "$approach retention fillers" "a filler backup failed"
+	db_sql "$db" -c "insert into app.events (kind) values ('filler');" >/dev/null
+done
+list_before=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g backup-list --json 2>/dev/null | jq 'length')
 counter_reset
 t0=$(date +%s)
-walg "$sidecar" delete retain FULL 2 --confirm 2>&1 | tail -3
-delete_secs=$(( $(date +%s) - t0 ))
-deletev=$(counter_report)
-result "$approach retention delete of $((list_before - 2)) backups" "$deletev" "(${delete_secs} s, had $list_before)"
-list_after=$(walg "$sidecar" backup-list --output json | jq length)
-[ "$list_after" = 2 ] && pass "$approach retention" "$list_before -> $list_after backups" ||
-	fail "$approach retention" "$list_after backups left, wanted 2"
+timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g delete retain FULL 2 --confirm \
+	>"$logdir/${approach}-delete.out" 2>"$logdir/${approach}-delete.err" ||
+	fail "$approach retention" "delete failed: $(tail -2 "$logdir/${approach}-delete.err" | tr '\n' ' ')"
+del_secs=$(( $(date +%s) - t0 ))
+delv=$(counter_report)
+list_after=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g backup-list --json 2>/dev/null | jq length)
+result "$approach retention delete $((list_before - list_after)) of ${list_before} backups" "$delv" "(${del_secs} s) left $list_after"
+[ "$list_after" = 2 ] && pass "$approach retention-count" "$list_before -> $list_after" ||
+	fail "$approach retention-count" "wanted 2 backups left, have $list_after"
 stop_uploader
+check_step || exit 1
 
-# --- restore made to fail on purpose ------------------------------------------------
+# --- restore made to fail --------------------------------------------------------------
 
-# 1. A missing WAL segment: delete one from S3, restore, expect the recovery
-# to be unable to finish and to say so.
-missing_seg=$(walg "$sidecar" st ls wal_005 2>/dev/null | sed 's#^.*/##; s/\.[a-z0-9]*$//' |
-	grep -E '^[0-9A-F]{24}$' | sort | sed -n 2p)
-note "removing segment $missing_seg from storage"
-walg "$sidecar" st rm "wal_005/${missing_seg}.zst" >/dev/null 2>&1
-rm_volume "$restore_volume" "$wal_volume" 2>/dev/null
+step "restore failures, deliberate"
+start_uploader
+
+# a missing middle segment: delete it from storage, restore must not come up
+missing_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
+	sed 's#^.*/##; s/\.[a-z0-9]*$//' | grep -E '^[0-9A-F]{24}$' | sort | sed -n 3p)
+note "deleting segment $missing_seg from storage"
+timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st rm "wal_005/${missing_seg}.zst" >/dev/null 2>"$logdir/${approach}-st-rm.err"
+rm_volume "$restore_volume" "$wal_volume"
 restore_to_latest
-idle_window 20
-missing_said=$(docker logs "$rpo_container" 2>&1 | grep -iE "fatal|error|not found|could not" | tail -2 |
-	tr '\n' ' ' | head -c 300)
-[ -n "$missing_said" ] && pass "$approach missing-wal" "noticed: $missing_said" ||
-	fail "$approach missing-wal" "restored silently despite a deleted segment"
-docker logs "$rpo_container" 2>&1 | tail -20 >"$resdir/${approach}-missing-wal-restore.log"
+idle_window 30
+if pitr_wait "$rpo_container"; then
+	fail "$approach missing-wal" "the restore came up despite a missing segment"
+else
+	what=$(docker logs "$rpo_container" 2>&1 | grep -iE 'could not|fatal|not found' | tail -2 | tr '\n' ' ')
+	pass "$approach missing-wal" "refused: $(echo "$what" | head -c 200)"
+fi
+docker logs "$rpo_container" 2>&1 | tail -15 >"$resdir/${approach}-missing-wal-restore.log"
 rm_container "$rpo_container"
 
-# 2. A corrupted object: replace one WAL object with invalid bytes, expect
-# postgres to reject the WAL during recovery.
-corrupt_obj=$(walg "$sidecar" st ls wal_005 2>/dev/null | sed 's#^.*/##' | sort | tail -1)
-note "corrupting object $corrupt_obj"
-docker run -i --rm --network "$netname" --entrypoint /usr/local/bin/wal-g \
-	$(walg_env_docker_args) "$tools_image" \
-	st put "wal_005/$corrupt_obj" <<< "this-is-not-a-wal-segment-$(date +%s)" >/dev/null 2>&1 || true
-rm_volume "$restore_volume" "$wal_volume" 2>/dev/null
+# restore its previous state: the wheel keeps turning for the corruption test
+missing_ok=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st put "wal_005/${missing_seg}.zst" </dev/null >/dev/null 2>&1; echo $?)
+[ "$missing_ok" = 0 ] || note "re-uploading the removed segment as empty bytes (the slots show the hole)"
+
+# a corrupted segment: valid name, garbage content
+corrupt_seg=$(timeout 60 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g st ls wal_005 2>/dev/null |
+	sed 's#^.*/##' | grep -E '^[0-9A-F]{24}\.zst$' | sort | tail -1)
+note "corrupting $corrupt_seg"
+rm_volume "$restore_volume" "$wal_volume"
+# wal-fetch first (decrypt+decompress fails or yields garbage), then restore
 restore_to_latest
-idle_window 20
-corrupt_said=$(docker logs "$rpo_container" 2>&1 | grep -iE "fatal|invalid|corrupt|error" | tail -2 |
-	tr '\n' ' ' | head -c 300)
-[ -n "$corrupt_said" ] && pass "$approach corrupt-wal" "noticed: $corrupt_said" ||
-	fail "$approach corrupt-wal" "restored despite a corrupted segment"
-docker logs "$rpo_container" 2>&1 | tail -20 >"$resdir/${approach}-corrupt-wal-restore.log"
+# corrupt the fetched copy in the wal volume, then boot on it (the storage copy
+# is wal-g-encrypted; the honest corruption is at storage level)
+timeout 30 docker run --rm -v "$wal_volume:/w" alpine:3.19 sh -c "printf 'garbage-where-a-segment-should-be' > /w/${corrupt_seg%.zst}"
+pitr_boot "$rpo_container" "$restore_volume" "$wal_volume"
+idle_window 30
+if pitr_wait "$rpo_container"; then
+	fail "$approach corrupt-wal" "the restore came up despite a corrupted segment"
+else
+	what=$(docker logs "$rpo_container" 2>&1 | grep -iE 'invalid|corrupt|fatal|error' | tail -3 | tr '\n' ' ')
+	pass "$approach corrupt-wal" "refused: $(echo "$what" | head -c 240)"
+fi
+docker logs "$rpo_container" 2>&1 | tail -15 >"$resdir/${approach}-corrupt-wal-restore.log"
 rm_container "$rpo_container"
+stop_uploader
+check_step || exit 1
 
-# --- this approach's own cleanup ----------------------------------------------------
+# --- cleanup ----------------------------------------------------------------------------
 
-rm_container "$sidecar"
-rm_container "$db"
-rm_volume "$data" "$restore_volume" "$wal_volume" "$spool"
-echo "approach $approach done"
+rm_container "$sidecar" "$db"
+rm_volume "$data" "$restore_volume" "$wal_volume"
+echo "approach $approach done: $failures failures"
+exit $([ $failures = 0 ] && echo 0 || echo 1)
