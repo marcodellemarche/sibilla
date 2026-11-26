@@ -119,7 +119,7 @@ bundle_of() {
 # keep_build_context gives an older tree the same .dockerignore this one has, so
 # its builds send the sources and not its .cache and dist. A commit from before
 # the list existed has none, and a build without it sends everything the tree
-# holds: on 2026-11-26 that filled this machine's disk in ten minutes.
+# holds, which is enough to fill the disk.
 keep_build_context() { # <tree>
 	local tree=$1
 	[ -f "$tree/.dockerignore" ] && return 0
