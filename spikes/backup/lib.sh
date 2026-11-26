@@ -560,10 +560,16 @@ stop_committer() { # pid
 
 check_restore() { # container target_iso8601 before_rows after_rows
 	local container=$1 target=$2 before=$3 after=$4 bad=0
-	db_sql "$container" -tc "select count(*) from app.events where kind='commit-tick' and at <= timestamptz '$target';" |
-		grep -qE "^\s*$before\s*$" || { fail "$container rows-before $target" "expected $before, got other"; bad=1; }
-	db_sql "$container" -tc "select count(*) from app.events where kind='commit-tick' and at > timestamptz '$target';" |
-		grep -qE "^\s*$after\s*$" || { fail "$container rows-after $target" "expected $after, got other"; bad=1; }
+	# Recovery to a target time stops before the transaction that reaches it,
+	# so the rows that survive are those committed strictly before it. The
+	# caller passes that count, computed on the source the same way.
+	local got_before got_after
+	got_before=$(db_sql "$container" -tAc "select count(*) from app.events where kind='commit-tick' and at < timestamptz '$target';")
+	got_after=$(db_sql "$container" -tAc "select count(*) from app.events where kind='commit-tick' and at >= timestamptz '$target';")
+	[ "$got_before" = "$before" ] ||
+		{ fail "$container rows-before" "expected $before, got $got_before"; bad=1; }
+	[ "$got_after" = "$after" ] ||
+		{ fail "$container rows-after" "expected $after, got $got_after"; bad=1; }
 	db_sql "$container" -c "create extension if not exists amcheck; select bt_index_check('app_notes_user_id_idx');" >/dev/null 2>&1 ||
 		{ fail "$container amcheck" "not clean"; bad=1; }
 	db_sql "$container" -c "create table restore_write_check (n int); insert into restore_write_check values (1); drop table restore_write_check;" >/dev/null 2>&1 ||

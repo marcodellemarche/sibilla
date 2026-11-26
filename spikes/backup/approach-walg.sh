@@ -300,11 +300,11 @@ last_archived=$(db_sql "$db" -tAc "select last_archived_wal from pg_stat_archive
 note "last archived segment before the target: $last_archived"
 sleep_small 5
 target=$(db_sql "$db" -tAc "select to_char(max(at) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00' from app.events where kind = 'commit-tick';")
-before_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at <= timestamptz '$target';")
+before_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at < timestamptz '$target';")
 note "target $target, $before_count tick rows to keep"
 # a few more ticks after the target, which must not be in the restored cluster
 sleep_small 10
-after_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at > timestamptz '$target';")
+after_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at >= timestamptz '$target';")
 note "$after_count ticks committed after the target must be lost"
 stop_committer "$committer"
 # everything up to the target must be on S3 before the restore: force the
