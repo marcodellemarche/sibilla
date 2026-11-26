@@ -16,6 +16,12 @@ work="$here/.cache/upgrade-test"
 state_log="$work/upgrade.log"
 requests="$work/requests.log"
 old_tree="$here/.cache/upgrade-from-$old_commit"
+# The room two bundles and the images they unpack need. A build that runs out of
+# disk fills it, so every build is asked first.
+room_wanted=${UPGRADE_ROOM_GB:-30}
+# Below this the run stops: the images a box install unpacks grow the box's own
+# file on this host.
+floor_wanted=${UPGRADE_FLOOR_GB:-15}
 
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'upgrade-test: %s\n' "$*" >&2; exit 1; }
@@ -45,6 +51,31 @@ the_box_is_not_up() {
 	fi
 }
 
+# free_gb is the free space of the filesystem the repository is on.
+free_gb() { df -BG --output=avail "$here" | tail -1 | tr -dc '0-9'; }
+
+# require_room refuses a machine without room for two bundles and the images
+# they unpack. A build that runs out of disk fills it with a layer nobody asked
+# for, so the check comes before every build, not once.
+require_room() { # <what>
+	local free
+	free=$(free_gb)
+	if [ "$free" -lt "$room_wanted" ]; then
+		die "$1 needs ${room_wanted} GB free and this machine has ${free} GB. Nothing was started: free some space first"
+	fi
+}
+
+# require_floor stops the run when the machine is close to full, rather than let
+# a later step fail on a disk it cannot write: the images of a box install land on
+# the host as the box's own file grows.
+require_floor() { # <what>
+	local free
+	free=$(free_gb)
+	if [ "$free" -lt "$floor_wanted" ]; then
+		die "$1: this machine is down to ${free} GB free, below the ${floor_wanted} GB this run may go to. Stopped, and nothing else was touched"
+	fi
+}
+
 # bundle_of <commit> <dir>: builds the bundle of an older commit from a detached
 # worktree of its own, and prints the archive. A second run reuses it.
 bundle_of() {
@@ -58,14 +89,30 @@ bundle_of() {
 	archive=$(find "$tree/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz" -printf '%T@ %p\n' 2>/dev/null |
 		sort -rn | head -1 | cut -d' ' -f2-)
 	if [ -z "$archive" ]; then
+		keep_build_context "$tree"
+		require_room "the bundle of $commit"
 		note "building the bundle of $commit" >&2
-		make -C "$tree" --no-print-directory dist >"$work/dist-$commit.log" 2>&1 ||
+		# SIBILLA_VERSION keeps the name exact: the .dockerignore this writes is
+		# a change the old tree did not have, and git describe would say dirty.
+		SIBILLA_VERSION=$commit make -C "$tree" --no-print-directory dist >"$work/dist-$commit.log" 2>&1 ||
 			die "cannot build the bundle of $commit: see $work/dist-$commit.log"
 		archive=$(find "$tree/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz" -printf '%T@ %p\n' |
 			sort -rn | head -1 | cut -d' ' -f2-)
 	fi
 	[ -n "$archive" ] || die "the bundle of $commit is not in $tree/dist"
 	printf '%s' "$archive"
+}
+
+# keep_build_context gives an older tree the same .dockerignore this one has, so
+# its builds send the sources and not its .cache and dist. A commit from before
+# the list existed has none, and a build without it sends everything the tree
+# holds: on 2026-11-26 that filled this machine's disk in ten minutes.
+keep_build_context() { # <tree>
+	local tree=$1
+	[ -f "$tree/.dockerignore" ] && return 0
+	cp "$here/.dockerignore" "$tree/.dockerignore" ||
+		die "cannot give $tree the .dockerignore its build needs"
+	note "$tree had no .dockerignore: it builds with this tree's" >&2
 }
 
 host_arch() {
@@ -147,8 +194,10 @@ mkdir -p "$work"
 : >"$state_log"
 
 the_box_is_not_up
+require_room "the upgrade test"
 note "the bundle of $old_commit and the bundle of this tree"
 old_bundle=$(bundle_of "$old_commit" "$old_tree")
+require_room "this tree's bundle"
 make -C "$here" --no-print-directory dist >"$work/dist-this.log" 2>&1 ||
 	die "cannot build this tree's bundle: see $work/dist-this.log"
 new_bundle=$(find "$here/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz" -printf '%T@ %p\n' |
@@ -157,6 +206,7 @@ new_bundle=$(find "$here/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz"
 note "from $(basename "$old_bundle"), to $(basename "$new_bundle")"
 
 note "the box, and the install of $old_commit"
+require_floor "before the box"
 make -C "$here" --no-print-directory box-up >"$work/box.log" 2>&1 || die "cannot bring the box up: see $work/box.log"
 make -C "$here" --no-print-directory box-install BOX_BUNDLE="$old_bundle" >>"$work/box.log" 2>&1 ||
 	die "the install of $old_commit failed: see $work/box.log"
@@ -174,6 +224,7 @@ UPGRADE_LOOP_SECONDS=${UPGRADE_LOOP_SECONDS:-900} upgrade_step loop >"$work/loop
 loop_pid=$!
 sleep 2
 
+require_floor "before the upgrade"
 note "the upgrade to $(basename "$new_bundle")"
 # The project comes back healthy on its own, which is what the upgrade promises;
 # the wait runs alongside the install so it covers the whole of it.
