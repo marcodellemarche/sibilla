@@ -660,3 +660,22 @@ restore_custom_args() {
 wal_count() { # volume
 	docker run --rm -v "$1:/w" "$nginx_image@$nginx_digest" sh -c 'ls /w | grep -c .' 2>/dev/null || echo 0
 }
+
+# A full disk turned a measurement into a false failure once: a step that
+# cannot write is not a step that failed. Refuse to start below the budget.
+free_gb() { df -Pk / | awk 'NR==2 {printf "%d", $4 / 1024 / 1024}'; }
+require_disk() { # gigabytes
+	local have
+	have=$(free_gb)
+	[ "$have" -ge "$1" ] ||
+		die "only ${have} GB free on /, this spike needs ${1} GB: free space first (docker volume ls, .cache)"
+	note "disk: ${have} GB free"
+}
+
+# Leftovers of an aborted run are ours by name and go before a fresh one.
+clean_own() {
+	local name
+	for name in $(docker ps -aq --filter name=sibilla-backup); do rm_container "$name"; done
+	for name in $(docker volume ls -q | grep '^sibilla-backup'); do rm_volume "$name"; done
+	note "own containers and volumes of an earlier run removed"
+}

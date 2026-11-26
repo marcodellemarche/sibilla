@@ -32,6 +32,9 @@ esac
 : >"$resdir/measurements.txt"
 log="$logdir/$cmd.log"
 
+require_disk 12
+[ "$cmd" = down ] || clean_own
+
 case "$cmd" in
 	deps)
 		download_deps
