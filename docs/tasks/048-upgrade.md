@@ -13,6 +13,7 @@ Facts:
 - The install record of the first real install has `DOMAIN`, `ADMIN_EMAIL`, `SMTP_*`, `TEST_MAIL`, `TLS` and no version. Its rendered manifests are in `/var/lib/sibilla/manifests`.
 - `kubectl apply` from `RollingUpdate` to `Recreate` is refused when the live object has a defaulted `rollingUpdate`: the manifest must set it to `null`.
 - An older API ignores migrations it does not know, so it starts on a newer schema.
+- The real server is not exactly `9a657a1` any more: on 2026-11-26 its `sibilla-api` and `sibilla-console` Deployments were moved by hand (`kubectl set image`) to the images of `c07d0ad`, while its record and `/var/lib/sibilla/manifests` still say `9a657a1`. An upgrade must not care which image a Deployment runs before it: the manifests it applies decide.
 - The functions main service is a ConfigMap mounted by `subPath`: a pod does not see a change until it restarts, and only `Create` writes it today.
 
 ## Scope
@@ -45,6 +46,8 @@ env -u LD_LIBRARY_PATH make upgrade-test
 env -u LD_LIBRARY_PATH make e2e
 make env-down box-down
 ```
+
+How to work without losing time: wrap every `docker exec`, `docker run` and long command in `timeout`; never read a log that is a symlink to stdout or stderr and never `tail -f`; a background process started inside `$( )` must not keep its stdout, or the substitution never returns; never send a step's errors to /dev/null, and make a script stop at the first step that did nothing it should have. Run the long commands under `systemd-inhibit --what=sleep:idle`, because this machine suspends at night.
 
 Other containers on this machine (`cele-*`, `ctlptl-registry`, `kind-control-plane`) are not yours, and Docker is never pruned. The box and the local environment use the same ports: one at a time. Put logs in `.cache/`, not `/tmp`. Commit as you go, name the files you add, never `git add -A`, short English subjects, no trailers, no push, no `ssh` to any server. One whole `make upgrade-test` and one `make e2e` at the end: the planner reruns both.
 
