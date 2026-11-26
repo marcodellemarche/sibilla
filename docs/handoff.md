@@ -12,6 +12,8 @@ On the server: nginx and Notes Master are off (dump in `~/backups/notes-master/`
 
 Tasks 041 to 044 are merged and pushed, each with a from scratch `make e2e` of the planner's. Task 044 was finished in the night of 2026-11-25: what its review found is in the implementer table of `status.md`.
 
+On 2026-11-26, with Marco's yes, the console and the API on the test server moved to `c07d0ad` by hand: the two images imported, `kubectl set image` on `sibilla-console` and `sibilla-api`, nothing else (no migration and no manifest changed since `9a657a1`). Before it, a dump of the platform database in `/var/lib/sibilla/backups/` (root only). The sites server, the router and the functions sidecars still run the `9a657a1` API image, and `install.env` and `/var/lib/sibilla/manifests` still say `9a657a1`: the first `install.sh --upgrade` (task 048) brings them in line. Back: `kubectl rollout undo` on the two Deployments. `pg_dump` 17.6 and later end the dump with a `\unrestrict` line after "dump complete", so a check of the last line alone fails.
+
 In progress: 047 (a throwaway server in a container, `make box-*`) and 048 (`install.sh --upgrade`) on the worktree `.worktrees/upgrade`, decision 0022 there; 049 (the database backup spike) on `.worktrees/backup`. Sessions `sib-04N`.
 
 Backups, found on 2026-11-25 with the keys (a throwaway bucket `sibilla-spike-backup`, scripts in `.cache/backup-spike/`, `with-keys.sh` runs a command with the keys in its environment and prints nothing): the keys see all the buckets of Marco's account (35), so they must not go on a server as they are; the gateway ignores `If-None-Match`; restic works (100 MB in 30 s, 0 bytes for no change, 0.7 MB for one byte changed in a 100 MB file, a restore in 1 minute, identical).
