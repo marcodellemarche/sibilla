@@ -1,0 +1,12 @@
+# The images build from Go sources and the console's web sources only. Without
+# this list every build sends the whole tree to Docker, .cache included, where
+# the throwaway server keeps a sparse disk of tens of gigabytes.
+.git
+.cache
+.worktrees
+dist
+spikes
+e2e
+docs/tasks
+**/node_modules
+cmd/sibilla-console/web/dist

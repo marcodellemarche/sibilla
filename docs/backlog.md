@@ -8,7 +8,6 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config` | task 034 |
 | No rate limit or lockout on sign-in. The console of Marco's server is on the internet since 2026-11-24 | `spec/console.md`, Limits |
 | No password reset, no way to invite members | Marco |
-| No `.dockerignore`: each API build adds about a gigabyte of build cache | milestone 2 run, in the handoff |
 | A function's `entrypoint_path` is not validated by the API | milestone 2 review, in the handoff |
 | The functions main service fetches `jose` from JSR when its pod starts, so a server with no outbound network cannot serve functions | milestone 2 review, in the handoff |
 | The API logs every functions-sync poll, one line per project every 2 s | milestone 2 run, in the handoff |
