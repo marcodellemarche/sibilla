@@ -288,12 +288,25 @@ check_step || exit 1
 # --- the restore to a chosen second ----------------------------------------------
 
 step "PITR to a target second"
+# The target has to sit inside the archived WAL, not past its end: keep the
+# committer writing, force one segment out, and pick a second a little before
+# the newest archived segment. Then let a few more ticks in, which the restore
+# must lose.
 committer=$(start_committer "$db")
 sleep_small 15
+db_sql "$db" -c "checkpoint;" >/dev/null
+wait_for_archive "$db" 1 180 || fail "$approach pitr" "no segment archived before the target"
+last_archived=$(db_sql "$db" -tAc "select last_archived_wal from pg_stat_archiver;")
+note "last archived segment before the target: $last_archived"
+sleep_small 5
+target=$(db_sql "$db" -tAc "select to_char(max(at) at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00' from app.events where kind = 'commit-tick';")
+before_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at <= timestamptz '$target';")
+note "target $target, $before_count tick rows to keep"
+# a few more ticks after the target, which must not be in the restored cluster
+sleep_small 10
+after_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at > timestamptz '$target';")
+note "$after_count ticks committed after the target must be lost"
 stop_committer "$committer"
-last_tick=$(db_sql "$db" -tAc "select max(at) from app.events where kind = 'commit-tick';")
-before_count=$(db_sql "$db" -tAc "select count(*) from app.events where kind = 'commit-tick' and at <= timestamptz '$last_tick';")
-note "target $last_tick, $before_count tick rows to keep"
 
 restore_volume="$prefix-walg-restore-v"
 wal_volume="$prefix-walg-restore-wals"
@@ -351,7 +364,7 @@ else
 	seed_custom_volume "$custom_volume"
 	note "no vault key in storage: the custom volume holds the image's files only"
 fi
-RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
+RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$target"
 if ! pitr_wait "$prefix-walg-restored"; then
 	fail "$approach pitr" "the restored cluster never reached a writable state"
 	docker logs "$prefix-walg-restored" 2>&1 | tail -20 >"$logdir/${approach}-pitr-fail.log"
@@ -360,7 +373,7 @@ if ! pitr_wait "$prefix-walg-restored"; then
 else
 	result "$approach restore+PITR total" "$(( $(date +%s) - t0 ))" "seconds since fetch start"
 fi
-check_restore "$prefix-walg-restored" "$last_tick" "$before_count" 0
+check_restore "$prefix-walg-restored" "$target" "$before_count" 0
 result "$approach does the tool verify what it restored" "no" "wal-g has no check of what it extracted; pg_verifybackup cannot run on its tar parts"
 rm_container "$prefix-walg-restored"
 rm_volume "$restore_volume" "$wal_volume"
