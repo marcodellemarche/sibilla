@@ -397,7 +397,7 @@ if ! db_sql "$db" -c "insert into app.events (kind) values ('sidecar-dead');" >/
 else
 	pass "$approach sidecar-death" "writes still work (archive_command is a local cp)"
 fi
-spooled=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+spooled=$(timeout 30 docker exec "$db" sh -c 'ls -p /var/lib/postgresql/spool | grep -vc /' 2>/dev/null || echo 0)
 [ "${spooled:-0}" -ge 1 ] && note "$spooled segment(s) queued while the sidecar was dead"
 # the OUTAGE test doubles as the recovery test (a longer window).
 
@@ -407,12 +407,12 @@ step "S3 unreachable"
 rm_container "$sidecar"
 docker network disconnect "$netname" "$prefix-proxy" 2>/dev/null || true
 db_sql "$db" -c "checkpoint;" >/dev/null
-spool_before=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+spool_before=$(timeout 30 docker exec "$db" sh -c 'ls -p /var/lib/postgresql/spool | grep -vc /' 2>/dev/null || echo 0)
 if ! db_sql "$db" -c "insert into app.events (kind) values ('outage-write');" >/dev/null 2>"$logdir/${approach}-outage-write.err"; then
 	fail "$approach outage" "a write failed with S3 unreachable"
 fi
 idle_window 300
-spool_after=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+spool_after=$(timeout 30 docker exec "$db" sh -c 'ls -p /var/lib/postgresql/spool | grep -vc /' 2>/dev/null || echo 0)
 result "$approach spool growth while S3 away (5 min)" "$((spool_after - spool_before))" "segments"
 docker network connect "$netname" "$prefix-proxy" 2>/dev/null || true
 
@@ -423,7 +423,7 @@ start_uploader
 # one per pass, and a big outage leaves many.
 catchup_secs=0
 while [ "$catchup_secs" -lt 600 ]; do
-	queued=$(timeout 30 docker exec "$db" sh -c 'ls /var/lib/postgresql/spool | grep -c .' 2>/dev/null || echo 0)
+	queued=$(timeout 30 docker exec "$db" sh -c 'ls -p /var/lib/postgresql/spool | grep -vc /' 2>/dev/null || echo 0)
 	[ "${queued:-1}" = 0 ] && break
 	sleep_small 10
 	catchup_secs=$((catchup_secs + 10))
