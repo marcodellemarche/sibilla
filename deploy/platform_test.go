@@ -87,14 +87,14 @@ func TestTheSitesServerIsSurgedNotReplaced(t *testing.T) {
 	}
 }
 
-// A pod the ingress has dropped is not one a request can land on: the sites
-// server keeps serving for a few seconds after it is told to stop.
-func TestTheSitesServerKeepsServingWhileItIsTakenAway(t *testing.T) {
+// A preStop pause would be a pause the image cannot take: it has no sleep, and
+// the hook fails at once. The pause is the server's own, on SIGTERM, and the Go
+// test in cmd/sibilla-api proves it answers through it.
+func TestTheSitesContainerTakesNoPreStopHook(t *testing.T) {
 	body, err := os.ReadFile("platform.yaml")
 	if err != nil {
 		t.Fatalf("read platform.yaml: %v", err)
 	}
-	// The container block of the sites Deployment, from its name to the next one.
 	start := strings.Index(string(body), "        - name: sites\n")
 	if start < 0 {
 		t.Fatal("platform.yaml has no sites container")
@@ -103,7 +103,7 @@ func TestTheSitesServerKeepsServingWhileItIsTakenAway(t *testing.T) {
 	if end := strings.Index(block, "          ports:"); end > 0 {
 		block = block[:end]
 	}
-	if !strings.Contains(block, "preStop:") || !strings.Contains(block, "sleep") {
-		t.Errorf("the sites container has no preStop pause:\n%s", block)
+	if strings.Contains(block, "preStop:") {
+		t.Errorf("the sites container has a preStop hook, and the image has no sleep to run one:\n%s", block)
 	}
 }

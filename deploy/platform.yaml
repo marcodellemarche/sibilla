@@ -440,13 +440,6 @@ spec:
           image: __API_IMAGE__
           imagePullPolicy: __IMAGE_PULL_POLICY__
           args: ["serve-sites"]
-          # A pod told to stop keeps serving a few more seconds, so the ingress
-          # has dropped it before it goes: a request that lands on it meanwhile
-          # would hang on an address that is gone.
-          lifecycle:
-            preStop:
-              exec:
-                command: ["sleep", "5"]
           env:
             - name: SIBILLA_LISTEN_ADDR
               value: 0.0.0.0:8080

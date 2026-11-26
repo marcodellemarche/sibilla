@@ -26,6 +26,10 @@ type sitesConfig struct {
 	ProjectDomain string
 }
 
+// sitesDrainDelay is how long a stopping sites server keeps answering, which is
+// longer than the ingress takes to stop sending it requests.
+const sitesDrainDelay = 5 * time.Second
+
 // sitesPoolSize bounds the connections this process holds. A request takes one
 // for the moment of its reads and a client reading a body slowly holds none.
 const sitesPoolSize = 10
@@ -81,6 +85,10 @@ func runServeSites(args []string) {
 	}
 	go func() {
 		<-ctx.Done()
+		// The ingress takes a few seconds to drop a pod that is going, and a
+		// request that lands on it meanwhile would wait on a server that is
+		// gone: it keeps answering until it has been dropped (decision 0022).
+		time.Sleep(sitesDrainDelay)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
