@@ -399,6 +399,9 @@ test('the secret key is revealed on the page, and found nowhere else', async () 
 	await page.waitForSelector('.key-row:has-text("Secret") button:has-text("Hide")', { timeout: 30_000 })
 	await page.click('.menu-entry:has-text("Overview")')
 	await page.waitForURL(new RegExp(`/projects/${projectRef}$`), { timeout: 30_000 })
+	// The router moves the address before it renders the next page: a step back
+	// taken before the settings page is gone never leaves it.
+	await page.waitForSelector('h1:has-text("settings")', { state: 'detached', timeout: 30_000 })
 	await page.goBack()
 	await page.waitForSelector('h1:has-text("settings")', { timeout: 30_000 })
 	// The page reads the project again on the way back, and the keys with it: on
