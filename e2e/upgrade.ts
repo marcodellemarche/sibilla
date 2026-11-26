@@ -195,20 +195,22 @@ async function after(): Promise<void> {
 	assert.equal(fresh.projectRef.length, 20)
 	note(`a new project was created after the upgrade: ${fresh.projectRef}`)
 
-	// The sites server carries the drain pause, which is what a request that
-	// lands on a stopping pod needs. A run after a failed upgrade is on the
-	// manifests the server ran before it, which have no such pause.
-	if (process.env.UPGRADE_AFTER_ROLLBACK !== '1') {
-		const pause = spawnSync(
-			'kubectl',
-			['get', 'deploy', 'sibilla-sites', '-n', 'sibilla-system',
-				'-o', 'jsonpath={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}'],
-			{ encoding: 'utf8', env: { ...process.env, KUBECONFIG: target.kubeconfigPath() } },
-		)
-		if (pause.status !== 0) throw new Error(`kubectl get deploy sibilla-sites exited ${pause.status}: ${pause.stderr ?? ''}`)
-		assert.equal(pause.stdout.trim(), '5', `the sites server's drain pause is ${JSON.stringify(pause.stdout)}`)
-		note('the sites server drains for 5s before it stops')
+	// The platform runs the bundle it was moved to: after a failed upgrade, the
+	// one it ran just before it.
+	const version = process.env.UPGRADE_EXPECT_VERSION ?? ''
+	assert.notEqual(version, '', 'UPGRADE_EXPECT_VERSION is not set')
+	for (const name of ['sibilla-api', 'sibilla-console', 'sibilla-sites']) {
+		const image = platformImage(name)
+		assert.ok(image.endsWith(`:${version}`), `${name} runs ${image}, want the bundle ${version}`)
 	}
+	note(`the platform runs the bundle ${version}`)
+
+	// The sites server carries the drain pause, which is what a request that
+	// lands on a stopping pod needs.
+	const pause = kubectl(['get', 'deploy', 'sibilla-sites', '-n', 'sibilla-system',
+		'-o', 'jsonpath={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}'])
+	assert.equal(pause, '5', `the sites server's drain pause is ${JSON.stringify(pause)}`)
+	note('the sites server drains for 5s before it stops')
 
 	// The Postgres pod of the project is the same one: the upgrade moves the
 	// platform, not a project's database.
@@ -216,6 +218,18 @@ async function after(): Promise<void> {
 	const before = readFileSync(join(repoRoot, '.cache', 'upgrade-test', 'postgres-uid'), 'utf8').trim()
 	assert.equal(uid, before, `the project's Postgres pod is ${uid}, and was ${before} before the upgrade`)
 	note(`the project's Postgres pod is the same one (uid ${uid})`)
+}
+
+// kubectl runs one read against the box and answers what it printed.
+function kubectl(args: string[]): string {
+	const result = spawnSync('kubectl', args, { encoding: 'utf8', env: { ...process.env, KUBECONFIG: target.kubeconfigPath() } })
+	if (result.status !== 0) throw new Error(`kubectl ${args.join(' ')} exited ${result.status}: ${result.stderr ?? ''}`)
+	return result.stdout.trim()
+}
+
+// platformImage is the image the first container of a platform Deployment runs.
+function platformImage(name: string): string {
+	return kubectl(['get', 'deploy', name, '-n', 'sibilla-system', '-o', 'jsonpath={.spec.template.spec.containers[0].image}'])
 }
 
 // uploadUntil uploads a file, trying again while the project's storage is still

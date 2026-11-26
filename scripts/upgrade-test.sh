@@ -235,6 +235,8 @@ new_bundle=$(find "$here/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz"
 	sort -rn | head -1 | cut -d' ' -f2-)
 [ -n "$new_bundle" ] || die "this tree's bundle is not in dist/"
 note "from $(basename "$old_bundle"), to $(basename "$new_bundle")"
+new_version=$(tar -xzOf "$new_bundle" ./bundle.env | sed -n 's/^SIBILLA_BUNDLE_VERSION=//p')
+[ -n "$new_version" ] || die "cannot read the version of $new_bundle"
 
 note "the box, and the install of $old_commit"
 require_floor "before the box"
@@ -273,7 +275,7 @@ wait "$loop_pid" 2>/dev/null || true
 grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
 
 note "everything the project had before the upgrade"
-upgrade_step after | tee -a "$state_log"
+UPGRADE_EXPECT_VERSION=$new_version upgrade_step after | tee -a "$state_log"
 
 read -r site_failures rest_failures <<<"$(count_failures)"
 requests_seen=$(wc -l <"$requests")
@@ -324,9 +326,9 @@ printf '%s\n' "$failed" | grep -q 'putting back the manifests' ||
 	die "the failed upgrade did not say it put the manifests back"
 note "the platform answers again after the failed upgrade"
 upgrade_step healthy | tee -a "$state_log"
-# It answers on the manifests it ran before the upgrade, which have no drain
-# pause on the sites server: the check of it belongs to the upgrade, not here.
-UPGRADE_AFTER_ROLLBACK=1 upgrade_step after | tee -a "$state_log"
+# It is back on the bundle it ran just before, not on the one it was first
+# installed from.
+UPGRADE_EXPECT_VERSION=$new_version upgrade_step after | tee -a "$state_log"
 
 printf '\nupgrade-test: all of it passed\n'
 printf '  the site and the REST API: %s requests, %s failed on the site, %s on REST\n' \

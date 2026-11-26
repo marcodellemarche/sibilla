@@ -1006,7 +1006,8 @@ say_upgrade() {
 }
 
 # An upgrade marks its start and its end, so a run cut half way (the connection,
-# a reboot) is known and finished by running it again.
+# a reboot) is known and finished by running it again. The mark also names the
+# dump taken before it, which a second run keeps pointing at.
 upgrade_marker() { printf '%s/upgrade-in-progress' "$state_dir"; }
 
 upgrade_unfinished() { [ -f "$(upgrade_marker)" ]; }
@@ -1015,6 +1016,21 @@ mark_upgrade_started() {
 	mkdir -p "$state_dir"
 	printf '%s %s\n' "${SIBILLA_BUNDLE_VERSION:-}" "$bundle_built" >"$(upgrade_marker)"
 	chmod 600 "$(upgrade_marker)"
+}
+
+# mark_upgrade_dumped records the dump in the mark, once it is whole.
+mark_upgrade_dumped() {
+	printf 'DUMP=%s\n' "$dump_file" >>"$(upgrade_marker)"
+}
+
+# unfinished_dump prints the dump an upgrade that did not end took, if it got
+# that far and the file is still there.
+unfinished_dump() {
+	local file
+	upgrade_unfinished || return 1
+	file=$(sed -n 's/^DUMP=//p' "$(upgrade_marker)" | tail -1)
+	[ -n "$file" ] && [ -f "$file" ] || return 1
+	printf '%s' "$file"
 }
 
 mark_upgrade_finished() { rm -f "$(upgrade_marker)"; }
@@ -1160,12 +1176,12 @@ prune_dumps() {
 }
 
 # keep_manifests copies the manifests the server is running, so going back is
-# applying them again. A first upgrade keeps them once: a second run must not
-# overwrite them with the manifests of a platform that may not be the one the
-# server ran.
+# applying them again. It runs once per upgrade, before anything is applied: a
+# run that finishes a cut one must not call it, since by then the manifests are
+# those of a platform the server may never have run.
 keep_manifests() {
-	[ -d "$(manifests_kept)" ] && return 0
 	[ -d "$(manifests_dir)" ] || die "the manifests this install applied are not in $(manifests_dir)"
+	rm -rf "$(manifests_kept)"
 	cp -a "$(manifests_dir)" "$(manifests_kept)" || die "cannot keep the manifests in $(manifests_kept)"
 	note "the manifests this server runs are kept in $(manifests_kept)"
 }
@@ -1254,30 +1270,21 @@ run_upgrade() {
 		return 0
 	fi
 
-	domain=$(state_value DOMAIN)
-	admin_email=$(state_value ADMIN_EMAIL)
-	smtp_host=$(state_value SMTP_HOST)
-	smtp_port=$(state_value SMTP_PORT)
-	smtp_sender=$(state_value SMTP_SENDER)
-	smtp_from=$(state_value SMTP_FROM)
-	smtp_user=$(state_value SMTP_USER)
-	with_test_mail=$(state_value TEST_MAIL)
+	read_install_record
 	installed_version=$(state_value VERSION)
 	[ -n "$installed_version" ] || installed_version="before versions were kept"
-	api_url="https://api.$domain"
-	console_url="https://console.$domain"
-	# shellcheck disable=SC2153 # MAILPIT_IMAGE is the pin, mailpit_image the value
-	if [ "$with_test_mail" = true ]; then
-		mailpit_image=$MAILPIT_IMAGE
-	fi
-	[ -n "$domain" ] || die "the install record in $state_file has no DOMAIN"
 
 	check_upgrade_pins
 	check_upgrade_space
 	wait_projects_settled
-	mark_upgrade_started
-	dump_database
-	keep_manifests
+	if dump_file=$(unfinished_dump); then
+		note "finishing the upgrade that did not end, whose dump is $dump_file"
+	else
+		mark_upgrade_started
+		keep_manifests
+		dump_database
+		mark_upgrade_dumped
+	fi
 
 	step "importing the images of $SIBILLA_BUNDLE_VERSION"
 	import_images
@@ -1293,31 +1300,52 @@ run_upgrade() {
 	print_upgrade_summary
 }
 
+# read_install_record sets what a fresh install takes as arguments from the
+# install record, so the upgrade renders the platform the install did.
+read_install_record() {
+	local tls
+	domain=$(state_value DOMAIN)
+	admin_email=$(state_value ADMIN_EMAIL)
+	smtp_host=$(state_value SMTP_HOST)
+	smtp_port=$(state_value SMTP_PORT)
+	smtp_sender=$(state_value SMTP_SENDER)
+	smtp_from=$(state_value SMTP_FROM)
+	smtp_user=$(state_value SMTP_USER)
+	with_test_mail=$(state_value TEST_MAIL)
+	tls=$(state_value TLS)
+	case "$tls" in
+	acme:*) acme_email=${tls#acme:} ;;
+	*) acme_email="" ;;
+	esac
+	api_url="https://api.$domain"
+	console_url="https://console.$domain"
+	# shellcheck disable=SC2153 # MAILPIT_IMAGE is the pin, mailpit_image the value
+	if [ "$with_test_mail" = true ]; then
+		mailpit_image=$MAILPIT_IMAGE
+	fi
+	[ -n "$domain" ] || die "the install record in $state_file has no DOMAIN"
+}
+
 # apply_https_manifests applies the HTTPS manifests of this bundle again. The
 # domain and the certificate choice are the record's and do not change, and the
 # certificate itself is in the cluster already: an upgrade never asks for the
 # operator's files, and never reinstalls cert-manager.
 apply_https_manifests() {
-	local tls
-	tls=$(state_value TLS)
 	mkdir -p "$(manifests_dir)"
-	render_https "$bundle" "$(manifests_dir)" "$domain" "" "" ||
-		die "cannot render the HTTPS manifests"
-	case "$tls" in
-	acme:*)
+	if [ -n "$acme_email" ]; then
 		render_manifest "$bundle/deploy/letsencrypt.yaml" "$(manifests_dir)/letsencrypt.yaml" \
-			"ACME_EMAIL=${tls#acme:}" || die "cannot render the Let's Encrypt issuer"
+			"ACME_EMAIL=$acme_email" || die "cannot render the Let's Encrypt issuer"
 		render_https "$bundle" "$(manifests_dir)" "$domain" letsencrypt "$(platform_hosts)" ||
 			die "cannot render the HTTPS manifests"
 		k3s kubectl apply -f "$(manifests_dir)/letsencrypt.yaml" -f "$(manifests_dir)/https.yaml" \
 			-f "$(manifests_dir)/https-certificate.yaml" >/dev/null ||
 			die "cannot apply the HTTPS manifests"
-		;;
-	*)
+	else
+		render_https "$bundle" "$(manifests_dir)" "$domain" "" "" ||
+			die "cannot render the HTTPS manifests"
 		k3s kubectl apply -f "$(manifests_dir)/https.yaml" >/dev/null ||
 			die "cannot apply the HTTPS manifests"
-		;;
-	esac
+	fi
 }
 
 # platform_hosts is the hosts the platform's own certificate covers.

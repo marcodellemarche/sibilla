@@ -901,6 +901,18 @@ else
 	printf '%s\n' "$record_after"
 fi
 
+# The upgrade renders the platform from the record: an install whose
+# certificates come from Let's Encrypt keeps asking for them, for the platform
+# and for every project's Ingress.
+write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+from_record=$(run_bundle_check "$work/up-newer" 'read_install_record && printf "%s %s" "$domain" "$acme_email"')
+if [ "$from_record" = "example.test me@example.test" ]; then
+	report pass "an upgrade reads the domain and the Let's Encrypt address from the record"
+else
+	report fail "an upgrade reads the domain and the Let's Encrypt address from the record (got '$from_record')"
+fi
+
 # --- the half-way rerun ---------------------------------------------------------
 
 # An upgrade marks its start and its end. A run cut half way leaves the mark, so
@@ -951,17 +963,39 @@ expect_fails "a truncated dump is refused" \
 
 # --- the kept manifests ---------------------------------------------------------
 
-# keep_manifests keeps the first ones once: a second run must not overwrite them
-# with the manifests of a platform that may not be the one the server ran.
-mkdir -p "$work/up-newer/state/manifests"
-printf 'the manifests of the platform before the upgrade\n' >"$work/up-newer/state/manifests/platform.yaml"
-run_bundle_check "$work/up-newer" 'keep_manifests' >/dev/null
-printf 'the manifests of the platform after it\n' >"$work/up-newer/state/manifests/platform.yaml"
-run_bundle_check "$work/up-newer" 'keep_manifests' >/dev/null
-if grep -qF 'before the upgrade' "$work/up-newer/state/manifests.previous/platform.yaml"; then
-	report pass "a second upgrade does not overwrite the kept manifests"
+# A run that finishes a cut upgrade finds the dump the first run took in the
+# mark, and so does not keep the manifests again: by then they are those of a
+# platform the server may never have run.
+rm -f "$work/up-newer/state/upgrade-in-progress"
+mkdir -p "$work/up-newer/state/backups/upgrade-first"
+cp "$work/dumps/whole.sql.gz" "$work/up-newer/state/backups/upgrade-first/platform.sql.gz"
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+resumed=$(run_bundle_check "$work/up-newer" \
+	'mark_upgrade_started && dump_file=$state_dir/backups/upgrade-first/platform.sql.gz && mark_upgrade_dumped && unfinished_dump')
+if [ "$resumed" = "$work/up-newer/state/backups/upgrade-first/platform.sql.gz" ]; then
+	report pass "a rerun of a cut upgrade finds the first dump, and keeps no manifests again"
 else
-	report fail "a second upgrade does not overwrite the kept manifests"
+	report fail "a rerun of a cut upgrade finds the first dump, and keeps no manifests again (got '$resumed')"
+fi
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+cut_early=$(run_bundle_check "$work/up-newer" 'mark_upgrade_started && { unfinished_dump || printf none; }')
+if [ "$cut_early" = none ]; then
+	report pass "a run cut before its dump was whole starts the upgrade over"
+else
+	report fail "a run cut before its dump was whole starts the upgrade over (got '$cut_early')"
+fi
+run_bundle_check "$work/up-newer" mark_upgrade_finished
+
+# A new upgrade keeps the manifests the server runs now, not the ones an earlier
+# upgrade kept: going back is to the platform the server runs now.
+mkdir -p "$work/up-newer/state/manifests" "$work/up-newer/state/manifests.previous"
+printf 'the manifests of two upgrades ago\n' >"$work/up-newer/state/manifests.previous/platform.yaml"
+printf 'the manifests the server runs\n' >"$work/up-newer/state/manifests/platform.yaml"
+run_bundle_check "$work/up-newer" 'keep_manifests' >/dev/null
+if grep -qF 'the server runs' "$work/up-newer/state/manifests.previous/platform.yaml"; then
+	report pass "a new upgrade keeps the manifests the server runs"
+else
+	report fail "a new upgrade keeps the manifests the server runs"
 	cat "$work/up-newer/state/manifests.previous/platform.yaml" 2>/dev/null || true
 fi
 
@@ -1145,20 +1179,19 @@ else
 	report fail "a version check that refuses nothing is caught"
 fi
 
-# keep_manifests that copies every time: the second upgrade overwrites what the
-# first one kept.
-# shellcheck disable=SC2016 # the sed reads the install's own text
-broken=$(broken_install keep-every-time 's|^\t\[ -d "\$(manifests_kept)" \] && return 0$|\trm -rf "$(manifests_kept)"|')
-mkdir -p "$work/up-newer/state/manifests"
-printf 'the manifests of the platform before the upgrade\n' >"$work/up-newer/state/manifests/platform.yaml"
+# A rerun that does not find the first dump: it dumps and keeps the manifests
+# again, over the ones the first run kept.
+broken=$(broken_install forgets-the-dump 's|^unfinished_dump() {$|unfinished_dump() { return 1;|')
+broken_rc=0
 # shellcheck disable=SC1091,SC2034 # the copy of the install is made by this script
 (cd "$work/up-newer" && . "$broken/install-functions.sh" && state_dir="$work/up-newer/state" &&
-	keep_manifests >/dev/null && printf 'the manifests of the platform after it\n' >"$state_dir/manifests/platform.yaml" &&
-	keep_manifests >/dev/null)
-if grep -qF 'after it' "$work/up-newer/state/manifests.previous/platform.yaml"; then
-	report pass "a kept-manifests copy that runs every time is caught (the second run overwrites them)"
+	mark_upgrade_started && dump_file=$state_dir/backups/upgrade-first/platform.sql.gz && mark_upgrade_dumped &&
+	unfinished_dump >/dev/null) || broken_rc=$?
+rm -f "$work/up-newer/state/upgrade-in-progress"
+if [ "$broken_rc" -ne 0 ]; then
+	report pass "a rerun that forgets the first dump is caught (it would keep the manifests again)"
 else
-	report fail "a kept-manifests copy that runs every time is caught"
+	report fail "a rerun that forgets the first dump is caught"
 fi
 
 if [ "$failures" -ne 0 ]; then
