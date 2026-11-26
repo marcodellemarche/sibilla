@@ -278,7 +278,10 @@ rc=$?
 set -e
 printf '%s\n' "$refused" | tee -a "$state_log"
 [ "$rc" -ne 0 ] || die "the old bundle was accepted as an upgrade"
-printf '%s\n' "$refused" | grep -q 'older than' || die "the old bundle was refused without saying why"
+# A bundle from before this command has no --upgrade to run, which is a refusal
+# too: either way the server is not moved backwards.
+printf '%s\n' "$refused" | grep -qE 'older than|unknown argument: --upgrade' ||
+	die "the old bundle was refused without saying why"
 
 # A bundle whose API image exits at start: the platform has to come back on the
 # one it ran before.
