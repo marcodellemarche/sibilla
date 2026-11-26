@@ -141,7 +141,7 @@ host_arch() {
 # The copy is the whole bundle with its images and its sums replaced, so it is an
 # install script the box can run.
 broken_bundle() {
-	local archive=$1 name copy version image sum
+	local archive=$1 name copy version image sum file
 	name=$(basename "$archive" .tar.gz)
 	copy="$work/$name-broken.tar.gz"
 	[ -f "$copy" ] && { printf '%s' "$copy"; return 0; }
@@ -173,9 +173,12 @@ DOCKERFILE
 	rm -f "$work/broken/Dockerfile" "$work/broken/entrypoint"
 	docker save -o "$work/broken/images.tar" "$image" >/dev/null || die "cannot save the broken image"
 	# The archive's own sums have to match again, or the install refuses it for
-	# the wrong reason.
-	sum=$(sha256sum "$work/broken/images.tar" | cut -d' ' -f1)
-	sed -i "s|^[0-9a-f]*  images.tar$|$sum  images.tar|" "$work/broken/SHA256SUMS"
+	# the wrong reason: both files this changed are in them.
+	local file
+	for file in images.tar bundle.env; do
+		sum=$(sha256sum "$work/broken/$file" | cut -d' ' -f1)
+		sed -i "s|^[0-9a-f]*  $file\$|$sum  $file|" "$work/broken/SHA256SUMS"
+	done
 	tar -czf "$copy" -C "$work/broken" . || die "cannot write $copy"
 	# On stderr: this function's stdout is the archive's path.
 	note "the API image of $name is now one that exits at start" >&2
