@@ -13,7 +13,12 @@ import { target } from './src/target.ts'
 
 const keep = process.env.SIBILLA_E2E_KEEP === '1'
 
-const testFiles = [
+// SIBILLA_E2E_FILES=console-settings,console-studio runs those files only, in
+// the order listed here: a run of the whole suite is the default, and a person
+// working on one file should not wait for the rest.
+const only = (process.env.SIBILLA_E2E_FILES ?? '').trim()
+
+const allTestFiles = [
 	'test/sibilla.test.ts',
 	'test/https.test.ts',
 	'test/console.test.ts',
@@ -42,6 +47,10 @@ const testFiles = [
 	'test/console-exit.test.ts',
 ]
 
+const testFiles = only === '' ? allTestFiles : allTestFiles.filter((file) =>
+	only.split(',').some((name) => file === `test/${name.trim()}.test.ts`),
+)
+
 function note(message: string): void {
 	console.log(`   > ${message}`)
 }
@@ -61,7 +70,7 @@ function everyFileRuns(): void {
 	const missing = readdirSync(join(e2eRoot, 'test'))
 		.filter((file) => file.endsWith('.test.ts'))
 		.map((file) => `test/${file}`)
-		.filter((file) => !testFiles.includes(file))
+		.filter((file) => !allTestFiles.includes(file))
 	if (missing.length > 0) throw new Error(`run.ts does not name ${missing.join(', ')}`)
 }
 
