@@ -322,14 +322,17 @@ grep "fetch failed" "$logdir/${approach}-wal-prefetch.out" | tee -a "$logdir/${a
 	fail "$approach wal prefetch" "some segments would not come down"
 
 # boot with the custom volume and the fetched wals
-custom_volume="$prefix-custom"
+custom_volume="$prefix-walg-custom-restored"
+rm_volume "$custom_volume"
+docker volume create "$custom_volume" >/dev/null
 if [ -s "$cache/${approach}-custom/pgsodium_root.key" ]; then
-	docker volume create "$custom_volume" >/dev/null 2>&1 || true
-	docker run --rm -v "$custom_volume:/c" -v "$cache/${approach}-custom:/s" "$nginx_image@$nginx_digest" cp /s/pgsodium_root.key /c/ >/dev/null 2>&1 || true
-	RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
+	seed_custom_volume "$custom_volume" "$cache/${approach}-custom/pgsodium_root.key"
+	note "restored the vault root key into the custom volume"
 else
-	pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
+	seed_custom_volume "$custom_volume"
+	note "no vault key in storage: the custom volume holds the image's files only"
 fi
+RESTORE_CUSTOM_VOLUME="$custom_volume" pitr_boot "$prefix-walg-restored" "$restore_volume" "$wal_volume" "$last_tick"
 if ! pitr_wait "$prefix-walg-restored"; then
 	fail "$approach pitr" "the restored cluster never reached a writable state" ||
 		docker logs "$prefix-walg-restored" 2>&1 | tail -5 | tee "$logdir/${approach}-pitr-fail.log"
@@ -389,7 +392,9 @@ check_step || exit 1
 
 step "RPO rounds"
 rpo_container="$prefix-walg-rpo"
-custom_volume="$prefix-custom"
+custom_volume="$prefix-walg-custom-restored"
+# The restored clusters in this section reuse the custom volume seeded above,
+# so every RPO round reads the same Vault key.
 
 restore_to_latest() {
 	rm_volume "$restore_volume" "$wal_volume"

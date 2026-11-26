@@ -679,3 +679,19 @@ clean_own() {
 	for name in $(docker volume ls -q | grep '^sibilla-backup'); do rm_volume "$name"; done
 	note "own containers and volumes of an earlier run removed"
 }
+
+# An empty volume over /etc/postgresql-custom hides the image's own config
+# files (wal-g.conf, supautils.conf, conf.d, read-replica.conf) and postgres
+# refuses to start. The operator's init job copies them into the `custom`
+# subPath; seed_custom_volume does the same, then lays the Vault key on top.
+seed_custom_volume() { # volume [keyfile]
+	local volume=$1 key=${2:-}
+	docker run --rm -v "$volume:/custom" "$postgres_image@$postgres_digest" \
+		sh -c 'cp -a /etc/postgresql-custom/. /custom/ && chown -R postgres:postgres /custom' ||
+		die "cannot seed the custom volume $volume"
+	if [ -n "$key" ] && [ -s "$key" ]; then
+		docker run --rm -v "$volume:/custom" -v "$key:/src/key:ro" "$nginx_image@$nginx_digest" \
+			sh -c 'cp /src/key /custom/pgsodium_root.key && chmod 600 /custom/pgsodium_root.key' ||
+			die "cannot put the vault key into $volume"
+	fi
+}
