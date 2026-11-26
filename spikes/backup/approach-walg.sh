@@ -482,6 +482,11 @@ fresh_source() { # label
 	db_ready "$db" || die "db not ready for $1"
 	prepare_fresh_db "$db"
 	seed_app_data "$db" >/dev/null
+	# A few committed ticks before the base, so the restored cluster has rows
+	# to show even when everything after the base is lost.
+	committer=$(start_committer "$db")
+	sleep_small 10
+	stop_committer "$committer"
 	start_uploader
 	timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
 		backup-push /var/lib/postgresql/data >/dev/null 2>"$logdir/${approach}-rpo-backup.err" ||
