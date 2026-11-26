@@ -486,13 +486,21 @@ for round in $(seq 1 "$rounds"); do
 	[ "$age" -gt "$age_max" ] && age_max=$age
 	echo "   round $round: ${age}s"
 	rm_container "$rpo_container"
-	# the restored cluster becomes the next source: copy the volume, boot the db
+	# Each round starts from a fresh source: if the next source were the
+	# previous restore, it would already be behind, and the lag would
+	# compound instead of measuring one round.
 	rm_volume "$data"
 	docker volume create "$data" >/dev/null
-	docker run --rm -v "$restore_volume:/from" -v "$data:/to" alpine:3.19 sh -c 'cp -a /from/. /to/ ; chmod 700 /to' >/dev/null ||
-		die "cannot copy the restored volume to the new source"
 	run_with_archiving "cp %p /var/lib/postgresql/spool/%f" 60s "$db" "$data"
 	db_ready "$db" || die "db not ready after rpo round $round"
+	prepare_fresh_db "$db"
+	seed_app_data "$db" >/dev/null
+	# one fresh backup so the next round has a base close to its own writes
+	start_uploader
+	timeout 280 docker exec $(walg_env_flags) "$sidecar" /usr/local/bin/wal-g \
+		backup-push /var/lib/postgresql/data >/dev/null 2>"$logdir/${approach}-rpo-backup.err" ||
+		fail "$approach rpo base" "the round's base backup failed"
+	stop_uploader
 done
 result "$approach rpo max (worst of $rounds)" "$age_max" "s"
 check_step || exit 1
