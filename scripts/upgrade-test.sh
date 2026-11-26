@@ -324,7 +324,9 @@ printf '%s\n' "$failed" | grep -q 'putting back the manifests' ||
 	die "the failed upgrade did not say it put the manifests back"
 note "the platform answers again after the failed upgrade"
 upgrade_step healthy | tee -a "$state_log"
-upgrade_step after | tee -a "$state_log"
+# It answers on the manifests it ran before the upgrade, which have no drain
+# pause on the sites server: the check of it belongs to the upgrade, not here.
+UPGRADE_AFTER_ROLLBACK=1 upgrade_step after | tee -a "$state_log"
 
 printf '\nupgrade-test: all of it passed\n'
 printf '  the site and the REST API: %s requests, %s failed on the site, %s on REST\n' \
