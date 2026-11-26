@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"sibilla/internal/mail"
-	"sibilla/internal/store"
 )
 
 // adminTestMail sends one message with the platform's mail settings and prints
@@ -131,15 +130,3 @@ func (c Config) smtpRootCAs() *x509.CertPool {
 	return pool
 }
 
-// recordSMTPGeneration tells the store which mail settings the API is running
-// with, so every project behind them is brought up to date by the reconciler.
-// A generation already recorded changes nothing, which makes a restart a no-op.
-func recordSMTPGeneration(ctx context.Context, s *store.Store, config Config) error {
-	if config.SMTPGeneration == "" {
-		return nil
-	}
-	if _, err := s.SetSMTPGeneration(ctx, config.SMTPGeneration); err != nil {
-		return fmt.Errorf("record the mail settings generation: %w", err)
-	}
-	return nil
-}

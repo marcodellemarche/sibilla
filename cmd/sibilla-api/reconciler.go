@@ -33,10 +33,13 @@ type reconciler struct {
 	mu       sync.Mutex
 	inFlight map[string]bool
 	wg       sync.WaitGroup
+	// platform is how the projects behind the platform's generation are
+	// brought forward, one at a time.
+	platform *platformMover
 }
 
 func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler {
-	return &reconciler{
+	r := &reconciler{
 		backend:        b,
 		engine:         eng,
 		logger:         logger,
@@ -46,6 +49,8 @@ func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler
 		now:            time.Now,
 		inFlight:       map[string]bool{},
 	}
+	r.platform = newPlatformMover(r.applySettings, b.PlatformRevision)
+	return r
 }
 
 // run looks for work until ctx ends, then waits for the work already running.
@@ -89,12 +94,60 @@ func (r *reconciler) dispatch(ctx context.Context) {
 		r.logger.Printf("reconciler: list the projects whose settings are pending: %v", err)
 		return
 	}
+	// The projects behind on something a person set go first, each on its own:
+	// they wait for nothing. The ones behind by the platform's generation alone
+	// follow one at a time, so a whole install does not roll at once.
 	for _, project := range pending {
 		if ctx.Err() != nil {
 			return
 		}
-		r.startSettings(ctx, project)
+		if r.settingsBehind(ctx, project.Ref) {
+			r.startSettings(ctx, project)
+		}
 	}
+	r.startPlatformMove(ctx, pending)
+}
+
+// settingsBehind says whether a project is behind on a setting a person made,
+// which is applied at once and does not wait for the projects moving to the
+// platform's generation.
+func (r *reconciler) settingsBehind(ctx context.Context, ref string) bool {
+	stored, err := r.backend.ProjectAuthSettings(ctx, ref)
+	if err != nil {
+		r.logger.Printf("reconciler: auth settings of %s: %v", ref, err)
+		return false
+	}
+	smtpRevision, smtpApplied, err := r.backend.SMTPRevisions(ctx, ref)
+	if err != nil {
+		r.logger.Printf("reconciler: mail settings of %s: %v", ref, err)
+		return false
+	}
+	return stored.Pending() || smtpApplied < smtpRevision
+}
+
+// startPlatformMove moves the next project that is behind by the platform's
+// revision, unless one is being moved already. The move takes the same claim
+// create, delete and the settings do, so two of them never run Helm on the
+// same release at once.
+func (r *reconciler) startPlatformMove(ctx context.Context, pending []store.Project) {
+	project, ok := r.platform.next(ctx, pending)
+	if !ok {
+		return
+	}
+	if !r.claim(project.Ref) {
+		return
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer r.release(project.Ref)
+		ok := r.platform.move(ctx, project)
+		r.platform.done(project.Ref, ok)
+		if !ok {
+			r.logger.Printf("reconciler: %s is not at the platform's revision yet, trying it again in %s",
+				project.Ref, r.platform.retryAfter)
+		}
+	}()
 }
 
 // startSettings hands one project's pending settings to a goroutine of its own,

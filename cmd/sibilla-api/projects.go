@@ -19,7 +19,9 @@ import (
 type engineBackend interface {
 	Create(ctx context.Context, ref string, params engine.CreateParams) error
 	ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error
+	PlatformGeneration() string
 	EnsureSMTP(ctx context.Context, ref string) (bool, error)
+	WriteFunctionsMainConfigMap(ctx context.Context, ref string) error
 	PublicURL(ref string) string
 	SiteURL(ref string) string
 	SyncToken(ctx context.Context, ref string) (string, error)

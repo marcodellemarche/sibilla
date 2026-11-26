@@ -173,3 +173,11 @@ func (b storeBackend) SyncTokenProject(ctx context.Context, token, projectRef st
 func (b storeBackend) EnsureSyncToken(ctx context.Context, projectRef, digest string) (string, error) {
 	return b.s.EnsureSyncToken(ctx, projectRef, digest)
 }
+
+func (b storeBackend) PlatformRevision(ctx context.Context, ref string) (int, int, error) {
+	return b.s.PlatformRevision(ctx, ref)
+}
+
+func (b storeBackend) MarkPlatformApplied(ctx context.Context, ref string, revision int) error {
+	return b.s.MarkPlatformApplied(ctx, ref, revision)
+}

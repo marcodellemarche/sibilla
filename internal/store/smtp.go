@@ -23,26 +23,12 @@ func (s *Store) SetSMTPGeneration(ctx context.Context, generation string) (bool,
 	}
 	changed := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		var current string
-		err := tx.QueryRow(ctx,
-			`select value from platform_settings where name = $1 for update`, SMTPGenerationName).Scan(&current)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			if _, err := tx.Exec(ctx,
-				`insert into platform_settings (name, value) values ($1, $2)`,
-				SMTPGenerationName, generation); err != nil {
-				return fmt.Errorf("record the mail settings generation: %w", err)
-			}
-		case err != nil:
-			return fmt.Errorf("read the mail settings generation: %w", err)
-		case current == generation:
+		current, err := recordSetting(ctx, tx, SMTPGenerationName, generation)
+		if err != nil {
+			return err
+		}
+		if current == generation {
 			return nil
-		default:
-			if _, err := tx.Exec(ctx,
-				`update platform_settings set value = $2, updated_at = now() where name = $1`,
-				SMTPGenerationName, generation); err != nil {
-				return fmt.Errorf("record the mail settings generation: %w", err)
-			}
 		}
 		changed = true
 		if _, err := tx.Exec(ctx,
@@ -55,14 +41,17 @@ func (s *Store) SetSMTPGeneration(ctx context.Context, generation string) (bool,
 }
 
 // ProjectsWithPendingSettings lists the healthy projects behind on something
-// the platform sets for every project: the auth URLs or the mail credentials.
-// Both travel in one upgrade, so a project behind on both is listed once.
+// the platform sets for every project: the auth URLs, the mail credentials or
+// the platform's own generation. All of them travel in one upgrade, so a
+// project behind on several is listed once.
 func (s *Store) ProjectsWithPendingSettings(ctx context.Context) ([]Project, error) {
 	rows, err := s.pool.Query(ctx,
 		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at
-		 from projects
+		 from projects p
 		 where status = $1
-		   and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision)
+		   and (auth_applied_revision < auth_revision
+		        or smtp_applied_revision < smtp_revision
+		        or platform_applied_revision < (select revision from platform_revision))
 		 order by created_at, ref`, ProjectHealthy)
 	if err != nil {
 		return nil, fmt.Errorf("list the projects with pending settings: %w", err)
