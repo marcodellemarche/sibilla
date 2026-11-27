@@ -254,6 +254,9 @@ type CreateParams struct {
 	SyncToken string
 	// Auth is the project's auth URL settings.
 	Auth AuthSettings
+	// Restored is a project whose volume and keys a restore made: the operator
+	// is handed them while the chart installs.
+	Restored bool
 }
 
 func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) error {
@@ -318,10 +321,18 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 	install.Timeout = e.installTTL
 	install.RollbackOnFailure = true
 	install.Description = "sibilla engine create"
+	adopted := make(chan error, 1)
+	adoptCtx, stopAdopting := context.WithCancel(ctx)
+	defer stopAdopting()
+	if params.Restored {
+		go func() { adopted <- e.adoptRestored(adoptCtx, ref) }()
+	} else {
+		adopted <- nil
+	}
 	if _, err := install.RunWithContext(ctx, loaded, values); err != nil {
 		return fmt.Errorf("engine: install project %s: %w", ref, err)
 	}
-	return nil
+	return <-adopted
 }
 
 // ApplySettings brings a deployed project to the platform's current settings in

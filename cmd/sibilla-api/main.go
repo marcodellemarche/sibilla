@@ -37,6 +37,10 @@ func main() {
 		adminTestMail(os.Args[3:])
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == "admin" && os.Args[2] == "restore" {
+		adminRestore(os.Args[3:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "functions-sync" {
 		runFunctionsSync(os.Args[2:])
 		return
@@ -64,27 +68,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
-	eng, err := engine.New(engine.Config{
-		ProjectDomain:           config.ProjectDomain,
-		PublicURLScheme:         config.PublicURLScheme,
-		PublicURLPort:           config.PublicURLPort,
-		IngressClass:            config.IngressClass,
-		TLSIssuer:               config.TLSIssuer,
-		SMTPHost:                config.SMTPHost,
-		SMTPPort:                config.SMTPPort,
-		SMTPSender:              config.SMTPSender,
-		SMTPFrom:                config.SMTPFrom,
-		SMTPUser:                config.SMTPUser,
-		SMTPPassword:            config.SMTPPassword,
-		SMTPCAPEM:               config.SMTPCAPEM,
-		SMTPGeneration:          config.SMTPGeneration,
-		ServiceAccountName:      config.ServiceAccountName,
-		ServiceAccountNamespace: config.ServiceAccountNamespace,
-		APIImage:                config.APIImage,
-		APIURL:                  config.APIURL,
-		BackupImage:             config.BackupImage,
-		BackupSettings:          config.BackupSettings,
-	})
+	eng, err := engine.New(engineConfig(config))
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
@@ -282,4 +266,29 @@ func ensureOrganization(ctx context.Context, s *store.Store, p bootstrapParams, 
 		}
 	}
 	return s.AddOrganizationMember(ctx, store.SystemActor, org.ID, ownerID, store.RoleOwner)
+}
+
+// engineConfig is the engine's part of the API's configuration.
+func engineConfig(config Config) engine.Config {
+	return engine.Config{
+		ProjectDomain:           config.ProjectDomain,
+		PublicURLScheme:         config.PublicURLScheme,
+		PublicURLPort:           config.PublicURLPort,
+		IngressClass:            config.IngressClass,
+		TLSIssuer:               config.TLSIssuer,
+		SMTPHost:                config.SMTPHost,
+		SMTPPort:                config.SMTPPort,
+		SMTPSender:              config.SMTPSender,
+		SMTPFrom:                config.SMTPFrom,
+		SMTPUser:                config.SMTPUser,
+		SMTPPassword:            config.SMTPPassword,
+		SMTPCAPEM:               config.SMTPCAPEM,
+		SMTPGeneration:          config.SMTPGeneration,
+		ServiceAccountName:      config.ServiceAccountName,
+		ServiceAccountNamespace: config.ServiceAccountNamespace,
+		APIImage:                config.APIImage,
+		APIURL:                  config.APIURL,
+		BackupImage:             config.BackupImage,
+		BackupSettings:          config.BackupSettings,
+	}
 }

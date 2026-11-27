@@ -53,6 +53,10 @@ type CreateProjectParams struct {
 	OrganizationID uuid.UUID
 	Name           string
 	Region         string
+	// Ref and RestoredFrom are a restored project's: its ref, drawn before
+	// its namespace was filled, and the project and point it came from.
+	Ref          string
+	RestoredFrom string
 }
 
 // A project ref is exactly 20 lowercase letters, the shape the CLI checks before
@@ -111,6 +115,9 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 			if err != nil {
 				return err
 			}
+			if params.Ref != "" {
+				ref, attempt = params.Ref, refRetries-1
+			}
 			// The platform's revision is the platform's, not the project's: a
 			// project made now is installed with what the platform renders now,
 			// so it is not behind it from its first second.
@@ -130,13 +137,18 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 			// The ref is taken: draw another one.
 		}
 
-		return writeAudit(ctx, tx, auditEvent{
+		event := auditEvent{
 			actor:        actor,
 			organization: &params.OrganizationID,
 			projectRef:   &project.Ref,
 			action:       "project.created",
 			details:      map[string]any{"name": project.Name, "region": project.Region},
-		})
+		}
+		if params.RestoredFrom != "" {
+			event.action = "project.restored"
+			event.details["from"] = params.RestoredFrom
+		}
+		return writeAudit(ctx, tx, event)
 	})
 	if err != nil {
 		return Project{}, err
