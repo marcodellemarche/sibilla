@@ -336,7 +336,7 @@ function boxRunning(): boolean {
 // on. The suite reaches either through the same published ports: HTTPS on 18443
 // for its 443, HTTP on 18080 for its 80, the router on 5432 and the Kubernetes
 // API on 6443.
-class VmTarget extends BaseTarget {
+export class VmTarget extends BaseTarget {
 	readonly name = 'vm'
 
 	readonly domain = 'vm.sibilla.localhost'

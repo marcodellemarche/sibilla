@@ -158,6 +158,18 @@ The engine copies them into the project's own Secret `sibilla-smtp`, with two ke
 
 `install.env` keeps the host, the port, the user and the sender address, never the password and never a hash of it. A generation, a random value the install draws when it writes the credentials, is in the same Secret and in the `platform_settings` table: a new one moves every live project to a new `smtp_revision`, and the reconciler brings them to it in the same Helm upgrade as the auth URL settings, so a project's auth restarts once for both. A project created before the credentials existed picks them up on the reconciler's next pass, without being touched by hand.
 
+### The platform's own generation
+
+What the platform renders for a project changes when our code does, and a project installed before that change runs the old values, the old functions main service and the old sidecar image until something upgrades it. So the platform has a generation of its own, next to the mail one and moved the same way: `platform.generation` in `platform_settings`, `platform_revision` with the count of the times it moved, and `platform_applied_revision` on each project.
+
+The API computes it at start and records it: its own image, which is what every project's functions-sync sidecar runs, plus the engine's `PlatformDigest`, which is the values template, the functions main service, the project chart's checksum and the edge runtime pin. A restart of the API with the same image is the same generation and moves nothing. A new image, or a binary that renders something else, is a new revision, and every live project is behind it.
+
+A project behind by the platform's revision is brought forward by the same one Helm upgrade as the settings, so a project behind on both restarts its pods once. It is different in one way: those moves go **one at a time**, because an upgrade restarts every project's Edge Runtime and a server with twenty projects should not do that all at once. One project's move at a time is all the reconciler starts; a move that fails is tried again after five minutes and the next project is moved meanwhile, so one broken project never holds up an install. A move never changes a project's status: a project that fails its move stays `healthy` and stays behind.
+
+The functions main service is a ConfigMap a pod mounts by `subPath`, so a pod does not see a new one until it restarts. The reconciler writes it before the upgrade that restarts it, which is why the write is part of the move and not of a create.
+
+`install.sh --upgrade` waits for no project to be in a Helm run, or about to start one (coming up, going away, or behind on something the platform sets), before it replaces the API, because a Helm run it interrupts is left `pending-upgrade` (see the limits below). It asks the platform database itself, with `psql` in its pod, since the API it replaces may be older than the question.
+
 The engine's own values and the local environment's are kept equal by a test, so what a project's auth gets in the local environment is what it gets on a server.
 
 ### What a project's owner can read
@@ -181,14 +193,17 @@ The call is `GET http://<fullname>-meta.<ref>.svc.cluster.local:8080/generators/
 
 ## The reconciler
 
-A loop in the API process, started at boot, every five seconds. It keeps no state: it reads the projects in `creating` and `deleting`, and the healthy ones whose auth settings revision or mail revision is ahead of the applied one, from the store and works on them in goroutines of their own, so a slow install does not hold up the others. One project's error is logged and does not stop the loop. A project already being worked on is not started twice.
+A loop in the API process, started at boot, every five seconds. It keeps no state but the retries of the platform's moves: it reads the projects in `creating` and `deleting`, and the healthy ones whose auth settings revision, mail revision or platform revision is ahead of the applied one, from the store and works on them in goroutines of their own, so a slow install does not hold up the others. One project's error is logged and does not stop the loop. A project already being worked on is not started twice.
 
 | Status | Step |
 |---|---|
 | `creating` | `engine.Create`, then `engine.Status`: `Ready` moves it to `healthy`, `Failed` or `ErrInstallFailed` to `failed`, otherwise wait |
 | `creating`, an install that died | `engine.Status`: `Ready` moves it to `healthy`; otherwise `engine.Delete` and the next pass installs it from scratch |
 | `deleting` | `engine.Delete`, then `MarkProjectDeleted`; a failed delete stays `deleting` and is retried on the next pass |
-| `healthy`, the auth revision or the mail revision ahead of the applied one | `engine.EnsureSMTP`, then `engine.ApplySettings` (a Helm upgrade), then both applied revisions move up; a failure is logged, the revisions stay pending and the project stays `healthy` |
+| `healthy`, the auth or mail revision ahead of the applied one | `engine.EnsureSMTP`, `engine.WriteFunctionsMainConfigMap`, then `engine.ApplySettings` (a Helm upgrade), then the applied revisions move up; a failure is logged, the revisions stay pending and the project stays `healthy` |
+| `healthy`, the platform revision ahead of the applied one | the same upgrade, for one project at a time; a failure is tried again after five minutes and the next project is moved meanwhile |
+
+The settings a person made and the platform's own generation are separate queues: a PATCH is applied on the next pass and never waits for a server full of projects to move to a new image.
 
 A release that never finished installing (`pending-install`) is what a process killed mid-install leaves behind, and nothing else will ever finish it. So the reconciler removes that project and lets the next pass install it again, which is also what makes a restart of the API mid-install safe.
 
@@ -200,7 +215,7 @@ Every status change is audited as `store.SystemActor`, with the reason.
 
 ### Limits
 
-- One API replica. Two replicas would each run a reconciler and could start the same install twice. The engine is idempotent per project and the second install waits for the release, but the fix is a leader election, not more replicas.
+- One API replica. Two replicas would each run a reconciler and could start the same install twice. The engine is idempotent per project and the second install waits for the release, but the fix is a leader election, not more replicas. It is also why the API's Deployment is `Recreate` and not rolled: two APIs at once are two reconcilers, and both would run Helm on the same project.
 - One login role per project: two CLI commands that mint at almost the same time race, and the second mint changes the password the first is still opening connections with, so the first fails with an authentication error and works when run again.
 - The reconciler's own deadline is the only clock: a project that would come up after 15 minutes is marked failed even though the install is still running.
 - No key rotation. The operator writes one signing key per project at creation and never adds one, and every service reads the keys from its environment at start, so the write routes of the Management API (`POST`/`PATCH`/`DELETE` on `api-keys`, `PUT api-keys/legacy`, `POST`/`PATCH`/`DELETE` on `signing-keys`, `POST signing-keys/legacy`) stay unregistered: answering them would be a lie, there is nothing behind them to change.

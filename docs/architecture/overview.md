@@ -69,6 +69,8 @@ sequenceDiagram
   PG-->>App: rows allowed by row-level security
 ```
 
+The platform itself is upgraded by one command, `sudo ./install.sh --upgrade` from a newer bundle (decision 0022, `../install.md`). It replaces the API, which is a `Recreate` Deployment because two APIs at once are two reconcilers, applies the platform's manifests and leaves the schema forward only. The projects follow by themselves: the API records a generation of its own (its image plus a digest of what the engine renders a project from), every live project is behind it, and the reconciler brings them forward one at a time with one Helm upgrade each. A project left behind is retried every five minutes and never holds up the others.
+
 The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a direct Postgres connection to `db.<ref>.<host>:5432` for migrations. Port 5432 is shared by all projects: the router (`cmd/sibilla-router`) reads the TLS server name and passes the TLS stream through to that project's Postgres, which runs with TLS on and a certificate the engine generated for it. The route is computed from the name alone, so the router keeps no state and needs no Kubernetes access; a plaintext connection has nothing to route by and is refused with a Postgres error. See `../decisions/0013-database-router.md` and `../research/spike-1-cli.md`.
 
 ## Project lifecycle

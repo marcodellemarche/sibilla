@@ -71,6 +71,17 @@ func (e *Engine) SyncToken(ctx context.Context, ref string) (string, error) {
 	return token, nil
 }
 
+// WriteFunctionsMainConfigMap writes the main service ConfigMap, applied over
+// whatever is there so a new engine binary ships its current file. A pod mounts
+// it by subPath, so a project only runs a new one once it restarts, which is
+// why the reconciler writes it before the upgrade that restarts it.
+func (e *Engine) WriteFunctionsMainConfigMap(ctx context.Context, ref string) error {
+	if err := ValidateRef(ref); err != nil {
+		return err
+	}
+	return e.ensureFunctionsMainConfigMap(ctx, ref)
+}
+
 // ensureFunctionsMainConfigMap writes the main service ConfigMap, applied over
 // whatever is there so a new engine binary ships its current file.
 func (e *Engine) ensureFunctionsMainConfigMap(ctx context.Context, ref string) error {

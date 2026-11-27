@@ -123,6 +123,10 @@ cat >"$work/bundle.env" <<EOF
 # Written by make dist: what this bundle holds.
 SIBILLA_BUNDLE_VERSION=$version
 SIBILLA_BUNDLE_ARCH=$arch
+# The commit's own date, which an upgrade compares with the install record to
+# refuse a bundle older than the one installed. A tree with changes of its own
+# has no commit of its own, so it carries the date of the commit it starts from.
+SIBILLA_BUNDLE_BUILT=$(cd "$here" && git show -s --format=%cI HEAD)
 EOF
 
 # The archive's own checksum, so a copy that went wrong on the way is caught

@@ -111,9 +111,12 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 			if err != nil {
 				return err
 			}
+			// The platform's revision is the platform's, not the project's: a
+			// project made now is installed with what the platform renders now,
+			// so it is not behind it from its first second.
 			err = tx.QueryRow(ctx,
-				`insert into projects (ref, organization_id, name, region, status)
-				 values ($1, $2, $3, $4, $5)
+				`insert into projects (ref, organization_id, name, region, status, platform_applied_revision)
+				 values ($1, $2, $3, $4, $5, (select revision from platform_revision))
 				 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at`,
 				ref, params.OrganizationID, params.Name, params.Region, ProjectCreating).
 				Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,

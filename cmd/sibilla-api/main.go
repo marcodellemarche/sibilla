@@ -92,7 +92,7 @@ func main() {
 		Domain: config.ProjectDomain,
 		Port:   config.PublicURLPort,
 	}
-	if err := recordSMTPGeneration(ctx, s, config); err != nil {
+	if err := recordGenerations(ctx, s, config, eng); err != nil {
 		log.Fatalf("%v", err)
 	}
 	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)

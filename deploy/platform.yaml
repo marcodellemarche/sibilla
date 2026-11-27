@@ -234,6 +234,12 @@ metadata:
     app: sibilla-api
 spec:
   replicas: 1
+  # Replaced, not rolled: two APIs at once are two reconcilers, and both would
+  # run Helm on the same project. The null is what lets the change land on a
+  # Deployment the API server has already defaulted rollingUpdate onto.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: sibilla-api
@@ -406,6 +412,13 @@ metadata:
     app: sibilla-sites
 spec:
   replicas: 1
+  # Surged, not replaced: an upgrade changes this image, and a project's site
+  # must not answer 502 for the seconds a pod takes to come up (decision 0022).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: sibilla-sites
@@ -427,6 +440,13 @@ spec:
           image: __API_IMAGE__
           imagePullPolicy: __IMAGE_PULL_POLICY__
           args: ["serve-sites"]
+          # A pod told to stop keeps answering until the ingress has dropped it:
+          # without the pause a request lands on a pod that is gone and waits. The
+          # kubelet waits, not the image, which is distroless and has no sleep.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           env:
             - name: SIBILLA_LISTEN_ADDR
               value: 0.0.0.0:8080

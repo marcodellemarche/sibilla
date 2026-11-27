@@ -185,29 +185,41 @@ func defaultAuthSettings(stored store.ProjectAuthSettings, projectURL, siteURL s
 	return settings
 }
 
-// applySettings hands a healthy project the platform's current settings in one
-// upgrade and records the revisions it brought. A failure stays pending and
-// the project stays healthy.
-func (r *reconciler) applySettings(ctx context.Context, project store.Project) {
+// applySettings hands a healthy project everything the platform sets for it in
+// one upgrade: the auth URLs, the mail credentials and the platform's own
+// generation. It records the revisions it brought, and says whether the move
+// worked. A failure stays pending and the project stays healthy.
+func (r *reconciler) applySettings(ctx context.Context, project store.Project) bool {
 	stored, err := r.backend.ProjectAuthSettings(ctx, project.Ref)
 	if err != nil {
 		r.logger.Printf("reconciler: auth settings of %s: %v", project.Ref, err)
-		return
+		return false
 	}
 	smtpRevision, smtpApplied, err := r.backend.SMTPRevisions(ctx, project.Ref)
 	if err != nil {
 		r.logger.Printf("reconciler: mail settings of %s: %v", project.Ref, err)
-		return
+		return false
 	}
-	if !stored.Pending() && smtpApplied >= smtpRevision {
-		return
+	platformRevision, platformApplied, err := r.backend.PlatformRevision(ctx, project.Ref)
+	if err != nil {
+		r.logger.Printf("reconciler: platform revision of %s: %v", project.Ref, err)
+		return false
+	}
+	if !stored.Pending() && smtpApplied >= smtpRevision && platformApplied >= platformRevision {
+		return true
 	}
 
 	// The Secret comes before the upgrade: the auth pod reads it at start, and
-	// the upgrade is what rolls it.
+	// the upgrade is what rolls it. The functions main service is a ConfigMap
+	// mounted by subPath, so a pod only sees a new one when it restarts, which
+	// is why it is written before the upgrade too.
 	if _, err := r.engine.EnsureSMTP(ctx, project.Ref); err != nil {
 		r.logger.Printf("reconciler: mail credentials of %s: %v", project.Ref, err)
-		return
+		return false
+	}
+	if err := r.engine.WriteFunctionsMainConfigMap(ctx, project.Ref); err != nil {
+		r.logger.Printf("reconciler: functions main service of %s: %v", project.Ref, err)
+		return false
 	}
 
 	// The values and the revisions come from one read each, so a change that
@@ -215,17 +227,25 @@ func (r *reconciler) applySettings(ctx context.Context, project store.Project) {
 	auth := engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(project.Ref), r.engine.SiteURL(project.Ref)))
 	if err := r.engine.ApplySettings(ctx, project.Ref, auth); err != nil {
 		r.logger.Printf("reconciler: apply the settings of %s: %v", project.Ref, err)
-		return
+		return false
 	}
 	if stored.Pending() {
 		if _, err := r.backend.MarkAuthSettingsApplied(ctx, project.Ref, stored.Revision); err != nil {
 			r.logger.Printf("reconciler: mark the auth settings of %s applied: %v", project.Ref, err)
-			return
+			return false
 		}
 	}
 	if smtpApplied < smtpRevision {
 		if err := r.backend.MarkSMTPSettingsApplied(ctx, project.Ref, smtpRevision); err != nil {
 			r.logger.Printf("reconciler: mark the mail settings of %s applied: %v", project.Ref, err)
+			return false
 		}
 	}
+	if platformApplied < platformRevision {
+		if err := r.backend.MarkPlatformApplied(ctx, project.Ref, platformRevision); err != nil {
+			r.logger.Printf("reconciler: mark the platform of %s applied: %v", project.Ref, err)
+			return false
+		}
+	}
+	return true
 }

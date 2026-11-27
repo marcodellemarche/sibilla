@@ -103,11 +103,11 @@ k3s_arm64_sha=$(sha 'k3s arm64')
 helm_amd64_sha=$(sha 'helm amd64')
 helm_arm64_sha=$(sha 'helm arm64')
 
-# bundle <dir> <arch>: a directory shaped like a bundle of that architecture.
-# The k3s and the helm are a line of text each, pinned as versions.env pins the
-# real ones, so verify_bundle can run with no download.
+# bundle <dir> <arch> [version] [built]: a directory shaped like a bundle of that
+# architecture. The k3s and the helm are a line of text each, pinned as
+# versions.env pins the real ones, so verify_bundle can run with no download.
 bundle() {
-	local dir=$1 arch=$2
+	local dir=$1 arch=$2 version=${3:-test} built=${4:-}
 	mkdir -p "$dir/charts" "$dir/cli"
 	printf 'k3s %s\n' "$arch" >"$dir/k3s"
 	printf 'helm %s\n' "$arch" >"$dir/helm"
@@ -116,7 +116,10 @@ bundle() {
 	printf 'cert-manager\n' >"$dir/charts/cert-manager.tgz"
 	install -m 0644 "$repo/scripts/manifests.sh" "$dir/manifests.sh"
 	fake_versions "$dir/versions.env" "$k3s_amd64_sha" "$k3s_arm64_sha" "$helm_amd64_sha" "$helm_arm64_sha"
-	printf 'SIBILLA_BUNDLE_VERSION=test\nSIBILLA_BUNDLE_ARCH=%s\n' "$arch" >"$dir/bundle.env"
+	{
+		printf 'SIBILLA_BUNDLE_VERSION=%s\nSIBILLA_BUNDLE_ARCH=%s\n' "$version" "$arch"
+		[ -z "$built" ] || printf 'SIBILLA_BUNDLE_BUILT=%s\n' "$built"
+	} >"$dir/bundle.env"
 	the_install "$repo/scripts/install.sh" "$dir"
 	sums "$dir"
 }
@@ -788,6 +791,407 @@ if [ "$broken_rc" -eq 0 ]; then
 	report pass "a Secret check that always matches is caught (a rotated password would never be written)"
 else
 	report fail "a Secret check that always matches is caught"
+fi
+
+# --- the upgrade ----------------------------------------------------------------
+
+# An install record as the first real install wrote one: the arguments, and
+# neither a version nor a date.
+write_record() { # <dir> <version> <built>
+	local dir=$1 version=$2 built=$3
+	mkdir -p "$dir/state"
+	{
+		printf 'DOMAIN=example.test\n'
+		printf 'ADMIN_EMAIL=me@example.test\n'
+		printf 'SMTP_HOST=smtp.example.test\n'
+		printf 'SMTP_PORT=587\n'
+		printf 'SMTP_SENDER=Sibilla\n'
+		printf 'SMTP_FROM=noreply@example.test\n'
+		printf 'SMTP_USER=resend\n'
+		printf 'TEST_MAIL=false\n'
+		printf 'TLS=acme:me@example.test\n'
+		[ -z "$version" ] || printf 'VERSION=%s\n' "$version"
+		[ -z "$built" ] || printf 'BUILT=%s\n' "$built"
+	} >"$dir/state/install.env"
+	chmod 600 "$dir/state/install.env"
+	: >"$dir/state/owned-by-sibilla-install"
+}
+
+# upgrade_bundle <dir> <version> <built>: a bundle with a copy of the install
+# whose paths and commands are the test's own.
+upgrade_bundle() {
+	bundle "$1" "$(host_arch)" "$2" "$3"
+}
+
+# refuse_other <bundle dir> <installed version> <installed built>: the record of
+# an install at those values, and refuse_other_bundle against the bundle.
+run_bundle_check() { # <dir> <snippet>
+	local dir=$1 snippet=$2
+	# shellcheck disable=SC2034 # the sourced functions read the four
+	(
+		cd "$dir"
+		# shellcheck disable=SC1091
+		. ./install-functions.sh
+		state_dir=$dir/state
+		state_file=$state_dir/install.env
+		config_dir=$dir/config
+		systemd_dir=$dir/systemd
+		eval "$snippet"
+	)
+}
+
+upgrade_bundle "$work/up-newer" "newer" "2026-11-26T10:00:00+01:00"
+upgrade_bundle "$work/up-older" "older" "2026-11-24T21:45:56+01:00"
+
+write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+expect_passes "a newer bundle is taken by an install that is older" \
+	run_bundle_check "$work/up-newer" refuse_other_bundle
+write_record "$work/up-older" "c07d0ad" "2026-11-26T10:00:00+01:00"
+expect_fails "an older bundle is refused, naming both" \
+	"older than the c07d0ad this server runs" \
+	run_bundle_check "$work/up-older" refuse_other_bundle
+
+# The same bundle again is the same version, which run_upgrade says is nothing
+# to do: bundle_is_installed is what it asks.
+write_record "$work/up-newer" "newer" "2026-11-26T10:00:00+01:00"
+same=$(run_bundle_check "$work/up-newer" 'bundle_is_installed && printf same')
+if [ "$same" = same ]; then
+	report pass "the same bundle again is the same version"
+else
+	report fail "the same bundle again is the same version (got '$same')"
+fi
+
+# An install from before the version was kept takes any bundle, an older one
+# included: there is nothing to compare with.
+write_record "$work/up-older" "" ""
+expect_passes "an install record with no version takes any bundle" \
+	run_bundle_check "$work/up-older" refuse_other_bundle
+
+# A record with a version but no date is the same: an older bundle is taken.
+write_record "$work/up-older" "9a657a1" ""
+expect_passes "an install record with a version and no date takes any bundle" \
+	run_bundle_check "$work/up-older" refuse_other_bundle
+
+# --- the record before and after ------------------------------------------------
+
+record_before=$(run_bundle_check "$work/up-newer" \
+	"domain=example.test admin_email=me@example.test smtp_host=smtp.example.test smtp_port=587 \
+	 smtp_sender=Sibilla smtp_from=noreply@example.test smtp_user=resend with_test_mail=false \
+	 acme_email=me@example.test && record_install && cat \$state_dir/install.env")
+if printf '%s\n' "$record_before" | grep -qx 'VERSION=newer' &&
+	printf '%s\n' "$record_before" | grep -qx 'BUILT=2026-11-26T10:00:00+01:00'; then
+	report pass "a fresh install writes its version and its date"
+else
+	report fail "a fresh install writes its version and its date"
+	printf '%s\n' "$record_before"
+fi
+
+# An upgrade rewrites the two lines and leaves every other one as it was.
+write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+record_after=$(run_bundle_check "$work/up-newer" 'record_upgraded && cat $state_dir/install.env')
+if printf '%s\n' "$record_after" | grep -qx 'VERSION=newer' &&
+	printf '%s\n' "$record_after" | grep -qx 'BUILT=2026-11-26T10:00:00+01:00' &&
+	printf '%s\n' "$record_after" | grep -qx 'DOMAIN=example.test' &&
+	printf '%s\n' "$record_after" | grep -qx 'SMTP_USER=resend' &&
+	[ "$(printf '%s\n' "$record_after" | grep -cE '^(VERSION|BUILT)=')" -eq 2 ]; then
+	report pass "an upgrade rewrites the version and the date and nothing else"
+else
+	report fail "an upgrade rewrites the version and the date and nothing else"
+	printf '%s\n' "$record_after"
+fi
+
+# The upgrade renders the platform from the record: an install whose
+# certificates come from Let's Encrypt keeps asking for them, for the platform
+# and for every project's Ingress.
+write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+from_record=$(run_bundle_check "$work/up-newer" 'read_install_record && printf "%s %s" "$domain" "$acme_email"')
+if [ "$from_record" = "example.test me@example.test" ]; then
+	report pass "an upgrade reads the domain and the Let's Encrypt address from the record"
+else
+	report fail "an upgrade reads the domain and the Let's Encrypt address from the record (got '$from_record')"
+fi
+
+# --- the half-way rerun ---------------------------------------------------------
+
+# An upgrade marks its start and its end. A run cut half way leaves the mark, so
+# the same bundle is not taken for "already at this version" and is finished.
+write_record "$work/up-newer" "newer" "2026-11-26T10:00:00+01:00"
+half=$(run_bundle_check "$work/up-newer" \
+	'mark_upgrade_started && bundle_is_installed && upgrade_unfinished && printf unfinished')
+if [ "$half" = unfinished ]; then
+	report pass "a bundle already installed is still finished when the last upgrade did not end"
+else
+	report fail "a bundle already installed is still finished when the last upgrade did not end (got '$half')"
+fi
+done_run=$(run_bundle_check "$work/up-newer" \
+	'mark_upgrade_started && mark_upgrade_finished && { upgrade_unfinished && printf unfinished || printf finished; }')
+if [ "$done_run" = finished ]; then
+	report pass "an upgrade that ended leaves no mark"
+else
+	report fail "an upgrade that ended leaves no mark (got '$done_run')"
+fi
+
+# --- the dump -------------------------------------------------------------------
+
+# check_dump reads the whole gzipped file and its last line: a dump that stopped
+# half way, and one whose last line is missing, are both refused.
+mkdir -p "$work/dumps"
+{
+	printf -- '--\n-- PostgreSQL database dump\n--\n'
+	printf 'select 1;\n'
+	printf -- '--\n-- PostgreSQL database dump complete\n--\n'
+} | gzip -6 >"$work/dumps/whole.sql.gz"
+expect_passes "a whole dump is taken for whole" \
+	run_bundle_check "$work/up-newer" "check_dump $work/dumps/whole.sql.gz"
+
+{
+	printf -- '--\n-- PostgreSQL database dump\n--\n'
+	printf 'select 1;\n'
+} | gzip -6 >"$work/dumps/no-end.sql.gz"
+expect_fails "a dump with no end line is refused" \
+	"" \
+	run_bundle_check "$work/up-newer" "check_dump $work/dumps/no-end.sql.gz"
+
+# A dump cut in the middle of the gzip stream: the archive's own checksum is
+# what catches it.
+head -c 40 "$work/dumps/whole.sql.gz" >"$work/dumps/truncated.sql.gz"
+expect_fails "a truncated dump is refused" \
+	"" \
+	run_bundle_check "$work/up-newer" "check_dump $work/dumps/truncated.sql.gz"
+
+# --- the kept manifests ---------------------------------------------------------
+
+# A run that finishes a cut upgrade finds the dump the first run took in the
+# mark, and so does not keep the manifests again: by then they are those of a
+# platform the server may never have run.
+rm -f "$work/up-newer/state/upgrade-in-progress"
+mkdir -p "$work/up-newer/state/backups/upgrade-first"
+cp "$work/dumps/whole.sql.gz" "$work/up-newer/state/backups/upgrade-first/platform.sql.gz"
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+resumed=$(run_bundle_check "$work/up-newer" \
+	'mark_upgrade_started && dump_file=$state_dir/backups/upgrade-first/platform.sql.gz && mark_upgrade_dumped && unfinished_dump')
+if [ "$resumed" = "$work/up-newer/state/backups/upgrade-first/platform.sql.gz" ]; then
+	report pass "a rerun of a cut upgrade finds the first dump, and keeps no manifests again"
+else
+	report fail "a rerun of a cut upgrade finds the first dump, and keeps no manifests again (got '$resumed')"
+fi
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+cut_early=$(run_bundle_check "$work/up-newer" 'mark_upgrade_started && { unfinished_dump || printf none; }')
+if [ "$cut_early" = none ]; then
+	report pass "a run cut before its dump was whole starts the upgrade over"
+else
+	report fail "a run cut before its dump was whole starts the upgrade over (got '$cut_early')"
+fi
+run_bundle_check "$work/up-newer" mark_upgrade_finished
+
+# A new upgrade keeps the manifests the server runs now, not the ones an earlier
+# upgrade kept: going back is to the platform the server runs now.
+mkdir -p "$work/up-newer/state/manifests" "$work/up-newer/state/manifests.previous"
+printf 'the manifests of two upgrades ago\n' >"$work/up-newer/state/manifests.previous/platform.yaml"
+printf 'the manifests the server runs\n' >"$work/up-newer/state/manifests/platform.yaml"
+run_bundle_check "$work/up-newer" 'keep_manifests' >/dev/null
+if grep -qF 'the server runs' "$work/up-newer/state/manifests.previous/platform.yaml"; then
+	report pass "a new upgrade keeps the manifests the server runs"
+else
+	report fail "a new upgrade keeps the manifests the server runs"
+	cat "$work/up-newer/state/manifests.previous/platform.yaml" 2>/dev/null || true
+fi
+
+# --- the pins an upgrade refuses to move ----------------------------------------
+
+# fake_k3s <dir> <version> <operator image> <cert-manager image>: a k3s whose
+# version is one line and whose kubectl answers the three reads the pin check
+# makes, so the check runs with no cluster.
+fake_k3s() {
+	local dir=$1 version=$2 operator=$3 certmanager=$4
+	mkdir -p "$dir"
+	cat >"$dir/k3s" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+"--version") printf 'k3s version %s (test), go1.24\n' "$version" ;;
+"kubectl get "*)
+	case "\$*" in
+	*"control-plane=controller-manager"*) [ -z "$operator" ] || printf '%s' "$operator" ;;
+	*"cert-manager"*) [ -z "$certmanager" ] || printf '%s' "$certmanager" ;;
+	esac
+	;;
+esac
+EOF
+	chmod 0755 "$dir/k3s"
+}
+
+operator_image="ghcr.io/supabase-community/supabase-operator:v0.8.4"
+fake_k3s "$work/k3s-good" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" "$operator_image" ""
+expect_passes "the pins of a server running this bundle's k3s and operator are taken" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-good:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-other-k3s" "v1.30.1+k3s1" "$operator_image" ""
+expect_fails "an upgrade refuses to move k3s" \
+	"Upgrading k3s is not part of this" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-k3s:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-other-operator" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" \
+	"ghcr.io/supabase-community/supabase-operator:v0.9.9" ""
+expect_fails "an upgrade refuses to move the operator" \
+	"Upgrading the operator is not part of this" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-operator:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-no-operator" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" "" ""
+expect_fails "an upgrade refuses a server with no operator" \
+	"there is no operator Deployment" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-no-operator:\$PATH && check_upgrade_pins"
+
+fake_k3s "$work/k3s-other-cm" "$(sed -n 's/^K3S_VERSION=//p' "$repo/deploy/versions.env")" "$operator_image" \
+	"quay.io/jetstack/cert-manager-controller:v1.10.0"
+expect_fails "an upgrade refuses to move cert-manager" \
+	"Upgrading cert-manager is not part of this" \
+	run_bundle_check "$work/up-newer" "PATH=$work/k3s-other-cm:\$PATH && check_upgrade_pins"
+
+# --- which projects a Helm run is on --------------------------------------------
+
+# fake_db <dir> <has platform generation> <refs>: a k3s whose psql answers the
+# schema question and then the list, so moving_query runs with no cluster.
+fake_db() {
+	local dir=$1 has_platform=$2 refs=$3
+	mkdir -p "$dir"
+	cat >"$dir/k3s" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+*"app=sibilla-db"*) printf '%s' "sibilla-db-0" ;;
+*"information_schema.columns"*) printf '%s\n' "$has_platform" ;;
+*"select ref from projects"*) printf '%s\n' "$refs" ;;
+esac
+EOF
+	chmod 0755 "$dir/k3s"
+}
+
+fake_db "$work/db-new" 1 "aabbbccddeeffgghhiij"
+new_query=$(run_bundle_check "$work/up-newer" "PATH=$work/db-new:\$PATH && moving_query")
+if printf '%s' "$new_query" | grep -q 'platform_applied_revision < (select revision from platform_revision)'; then
+	report pass "a database with the platform's generation is asked about it too"
+else
+	report fail "a database with the platform's generation is asked about it too"
+	printf '%s\n' "$new_query"
+fi
+
+# A database without that column takes the statement as a syntax error, so it is
+# asked the older question instead.
+fake_db "$work/db-old" 0 "aabbbccddeeffgghhiij"
+old_query=$(run_bundle_check "$work/up-newer" "PATH=$work/db-old:\$PATH && moving_query")
+if printf '%s' "$old_query" | grep -q 'platform_applied_revision' ||
+	! printf '%s' "$old_query" | grep -q 'smtp_applied_revision < smtp_revision'; then
+	report fail "a database from before the platform's generation is asked the older question"
+	printf '%s\n' "$old_query"
+else
+	report pass "a database from before the platform's generation is asked the older question"
+fi
+
+moved=$(run_bundle_check "$work/up-newer" "PATH=$work/db-new:\$PATH && moving_projects")
+if [ "$moved" = "aabbbccddeeffgghhiij" ]; then
+	report pass "the projects a Helm run is on are read from the database"
+else
+	report fail "the projects a Helm run is on are read from the database (got '$moved')"
+fi
+
+# --- the room the images need ---------------------------------------------------
+
+# check_upgrade_space asks for three times images.tar, which the test bundle
+# makes one line long.
+printf 'images\n' >"$work/up-newer/images.tar"
+expect_passes "a server with room for the images is taken" \
+	run_bundle_check "$work/up-newer" "check_upgrade_space"
+# A bundle whose images.tar is 100 GiB sparse needs 300 GiB free, which no
+# machine this runs on has: the refusal is the same one a full server gets.
+mkdir -p "$work/up-big"
+cp -r "$work/up-newer/." "$work/up-big/"
+truncate -s 100G "$work/up-big/images.tar"
+expect_fails "a server without room for the images is refused" \
+	"free for the images" \
+	run_bundle_check "$work/up-big" "check_upgrade_space"
+
+# --- what --upgrade takes -------------------------------------------------------
+
+expect_fails "--upgrade refuses another option" \
+	"--upgrade takes no other option" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --domain example.test"
+expect_fails "--upgrade refuses a certificate to apply" \
+	"--upgrade takes no other option" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --tls-cert c.pem --tls-key k.pem"
+expect_passes "--upgrade alone is taken" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade"
+
+# These cases are about what comes after the root check, so they start with a
+# require_root that passes.
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+expect_fails "--upgrade with no install is refused" \
+	"there is no Sibilla install on this machine" \
+	run_bundle_check "$work/up-newer" 'require_root() { :; }; rm -f $state_file; run_upgrade'
+# An install record whose k3s is not ours: the marker is what says it is.
+# shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
+expect_fails "--upgrade refuses a k3s this install did not make" \
+	"was not made by this install" \
+	run_bundle_check "$work/up-newer" \
+	'require_root() { :; }; write_record "'"$work/up-newer"'" 9a657a1 2026-11-24T21:45:56+01:00; rm -f $state_dir/owned-by-sibilla-install; run_upgrade'
+
+# A plain run from another bundle says the command to upgrade instead of
+# "nothing else to do".
+write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+plain=$(run_bundle_check "$work/up-newer" 'domain=example.test; say_upgrade')
+if printf '%s\n' "$plain" | grep -qF 'sudo ./install.sh --upgrade'; then
+	report pass "a plain run from another bundle says the command to upgrade"
+else
+	report fail "a plain run from another bundle says the command to upgrade"
+	printf '%s\n' "$plain"
+fi
+# The same bundle is "nothing else to do", not the upgrade hint.
+write_record "$work/up-newer" "newer" "2026-11-26T10:00:00+01:00"
+other=$(run_bundle_check "$work/up-newer" 'bundle_is_another_version && printf another || printf same')
+if [ "$other" = same ]; then
+	report pass "a plain run from the same bundle is not the upgrade hint"
+else
+	report fail "a plain run from the same bundle is not the upgrade hint (got '$other')"
+fi
+
+# --- the breaks this suite is here to catch -------------------------------------
+
+# A dump check that takes any file for whole: the truncated one passes.
+broken=$(broken_install dump-always-whole 's|^check_dump() {$|check_dump() { return 0;|')
+broken_rc=0
+# shellcheck disable=SC1091 # the copy of the install is made by this script
+(cd "$work/up-newer" && (set +e; . "$broken/install-functions.sh"; check_dump "$work/dumps/truncated.sql.gz") >/dev/null 2>&1) || broken_rc=$?
+if [ "$broken_rc" -eq 0 ]; then
+	report pass "a dump check that takes any file for whole is caught (a truncated dump passes it)"
+else
+	report fail "a dump check that takes any file for whole is caught"
+fi
+
+# A version check that refuses nothing: an older bundle is accepted.
+broken=$(broken_install no-version-check 's|^refuse_other_bundle() {$|refuse_other_bundle() { return 0;|')
+write_record "$work/up-older" "9a657a1" "2026-11-24T21:45:56+01:00"
+broken_rc=0
+# shellcheck disable=SC1091 # the copy of the install is made by this script
+(cd "$work/up-older" && (set +e; . "$broken/install-functions.sh"; refuse_other_bundle) >/dev/null 2>&1) || broken_rc=$?
+if [ "$broken_rc" -eq 0 ]; then
+	report pass "a version check that refuses nothing is caught (an older bundle is accepted)"
+else
+	report fail "a version check that refuses nothing is caught"
+fi
+
+# A rerun that does not find the first dump: it dumps and keeps the manifests
+# again, over the ones the first run kept.
+broken=$(broken_install forgets-the-dump 's|^unfinished_dump() {$|unfinished_dump() { return 1;|')
+broken_rc=0
+# shellcheck disable=SC1091,SC2034 # the copy of the install is made by this script
+(cd "$work/up-newer" && . "$broken/install-functions.sh" && state_dir="$work/up-newer/state" &&
+	mark_upgrade_started && dump_file=$state_dir/backups/upgrade-first/platform.sql.gz && mark_upgrade_dumped &&
+	unfinished_dump >/dev/null) || broken_rc=$?
+rm -f "$work/up-newer/state/upgrade-in-progress"
+if [ "$broken_rc" -ne 0 ]; then
+	report pass "a rerun that forgets the first dump is caught (it would keep the manifests again)"
+else
+	report fail "a rerun that forgets the first dump is caught"
 fi
 
 if [ "$failures" -ne 0 ]; then

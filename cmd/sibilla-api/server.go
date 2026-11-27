@@ -37,6 +37,8 @@ type backend interface {
 	MarkAuthSettingsApplied(ctx context.Context, ref string, revision int) (store.ProjectAuthSettings, error)
 	SMTPRevisions(ctx context.Context, ref string) (int, int, error)
 	MarkSMTPSettingsApplied(ctx context.Context, ref string, revision int) error
+	PlatformRevision(ctx context.Context, ref string) (int, int, error)
+	MarkPlatformApplied(ctx context.Context, ref string, revision int) error
 	MarkProjectDeleted(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
 	ProjectsByStatus(ctx context.Context, statuses ...store.ProjectStatus) ([]store.Project, error)
 	FunctionsForProject(ctx context.Context, projectRef string) ([]store.Function, error)

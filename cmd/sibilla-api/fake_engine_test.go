@@ -107,9 +107,21 @@ type fakeEngine struct {
 	authApplyError  error
 	smtpEnsured     []string
 	smtpEnsureError error
-	onApply         func()
+	// configMaps is the order the functions main service and the settings
+	// were written in, so a test can say the ConfigMap came before the
+	// upgrade that restarts the pod mounting it.
+	configMaps []string
+	onApply    func()
 	// publicDomain is what PublicURL builds a project's address from.
 	publicDomain string
+	// generation is what PlatformGeneration answers.
+	generation string
+	// applyBlock holds every settings upgrade until it is closed, and applying
+	// counts the ones running, so a test can watch one move at a time.
+	applyBlock chan struct{}
+	applying   int
+	// calls is the order the ConfigMap write and the settings upgrade came in.
+	calls []string
 }
 
 func newFakeEngine() *fakeEngine {
@@ -130,6 +142,7 @@ func newFakeEngine() *fakeEngine {
 		types:        "export type Database = { public: { Tables: {} } }\n",
 		envoyAuth:    engine.EnvoyAuth{Username: "supabase", Password: "envoy-password-test"},
 		publicDomain: testProjectDomain,
+		generation:   "sibilla.local/sibilla-api:test@sha256:0000",
 		keys: engine.Keys{
 			PublishableKey: "sb_publishable_test",
 			SecretKey:      "sb_secret_test",
@@ -466,14 +479,34 @@ func (f *fakeEngine) EnsureSMTP(ctx context.Context, ref string) (bool, error) {
 	return false, f.smtpEnsureError
 }
 
+// WriteFunctionsMainConfigMap records that the main service was written, in the
+// order it happened next to the settings' upgrades.
+func (f *fakeEngine) WriteFunctionsMainConfigMap(ctx context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.configMaps = append(f.configMaps, ref)
+	f.calls = append(f.calls, "configmap")
+	return nil
+}
+
 // ApplySettings records the call and fails when the test asked for it.
 func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error {
 	f.mu.Lock()
 	f.authApplied = append(f.authApplied, authApplied{ref: ref, auth: auth})
+	f.calls = append(f.calls, "settings")
+	f.applying++
 	err := f.authApplyError
 	onApply := f.onApply
+	block := f.applyBlock
 	f.mu.Unlock()
-
+	defer func() {
+		f.mu.Lock()
+		f.applying--
+		f.mu.Unlock()
+	}()
+	if block != nil {
+		<-block
+	}
 	// A change landing while the engine is working is what a second PATCH is.
 	if onApply != nil {
 		onApply()
@@ -520,4 +553,12 @@ func (f *fakeEngine) authAppliedFor(ref string) []engine.AuthSettings {
 		}
 	}
 	return out
+}
+
+// platformGeneration is what the fake tells the store it is running. A test
+// changes it to say the platform moved.
+func (f *fakeEngine) PlatformGeneration() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.generation
 }

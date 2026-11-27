@@ -60,9 +60,32 @@ systemd_dir=/etc/systemd/system
 api_image="sibilla.local/sibilla-api:$SIBILLA_BUNDLE_VERSION"
 router_image="sibilla.local/sibilla-router:$SIBILLA_BUNDLE_VERSION"
 console_image="sibilla.local/sibilla-console:$SIBILLA_BUNDLE_VERSION"
+# The commit's own date, from bundle.env. A bundle or an install record without
+# one is from before the date was kept, and either side without one takes the
+# other.
+# shellcheck disable=SC2154 # SIBILLA_BUNDLE_BUILT comes from bundle.env
+bundle_built=${SIBILLA_BUNDLE_BUILT:-}
 mailpit_image=""
 api_url=""
 console_url=""
+
+# What an upgrade keeps and where: the manifests the server runs, and a dump of
+# the platform database for the case where a migration did not leave the version
+# before it working (decision 0022). They are built from state_dir when they are
+# used, not here, so a test that moves state_dir moves them too.
+manifests_dir() { printf '%s/manifests' "$state_dir"; }
+manifests_kept() { printf '%s/manifests.previous' "$state_dir"; }
+backups_dir() { printf '%s/backups' "$state_dir"; }
+backups_kept=5
+# How long an upgrade waits for the projects to settle, and for the new platform
+# to come up, before it gives up.
+settle_timeout=600
+platform_timeout=600
+upgrade=false
+# Set by the upgrade: where the dump is, and the projects it moved and left.
+dump_file=""
+projects_moved=""
+projects_left=""
 
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
@@ -71,11 +94,16 @@ step() { printf '\n==> %s\n' "$*"; }
 usage() {
 	cat <<'EOF'
 usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
+       sudo ./install.sh --upgrade
 
   --domain <d>          the domain projects live under: a project is
                         <ref>.<d>, the API api.<d>, the console console.<d>
   --admin-email <e>     the first user, and the address the admin password
                         belongs to
+  --upgrade             move the install on this server to the bundle this
+                        script is in, and its projects with it. It takes no
+                        other option: everything it needs is in the install
+                        record and in the cluster
   --with-test-mail      install Mailpit at mail.<domain> and send every
                         project's mail there (test installs only)
   --smtp-host <h>       the SMTP server a project's auth sends mail through
@@ -120,10 +148,18 @@ parse_args() {
 		--tls-cert) tls_cert=${2:-}; shift 2 || die "--tls-cert needs a value" ;;
 		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
 		--fix-firewall) fix_firewall=true; shift ;;
+		--upgrade) upgrade=true; shift ;;
 		-h | --help) usage; exit 0 ;;
 		*) usage >&2; die "unknown argument: $1" ;;
 		esac
 	done
+	if [ "$upgrade" = true ]; then
+		[ $# -eq 0 ] || die "--upgrade takes no other option"
+		[ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
+			[ -z "$acme_email" ] && [ -z "$smtp_user" ] && [ "$with_test_mail" = false ] &&
+			[ "$fix_firewall" = false ] || die "--upgrade takes no other option"
+		return 0
+	fi
 	[ -n "$domain" ] || { usage >&2; die "--domain is required"; }
 	[ -n "$admin_email" ] || { usage >&2; die "--admin-email is required"; }
 	[[ "$domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
@@ -930,8 +966,458 @@ bootstrap_admin() {
 	fi
 }
 
+# --- upgrading an install -------------------------------------------------------
+
+# refuse_other_bundle refuses a bundle older than the one this install was made
+# or last upgraded with. A bundle whose date is the same as the installed one is
+# the same version, and the caller says so.
+refuse_other_bundle() {
+	local installed_version installed_built built_at installed_at
+	installed_version=$(state_value VERSION)
+	installed_built=$(state_value BUILT)
+	# An install from before the version was kept takes any bundle, and so does
+	# one whose record has no date; a bundle that names no date is taken as it
+	# is.
+	[ -n "$installed_built" ] && [ -n "$bundle_built" ] || return 0
+	[ "$bundle_built" != "$installed_built" ] || return 0
+	built_at=$(date -d "$bundle_built" +%s 2>/dev/null) || built_at=0
+	installed_at=$(date -d "$installed_built" +%s 2>/dev/null) || installed_at=0
+	[ "$built_at" -lt "$installed_at" ] || return 0
+	die "this bundle is from $(date -d "$bundle_built" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '%s' "$bundle_built"), older than the $installed_version this server runs (from $(date -d "$installed_built" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '%s' "$installed_built")). An upgrade goes forward only: get a newer bundle."
+}
+
+# bundle_is_installed says whether this bundle is the one the server runs.
+bundle_is_installed() {
+	[ -n "$bundle_built" ] && [ "$(state_value BUILT)" = "$bundle_built" ]
+}
+
+# bundle_is_another_version says whether this bundle is a different one from the
+# install's, which is what a plain run from it has to point at.
+bundle_is_another_version() {
+	[ -n "$bundle_built" ] && [ "$bundle_built" != "$(state_value BUILT)" ]
+}
+
+# say_upgrade prints the command that moves the install to this bundle.
+say_upgrade() {
+	printf 'Sibilla is installed for %s with these arguments, from %s. This bundle is %s: to move the install to it, run\n' \
+		"$domain" "$(state_value VERSION)" "$SIBILLA_BUNDLE_VERSION"
+	printf '  sudo ./install.sh --upgrade\n'
+	printf 'It takes no other option: the arguments, the certificate and the mail credentials are in the install record and in the cluster.\n'
+}
+
+# An upgrade marks its start and its end, so a run cut half way (the connection,
+# a reboot) is known and finished by running it again. The mark also names the
+# dump taken before it, which a second run keeps pointing at.
+upgrade_marker() { printf '%s/upgrade-in-progress' "$state_dir"; }
+
+upgrade_unfinished() { [ -f "$(upgrade_marker)" ]; }
+
+mark_upgrade_started() {
+	mkdir -p "$state_dir"
+	printf '%s %s\n' "${SIBILLA_BUNDLE_VERSION:-}" "$bundle_built" >"$(upgrade_marker)"
+	chmod 600 "$(upgrade_marker)"
+}
+
+# mark_upgrade_dumped records the dump in the mark, once it is whole.
+mark_upgrade_dumped() {
+	printf 'DUMP=%s\n' "$dump_file" >>"$(upgrade_marker)"
+}
+
+# unfinished_dump prints the dump an upgrade that did not end took, if it got
+# that far and the file is still there.
+unfinished_dump() {
+	local file
+	upgrade_unfinished || return 1
+	file=$(sed -n 's/^DUMP=//p' "$(upgrade_marker)" | tail -1)
+	[ -n "$file" ] && [ -f "$file" ] || return 1
+	printf '%s' "$file"
+}
+
+mark_upgrade_finished() { rm -f "$(upgrade_marker)"; }
+
+# check_upgrade_space refuses a server without room for the images the bundle
+# carries: containerd keeps the running ones while it unpacks the new ones.
+check_upgrade_space() {
+	local need free
+	need=$(stat -c '%s' "$bundle/images.tar") || die "cannot read $bundle/images.tar"
+	need=$((need * 3))
+	free=$(df -B1 --output=avail "$state_dir" | tail -1 | tr -d ' ')
+	if [ "$free" -lt "$need" ]; then
+		die "the upgrade needs $((need / 1024 / 1024)) MiB free for the images and $state_dir has $((free / 1024 / 1024)) MiB"
+	fi
+	note "$((free / 1024 / 1024)) MiB free, and $((need / 1024 / 1024)) MiB needed for the images"
+}
+
+# check_upgrade_pins refuses a bundle whose k3s, operator chart or cert-manager
+# differ from the installed ones: moving those restarts every project's
+# services, which is another task (decision 0022).
+check_upgrade_pins() {
+	local installed_k3s installed_operator installed_cert_manager
+	installed_k3s=$(k3s --version 2>/dev/null | head -1 | awk '{ print $3 }') ||
+		die "cannot read the version of the installed k3s"
+	[ "$installed_k3s" = "$K3S_VERSION" ] ||
+		die "this bundle carries k3s $K3S_VERSION and this server runs $installed_k3s. Upgrading k3s is not part of this: install a bundle of the same k3s."
+	# The chart names its Deployment <release>-controller-manager and labels it
+	# control-plane, so the label is what finds it whatever the release is called.
+	installed_operator=$(k3s kubectl get deployment -n "$operator_namespace" \
+		-l control-plane=controller-manager -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null) ||
+		die "cannot read the installed operator"
+	[ -n "$installed_operator" ] ||
+		die "there is no operator Deployment in $operator_namespace: the operator chart of this bundle is not installed here"
+	case "$installed_operator" in
+	*"$CHART_VERSION"*) ;;
+	*) die "this bundle carries the operator chart $CHART_VERSION and this server runs $installed_operator. Upgrading the operator is not part of this." ;;
+	esac
+	# cert-manager is installed only by an install that gets its certificates
+	# from Let's Encrypt.
+	installed_cert_manager=$(k3s kubectl get deployment -n cert-manager cert-manager \
+		-o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)
+	if [ -n "$installed_cert_manager" ]; then
+		case "$installed_cert_manager" in
+		*"$CERT_MANAGER_CHART_VERSION"*) ;;
+		*) die "this bundle carries cert-manager $CERT_MANAGER_CHART_VERSION and this server runs $installed_cert_manager. Upgrading cert-manager is not part of this." ;;
+		esac
+	fi
+	note "k3s $K3S_VERSION, the operator chart $CHART_VERSION and cert-manager are the installed ones"
+}
+
+# moving_projects prints the ref of every project a Helm run is on or is about to
+# start. It reads the platform database, not the API: an upgrade of an install
+# older than this script has to work too, and that API has no such command.
+moving_projects() {
+	k3s kubectl exec -n "$namespace" "$(db_pod)" -- psql -U sibilla -d sibilla -tAc "$(moving_query)" 2>/dev/null ||
+		die "cannot read which projects are moving"
+}
+
+# db_pod is the name of the platform database's pod.
+db_pod() {
+	local pod
+	pod=$(k3s kubectl get pod -n "$namespace" -l app=sibilla-db -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+	[ -n "$pod" ] || die "there is no platform database pod in $namespace"
+	printf '%s' "$pod"
+}
+
+# moving_query is the statement behind moving_projects. The platform's own
+# generation is a column of a newer schema, so a database that does not have it
+# yet is asked the older question: the projects a Helm run is on.
+moving_query() {
+	local has_platform
+	has_platform=$(k3s kubectl exec -n "$namespace" "$(db_pod)" -- psql -U sibilla -d sibilla -tAc \
+		"select count(*) from information_schema.columns where table_name = 'projects' and column_name = 'platform_applied_revision'" \
+		2>/dev/null) || die "cannot read the schema of the platform database"
+	if [ "${has_platform:-0}" != 0 ]; then
+		printf "select ref from projects where status in ('creating', 'deleting', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision or platform_applied_revision < (select revision from platform_revision))) order by ref"
+	else
+		printf "select ref from projects where status in ('creating', 'deleting', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision)) order by ref"
+	fi
+}
+
+# wait_projects_settled waits for no project to be in a Helm run: one coming up,
+# going away, or behind on something the platform sets. Replacing the API under
+# one of those leaves its release pending, which the next settings change then
+# has to roll back.
+wait_projects_settled() {
+	local moving waited=0
+	while :; do
+		moving=$(moving_projects)
+		[ -z "$moving" ] && return 0
+		if [ "$waited" -ge "$settle_timeout" ]; then
+			# shellcheck disable=SC2086 # the refs are split on purpose
+			die "these projects were still moving after $((settle_timeout / 60)) minutes, so nothing was changed: $(printf '%s ' $moving)"
+		fi
+		# shellcheck disable=SC2086 # the refs are split on purpose
+		[ "$waited" -eq 0 ] && note "waiting for the projects to settle: $(printf '%s ' $moving)"
+		sleep 10
+		waited=$((waited + 10))
+	done
+}
+
+# dump_database writes the platform database to the backups directory, gzipped
+# and readable by root alone, and checks it is whole before the upgrade goes on.
+dump_database() {
+	local pod dir file
+	pod=$(db_pod)
+	# A directory nobody else may enter, and a file nobody else may read: a dump
+	# holds every key, every function's source and every site's bytes.
+	mkdir -p "$(backups_dir)"
+	chmod 0700 "$(backups_dir)"
+	dir=$(mktemp -d "$(backups_dir)/upgrade-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") ||
+		die "cannot make a directory in $(backups_dir)"
+	chmod 0700 "$dir"
+	file="$dir/platform.sql.gz"
+	(umask 077 && k3s kubectl exec -n "$namespace" "$pod" -- \
+		pg_dump --username=sibilla --dbname=sibilla | gzip -6 >"$file") ||
+		die "the dump of the platform database failed"
+	chmod 0600 "$file"
+	check_dump "$file" || die "the dump in $dir is not whole: nothing was changed"
+	note "the platform database is dumped in $file ($(du -h "$file" | cut -f1))"
+	dump_file=$file
+	prune_dumps
+}
+
+# check_dump reads the whole gzipped dump and looks for the line pg_dump ends
+# with. gzip's own checksum catches a copy that stopped half way; the line
+# catches a dump that was cut before it was written. The line is not the last
+# one: pg_dump 17.6 and later follow it with a \unrestrict line.
+check_dump() {
+	local file=$1
+	gzip -t "$file" 2>/dev/null || return 1
+	gzip -dc "$file" 2>/dev/null | grep -q '^-- PostgreSQL database dump complete$'
+}
+
+# prune_dumps keeps the last backups_kept dumps and removes the older ones.
+prune_dumps() {
+	local kept
+	kept=$(find "$(backups_dir)" -mindepth 1 -maxdepth 1 -type d -name 'upgrade-*' -printf '%f\n' | sort | tail -n +$((backups_kept + 1)))
+	[ -z "$kept" ] && return 0
+	local name dir
+	dir=$(backups_dir)
+	for name in $kept; do rm -rf "${dir:?}/$name"; done
+}
+
+# keep_manifests copies the manifests the server is running, so going back is
+# applying them again. It runs once per upgrade, before anything is applied: a
+# run that finishes a cut one must not call it, since by then the manifests are
+# those of a platform the server may never have run.
+keep_manifests() {
+	[ -d "$(manifests_dir)" ] || die "the manifests this install applied are not in $(manifests_dir)"
+	rm -rf "$(manifests_kept)"
+	cp -a "$(manifests_dir)" "$(manifests_kept)" || die "cannot keep the manifests in $(manifests_kept)"
+	note "the manifests this server runs are kept in $(manifests_kept)"
+}
+
+# go_back applies the kept manifests again, after a platform that did not come
+# up, and fails saying what was put back and where the dump is.
+go_back() {
+	printf 'install: the new platform did not come up: %s\n' "$1" >&2
+	if [ ! -d "$(manifests_kept)" ]; then
+		printf 'install: there are no kept manifests to put back. The dump of the platform database is in %s\n' "$dump_file" >&2
+		exit 1
+	fi
+	printf 'install: putting back the manifests this server ran before the upgrade\n' >&2
+	local file
+	for file in platform.yaml mailpit.yaml; do
+		[ -f "$(manifests_kept)/$file" ] || continue
+		k3s kubectl apply -f "$(manifests_kept)/$file" >/dev/null ||
+			printf 'install: cannot apply %s\n' "$(manifests_kept)/$file" >&2
+	done
+	k3s kubectl rollout status deployment/sibilla-api -n "$namespace" --timeout=300s >/dev/null 2>&1 ||
+		printf 'install: the API did not come back either: k3s kubectl get pods -n %s\n' "$namespace" >&2
+	printf 'install: the platform is back on the images and the manifests it ran before this upgrade\n' >&2
+	printf 'install: its database schema is not back: a migration has to leave the version before it working\n' >&2
+	printf 'install: the dump from before the upgrade is in %s\n' "$dump_file" >&2
+	printf 'install: why the new one did not come up: k3s kubectl get pods -n %s; k3s kubectl logs -n %s deploy/sibilla-api\n' \
+		"$namespace" "$namespace" >&2
+	exit 1
+}
+
+# wait_projects_moved waits for the projects to reach the platform the upgrade
+# applied, and records the ones still behind for the summary.
+wait_projects_moved() {
+	local left waited=0 total
+	total=$(k3s kubectl exec -n "$namespace" "$(db_pod)" -- \
+		psql -U sibilla -d sibilla -tAc "select count(*) from projects where status = 'healthy'" 2>/dev/null || printf 0)
+	note "waiting for $total project(s) to move to this platform, one at a time"
+	while :; do
+		left=$(moving_projects 2>/dev/null || true)
+		if [ -z "$left" ]; then
+			projects_moved=$total
+			return 0
+		fi
+		if [ "$waited" -ge "$platform_timeout" ]; then
+			# shellcheck disable=SC2086 # the refs are split on purpose
+			projects_left=$(printf '%s ' $left)
+			projects_moved=$((total - $(printf '%s\n' "$left" | grep -c .)))
+			return 0
+		fi
+		sleep 10
+		waited=$((waited + 10))
+	done
+}
+
+print_upgrade_summary() {
+	printf '\nSibilla is upgraded.\n'
+	printf '  from:     %s\n' "$installed_version"
+	printf '  to:       %s\n' "$SIBILLA_BUNDLE_VERSION"
+	if [ -n "${projects_moved:-}" ]; then
+		printf '  projects moved: %s\n' "$projects_moved"
+	else
+		printf '  projects moved: none\n'
+	fi
+	if [ -n "${projects_left:-}" ]; then
+		printf '  still to move: %s (the platform tries them again every five minutes)\n' "$projects_left"
+		printf '  why one is behind: k3s kubectl logs -n %s deploy/sibilla-api | grep <ref>\n' "$namespace"
+	fi
+	printf '  the dump from before this upgrade: %s\n' "${dump_file:-none, the upgrade had nothing to do}"
+	printf '  console: %s\n' "$console_url"
+}
+
+# run_upgrade moves this server to the bundle this script is in. Everything it
+# needs is in the install record and in the cluster: it takes no option.
+run_upgrade() {
+	local installed_version
+	[ -f "$state_file" ] ||
+		die "there is no Sibilla install on this machine: run the install with --domain and --admin-email"
+	require_root
+	require_arch
+	verify_bundle
+	# A k3s this install did not make is somebody else's, and so is a record
+	# without the marker that says the k3s is ours.
+	[ -f "$owned_marker" ] ||
+		die "the k3s on this machine was not made by this install: there is nothing here to upgrade"
+	refuse_other_bundle
+	if [ "$(state_value BUILT)" = "$bundle_built" ] && [ -n "$bundle_built" ] && ! upgrade_unfinished; then
+		printf 'Sibilla on this server is already at %s: nothing to do.\n' "${SIBILLA_BUNDLE_VERSION}"
+		return 0
+	fi
+
+	read_install_record
+	installed_version=$(state_value VERSION)
+	[ -n "$installed_version" ] || installed_version="before versions were kept"
+
+	check_upgrade_pins
+	check_upgrade_space
+	wait_projects_settled
+	if dump_file=$(unfinished_dump); then
+		note "finishing the upgrade that did not end, whose dump is $dump_file"
+	else
+		mark_upgrade_started
+		keep_manifests
+		dump_database
+		mark_upgrade_dumped
+	fi
+
+	step "importing the images of $SIBILLA_BUNDLE_VERSION"
+	import_images
+	apply_https_manifests
+	step "moving the platform to $SIBILLA_BUNDLE_VERSION"
+	apply_platform_manifests
+	if ! wait_platform_available; then
+		go_back "a Deployment did not become available within $((platform_timeout / 60)) minutes"
+	fi
+	record_upgraded
+	mark_upgrade_finished
+	wait_projects_moved
+	print_upgrade_summary
+}
+
+# read_install_record sets what a fresh install takes as arguments from the
+# install record, so the upgrade renders the platform the install did.
+read_install_record() {
+	local tls
+	domain=$(state_value DOMAIN)
+	admin_email=$(state_value ADMIN_EMAIL)
+	smtp_host=$(state_value SMTP_HOST)
+	smtp_port=$(state_value SMTP_PORT)
+	smtp_sender=$(state_value SMTP_SENDER)
+	smtp_from=$(state_value SMTP_FROM)
+	smtp_user=$(state_value SMTP_USER)
+	with_test_mail=$(state_value TEST_MAIL)
+	tls=$(state_value TLS)
+	case "$tls" in
+	acme:*) acme_email=${tls#acme:} ;;
+	*) acme_email="" ;;
+	esac
+	api_url="https://api.$domain"
+	console_url="https://console.$domain"
+	# shellcheck disable=SC2153 # MAILPIT_IMAGE is the pin, mailpit_image the value
+	if [ "$with_test_mail" = true ]; then
+		mailpit_image=$MAILPIT_IMAGE
+	fi
+	[ -n "$domain" ] || die "the install record in $state_file has no DOMAIN"
+}
+
+# apply_https_manifests applies the HTTPS manifests of this bundle again. The
+# domain and the certificate choice are the record's and do not change, and the
+# certificate itself is in the cluster already: an upgrade never asks for the
+# operator's files, and never reinstalls cert-manager.
+apply_https_manifests() {
+	mkdir -p "$(manifests_dir)"
+	if [ -n "$acme_email" ]; then
+		render_manifest "$bundle/deploy/letsencrypt.yaml" "$(manifests_dir)/letsencrypt.yaml" \
+			"ACME_EMAIL=$acme_email" || die "cannot render the Let's Encrypt issuer"
+		render_https "$bundle" "$(manifests_dir)" "$domain" letsencrypt "$(platform_hosts)" ||
+			die "cannot render the HTTPS manifests"
+		k3s kubectl apply -f "$(manifests_dir)/letsencrypt.yaml" -f "$(manifests_dir)/https.yaml" \
+			-f "$(manifests_dir)/https-certificate.yaml" >/dev/null ||
+			die "cannot apply the HTTPS manifests"
+	else
+		render_https "$bundle" "$(manifests_dir)" "$domain" "" "" ||
+			die "cannot render the HTTPS manifests"
+		k3s kubectl apply -f "$(manifests_dir)/https.yaml" >/dev/null ||
+			die "cannot apply the HTTPS manifests"
+	fi
+}
+
+# platform_hosts is the hosts the platform's own certificate covers.
+platform_hosts() {
+	local hosts="api.$domain, console.$domain"
+	[ "$with_test_mail" = true ] && hosts="$hosts, mail.$domain"
+	printf '%s' "$hosts"
+}
+
+# apply_platform_manifests renders and applies the platform of this bundle with
+# the settings the install record keeps, and the certificate the server already
+# has. It is the same rendering a fresh install does, with the two differences a
+# running platform has: the certificate is the cluster's, and the mail
+# credentials are the Secret's.
+apply_platform_manifests() {
+	render_platform "$bundle" "$(manifests_dir)" \
+		"DOMAIN=$domain" \
+		"PUBLIC_URL_PORT=" \
+		"TLS_ISSUER=$([ -n "$acme_email" ] && printf letsencrypt)" \
+		"CONSOLE_URL=https://console.$domain" \
+		"API_URL=http://sibilla-api.$namespace.svc" \
+		"SMTP_HOST=$smtp_host" \
+		"SMTP_PORT=$smtp_port" \
+		"SMTP_SENDER=$smtp_sender" \
+		"SMTP_FROM=$smtp_from" \
+		"SMTP_CREDENTIALS_DIR=$(installed_smtp_credentials_dir)" \
+		"IMAGE_PULL_POLICY=IfNotPresent" \
+		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
+		"API_IMAGE=$api_image" \
+		"ROUTER_IMAGE=$router_image" \
+		"CONSOLE_IMAGE=$console_image" \
+		"MAILPIT_IMAGE=$mailpit_image" ||
+		die "cannot render the platform manifests"
+	k3s kubectl apply -f "$(manifests_dir)/platform.yaml" >/dev/null ||
+		die "cannot apply the platform manifest"
+	if [ "$with_test_mail" = true ] && [ -f "$(manifests_dir)/mailpit.yaml" ]; then
+		k3s kubectl apply -f "$(manifests_dir)/mailpit.yaml" >/dev/null ||
+			die "cannot apply the Mailpit manifest"
+	fi
+}
+
+# installed_smtp_credentials_dir is where the API reads the mail credentials
+# from, as the cluster has it: the Secret's mount when the Secret is there, and
+# empty when the platform sends mail with none.
+installed_smtp_credentials_dir() {
+	if k3s kubectl get secret -n "$namespace" sibilla-smtp >/dev/null 2>&1; then
+		printf /etc/sibilla-smtp
+	fi
+}
+
+# wait_platform_available waits for every Deployment of the platform, and says
+# whether they all became available.
+wait_platform_available() {
+	local name
+	for name in sibilla-api sibilla-console sibilla-router sibilla-sites; do
+		k3s kubectl rollout status "deployment/$name" -n "$namespace" --timeout="${platform_timeout}s" >/dev/null ||
+			return 1
+	done
+	if [ "$with_test_mail" = true ]; then
+		k3s kubectl rollout status deployment/mailpit -n "$namespace" --timeout="${platform_timeout}s" >/dev/null ||
+			return 1
+	fi
+	wait_api_ready >/dev/null 2>&1 || return 1
+	return 0
+}
+
 # --- the install ----------------------------------------------------------------
 
+# record_install writes what a later run needs to know about this one: the
+# arguments it was installed with, and the version and the date of the bundle it
+# was installed from, which is what an upgrade compares against.
 record_install() {
 	mkdir -p "$state_dir"
 	{
@@ -945,8 +1431,24 @@ record_install() {
 		printf 'SMTP_USER=%s\n' "$smtp_user"
 		printf 'TEST_MAIL=%s\n' "$with_test_mail"
 		printf 'TLS=%s\n' "$(tls_source)"
+		printf 'VERSION=%s\n' "${SIBILLA_BUNDLE_VERSION:-}"
+		printf 'BUILT=%s\n' "$bundle_built"
 	} >"$state_file"
 	chmod 600 "$state_file"
+}
+
+# record_upgraded rewrites the record with the version and the date of the
+# bundle this upgrade came from, and leaves every other line as it was.
+record_upgraded() {
+	local kept
+	kept=$(grep -vE '^(VERSION|BUILT)=' "$state_file" || true)
+	{
+		printf '%s\n' "$kept"
+		printf 'VERSION=%s\n' "$SIBILLA_BUNDLE_VERSION"
+		printf 'BUILT=%s\n' "$bundle_built"
+	} >"$state_file.new"
+	chmod 600 "$state_file.new"
+	mv -f "$state_file.new" "$state_file"
 }
 
 print_summary() {
@@ -970,6 +1472,10 @@ print_summary() {
 
 main() {
 	parse_args "$@"
+	if [ "$upgrade" = true ]; then
+		run_upgrade
+		return 0
+	fi
 	require_root
 	require_arch
 	verify_bundle
@@ -997,6 +1503,8 @@ main() {
 			ensure_smtp_secret
 			restart_api
 			note "mail credentials replaced: every project's auth restarts with them within a minute"
+		elif bundle_is_another_version; then
+			say_upgrade
 		else
 			printf 'Sibilla is already installed for %s with these arguments: nothing else to do.\n' "$domain"
 		fi
