@@ -33,8 +33,8 @@ singleDatabase:
         # Postgres loads a root-owned key (a Secret volume's) only at 0640 or less.
         fsGroup: 101
 {{- if .Backups}}
-        # A recursive group change would leave a restored PGDATA group-writable,
-        # which Postgres refuses; the volume's root already has the group.
+        # A recursive group change makes a restored PGDATA group-writable, which
+        # Postgres refuses; a restore gives the volume's root the group first.
         fsGroupChangePolicy: OnRootMismatch
 {{- end}}
 {{- if .Backups}}

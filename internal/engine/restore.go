@@ -231,6 +231,12 @@ func (e *Engine) restorePod(ref, name string) *corev1.Pod {
 			Volumes: []corev1.Volume{{Name: "settings", VolumeSource: corev1.VolumeSource{
 				Secret: &corev1.SecretVolumeSource{SecretName: restoreSecretName, DefaultMode: ptr.To(int32(0o444))},
 			}}},
+			// The empty volume's root gets the project pod's group now, so that
+			// pod finds it matching and never walks the restored files.
+			SecurityContext: &corev1.PodSecurityContext{
+				FSGroup:             ptr.To(int64(backup.PostgresGID)),
+				FSGroupChangePolicy: ptr.To(corev1.FSGroupChangeOnRootMismatch),
+			},
 		},
 	}
 }
