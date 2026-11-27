@@ -35,6 +35,10 @@ func domainsEngine(t *testing.T, objects ...runtime.Object) *Engine {
 	return engine
 }
 
+func want(domains []Domain) func(context.Context) ([]Domain, error) {
+	return func(context.Context) ([]Domain, error) { return domains, nil }
+}
+
 func domainIngresses(t *testing.T, e *Engine) map[string]networkingv1.Ingress {
 	t.Helper()
 	list, err := e.clientset.NetworkingV1().Ingresses(domainsNamespace).List(context.Background(), metav1.ListOptions{})
@@ -90,7 +94,7 @@ func TestSyncDomainsCreatesPutsBackAndRemoves(t *testing.T) {
 	e := domainsEngine(t)
 	const first, second = "abcdefghijklmnopqrst", "bbbbbbbbbbbbbbbbbbbb"
 
-	if err := e.SyncDomains(ctx, []Domain{{"app.example.com", first}, {"www.example.org", first}}); err != nil {
+	if err := e.SyncDomains(ctx, want([]Domain{{"app.example.com", first}, {"www.example.org", first}})); err != nil {
 		t.Fatalf("SyncDomains: %v", err)
 	}
 	if got := domainIngresses(t, e); len(got) != 2 {
@@ -106,7 +110,7 @@ func TestSyncDomainsCreatesPutsBackAndRemoves(t *testing.T) {
 	if err := e.clientset.NetworkingV1().Ingresses(domainsNamespace).Delete(ctx, DomainObjectName("www.example.org"), metav1.DeleteOptions{}); err != nil {
 		t.Fatalf("delete the Ingress: %v", err)
 	}
-	if err := e.SyncDomains(ctx, []Domain{{"app.example.com", second}, {"www.example.org", first}}); err != nil {
+	if err := e.SyncDomains(ctx, want([]Domain{{"app.example.com", second}, {"www.example.org", first}})); err != nil {
 		t.Fatalf("SyncDomains again: %v", err)
 	}
 	got := domainIngresses(t, e)
@@ -120,7 +124,7 @@ func TestSyncDomainsCreatesPutsBackAndRemoves(t *testing.T) {
 		t.Errorf("the moved host belongs to %q, want %q", owner, second)
 	}
 
-	if err := e.SyncDomains(ctx, []Domain{{"www.example.org", first}}); err != nil {
+	if err := e.SyncDomains(ctx, want([]Domain{{"www.example.org", first}})); err != nil {
 		t.Fatalf("SyncDomains with one: %v", err)
 	}
 	got = domainIngresses(t, e)
@@ -138,7 +142,7 @@ func TestSyncDomainsLeavesOtherIngressesAlone(t *testing.T) {
 	if _, err := e.clientset.NetworkingV1().Ingresses(domainsNamespace).Create(ctx, other, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create the platform's Ingress: %v", err)
 	}
-	if err := e.SyncDomains(ctx, nil); err != nil {
+	if err := e.SyncDomains(ctx, want(nil)); err != nil {
 		t.Fatalf("SyncDomains: %v", err)
 	}
 	if _, err := e.clientset.NetworkingV1().Ingresses(domainsNamespace).Get(ctx, "sibilla-sites", metav1.GetOptions{}); err != nil {
@@ -149,7 +153,7 @@ func TestSyncDomainsLeavesOtherIngressesAlone(t *testing.T) {
 func TestSyncDomainsNeedsAnIssuer(t *testing.T) {
 	e := domainsEngine(t)
 	e.config.TLSIssuer = ""
-	if err := e.SyncDomains(context.Background(), nil); !errors.Is(err, ErrNoIssuer) {
+	if err := e.SyncDomains(context.Background(), want(nil)); !errors.Is(err, ErrNoIssuer) {
 		t.Errorf("SyncDomains without an issuer = %v, want ErrNoIssuer", err)
 	}
 	if _, err := e.DomainStates(context.Background(), nil); !errors.Is(err, ErrNoIssuer) {

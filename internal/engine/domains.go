@@ -111,12 +111,19 @@ func (e *Engine) domainIngress(d Domain) *networkingv1.Ingress {
 	}
 }
 
-// SyncDomains makes the domain Ingresses exactly the ones want names: a missing
-// one is created, one that differs is put back, and one nobody wants goes. It
-// tries every domain and answers the first error.
-func (e *Engine) SyncDomains(ctx context.Context, want []Domain) error {
+// SyncDomains makes the domain Ingresses exactly the ones wanted answers: a
+// missing one is created, one that differs is put back, and one nobody wants
+// goes. wanted is read under a lock, so two syncs never undo each other's
+// newest domain. It tries every domain and answers the first error.
+func (e *Engine) SyncDomains(ctx context.Context, wanted func(context.Context) ([]Domain, error)) error {
 	if !e.CustomDomains() {
 		return ErrNoIssuer
+	}
+	e.domainsMu.Lock()
+	defer e.domainsMu.Unlock()
+	want, err := wanted(ctx)
+	if err != nil {
+		return err
 	}
 	ingresses := e.clientset.NetworkingV1().Ingresses(e.config.ServiceAccountNamespace)
 	existing, err := ingresses.List(ctx, metav1.ListOptions{LabelSelector: DomainLabel + "=true"})
@@ -134,10 +141,10 @@ func (e *Engine) SyncDomains(ctx context.Context, want []Domain) error {
 			first = err
 		}
 	}
-	wanted := make(map[string]bool, len(want))
+	keepNames := make(map[string]bool, len(want))
 	for _, domain := range want {
 		desired := e.domainIngress(domain)
-		wanted[desired.Name] = true
+		keepNames[desired.Name] = true
 		current, found := have[desired.Name]
 		switch {
 		case !found:
@@ -153,7 +160,7 @@ func (e *Engine) SyncDomains(ctx context.Context, want []Domain) error {
 		}
 	}
 	for name := range have {
-		if wanted[name] {
+		if keepNames[name] {
 			continue
 		}
 		if err := ingresses.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {

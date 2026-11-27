@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -105,6 +106,8 @@ type Engine struct {
 	clientset  kubernetes.Interface
 	dynamic    dynamic.Interface
 	installTTL time.Duration
+	// domainsMu keeps one SyncDomains at a time.
+	domainsMu sync.Mutex
 }
 
 // New builds an engine from config and the pinned versions. It reads the
