@@ -526,6 +526,7 @@ test('the delete is here, with the dialog where the name is typed', async () => 
 	// The delete is on this page only: the overview has no second place for it.
 	await page.click('.menu-entry:has-text("Overview")')
 	await page.waitForURL(new RegExp(`/projects/${projectRef}$`), { timeout: 30_000 })
+	await page.waitForSelector('h1:has-text("settings")', { state: 'detached', timeout: 30_000 })
 	await page.waitForSelector('h1')
 	assert.equal((await page.textContent('body'))?.includes(`Delete ${projectName}`), false, 'the overview still offers the delete')
 })
