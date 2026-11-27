@@ -43,6 +43,7 @@ const allTestFiles = [
 	'test/domains.test.ts',
 	'test/studio-frame.test.ts',
 	'test/realtime.test.ts',
+	'test/backups.test.ts',
 	// Last: the first changes the project's sign-in addresses, the second makes projects of its own.
 	'test/console-settings.test.ts',
 	'test/console-exit.test.ts',
