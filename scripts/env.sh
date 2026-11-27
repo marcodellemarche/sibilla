@@ -16,6 +16,10 @@ host_pg_port=5432
 domain="sibilla.localhost"
 registry_name="sibilla-dev-registry"
 registry_port=12345
+host_api_port=16443
+# Every port is bound to loopback: Docker publishes past the host firewall, and
+# the registry takes pushes without a password.
+host_ip=127.0.0.1
 api_image="localhost:$registry_port/sibilla-api:dev"
 router_image="localhost:$registry_port/sibilla-router:dev"
 console_image="localhost:$registry_port/sibilla-console:dev"
@@ -255,7 +259,7 @@ create_registry() {
 			die "port $registry_port is taken; the API image registry needs it. What listens: $(ss -ltnp "sport = :$registry_port" 2>/dev/null | tail -1)"
 	fi
 	note "creating registry $registry_name on port $registry_port"
-	"$k3d" registry create "$registry_name" -p "$registry_port" >/dev/null || die "cannot create the registry"
+	"$k3d" registry create "$registry_name" -p "$host_ip:$registry_port" >/dev/null || die "cannot create the registry"
 }
 
 # A kubeconfig path that does not exist yet makes kubectl slow: write it
@@ -273,9 +277,10 @@ create_cluster() {
 	# from it; its host port is fixed, so both addresses are stable.
 	registry_healthy || create_registry
 	local args=(--image "$K3S_IMAGE"
-		-p "$host_http_port:80@loadbalancer"
-		-p "$host_https_port:443@loadbalancer"
-		-p "$host_pg_port:5432@loadbalancer"
+		-p "$host_ip:$host_http_port:80@loadbalancer"
+		-p "$host_ip:$host_https_port:443@loadbalancer"
+		-p "$host_ip:$host_pg_port:5432@loadbalancer"
+		--api-port "$host_ip:$host_api_port"
 		--registry-use "k3d-$registry_name:$registry_port"
 		--kubeconfig-update-default=false --kubeconfig-switch-context=false)
 	if host_on_cgroup_v1; then
