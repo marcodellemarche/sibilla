@@ -602,7 +602,7 @@ func assetName(t *testing.T, handler http.Handler) string {
 
 func TestConsoleURLDecidesThePolicy(t *testing.T) {
 	fake := newFakeAPI(t, "console@example.com", "a good password")
-	srv, err := newServer(newClient(fake.server.URL), newSessionStore(0), log.New(io.Discard, "", 0), nil, "https://console.sibilla.example.com")
+	srv, err := newServer(newClient(fake.server.URL), newSessionStore(0), log.New(io.Discard, "", 0), nil, "https://console.sibilla.example.com", "")
 	if err != nil {
 		t.Fatalf("build the console: %v", err)
 	}

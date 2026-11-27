@@ -62,17 +62,20 @@ fetch() {
 	[ "$got" = "$want" ] || die "$(basename "$output") has sha256 $got, the pin is $want"
 }
 
-# build_image <dockerfile> <tag>: the binary is cross-compiled by Go for the
-# bundle's architecture on this host, so neither needs emulation.
+# build_image <dockerfile> <tag> [extra build argument...]: the binary is
+# cross-compiled by Go for the bundle's architecture on this host, so neither
+# needs emulation.
 build_image() {
-	note "building $2"
-	docker build -q -f "$1" \
+	local dockerfile=$1 tag=$2
+	shift 2
+	note "building $tag"
+	docker build -q -f "$dockerfile" \
 		--platform linux/"$arch" \
 		--build-arg TARGETARCH="$arch" \
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
 		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
-		-t "$2" "$here" >/dev/null || die "cannot build $2"
+		"$@" -t "$tag" "$here" >/dev/null || die "cannot build $tag"
 }
 
 printf 'building the %s bundle for %s\n' "$version" "$arch"
@@ -82,7 +85,8 @@ router_image="sibilla.local/sibilla-router:$version"
 console_image="sibilla.local/sibilla-console:$version"
 build_image "$here/deploy/api/Dockerfile" "$api_image"
 build_image "$here/deploy/router/Dockerfile" "$router_image"
-build_image "$here/deploy/console/Dockerfile" "$console_image"
+# The console serves the CLI binaries on /cli/, so its image carries the version.
+build_image "$here/deploy/console/Dockerfile" "$console_image" --build-arg SIBILLA_VERSION="$version"
 
 note "saving the three images"
 docker save -o "$cache/images-$arch.tar" "$api_image" "$router_image" "$console_image" ||

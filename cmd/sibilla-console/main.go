@@ -21,6 +21,9 @@ type config struct {
 	APIURL string
 	// ConsoleURL is the console's own public URL, https://console.<domain>[:port].
 	ConsoleURL string
+	// CLIDir is the folder the CLI binaries are served from, SIBILLA_CLI_DIR.
+	// Empty is a console that serves none, which is a binary built by hand.
+	CLIDir string
 	// SessionTTL is how long a session lives; it never outlives the token.
 	SessionTTL time.Duration
 	// SecureCookies is nil to decide from the request's scheme.
@@ -32,6 +35,7 @@ func configFromEnv() (config, error) {
 		ListenAddr:    strings.TrimSpace(os.Getenv("SIBILLA_CONSOLE_LISTEN_ADDR")),
 		APIURL:        strings.TrimSpace(os.Getenv("SIBILLA_API_URL")),
 		ConsoleURL:    strings.TrimSpace(os.Getenv("SIBILLA_CONSOLE_URL")),
+		CLIDir:        strings.TrimSpace(os.Getenv("SIBILLA_CLI_DIR")),
 		SessionTTL:    time.Duration(parseInt(os.Getenv("SIBILLA_CONSOLE_SESSION_HOURS"), 12)) * time.Hour,
 		SecureCookies: parseSecureCookies(os.Getenv("SIBILLA_CONSOLE_SECURE_COOKIES")),
 	}
@@ -54,6 +58,10 @@ func configFromEnv() (config, error) {
 	return c, nil
 }
 
+// version is the version this image was built from, set at link time from
+// SIBILLA_VERSION. The CLI binaries in the image carry the same string.
+var version = "dev"
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 
@@ -62,7 +70,7 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 
-	srv, err := newServer(newClient(c.APIURL), newSessionStore(c.SessionTTL), log.Default(), c.SecureCookies, c.ConsoleURL)
+	srv, err := newServer(newClient(c.APIURL), newSessionStore(c.SessionTTL), log.Default(), c.SecureCookies, c.ConsoleURL, c.CLIDir)
 	if err != nil {
 		log.Fatalf("build the pages: %v", err)
 	}
