@@ -6,11 +6,31 @@ A project's static site: the upload, the routes, the lookup and the headers. Dec
 
 `https://<ref>.site.<domain>`, next to the project's API on `<ref>.<domain>` and its Studio on `<ref>.studio.<domain>`. One wildcard Ingress for `*.site.<domain>` sends every site to `sibilla-sites`, a Deployment of its own that runs the API's image with `serve-sites`. It has no Kubernetes account, no mounted service account token, a read-only root file system and a read-only database session with a pool of ten connections.
 
+A custom domain (below) reaches the same server. A host that is neither a site's nor under the platform's domain is looked up among the custom domains on each request, so a domain works as soon as its Ingress does, with no restart; everything else in this file holds for it as it does for `<ref>.site.<domain>`. An IP address is never looked up, which keeps the probe off the database.
+
 The server is `sibilla-api serve-sites`, which takes `SIBILLA_DATABASE_URL`, `SIBILLA_LISTEN_ADDR` and `SIBILLA_PROJECT_DOMAIN` and nothing else. Its readiness probe is `GET /healthz`: that path, on a host that is not a site's, answers `ok` once the sites tables can be read and 503 before, so the pod is not ready before the API has migrated. Every other path on such a host is the platform's 404, so a stray record or a wildcard certificate cannot make the server look like it serves something there. There is no liveness probe: a database outage restarts nothing.
+
+## Custom domains
+
+A site also answers on up to 5 hosts its owner brings, such as `app.example.com`, each with its own certificate (decision 0023). A host belongs to at most one project of the whole platform.
+
+| Route | Answer |
+|---|---|
+| `GET /platform/projects/{ref}/site/domains` | 200 `{"domains": [...]}`, oldest first |
+| `POST /platform/projects/{ref}/site/domains` | body `{"host": "app.example.com"}`; 201 with the domain |
+| `DELETE /platform/projects/{ref}/site/domains/{host}` | 204 |
+
+They are behind the token, the organization check and the `healthy` check of the other site routes. A domain is `{"host", "url", "state", "reason", "created_at", "dns": {"type", "name", "value"}}`. `state` is `waiting` (for the DNS record or the certificate), `ready` or `failed`, and `reason` is cert-manager's own words when it is not ready: the HTTP-01 challenge's while it is being tried (`no such host` until the record is set), the certificate's otherwise, and the failure's message when the last issuance failed. cert-manager tries a failed one again by itself, after a backoff. `dns` is the record to set: a `CNAME` from the host to `<ref>.site.<domain>`. A zone's apex cannot hold a CNAME, so for `example.com` itself the record is an `A` to the address that name resolves to.
+
+The host is lower-cased and a final dot dropped. Refused with 400, with a message that says why: an empty host, a wildcard, an IP address (IPv4, IPv6, or a name whose last label is all digits), a scheme, a path or a port, a single label, a label that is not 1 to 63 letters, digits and hyphens or starts or ends with a hyphen, more than 253 characters, a letter outside ASCII (an international name goes in its `xn--` form), and the platform's domain or any host under it. 409: a host that is a domain of this project or of another one, a project that has 5 domains already, and an install with no certificate issuer (one whose certificate is the operator's own: nothing can issue one for a host it does not know). A `DELETE` of a host the project does not have is 404.
+
+The audit log gets `site.domain_added` and `site.domain_removed`, each with the host. A deleted project's domains go in the transaction that marks it deleted, and their routing goes as soon as it is `deleting`.
+
+Each domain is one Ingress in `sibilla-system` that sends the host to `sibilla-sites` and asks the install's issuer for its certificate; the routes write it at once, and the reconciler puts it back on its next pass (every 5 s) if it goes missing or is changed. Adding a domain changes nothing of the project's sign-in addresses: a magic link to the domain needs it in the allow list (`spec/console.md`, Settings).
 
 ## What is stored
 
-Four tables in the platform database (decision 0010), all keyed by the project's ref.
+Five tables in the platform database (decision 0010), all keyed by the project's ref.
 
 | Table | What it holds |
 |---|---|
@@ -18,6 +38,7 @@ Four tables in the platform database (decision 0010), all keyed by the project's
 | `site_files` | one row per file of a deploy: its `path`, the SHA-256 of its content and its size, with a foreign key to the body it names |
 | `site_bodies` | one row per distinct content within the project, `bytea` stored out of line, so a range read fetches only the range |
 | `project_sites` | one row per project: which deploy is live, or null |
+| `site_domains` | one row per custom domain: the `host` (the key, so a host has one project), `created_at`, `created_by` |
 
 The bodies are content-addressed: two deploys that ship the same file keep one copy. A body is never shared between projects, and a file always names a body its own project holds. A deploy is stored in one transaction with the move of the live pointer, so a visitor sees all of one deploy or all of the other, and an upload that fails halfway leaves nothing. Every deploy is kept; nothing limits how many. A deleted project's site rows and bodies go with it, in the transaction that marks it deleted.
 

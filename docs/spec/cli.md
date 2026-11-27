@@ -1,6 +1,6 @@
 # The `sibilla` CLI
 
-What the `sibilla` binary does, as of task 038. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), and deploys a built folder to a project's site.
+What the `sibilla` binary does, as of task 050. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), and deploys a built folder to a project's site.
 
 ## Commands of our own
 
@@ -15,8 +15,11 @@ What the `sibilla` binary does, as of task 038. It signs in to one platform, run
 | `sibilla link <name-or-ref> [arguments]` | finds the project by exact ref, else by exact name, and runs the official `link --project-ref <ref>` with the rest of the arguments as they are |
 | `sibilla deploy <dir> [--project <p>] [--json]` | uploads a built folder as the project's next site deploy and prints where it is live |
 | `sibilla rollback [number] [--project <p>] [--json]` | makes an earlier deploy live |
+| `sibilla domains [--project <p>] [--json]` | the project's custom domains, with each one's state and DNS record |
+| `sibilla domains add <host> [--project <p>] [--json]` | gives the project's site one more host |
+| `sibilla domains remove <host> [--project <p>] [--json]` | takes a host away from the project's site |
 
-`login`, `logout`, `whoami`, `projects`, `version`, `deploy` and `rollback` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, `{"project":{"name","ref"},"number","url","files","bytes"}` for `deploy` and `rollback`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`); a status we do not know is shown as the API sent it, unpainted.
+`login`, `logout`, `whoami`, `projects`, `version`, `deploy`, `rollback` and `domains` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, `{"project":{"name","ref"},"number","url","files","bytes"}` for `deploy` and `rollback`, `{"project":{"name","ref"},"domains":[{"host","url","state","reason","dns":{"type","name","value"}}]}` for `domains`, the project and one domain's fields side by side for `domains add`, and `{"project":{"name","ref"},"host","removed":true}` for `domains remove`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`); a status we do not know is shown as the API sent it, unpainted.
 
 A command of our own refuses an unknown flag or argument with exit code 2, and so does an argument after a `--`. Every command of ours with `--help` or `-h` prints our own help and exit 0.
 
@@ -49,6 +52,16 @@ The order is what a person can fix first: signed in, then the folder's own check
 
 `rollback [number]` makes an earlier deploy live: without a number it is the highest deploy below the live one, with one it is that deploy, so the same command goes back and forward. A number is a whole number from 1, and anything else is exit 2 before anything is sent. One line on stdout, `<name> (deploy <n>) is live at <url>`, or the platform's refusal with a hint where there is something to do. No confirmation is asked: a rollback is undone by a rollback. A number that is not a deploy of the project points at the project's Site page on the console, which lists the deploys there are and the one live: `see the project's deploys on https://console.<domain>/projects/<ref>/site`.
 
+
+## `domains`
+
+`domains` lists, adds and removes the hosts a project's site answers on besides `<ref>.site.<domain>`; the routes and their rules are in `docs/spec/sites.md`. The project is found the way `deploy` finds it: `--project` by exact ref, then by exact name, else the linked one. The command is ours outright: the official CLI's `domains` manages the hosted platform's custom hostname for a project's API, which this platform does not have, so it is never passed through.
+
+- `sibilla domains` prints the table `HOST`, `STATE`, `DNS RECORD` (`CNAME <ref>.site.<domain>`), the state in the design system's colors (`ready` green, `waiting` cyan, `failed` red), and then one line `<host>: <reason>` for each domain that is not ready. With none: `<name> has no custom domain: add one with sibilla domains add <host>`.
+- `sibilla domains add <host>` prints `<host> is a domain of <name> (<ref>)` and the record to set, with the apex's A record named too, and that the certificate comes once the name resolves.
+- `sibilla domains remove <host>` prints `<host> is not a domain of <name> (<ref>) any more`. No confirmation is asked: a domain is added back with one command.
+
+Anything but nothing, `add <host>` or `remove <host>` is wrong usage (2) and sends nothing. The platform's refusals are shown with its message, the 409 of a project that is not healthy reads as it does for `deploy`.
 
 `sibilla projects` is ours only with no argument or exactly `--json`. `projects list`, `projects --help` and `projects -o=json` are the official CLI's and are passed through, like any other command.
 
