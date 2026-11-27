@@ -215,7 +215,7 @@ func WaitForPromotion(ctx context.Context, pgdata string, logger *log.Logger) er
 		if pidErr == nil {
 			seenRunning = true
 		} else if seenRunning {
-			return errors.New("Postgres stopped before the recovery finished: see the postgres container's log")
+			return errors.New("postgres stopped before the recovery finished: see the postgres container's log")
 		}
 		done, replayed, err := promoted(ctx)
 		if err == nil && done {

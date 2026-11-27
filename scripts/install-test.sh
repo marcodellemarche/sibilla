@@ -565,7 +565,7 @@ mkdir -p "$work/tools-images"
 cat >"$work/tools-images/k3s" <<'EOF'
 #!/usr/bin/env bash
 [ "$3" = import ] && exit 0
-for image in api router console; do echo "sibilla.local/sibilla-$image:test"; done
+for image in api router console backup; do echo "sibilla.local/sibilla-$image:test"; done
 for i in $(seq 20000); do echo "docker.io/rancher/another-image:$i" || exit 141; done
 EOF
 chmod 0755 "$work/tools-images/k3s"
@@ -1121,6 +1121,31 @@ expect_fails "--upgrade refuses a certificate to apply" \
 	run_bundle_check "$work/up-newer" "parse_args --upgrade --tls-cert c.pem --tls-key k.pem"
 expect_passes "--upgrade alone is taken" \
 	run_bundle_check "$work/up-newer" "parse_args --upgrade"
+
+# --- the backup options ---------------------------------------------------------
+
+mkdir -p "$work/backup"
+printf 'GKtest\nsecret\n' >"$work/backup/credentials"
+chmod 600 "$work/backup/credentials"
+printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\nAAAA\n-----END PGP PUBLIC KEY BLOCK-----\n' >"$work/backup/public.asc"
+printf -- '-----BEGIN PGP PRIVATE KEY BLOCK-----\nAAAA\n-----END PGP PRIVATE KEY BLOCK-----\n' >"$work/backup/private.asc"
+backup_args="--backup-s3-endpoint https://s3.example.test --backup-s3-bucket sibilla-test --backup-s3-credentials-file $work/backup/credentials"
+expect_passes "--upgrade takes the backup options" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade $backup_args --backup-public-key $work/backup/public.asc && read_backup_files"
+expect_fails "the backup options go four together" \
+	"backups need all four" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade $backup_args"
+expect_fails "a private key given as the public one is refused" \
+	"is a private key" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade $backup_args --backup-public-key $work/backup/private.asc && read_backup_files"
+cp "$work/backup/credentials" "$work/backup/open-credentials"
+chmod 644 "$work/backup/open-credentials"
+expect_fails "credentials others can read are refused" \
+	"readable by others" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --backup-s3-endpoint https://s3.example.test --backup-s3-bucket sibilla-test --backup-s3-credentials-file $work/backup/open-credentials --backup-public-key $work/backup/public.asc && read_backup_files"
+expect_fails "an endpoint that is not a URL is refused" \
+	"must be a URL" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --backup-s3-endpoint s3.example.test --backup-s3-bucket sibilla-test --backup-s3-credentials-file $work/backup/credentials --backup-public-key $work/backup/public.asc"
 
 # These cases are about what comes after the root check, so they start with a
 # require_root that passes.
