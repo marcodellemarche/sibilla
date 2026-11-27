@@ -70,9 +70,8 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 The tasks of milestone 4 are done, its exit passes on the local environment, and task 047 gives a fresh server on any machine: `make box-e2e` installs the bundle in a container and runs the whole suite against it.
 
-1. Upgrade the test server with `install.sh --upgrade`, when Marco says yes.
-2. Backups to the S3 provider S3 with a tested restore: the spike on the database (task 049), then one on the rest of a project, then a decision for Marco.
-3. The real Notes, which needs custom domains for sites, or another address.
+1. Backups to the S3 provider S3 with a tested restore: the spike on the database (task 049), then one on the rest of a project, then a decision for Marco.
+2. The real Notes, which needs custom domains for sites, or another address.
 
 Everything else that is open is in `backlog.md`.
 
