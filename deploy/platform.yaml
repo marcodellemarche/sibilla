@@ -225,6 +225,113 @@ spec:
   policyName: sibilla-engine-projects-only
   validationActions: [Deny]
 ---
+# A site's custom domain is one Ingress in sibilla-system (decision 0023); the
+# policy below lets the engine write only that one shape here.
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: sibilla-domains
+  namespace: sibilla-system
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [create, get, list, watch, update, delete]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, list, watch]
+  - apiGroups: [acme.cert-manager.io]
+    resources: [challenges]
+    verbs: [get, list, watch]
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: sibilla-domains
+  namespace: sibilla-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sibilla-domains
+subjects:
+  - kind: ServiceAccount
+    name: sibilla-api
+    namespace: sibilla-system
+---
+# Without this policy the engine account could route console.<domain>, or have
+# cert-manager overwrite the platform's certificate through a tls secretName.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sibilla-engine-domains-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [ingresses]
+  matchConditions:
+    - name: only-the-engine-account
+      expression: "request.userInfo.username == 'system:serviceaccount:sibilla-system:sibilla-api'"
+    - name: only-the-platform-namespace
+      expression: "request.namespace == 'sibilla-system'"
+  variables:
+    - name: subject
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: labeled
+      expression: >-
+        has(variables.subject.metadata.labels) &&
+        'sibilla.dev/custom-domain' in variables.subject.metadata.labels &&
+        variables.subject.metadata.labels['sibilla.dev/custom-domain'] == 'true'
+    - name: wasLabeled
+      expression: >-
+        request.operation != 'UPDATE' ||
+        (has(oldObject.metadata.labels) &&
+        'sibilla.dev/custom-domain' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['sibilla.dev/custom-domain'] == 'true')
+  validations:
+    - expression: "variables.labeled && variables.wasLabeled && variables.subject.metadata.name.startsWith('sibilla-domain-')"
+      message: "the engine account may manage only domain Ingresses (labeled sibilla.dev/custom-domain=true, named sibilla-domain-*) in sibilla-system"
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || (
+        has(object.spec.ingressClassName) && object.spec.ingressClassName == 'traefik' &&
+        !has(object.spec.defaultBackend) &&
+        has(object.spec.rules) && size(object.spec.rules) == 1 &&
+        has(object.spec.rules[0].host) &&
+        !object.spec.rules[0].host.contains('*') &&
+        object.spec.rules[0].host != '__DOMAIN__' &&
+        !object.spec.rules[0].host.endsWith('.__DOMAIN__') &&
+        has(object.spec.rules[0].http) &&
+        object.spec.rules[0].http.paths.all(p,
+          has(p.backend.service) && p.backend.service.name == 'sibilla-sites' &&
+          has(p.backend.service.port.number) && p.backend.service.port.number == 80) &&
+        has(object.spec.tls) && size(object.spec.tls) == 1 &&
+        object.spec.tls[0].secretName == object.metadata.name &&
+        object.spec.tls[0].hosts == [object.spec.rules[0].host])
+      message: "a domain Ingress has one host outside the platform's domain, sibilla-sites as its only backend, and its certificate in a Secret of its own name"
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || (
+        has(object.metadata.annotations) &&
+        object.metadata.annotations.all(k,
+          k in ['cert-manager.io/cluster-issuer', 'traefik.ingress.kubernetes.io/router.middlewares']) &&
+        'cert-manager.io/cluster-issuer' in object.metadata.annotations &&
+        object.metadata.annotations['cert-manager.io/cluster-issuer'] == '__TLS_ISSUER__' &&
+        (!('traefik.ingress.kubernetes.io/router.middlewares' in object.metadata.annotations) ||
+        object.metadata.annotations['traefik.ingress.kubernetes.io/router.middlewares'] == 'sibilla-system-sibilla-sites-compress@kubernetescrd'))
+      message: "a domain Ingress carries only the install's issuer and the sites' compression as annotations"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sibilla-engine-domains-only
+spec:
+  policyName: sibilla-engine-domains-only
+  validationActions: [Deny]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
