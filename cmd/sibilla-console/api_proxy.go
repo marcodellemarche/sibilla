@@ -40,6 +40,10 @@ var refShape = regexp.MustCompile(`^` + refPattern + `$`)
 // in lower case. A segment of any other shape is not a token's.
 const tokenIDPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
+// hostPattern is a custom domain as the API keeps it: lower case letters,
+// digits, hyphens and dots, starting and ending with a letter or a digit.
+const hostPattern = `[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?`
+
 var allowedRoutes = []route{
 	routeOf(`/v1/organizations`, http.MethodGet),
 	routeOf(`/v1/projects`, http.MethodGet, http.MethodPost),
@@ -49,6 +53,8 @@ var allowedRoutes = []route{
 	routeOf(`/v1/projects/`+refPattern+`/secrets`, http.MethodGet, http.MethodPost, http.MethodDelete),
 	routeOf(`/platform/projects/`+refPattern+`/site`, http.MethodGet),
 	routeOf(`/platform/projects/`+refPattern+`/site/rollback`, http.MethodPost),
+	routeOf(`/platform/projects/`+refPattern+`/site/domains`, http.MethodGet, http.MethodPost),
+	routeOf(`/platform/projects/`+refPattern+`/site/domains/`+hostPattern, http.MethodDelete),
 	routeOf(`/platform/access-tokens`, http.MethodGet, http.MethodPost),
 	routeOf(`/platform/access-tokens/`+tokenIDPattern, http.MethodDelete),
 }

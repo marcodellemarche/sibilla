@@ -122,6 +122,16 @@ type fakeEngine struct {
 	applying   int
 	// calls is the order the ConfigMap write and the settings upgrade came in.
 	calls []string
+
+	// The custom domains side: whether the install has an issuer, the
+	// Ingresses the last sync left, the states a test sets and the errors it
+	// wants back.
+	noIssuer     bool
+	domains      map[string]string
+	domainStates map[string]engine.DomainState
+	statesError  error
+	syncError    error
+	syncs        int
 }
 
 func newFakeEngine() *fakeEngine {
@@ -133,6 +143,8 @@ func newFakeEngine() *fakeEngine {
 		deleteErrors: map[string]error{},
 		createBlock:  map[string]chan struct{}{},
 		secrets:      map[string]engine.Secret{},
+		domains:      map[string]string{},
+		domainStates: map[string]engine.DomainState{},
 		queryRows:    map[string]fakeRow{},
 		loginRole: engine.LoginRole{
 			Role:     "cli_login_test",
@@ -561,4 +573,66 @@ func (f *fakeEngine) PlatformGeneration() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.generation
+}
+
+func (f *fakeEngine) SiteHost(ref string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return ref + ".site." + f.publicDomain
+}
+
+func (f *fakeEngine) HostURL(host string) string { return "https://" + host }
+
+func (f *fakeEngine) CustomDomains() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.noIssuer
+}
+
+// SyncDomains keeps what the wanted list says, host to ref, the way the engine
+// keeps one Ingress per host.
+func (f *fakeEngine) SyncDomains(ctx context.Context, wanted func(context.Context) ([]engine.Domain, error)) error {
+	want, err := wanted(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.syncs++
+	if f.syncError != nil {
+		return f.syncError
+	}
+	f.domains = map[string]string{}
+	for _, d := range want {
+		f.domains[d.Host] = d.ProjectRef
+	}
+	return nil
+}
+
+func (f *fakeEngine) DomainStates(ctx context.Context, hosts []string) (map[string]engine.DomainState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.statesError != nil {
+		return nil, f.statesError
+	}
+	states := map[string]engine.DomainState{}
+	for _, host := range hosts {
+		if state, ok := f.domainStates[host]; ok {
+			states[host] = state
+			continue
+		}
+		states[host] = engine.DomainState{State: engine.DomainWaiting, Reason: "waiting for the certificate"}
+	}
+	return states, nil
+}
+
+// syncedDomains is what the last sync left in the cluster, host to ref.
+func (f *fakeEngine) syncedDomains() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]string, len(f.domains))
+	for host, ref := range f.domains {
+		out[host] = ref
+	}
+	return out
 }

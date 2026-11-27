@@ -1,5 +1,6 @@
 // A project's Site page: the address, the deploy that is live, the deploys with
-// the button that moves to one, and the command that deploys a folder.
+// the button that moves to one, the command that deploys a folder, and the
+// custom domains.
 
 import { useState, type ReactNode } from 'react'
 import { useParams } from 'react-router'
@@ -13,6 +14,7 @@ import { gone, useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
+import { SiteDomains } from './SiteDomains.tsx'
 import { CopyButton, Notice, Status } from '../components/ui.tsx'
 
 export function SitePage(): ReactNode {
@@ -263,6 +265,8 @@ function SiteBody({
 					</>
 				)}
 			</section>
+
+			<SiteDomains ref={ref} />
 		</>
 	)
 }

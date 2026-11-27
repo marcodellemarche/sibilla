@@ -123,6 +123,16 @@ export type Deploy = {
 /** site is the answer of GET /platform/projects/{ref}/site. */
 export type Site = { url: string; live: number | null; deploys: Deploy[] }
 
+/** domain is one custom domain of a site, with its certificate's state and the DNS record to set. */
+export type Domain = {
+	host: string
+	url: string
+	state: 'waiting' | 'ready' | 'failed'
+	reason: string
+	created_at: string
+	dns: { type: string; name: string; value: string }
+}
+
 /** authConfig is the answer of GET and PATCH /v1/projects/{ref}/config/auth. */
 export type AuthConfig = { site_url: string; uri_allow_list: string }
 
@@ -174,6 +184,15 @@ export const deleteSecret = (ref: string, name: string): Promise<void> =>
 	request('DELETE', `/api/v1/projects/${ref}/secrets`, [name])
 
 export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
+
+export const siteDomains = (ref: string): Promise<Domain[]> =>
+	request<{ domains: Domain[] }>('GET', `/api/platform/projects/${ref}/site/domains`).then((answer) => answer.domains)
+
+export const addSiteDomain = (ref: string, host: string): Promise<Domain> =>
+	request('POST', `/api/platform/projects/${ref}/site/domains`, { host })
+
+export const removeSiteDomain = (ref: string, host: string): Promise<void> =>
+	request('DELETE', `/api/platform/projects/${ref}/site/domains/${host}`)
 
 /** studioAddress is the address a section's frame loads: one ticket, once. */
 export const studioAddress = (ref: string, section: string): Promise<string> =>

@@ -24,6 +24,11 @@ type engineBackend interface {
 	WriteFunctionsMainConfigMap(ctx context.Context, ref string) error
 	PublicURL(ref string) string
 	SiteURL(ref string) string
+	SiteHost(ref string) string
+	HostURL(host string) string
+	CustomDomains() bool
+	SyncDomains(ctx context.Context, wanted func(context.Context) ([]engine.Domain, error)) error
+	DomainStates(ctx context.Context, hosts []string) (map[string]engine.DomainState, error)
 	SyncToken(ctx context.Context, ref string) (string, error)
 	Status(ctx context.Context, ref string) (engine.Status, error)
 	Keys(ctx context.Context, ref string) (engine.Keys, error)

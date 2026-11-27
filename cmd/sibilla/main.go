@@ -108,6 +108,14 @@ func (c *cli) route(args []string) int {
 			return c.deploySite(rest)
 		}
 		return c.rollbackSite(rest)
+	case "domains":
+		// Ours outright: the official domains commands manage the hosted
+		// platform's custom hostname for the API, which this platform has not.
+		if asksForHelp(rest) {
+			fmt.Fprint(c.t.Out.Writer(), domainsHelp)
+			return exitOK
+		}
+		return c.domains(rest)
 	case "projects":
 		// Ours only when it is exactly ours: projects list, projects --help and
 		// projects -o=json are the official CLI's.

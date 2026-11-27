@@ -200,6 +200,13 @@ Pass exactly one of the two.
 
 A project answers with a valid certificate a few seconds to a minute after it is created; until then the server presents its fallback certificate. When the platform certificate is not issued within five minutes the install still finishes, with a warning; `k3s kubectl describe certificate -n sibilla-system sibilla-platform` says why (usually DNS or a closed port 80).
 
+**A site's custom domain** (`sibilla domains add app.example.com`, or the console's Site page) gets a certificate of its own from Let's Encrypt in the same way. What it needs, on top of the above:
+
+- a DNS record for the host, set by whoever controls its domain: a `CNAME` from `app.example.com` to the project's `<ref>.site.<domain>`, or, for a zone's apex such as `example.com` itself, an `A` record (and an `AAAA` if the server has IPv6) to the server's public address. The platform does not check DNS itself: the certificate's state does, and `sibilla domains` shows `waiting` with Let's Encrypt's reason (`no such host` while the record is missing) until it is `ready`;
+- the same 50 certificates a week, counted against the custom domain's own registered domain (`example.com` for `app.example.com`), not the platform's. A removed domain leaves its certificate's Secret behind (decision 0023), so adding it again should not cost a new certificate; that was not tried against Let's Encrypt.
+
+`k3s kubectl get certificate -n sibilla-system` lists them, named `sibilla-domain-<digest>`. An install with its own certificate cannot issue one for a host it does not know, so it refuses a custom domain and says why.
+
 **Your own certificate** (`--tls-cert`, `--tls-key`). A certificate wildcard covers one label, so it must carry three names, `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`: the install checks every name it needs and that the key belongs to the certificate, and refuses otherwise. It becomes the server's default certificate, so every project is covered with nothing issued per project. A wildcard from Let's Encrypt needs the DNS-01 challenge and your DNS provider's credentials: get it with your own tooling (certbot with your provider's plugin, for instance) and bring it. To renew, run the install again with the same arguments and the new files: it replaces the certificate and changes nothing else.
 
 The script:

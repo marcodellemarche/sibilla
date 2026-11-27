@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -98,6 +99,7 @@ type siteStore interface {
 	LiveSiteFor(ctx context.Context, projectRef string) (store.LiveSite, error)
 	SiteFileAt(ctx context.Context, projectRef string, deploy int, path string) (store.SiteFile, error)
 	SiteBodyAt(ctx context.Context, projectRef, sha string, offset, length int64) ([]byte, error)
+	SiteDomainProject(ctx context.Context, host string) (string, error)
 }
 
 // sitesServer answers one project's site on its host.
@@ -116,6 +118,14 @@ func newSitesHandler(s siteStore, projectDomain string, logger *log.Logger) http
 func (s *sitesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ref, ok := hostRef(r.Host, siteLabel, s.projectDomain)
 	if !ok {
+		ref, ok = s.customDomainRef(w, r)
+		if ref != "" {
+			s.serveSite(w, r, ref)
+			return
+		}
+		if !ok {
+			return
+		}
 		// A host that is not a site's answers the probe and nothing else: a
 		// wildcard certificate or a stray DNS record must not make this server
 		// look like it serves anything there.
@@ -127,6 +137,50 @@ func (s *sitesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveSite(w, r, ref)
+}
+
+// customDomainRef is the project a host outside the platform's domain is a
+// custom domain of, read on every request so a new domain needs no restart. It
+// answers "" and true for a host nobody has, and false once it has answered the
+// request itself because the store could not be read.
+func (s *sitesServer) customDomainRef(w http.ResponseWriter, r *http.Request) (string, bool) {
+	host := customHost(r.Host)
+	if host == "" {
+		return "", true
+	}
+	domain := strings.ToLower(s.projectDomain)
+	if host == domain || strings.HasSuffix(host, "."+domain) {
+		return "", true
+	}
+	ref, err := s.store.SiteDomainProject(r.Context(), host)
+	switch {
+	case err == nil:
+		return ref, true
+	case errors.Is(err, store.ErrNotFound):
+		return "", true
+	default:
+		s.logger.Printf("read the custom domain %s: %v", host, err)
+		writePlain(w, http.StatusServiceUnavailable, "the site is not available right now")
+		return "", false
+	}
+}
+
+// customHost is the Host header as the store keeps a domain: lower case, with
+// no port and no final dot. Anything that cannot be a host name is "", which no
+// domain is.
+func customHost(header string) string {
+	name, _, _ := strings.Cut(header, ":")
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	// The probe asks on the pod's address, and an address is never a domain.
+	if name == "" || len(name) > 253 || net.ParseIP(name) != nil {
+		return ""
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+			return ""
+		}
+	}
+	return name
 }
 
 // healthPath is what the probe asks for.

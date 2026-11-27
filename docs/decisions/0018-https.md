@@ -37,3 +37,7 @@ Testing, where Let's Encrypt cannot be reached:
 - A project's certificate is issued after its namespace exists. With Let's Encrypt the project is reachable over HTTPS a few seconds to a minute after it is created; until then Traefik answers with its default certificate. The project status does not wait for the certificate.
 - The API and the console URLs, the CLI profile and the URLs the platform prints are `https://`. The local environment answers on host port 18443 (HTTPS) and 18000 (redirect), the VM on 18443 (forwarded to 443) and 18080 (forwarded to 80).
 - The redirect on port 80 is Traefik's entrypoint redirect, which also catches the HTTP-01 challenge; Let's Encrypt follows a redirect to HTTPS on 443 and does not check the certificate there, so the challenge still succeeds. This is the part the suite cannot prove; the first real install proves it.
+
+## Update, task 050: custom domains
+
+A site's custom domain gets its certificate through the mechanism this decision foresaw: one more Ingress with the issuer's annotation and a `tls` entry, through HTTP-01. The Ingress is in `sibilla-system`, not in the project's namespace, because it has to reach the sites server (decision 0023). An install with the operator's own certificate has no issuer and refuses a custom domain.

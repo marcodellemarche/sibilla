@@ -40,6 +40,7 @@ const allTestFiles = [
 	'test/sites.test.ts',
 	'test/sibilla-deploy.test.ts',
 	'test/console-site.test.ts',
+	'test/domains.test.ts',
 	'test/studio-frame.test.ts',
 	'test/realtime.test.ts',
 	// Last: the first changes the project's sign-in addresses, the second makes projects of its own.

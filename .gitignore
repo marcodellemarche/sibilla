@@ -14,3 +14,7 @@ cmd/sibilla-console/web/dist/*
 .cache/
 # Binaries a bare go build leaves in the root.
 /sibilla-*
+
+# Binaries a plain go build leaves next to their package.
+/cmd/*/sibilla*
+!/cmd/*/sibilla*.go

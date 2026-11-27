@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,8 @@ type siteHarness struct {
 	// stalled is closed at the end of the test.
 	stallUploads bool
 	stalled      chan struct{}
+	// domains are the project's custom domains, in the order they were added.
+	domains []string
 }
 
 type recordedRequest struct {
@@ -219,8 +222,55 @@ func (h *siteHarness) serve(w http.ResponseWriter, r *http.Request) {
 			"url":    "https://" + testProjectRef + ".site.sibilla.localhost",
 			"number": target, "files": h.deploys[target-1].files, "bytes": h.deploys[target-1].bytes, "live": true,
 		})
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/"+testProjectRef+"/site/domains"):
+		h.serveDomains(w, r, body)
 	default:
 		writeJSONAnswer(w, http.StatusUnauthorized, map[string]string{"message": "not this route"})
+	}
+}
+
+// serveDomains is the fake platform's custom domains: every one is waiting for
+// its certificate.
+func (h *siteHarness) serveDomains(w http.ResponseWriter, r *http.Request, body []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	render := func(host string) map[string]any {
+		return map[string]any{
+			"host": host, "url": "https://" + host, "state": "waiting", "reason": "waiting for the certificate",
+			"created_at": "2026-11-27T10:00:00Z",
+			"dns":        map[string]string{"type": "CNAME", "name": host, "value": testProjectRef + ".site.sibilla.localhost"},
+		}
+	}
+	base := "/platform/projects/" + testProjectRef + "/site/domains"
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == base:
+		list := []any{}
+		for _, host := range h.domains {
+			list = append(list, render(host))
+		}
+		writeJSONAnswer(w, http.StatusOK, map[string]any{"domains": list})
+	case r.Method == http.MethodPost && r.URL.Path == base:
+		var request struct {
+			Host string `json:"host"`
+		}
+		_ = json.Unmarshal(body, &request)
+		if slices.Contains(h.domains, request.Host) {
+			writeJSONAnswer(w, http.StatusConflict, map[string]string{"message": request.Host + " is a domain of this project already"})
+			return
+		}
+		h.domains = append(h.domains, request.Host)
+		writeJSONAnswer(w, http.StatusCreated, render(request.Host))
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, base+"/"):
+		host := strings.TrimPrefix(r.URL.Path, base+"/")
+		index := slices.Index(h.domains, host)
+		if index < 0 {
+			writeJSONAnswer(w, http.StatusNotFound, map[string]string{"message": host + " is not a domain of this project"})
+			return
+		}
+		h.domains = slices.Delete(h.domains, index, index+1)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeJSONAnswer(w, http.StatusMethodNotAllowed, map[string]string{"message": "not this method"})
 	}
 }
 

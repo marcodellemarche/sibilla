@@ -29,6 +29,21 @@ type fakeSiteStore struct {
 	reads int
 	// liveReads counts the live lookups.
 	liveReads int
+	// domains maps a custom host to its project, and domainError fails the
+	// lookup of one.
+	domains     map[string]string
+	domainError error
+}
+
+func (f *fakeSiteStore) SiteDomainProject(_ context.Context, host string) (string, error) {
+	if f.domainError != nil {
+		return "", f.domainError
+	}
+	ref, ok := f.domains[host]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", store.ErrNotFound, host)
+	}
+	return ref, nil
 }
 
 func newFakeSiteStore(ref string, deploy int, files map[string]string) *fakeSiteStore {
@@ -544,5 +559,71 @@ func TestSiteServesAProjectThatIsUpgrading(t *testing.T) {
 	}
 	if site.Deploy != 1 {
 		t.Errorf("deploy = %d, want 1", site.Deploy)
+	}
+}
+
+// A custom domain serves the project's site the way its own host does, read
+// from the store on each request, so a domain added a moment ago works at once.
+func TestSiteServesACustomDomain(t *testing.T) {
+	files := map[string]string{"index.html": "<h1>home</h1>", "about.html": "<h1>about</h1>"}
+	sites := newFakeSiteStore(testSiteRef, 1, files)
+	handler := newTestSitesHandler(sites)
+
+	custom := func(host, path string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "http://"+host+path, nil)
+		req.Header.Set("Accept", "text/html")
+		return req
+	}
+	if rec := siteAnswers(t, handler, custom("App.Example.com:18443", "/about")); rec.Code != http.StatusNotFound {
+		t.Fatalf("a host nobody has answered %d, want 404", rec.Code)
+	}
+
+	sites.domains = map[string]string{"app.example.com": testSiteRef}
+	for _, host := range []string{"app.example.com", "App.Example.com:18443", "app.example.com."} {
+		rec := siteAnswers(t, handler, custom(host, "/about"))
+		if rec.Code != http.StatusOK || rec.Body.String() != files["about.html"] {
+			t.Errorf("%s/about answered %d %q, want the page", host, rec.Code, rec.Body.String())
+		}
+	}
+	// The rest of the lookup is the same: the single-page fallback, the 404 of
+	// a script that finds nothing, the platform's own folder.
+	if rec := siteAnswers(t, handler, custom("app.example.com", "/some/route")); rec.Code != http.StatusOK || rec.Body.String() != files["index.html"] {
+		t.Errorf("a navigation answered %d %q, want the app's shell", rec.Code, rec.Body.String())
+	}
+	script := httptest.NewRequest(http.MethodGet, "http://app.example.com/missing.js", nil)
+	if rec := siteAnswers(t, handler, script); rec.Code != http.StatusNotFound {
+		t.Errorf("a missing script answered %d, want 404", rec.Code)
+	}
+	if rec := siteAnswers(t, handler, custom("app.example.com", "/_sibilla/x")); rec.Code != http.StatusNotFound {
+		t.Errorf("the platform's folder answered %d, want 404", rec.Code)
+	}
+}
+
+// A host under the platform's domain is never looked up as a custom domain, so
+// a stray row could not make api.<domain> serve a site; an address is never one
+// either, which keeps the probe off the database.
+func TestSiteDoesNotLookUpThePlatformsHosts(t *testing.T) {
+	sites := newFakeSiteStore(testSiteRef, 1, map[string]string{"index.html": "<h1>home</h1>"})
+	sites.domains = map[string]string{"api." + testProjectDomain: testSiteRef, "10.42.0.7": testSiteRef}
+	handler := newTestSitesHandler(sites)
+	for _, host := range []string{"api." + testProjectDomain, "10.42.0.7:8080"} {
+		rec := siteAnswers(t, handler, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d, want the platform's 404", host, rec.Code)
+		}
+	}
+	rec := siteAnswers(t, handler, httptest.NewRequest(http.MethodGet, "http://10.42.0.7:8080/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("the probe on the pod's address answered %d, want 200", rec.Code)
+	}
+}
+
+func TestSiteOfACustomDomainWhenTheStoreFails(t *testing.T) {
+	sites := newFakeSiteStore(testSiteRef, 1, map[string]string{"index.html": "<h1>home</h1>"})
+	sites.domainError = fmt.Errorf("the database is away")
+	handler := newTestSitesHandler(sites)
+	rec := siteAnswers(t, handler, httptest.NewRequest(http.MethodGet, "http://app.example.com/", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("an unreadable store answered %d, want 503", rec.Code)
 	}
 }

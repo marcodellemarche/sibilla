@@ -106,6 +106,18 @@ func (r *reconciler) dispatch(ctx context.Context) {
 		}
 	}
 	r.startPlatformMove(ctx, pending)
+	r.syncDomains(ctx)
+}
+
+// syncDomains puts back a domain's Ingress that went missing or was changed, and
+// removes the ones of a domain or a project that is gone. It is one list and
+// rarely a write, so it runs on every pass.
+func (r *reconciler) syncDomains(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := syncDomains(ctx, r.backend, r.engine); err != nil {
+		r.logger.Printf("reconciler: sync the custom domains: %v", err)
+	}
 }
 
 // settingsBehind says whether a project is behind on a setting a person made,
