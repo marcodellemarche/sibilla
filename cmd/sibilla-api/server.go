@@ -53,6 +53,10 @@ type backend interface {
 	ProjectSite(ctx context.Context, projectRef string) (store.ProjectSite, error)
 	DeploySite(ctx context.Context, actor store.Actor, projectRef string, input store.SiteDeployInput) (store.SiteDeploy, error)
 	RollbackSite(ctx context.Context, actor store.Actor, projectRef string, number int) (store.SiteDeploy, error)
+	SiteDomains(ctx context.Context, projectRef string) ([]store.SiteDomain, error)
+	ServedSiteDomains(ctx context.Context) ([]store.SiteDomain, error)
+	AddSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) (store.SiteDomain, error)
+	RemoveSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) error
 	RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error
 	PasswordHash(ctx context.Context, email string) (store.User, string, error)
 	SetPassword(ctx context.Context, actor store.Actor, userID uuid.UUID, hash string) error
@@ -158,6 +162,9 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("GET /platform/projects/{ref}/site", a.withToken(a.handleSiteGet))
 	mux.Handle("POST /platform/projects/{ref}/site/deploys", a.withToken(a.handleSiteDeploy))
 	mux.Handle("POST /platform/projects/{ref}/site/rollback", a.withToken(a.handleSiteRollback))
+	mux.Handle("GET /platform/projects/{ref}/site/domains", a.withToken(a.handleDomainsList))
+	mux.Handle("POST /platform/projects/{ref}/site/domains", a.withToken(a.handleDomainAdd))
+	mux.Handle("DELETE /platform/projects/{ref}/site/domains/{host}", a.withToken(a.handleDomainRemove))
 	// The sidecar is infrastructure, not a user: these take the project's sync
 	// token, which the user routes refuse by shape and these refuse everything
 	// else for.

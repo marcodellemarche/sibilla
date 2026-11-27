@@ -181,8 +181,11 @@ func (e *Engine) StudioHost(ref string) string { return ref + ".studio." + e.con
 func (e *Engine) SiteHost(ref string) string { return ref + ".site." + e.config.ProjectDomain }
 
 // SiteURL is the address a browser uses for a project's site.
-func (e *Engine) SiteURL(ref string) string {
-	host := e.SiteHost(ref)
+func (e *Engine) SiteURL(ref string) string { return e.HostURL(e.SiteHost(ref)) }
+
+// HostURL is the address of any host the platform serves, on its public scheme
+// and port.
+func (e *Engine) HostURL(host string) string {
 	if e.config.PublicURLPort == 0 {
 		return e.config.PublicURLScheme + "://" + host
 	}

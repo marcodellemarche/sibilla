@@ -134,6 +134,22 @@ func (b storeBackend) RollbackSite(ctx context.Context, actor store.Actor, proje
 	return b.s.RollbackSite(ctx, actor, projectRef, number)
 }
 
+func (b storeBackend) SiteDomains(ctx context.Context, projectRef string) ([]store.SiteDomain, error) {
+	return b.s.SiteDomains(ctx, projectRef)
+}
+
+func (b storeBackend) ServedSiteDomains(ctx context.Context) ([]store.SiteDomain, error) {
+	return b.s.ServedSiteDomains(ctx)
+}
+
+func (b storeBackend) AddSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) (store.SiteDomain, error) {
+	return b.s.AddSiteDomain(ctx, actor, projectRef, host)
+}
+
+func (b storeBackend) RemoveSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) error {
+	return b.s.RemoveSiteDomain(ctx, actor, projectRef, host)
+}
+
 func (b storeBackend) RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error {
 	return b.s.RecordAudit(ctx, actor, organizationID, projectRef, action, details)
 }
