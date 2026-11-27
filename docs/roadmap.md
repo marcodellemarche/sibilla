@@ -71,7 +71,6 @@ Exit: on a fresh server, a person signs in, creates a project, opens a table, th
 
 - A design pass on the console (and on the preview page of the design system): Marco finds the HTML side poor. Until then the console only takes `docs/design/tokens.css`.
 - One user interface for the whole project: a React console with the stock Studio inside it, made to look like a part of it and one click away whole (decision 0021). It is the design pass above, for the console.
-- Custom domains for sites, with Let's Encrypt per domain (the per-project issuer of decision 0018 is the mechanism).
 - Deploys from git with previews per pull request; a database branch per preview (Marco asked to keep this in view: each preview with its own database costs as much as a project, about 1 GB idle).
 - Server-rendered apps as containers, only if a real app needs it.
 - A first real install with Let's Encrypt on a public domain.
