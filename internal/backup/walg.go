@@ -162,8 +162,7 @@ func ParseListing(text []byte) ([]Object, error) {
 func WALSegments(objects []Object) map[Segment]Object {
 	segments := map[Segment]Object{}
 	for _, object := range objects {
-		name, _, _ := strings.Cut(object.Name, ".")
-		if segment, ok := ParseSegment(name); ok {
+		if segment, ok := ParseSegment(trimCompression(object.Name)); ok {
 			segments[segment] = object
 		}
 	}

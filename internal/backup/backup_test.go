@@ -1,0 +1,234 @@
+package backup
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func at(value string) time.Time {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		panic(err)
+	}
+	return parsed
+}
+
+func TestSegmentNamesAndLSNs(t *testing.T) {
+	segment, ok := ParseSegment("0000000100000002000000FF")
+	if !ok || segment.Timeline != 1 || segment.Number != 2*256+255 {
+		t.Fatalf("parsed %+v %v", segment, ok)
+	}
+	if segment.Name() != "0000000100000002000000FF" {
+		t.Fatalf("name %s", segment.Name())
+	}
+	if got := segment.StartLSN(); got != "2/FF000000" {
+		t.Fatalf("start %s", got)
+	}
+	// wal-verify checks up to the segment before the one holding lsn-1: two
+	// segments on makes it check this one.
+	if got := segment.VerifyLSN(); got != "3/1000000" {
+		t.Fatalf("verify lsn %s", got)
+	}
+	for _, name := range []string{"00000002.history", "000000010000000000000003.00000028.backup", "0000000100000000000001000"} {
+		if _, ok := ParseSegment(name); ok {
+			t.Fatalf("%s is not a segment", name)
+		}
+	}
+}
+
+func TestParseListing(t *testing.T) {
+	text := `type size    last modified                     name
+obj  1435644 2026-11-27 22:58:18.612 +0000 UTC 000000010000000000000001.zst
+dir  0       0001-01-01 00:00:00 +0000 UTC basebackups_005/
+obj  356     2026-11-27 22:58:19.705 +0000 UTC 000000010000000000000003.00000028.backup.zst
+`
+	objects, err := ParseListing([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objects) != 2 || objects[0].Size != 1435644 || !objects[0].Modified.Equal(at("2026-11-27T22:58:18.612Z")) {
+		t.Fatalf("objects %+v", objects)
+	}
+	segments := WALSegments(objects)
+	if len(segments) != 1 {
+		t.Fatalf("segments %+v", segments)
+	}
+}
+
+func listing(names map[string]string) map[Segment]Object {
+	segments := map[Segment]Object{}
+	for name, modified := range names {
+		segment, _ := ParseSegment(name)
+		segments[segment] = Object{Name: name + ".zst", Modified: at(modified)}
+	}
+	return segments
+}
+
+var backups = []BaseBackup{
+	{Name: "base_000000010000000000000003", WALFileName: "000000010000000000000003", FinishTime: at("2026-11-27T10:00:00Z")},
+	{Name: "base_000000010000000000000006_D_000000010000000000000003", WALFileName: "000000010000000000000006", FinishTime: at("2026-11-28T10:00:00Z")},
+}
+
+var archive = listing(map[string]string{
+	"000000010000000000000003": "2026-11-27T10:00:01Z",
+	"000000010000000000000004": "2026-11-27T12:00:00Z",
+	"000000010000000000000006": "2026-11-28T10:00:01Z",
+	"000000010000000000000007": "2026-11-28T10:30:00Z",
+	"000000010000000000000008": "2026-11-28T11:00:00Z",
+})
+
+func TestChoosePicksTheNewestBackupBeforeTheTarget(t *testing.T) {
+	backup, through, refusal := choose(backups, archive, Target{Time: at("2026-11-28T10:45:00Z")})
+	if refusal != "" || backup.Name != backups[1].Name || through.Name() != "000000010000000000000008" {
+		t.Fatalf("%s %s %q", backup.Name, through.Name(), refusal)
+	}
+	backup, through, refusal = choose(backups, archive, Target{Time: at("2026-11-27T11:00:00Z")})
+	if refusal != "" || backup.Name != backups[0].Name || through.Name() != "000000010000000000000004" {
+		t.Fatalf("%s %s %q", backup.Name, through.Name(), refusal)
+	}
+	backup, through, refusal = choose(backups, archive, Target{Latest: true})
+	if refusal != "" || backup.Name != backups[1].Name || through.Name() != "000000010000000000000008" {
+		t.Fatalf("%s %s %q", backup.Name, through.Name(), refusal)
+	}
+}
+
+func TestChooseRefusals(t *testing.T) {
+	for name, test := range map[string]struct {
+		backups []BaseBackup
+		target  Target
+		want    string
+	}{
+		"no backup":                    {nil, Target{Latest: true}, "there is no base backup"},
+		"before the oldest backup":     {backups, Target{Time: at("2026-11-26T00:00:00Z")}, "the oldest base backup finished at 2026-11-27T10:00:00Z"},
+		"after the end of the archive": {backups, Target{Time: at("2026-11-28T12:00:00Z")}, "the archive ends at 000000010000000000000008"},
+	} {
+		_, _, refusal := choose(test.backups, archive, test.target)
+		if !strings.Contains(refusal, test.want) {
+			t.Fatalf("%s: refusal %q, want %q", name, refusal, test.want)
+		}
+	}
+}
+
+func TestReadVerify(t *testing.T) {
+	ok := `{"integrity":{"status":"OK","details":[{"timeline_id":1,"start_segment":"000000010000000000000003","end_segment":"000000010000000000000004","segments_count":2,"status":"FOUND"}]}}`
+	if problem := readVerify([]byte(ok)); problem != "" {
+		t.Fatalf("OK read as %q", problem)
+	}
+	hole := `{"integrity":{"status":"WARNING","details":[{"start_segment":"000000010000000000000003","end_segment":"000000010000000000000004","segments_count":2,"status":"FOUND"},{"start_segment":"000000010000000000000005","end_segment":"000000010000000000000005","segments_count":1,"status":"MISSING_UPLOADING"},{"start_segment":"000000010000000000000006","end_segment":"000000010000000000000008","segments_count":3,"status":"FOUND"}]}}`
+	if problem := readVerify([]byte(hole)); problem != "missing from the archive: 000000010000000000000005 (MISSING_UPLOADING)" {
+		t.Fatalf("hole read as %q", problem)
+	}
+	if problem := readVerify([]byte("not json")); !strings.Contains(problem, "no report") {
+		t.Fatalf("garbage read as %q", problem)
+	}
+}
+
+func TestChooseBundle(t *testing.T) {
+	objects := []Object{{Name: BundleName(at("2026-11-27T09:00:00Z"), "aaaaaaaaaaaaaaaa")}, {Name: BundleName(at("2026-11-28T09:00:00Z"), "bbbbbbbbbbbbbbbb")}}
+	if name, _ := chooseBundle(objects, Target{Time: at("2026-11-27T12:00:00Z")}); !strings.HasPrefix(name, "20261127T090000Z-aaaa") {
+		t.Fatalf("chose %s", name)
+	}
+	if name, _ := chooseBundle(objects, Target{Latest: true}); !strings.HasPrefix(name, "20261128T090000Z-bbbb") {
+		t.Fatalf("chose %s", name)
+	}
+	if name, _ := chooseBundle(objects, Target{Time: at("2026-11-01T00:00:00Z")}); !strings.HasPrefix(name, "20261127T090000Z") {
+		t.Fatalf("a target before every bundle takes the oldest, chose %s", name)
+	}
+	if deleted := bundlesToDelete(objects, at("2026-11-28T12:00:00Z")); len(deleted) != 1 || !strings.HasPrefix(deleted[0], "20261127") {
+		t.Fatalf("deleted %v: the newest before the cutoff stays", deleted)
+	}
+}
+
+func TestDumpRetention(t *testing.T) {
+	var objects []Object
+	for day := 1; day <= 9; day++ {
+		objects = append(objects, Object{Name: "platform-202611" + string(rune('0'+day/10)) + string(rune('0'+day%10)) + "T033000Z.dump"})
+	}
+	deleted := dumpsToDelete(objects)
+	if len(deleted) != 2 || deleted[0] != "platform-20261101T033000Z.dump" || deleted[1] != "platform-20261102T033000Z.dump" {
+		t.Fatalf("deleted %v", deleted)
+	}
+}
+
+func TestSchedule(t *testing.T) {
+	now := at("2026-11-28T12:00:00Z")
+	if next := NextBackup(nil, now); !next.Equal(now) {
+		t.Fatalf("no backup is due now, got %s", next)
+	}
+	if next := NextBackup(backups, now); !next.Equal(at("2026-11-29T10:00:00Z")) {
+		t.Fatalf("next %s", next)
+	}
+	if cutoff := RetentionCutoff(now); !cutoff.Equal(at("2026-11-14T12:00:00Z")) {
+		t.Fatalf("cutoff %s", cutoff)
+	}
+}
+
+func timePointer(value string) *time.Time {
+	parsed := at(value)
+	return &parsed
+}
+
+func TestEvaluate(t *testing.T) {
+	now := at("2026-11-28T12:00:00Z")
+	healthy := Status{
+		StartedAt:   at("2026-11-27T00:00:00Z"),
+		WAL:         WALStatus{LastPushed: "000000010000000000000008", ClosedAt: timePointer("2026-11-28T11:59:30Z")},
+		BaseBackups: BackupStatus{Count: 2, NewestAt: timePointer("2026-11-28T03:00:00Z"), OldestAt: timePointer("2026-11-20T03:00:00Z")},
+		Bundle:      CheckStatus{CheckedAt: timePointer("2026-11-28T11:59:00Z")},
+	}
+	if got := healthy.Evaluate(now); got.State != StateOK || !got.WindowTo.Equal(at("2026-11-28T11:59:30Z")) {
+		t.Fatalf("healthy: %+v", got)
+	}
+
+	failing := healthy
+	failing.WAL.FailingSince, failing.WAL.LastError = timePointer("2026-11-28T11:50:00Z"), "connection refused"
+	failing.WAL.Spooled, failing.WAL.OldestSpool = 10, timePointer("2026-11-28T11:50:00Z")
+	got := failing.Evaluate(now)
+	if got.State != StateFailing || len(got.Problems) != 2 || !strings.Contains(got.Problems[0], "connection refused") ||
+		!strings.Contains(got.Problems[1], "10 WAL segments wait in the spool") {
+		t.Fatalf("failing: %+v", got)
+	}
+
+	brief := healthy
+	brief.WAL.FailingSince = timePointer("2026-11-28T11:59:00Z")
+	if got := brief.Evaluate(now); got.State != StateOK {
+		t.Fatalf("a push failing for a minute is not yet a failure: %+v", got)
+	}
+
+	stale := healthy
+	stale.BaseBackups.NewestAt = timePointer("2026-11-26T03:00:00Z")
+	if got := stale.Evaluate(now); got.State != StateFailing || !strings.Contains(got.Problems[0], "newest base backup is from") {
+		t.Fatalf("stale: %+v", got)
+	}
+
+	hole := healthy
+	hole.Integrity.Problem = "missing from the archive: 000000010000000000000005 (MISSING_LOST)"
+	if got := hole.Evaluate(now); got.State != StateFailing || !strings.Contains(got.Problems[0], "hole") {
+		t.Fatalf("hole: %+v", got)
+	}
+
+	fresh := Status{StartedAt: at("2026-11-28T11:55:00Z")}
+	if got := fresh.Evaluate(now); got.State != StateStarting {
+		t.Fatalf("fresh: %+v", got)
+	}
+
+	idle := healthy
+	idle.WAL.ClosedAt = timePointer("2026-11-28T01:00:00Z")
+	if got := idle.Evaluate(now); !got.WindowTo.Equal(at("2026-11-28T03:00:00Z")) {
+		t.Fatalf("an idle database reaches its newest base backup: %+v", got.WindowTo)
+	}
+}
+
+func TestParseTarget(t *testing.T) {
+	if target, err := ParseTarget("latest"); err != nil || !target.Latest {
+		t.Fatalf("%+v %v", target, err)
+	}
+	target, err := ParseTarget("2026-11-27T10:00:05+01:00")
+	if err != nil || target.PostgresTime() != "2026-11-27 09:00:05+00" {
+		t.Fatalf("%+v %v", target.PostgresTime(), err)
+	}
+	if _, err := ParseTarget("yesterday"); err == nil {
+		t.Fatal("yesterday is not a time")
+	}
+}
