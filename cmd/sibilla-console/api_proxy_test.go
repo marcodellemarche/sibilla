@@ -70,6 +70,7 @@ func TestAllowList(t *testing.T) {
 			"/api/platform/access-tokens/not-a-uuid",
 			"/api/platform/projects/" + ref + "/site/deploys",
 			"/api/v1/projects/" + ref + "/api-keys/legacy",
+			"/api/platform/projects/" + ref + "/site/domains/app.example.com/extra",
 			"/api/",
 			"/api",
 		} {
@@ -93,6 +94,8 @@ func TestAllowList(t *testing.T) {
 			{http.MethodPut, "/api/v1/projects/" + ref + "/secrets"},
 			{http.MethodDelete, "/api/platform/projects/" + ref + "/site"},
 			{http.MethodGet, "/api/platform/projects/" + ref + "/site/rollback"},
+			{http.MethodDelete, "/api/platform/projects/" + ref + "/site/domains"},
+			{http.MethodGet, "/api/platform/projects/" + ref + "/site/domains/app.example.com"},
 			{http.MethodPost, "/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000"},
 			{http.MethodDelete, "/api/platform/access-tokens"},
 		} {
@@ -608,5 +611,33 @@ func TestConsoleURLDecidesThePolicy(t *testing.T) {
 	policy := rec.Header().Get("Content-Security-Policy")
 	if !strings.Contains(policy, "frame-src https://*.studio.sibilla.example.com;") {
 		t.Fatalf("a platform without a port gets the policy %q", policy)
+	}
+}
+
+// The domain routes take a host in the path, and only a host's shape passes.
+func TestAllowListTakesADomainsHost(t *testing.T) {
+	ref := strings.Repeat("a", 20)
+	base := "/api/platform/projects/" + ref + "/site/domains"
+	for _, call := range []struct{ method, path string }{
+		{http.MethodGet, base},
+		{http.MethodPost, base},
+		{http.MethodDelete, base + "/app.example.com"},
+		{http.MethodDelete, base + "/app-1.localhost"},
+	} {
+		if problem := apiPathProblem(call.method, call.path); problem != "" {
+			t.Errorf("%s %s is refused: %s", call.method, call.path, problem)
+		}
+	}
+	for _, path := range []string{
+		base + "/App.example.com",
+		base + "/-app.example.com",
+		base + "/app.example.com.",
+		base + "/..",
+		base + "/app%2fexample.com",
+		base + "/" + strings.Repeat("a", 254),
+	} {
+		if problem := apiPathProblem(http.MethodDelete, path); problem == "" {
+			t.Errorf("DELETE %s is forwarded", path)
+		}
 	}
 }

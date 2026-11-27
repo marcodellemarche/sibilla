@@ -40,6 +40,13 @@ export function statusKind(status: string): string {
 			return 'failed'
 		case 'LIVE':
 			return 'live'
+		// A custom domain's states, which the API answers in the words already.
+		case 'ready':
+			return 'ready'
+		case 'waiting':
+			return 'waiting'
+		case 'failed':
+			return 'failed'
 		default:
 			return 'removed'
 	}
