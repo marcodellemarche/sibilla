@@ -1,0 +1,24 @@
+# 0024: Database backups with WAL-G
+
+Date: 2026-11-27. Status: accepted by Marco.
+
+## Decision
+
+A project's Postgres is backed up continuously to S3 by WAL-G, in a sidecar of the project's database pod, with the stock image unchanged:
+
+- Postgres archives each WAL segment to a spool on persistent storage (`archive_mode=on`, `archive_command` a copy into the spool, `archive_timeout=60s`, all as arguments through the operator's pod overlay). The sidecar pushes the spool to S3. Turning it on restarts Postgres once.
+- Base backups are delta backups on a schedule, with retention; a restore goes to any second in the window.
+- Everything is encrypted with an OpenPGP public key before it leaves the server. The private key is not on the server, so a stolen server cannot read old backups.
+- Our own code covers the three gaps the spike found: a restore is refused unless `wal-g wal-verify integrity` says `OK` (a hole in the WAL otherwise lets Postgres come up short with no error), every fetch has a timeout (WAL-G retries a corrupted object forever), and a hole in the archive is reported as a failure, not a warning.
+- The S3 credentials and the key are in the sidecar only. The target is any S3-compatible store; the S3 provider is the first one.
+
+## Why
+
+The spike (`spikes/backup/FINDINGS.md`, task 049) measured WAL-G and pgBackRest the same way on a 100 MB app database. Both restore to a second exactly, Vault included, and lose at most about a minute of commits when the server vanishes (WAL-G: 22 s on average, 40 s at most over ten rounds). WAL-G is cheaper per change (one request per segment, 280 KB for a small delta against pgBackRest's 1 MB), ships as a binary, and can encrypt with a public key; pgBackRest has only a passphrase the server must hold, so a stolen server reads every old backup. pgBackRest fails faster on a corrupted object and catches up faster after an outage, but a timeout of ours closes the first, and the second costs seconds. Streaming with `pg_receivewal` would lose fewer seconds but means writing most of it ourselves; for a handful of small apps a minute is enough, so it was not tried.
+
+## Consequences
+
+- One image of ours for the sidecar (WAL-G is not in the stock image, and its glibc binary does not run there), pinned like every other.
+- Each project restarts its Postgres once when backups are turned on, at creation or at the upgrade that brings them.
+- A restore needs the private key, which only the owner holds.
+- Not covered by this decision: Storage files (they are on the server's disk) and a whole server rebuilt from nothing. Each is its own task.
