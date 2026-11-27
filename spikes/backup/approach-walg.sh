@@ -134,14 +134,6 @@ restore() { # cluster backup target log-name
 	docker logs "$restored" >>"$log" 2>&1
 }
 
-verdict() { # name ok-message failure-message, on the status of the previous command
-	local rc=$?
-	if [ "$rc" = 0 ]; then pass "$1" "$2"; else fail "$1" "$3"; fi
-}
-
-# Last lines of a log that say why something stopped.
-why() { grep -E 'ERROR|FATAL|PANIC|error|failed' "$1" | grep -vE 'Finished|starting up' | tail -"${2:-2}" | cut -c1-300; }
-
 walg_down
 start_s3
 libsodium_key=$(openssl rand -base64 32)
@@ -176,6 +168,14 @@ workload() { # name sql
 	result "walg $1" "$(s3_count)" "$(s3_count_by_method)"
 }
 
+step "delta backup after ten updated rows"
+flush_wal
+workload ten-updated-rows "update app.notes set body = md5(random()::text) where id % 9000 = 0"
+s3_mark
+t0=$(date +%s)
+backup_push delta-ten-rows || fail "walg delta after ten rows" "$(why "$logdir/walg-delta-ten-rows.log")"
+result "walg delta backup after ten updated rows" "$(s3_count)" "($(($(date +%s) - t0)) s)"
+
 step "writes"
 flush_wal
 workload one-updated-row "update app.users set pass_hash = md5(random()::text) where email = 'user1@example.test'"
@@ -184,11 +184,11 @@ stats_start "$sidecar" "$results/walg-sidecar-busy.stats"
 workload whole-table-update "update app.notes set updated_at = now()"
 result "walg sidecar during whole-table update" "$(stats_stop "$results/walg-sidecar-busy.stats")"
 
-step "delta backup after the writes"
+step "delta backup after the writes (whole-table update included)"
 s3_mark
 t0=$(date +%s)
 backup_push delta-backup || fail "walg delta backup" "$(why "$logdir/walg-delta-backup.log")"
-result "walg delta backup" "$(s3_count)" "($(($(date +%s) - t0)) s)"
+result "walg delta backup after the writes" "$(s3_count)" "($(($(date +%s) - t0)) s)"
 walg_once main backup-list --detail --json 2>/dev/null | jq -c '.[] | {backup_name, compressed_size, uncompressed_size}' |
 	tee "$results/walg-backups.json"
 
@@ -227,21 +227,7 @@ restore main LATEST "$target" pitr
 rc=$?
 if [ "$rc" = 0 ]; then
 	result "walg restore of the 100 MB db to a second" "$(($(date +%s) - t0)) s" "$(s3_count)"
-	got_before=$(sql "$restored" "select count(*) from app.ticks where at < '$target'")
-	got_after=$(sql "$restored" "select count(*) from app.ticks where at >= '$target'")
-	[ "$got_before" = "$before" ] && [ "$got_after" = 0 ]
-	verdict "walg pitr rows" "$got_before ticks before the target are there, none of the $after after it" "before $got_before (want $before), after $got_after (want 0)"
-	sql "$restored" "create table app.after_restore (x int); insert into app.after_restore values (1)" >/dev/null
-	verdict "walg pitr writable" "insert after promotion works" "insert failed"
-	[ "$(fingerprint "$restored")" = "$source_print" ]
-	verdict "walg pitr extensions and roles" "same extensions, versions, roles and password hashes" "they differ from the source"
-	checked=$(amcheck_all "$restored")
-	verdict "walg pitr amcheck" "$checked btree indexes clean" "$checked"
-	[ "$(sql "$restored" "select decrypted_secret from vault.decrypted_secrets where name = 'spike_secret'")" = spike-vault-secret-content ]
-	verdict "walg pitr vault" "the Vault secret decrypts with the restored root key" "the Vault secret does not decrypt"
-	docker exec -e PGPASSWORD=reader-pass-123 "$restored" \
-		psql -X -h "$restored" -U app_reader -d postgres -tAc 'select count(*) from app.users' >/dev/null 2>&1
-	verdict "walg pitr password" "app_reader logs in over TCP with its old password" "app_reader cannot log in with its password"
+	check_pitr walg "$restored" "$target" "$before" "$after" "$source_print"
 else
 	fail "walg pitr" "restore step $rc failed: $(why "$logdir/walg-pitr.log" 4)"
 fi
@@ -278,8 +264,7 @@ full=$(walg_once main backup-list --json 2>/dev/null | jq -r '.[0].backup_name')
 part=$(rclone lsf -R "s3:$s3_bucket/walg/main/basebackups_005/$full/tar_partitions/" 2>/dev/null | grep '^part_' | head -1)
 step "restore with one byte flipped in $full/$part"
 rclone copyto "s3:$s3_bucket/walg/main/basebackups_005/$full/tar_partitions/$part" /work/part.orig >/dev/null 2>&1 || die "cannot read $part"
-python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[len(b) // 2] ^= 0x01; open(sys.argv[2], "wb").write(b)' \
-	"$cache/work/part.orig" "$cache/work/part.bad"
+flip_byte "$cache/work/part.orig" "$cache/work/part.bad"
 rclone copyto /work/part.bad "s3:$s3_bucket/walg/main/basebackups_005/$full/tar_partitions/$part" >/dev/null 2>&1 || die "cannot write $part"
 # WAL-G retries a failed part with a doubling pause (15 times by default), so
 # the fetch is cut short after 4 minutes.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Driver: run.sh <deps|q1|walg|all|down>. SIBILLA_SPIKE_IDLE (seconds, default 3600)
+# Driver: run.sh <deps|q1|walg|pgbackrest|all|down>. SIBILLA_SPIKE_IDLE (seconds, default 3600)
 # and SIBILLA_SPIKE_ROUNDS (default 10) shorten the slow parts.
 
 # shellcheck source=lib.sh
@@ -15,11 +15,12 @@ run_part() { # part
 }
 
 case "${1:-}" in
-	deps) download_deps && build_tools_image ;;
+	deps) download_deps && build_tools_image && build_pgbackrest_image ;;
 	q1) require_disk 30 && run_part q1-idle ;;
 	walg) require_disk 30 && build_tools_image && run_part approach-walg ;;
-	pgbackrest | streaming) die "approach $1 is not written yet (see FINDINGS.md)" ;;
-	all) require_disk 30 && build_tools_image && run_part q1-idle && run_part approach-walg ;;
+	pgbackrest) require_disk 30 && build_tools_image && build_pgbackrest_image && run_part approach-pgbackrest ;;
+	streaming) die "approach $1 is not written yet (see FINDINGS.md)" ;;
+	all) require_disk 30 && build_tools_image && build_pgbackrest_image && run_part q1-idle && run_part approach-walg && run_part approach-pgbackrest ;;
 	down) down_all && note "every sibilla-backup-* container, volume and image is gone, and $net" ;;
 	*) sed -n '2,3p' "$0"; exit 2 ;;
 esac

@@ -43,6 +43,12 @@ esac
 
 tools_image="$prefix-tools:walg-$walg_version-rclone-$rclone_version"
 
+# pgBackRest ships sources only. The checksum is of the GitHub release tarball
+# as downloaded on 2026-11-27; the project publishes none.
+pgbackrest_version="2.60.1"
+pgbackrest_sha256="9a8aaf770e5e57c18426d5c2fa34e749db1ecb2d56979bf064550d5493a2df55"
+pgbackrest_image="$prefix-pgbackrest:$pgbackrest_version-rclone-$rclone_version"
+
 # --- reporting -----------------------------------------------------------------
 
 failures=0
@@ -95,6 +101,29 @@ build_tools_image() {
 		FROM $ubuntu_image
 		RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 		COPY wal-g rclone /usr/local/bin/
+	EOF
+}
+
+# Built from source on the pinned Ubuntu, with rclone and openssl for the Vault
+# root key. uid 100 and gid 101 are the stock image's postgres, so the sidecar
+# reads PGDATA and a restore writes files Postgres owns.
+build_pgbackrest_image() {
+	docker image inspect "$pgbackrest_image" >/dev/null 2>&1 && return 0
+	[ -x "$bins/rclone" ] || download_deps
+	fetch_pinned "https://github.com/pgbackrest/pgbackrest/archive/release/$pgbackrest_version.tar.gz" \
+		"$pgbackrest_sha256" "$bins/pgbackrest.tar.gz" || die "pgbackrest download"
+	docker build -q -t "$pgbackrest_image" -f - "$bins" >/dev/null <<-EOF || die "pgbackrest image build"
+		FROM $ubuntu_image AS build
+		RUN apt-get update && apt-get install -y --no-install-recommends meson gcc libpq-dev libssl-dev libxml2-dev \
+			pkg-config liblz4-dev libzstd-dev libbz2-dev libz-dev libssh2-1-dev libsystemd-dev python3-yaml
+		COPY pgbackrest.tar.gz /src.tar.gz
+		RUN mkdir /src && tar -xzf /src.tar.gz -C /src --strip-components 1 && meson setup /build /src && ninja -C /build
+		FROM $ubuntu_image
+		RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl libpq5 libxml2 \
+			libssh2-1 liblz4-1 libzstd1 libbz2-1.0 zlib1g libsystemd0 && rm -rf /var/lib/apt/lists/* && \
+			groupadd -g 101 postgres && useradd -u 100 -g 101 -M -d /tmp postgres
+		COPY --from=build /build/src/pgbackrest /usr/local/bin/
+		COPY rclone /usr/local/bin/
 	EOF
 }
 
@@ -326,6 +355,9 @@ seed_app() { # container
 		select cron.schedule('spike-tick', '* * * * *', 'select 1');
 		select vault.create_secret('spike-vault-secret-content', 'spike_secret');
 	" >/dev/null || die "seed $1"
+	# A running app's tables have been vacuumed. Without this the first backup
+	# after the load also carries every page rewritten for hint bits.
+	sql "$1" "vacuum analyze" >/dev/null || die "vacuum $1"
 }
 
 # A committed timestamp every second, from a session inside the container.
@@ -348,6 +380,39 @@ amcheck_all() { # container
 	sql "$1" "create extension if not exists amcheck" >/dev/null &&
 		sql "$1" "select count(bt_index_check(c.oid, true)) from pg_index i join pg_class c on c.oid = i.indexrelid
 			join pg_am a on a.oid = c.relam where a.amname = 'btree' and i.indisvalid and c.relpersistence <> 't'"
+}
+
+verdict() { # name ok-message failure-message, on the status of the previous command
+	local rc=$?
+	if [ "$rc" = 0 ]; then pass "$1" "$2"; else fail "$1" "$3"; fi
+}
+
+# Last lines of a log that say why something stopped.
+why() { grep -E 'ERROR|FATAL|PANIC|error|failed' "$1" | grep -vE 'Finished|starting up' | tail -"${2:-2}" | cut -c1-300; }
+
+# What brief point 6 asks of a restore to a second, on a promoted cluster.
+check_pitr() { # approach container target before after source-fingerprint
+	local a=$1 r=$2 target=$3 before=$4 after=$5 print=$6 got_before got_after checked
+	got_before=$(sql "$r" "select count(*) from app.ticks where at < '$target'")
+	got_after=$(sql "$r" "select count(*) from app.ticks where at >= '$target'")
+	[ "$got_before" = "$before" ] && [ "$got_after" = 0 ]
+	verdict "$a pitr rows" "$got_before ticks before the target are there, none of the $after after it" "before $got_before (want $before), after $got_after (want 0)"
+	sql "$r" "create table app.after_restore (x int); insert into app.after_restore values (1)" >/dev/null
+	verdict "$a pitr writable" "insert after promotion works" "insert failed"
+	[ "$(fingerprint "$r")" = "$print" ]
+	verdict "$a pitr extensions and roles" "same extensions, versions, roles and password hashes" "they differ from the source"
+	checked=$(amcheck_all "$r")
+	verdict "$a pitr amcheck" "$checked btree indexes clean" "$checked"
+	[ "$(sql "$r" "select decrypted_secret from vault.decrypted_secrets where name = 'spike_secret'")" = spike-vault-secret-content ]
+	verdict "$a pitr vault" "the Vault secret decrypts with the restored root key" "the Vault secret does not decrypt"
+	docker exec -e PGPASSWORD=reader-pass-123 "$r" \
+		psql -X -h "$r" -U app_reader -d postgres -tAc 'select count(*) from app.users' >/dev/null 2>&1
+	verdict "$a pitr password" "app_reader logs in over TCP with its old password" "app_reader cannot log in with its password"
+}
+
+# Flips the middle byte of a file, for the corrupted object case.
+flip_byte() { # in out
+	python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[len(b) // 2] ^= 0x01; open(sys.argv[2], "wb").write(b)' "$1" "$2"
 }
 
 # --- docker stats sampling -----------------------------------------------------
