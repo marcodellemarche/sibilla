@@ -247,7 +247,15 @@ test('every backend entry of the menu opens its own page of the console', async 
 	for (const entry of backendEntries) {
 		await page.click(`a.menu-entry:has-text("${entry.label}")`)
 		await page.waitForURL(new RegExp(`/projects/${projectRef}/${entry.page}$`), { timeout: 60_000 })
-		await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+		// The router moves the address before it renders the page: the heading
+		// read right then can still be the last page's.
+		await page
+			.waitForFunction(
+				(label) => document.querySelector('.section-header h1')?.textContent === label,
+				entry.label,
+				{ timeout: 60_000 },
+			)
+			.catch(() => undefined)
 		assert.equal(
 			(await page.textContent('.section-header h1')) ?? '',
 			entry.label,
