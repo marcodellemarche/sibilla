@@ -70,8 +70,16 @@ func runSidecar(ctx context.Context) error {
 		return fmt.Errorf("SIBILLA_PROJECT_REF is empty")
 	}
 	secrets := "/var/run/sibilla/secrets/"
+	walg := backup.NewWALG(settings, backup.ProjectPath(settings.Prefix, ref))
+	walg.Reload = func() ([]string, error) {
+		current, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+		if err != nil {
+			return nil, err
+		}
+		return current.Env(backup.ProjectPath(current.Prefix, ref)), nil
+	}
 	sidecar := &backup.Sidecar{
-		WALG:      backup.NewWALG(settings, backup.ProjectPath(settings.Prefix, ref)),
+		WALG:      walg,
 		Ref:       ref,
 		Spool:     "/var/lib/postgresql/" + backup.SpoolDir,
 		PGData:    "/var/lib/postgresql/data",

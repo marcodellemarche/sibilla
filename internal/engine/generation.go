@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -20,6 +21,7 @@ func (e *Engine) PlatformDigest() string {
 		{"memory-pressure", memoryPressureModule},
 		{"chart", e.versions.ProjectChart + "@" + e.versions.ProjectChartSHA256},
 		{"edge-runtime", e.versions.EdgeRuntimeImage},
+		{"backups", e.backupGeneration()},
 	} {
 		fmt.Fprintf(sum, "%s\x00%s\x00", part.name, part.value)
 	}
@@ -31,4 +33,24 @@ func (e *Engine) PlatformDigest() string {
 // same image that render projects differently are two generations.
 func (e *Engine) PlatformGeneration() string {
 	return strings.TrimSpace(e.config.APIImage) + "@sha256:" + e.PlatformDigest()
+}
+
+// backupGeneration is what backups add to a project's rendering: nothing when
+// they are off, the sidecar's image when they are on.
+func (e *Engine) backupGeneration() string {
+	if !e.BackupsOn() {
+		return "off"
+	}
+	sum := sha256.New()
+	names := make([]string, 0, len(e.config.BackupSettings))
+	for name := range e.config.BackupSettings {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(sum, "%s\x00%s\x00", name, e.config.BackupSettings[name])
+	}
+	// The settings' digest moves every project when they change, which is what
+	// copies the new ones into its namespace.
+	return "on " + e.config.BackupImage + " " + hex.EncodeToString(sum.Sum(nil))
 }

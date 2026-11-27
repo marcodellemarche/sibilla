@@ -52,7 +52,8 @@ func testPublicJWK() (kid, ecPublic string) {
 // call is recorded, so a test can say what the reconciler did, and each ref's
 // behaviour is set by the test.
 type fakeEngine struct {
-	mu sync.Mutex
+	backups engine.BackupStatus
+	mu      sync.Mutex
 	// statuses and createErrors are keyed by ref; a missing ref means a
 	// project that is creating.
 	statuses     map[string]engine.Status
@@ -539,6 +540,10 @@ func (f *fakeEngine) PublicURL(ref string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return "https://" + ref + "." + f.publicDomain
+}
+
+func (f *fakeEngine) BackupStatus(_ context.Context, ref string) (engine.BackupStatus, error) {
+	return f.backups, nil
 }
 
 func (f *fakeEngine) SiteURL(ref string) string {

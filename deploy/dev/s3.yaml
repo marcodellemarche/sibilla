@@ -1,0 +1,85 @@
+# The S3 server the local environment and the throwaway server back up to:
+# Garage, one node, its data on a volume so it survives being scaled to zero,
+# which is how the tests take S3 away.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sibilla-dev-s3
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage
+  namespace: sibilla-dev-s3
+data:
+  garage.toml: |
+    metadata_dir = "/var/lib/garage/meta"
+    data_dir = "/var/lib/garage/data"
+    db_engine = "lmdb"
+    replication_factor = 1
+    rpc_bind_addr = "[::]:3901"
+    rpc_secret = "__RPC_SECRET__"
+    [s3_api]
+    api_bind_addr = "[::]:3900"
+    s3_region = "garage"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: garage
+  namespace: sibilla-dev-s3
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage
+  namespace: sibilla-dev-s3
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: garage
+  template:
+    metadata:
+      labels:
+        app: garage
+    spec:
+      containers:
+        - name: garage
+          image: __DEV_S3_IMAGE__
+          ports:
+            - containerPort: 3900
+              name: s3
+          volumeMounts:
+            - name: config
+              mountPath: /etc/garage.toml
+              subPath: garage.toml
+            - name: data
+              mountPath: /var/lib/garage
+      volumes:
+        - name: config
+          configMap:
+            name: garage
+        - name: data
+          persistentVolumeClaim:
+            claimName: garage
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: sibilla-dev-s3
+spec:
+  selector:
+    app: garage
+  ports:
+    - name: s3
+      port: 3900
+      targetPort: s3

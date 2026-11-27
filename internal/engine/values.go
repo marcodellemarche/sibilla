@@ -52,6 +52,16 @@ type valuesData struct {
 	FunctionsMainConfigMap string
 	APIImage               string
 	APIURL                 string
+	// Backups turns on the archive settings and the backup sidecar, which
+	// reads the Secrets named here.
+	Backups             bool
+	BackupImage         string
+	BackupSecretName    string
+	ArchiveCommand      string
+	JWTSecretName       string
+	KeysSecretName      string
+	AuthSecretName      string
+	FunctionSecretsName string
 }
 
 // values renders the chart values for a project and parses them into what the
@@ -89,6 +99,20 @@ func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
 		SMTPUser:               e.config.SMTPUser,
 		SMTPSecretName:         SMTPSecretName,
 		SMTPCA:                 e.config.SMTPCAPEM != "",
+		Backups:                e.BackupsOn(),
+		BackupImage:            e.config.BackupImage,
+		BackupSecretName:       BackupSecretName,
+		JWTSecretName:          e.keySecretName(ref),
+		KeysSecretName:         e.fullname(ref) + "-keys",
+		AuthSecretName:         e.authSecretName(ref),
+		FunctionSecretsName:    SecretsName,
+	}
+	if data.Backups {
+		command, err := yamlString(ArchiveCommand)
+		if err != nil {
+			return nil, err
+		}
+		data.ArchiveCommand = command
 	}
 	var rendered bytes.Buffer
 	if err := tmpl.Execute(&rendered, data); err != nil {

@@ -82,6 +82,8 @@ func main() {
 		ServiceAccountNamespace: config.ServiceAccountNamespace,
 		APIImage:                config.APIImage,
 		APIURL:                  config.APIURL,
+		BackupImage:             config.BackupImage,
+		BackupSettings:          config.BackupSettings,
 	})
 	if err != nil {
 		log.Fatalf("%v", err)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/sibilla-<git describe>-<arch>.tar.gz: the install script, the
-# manifests, the operator chart, pinned k3s and helm, and our three images as one
+# manifests, the operator chart, pinned k3s and helm, and our four images as one
 # archive. The host's architecture by default, ARCH=amd64 or ARCH=arm64 to choose.
 set -euo pipefail
 
@@ -72,6 +72,10 @@ build_image() {
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
 		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
+		--build-arg SIBILLA_BACKUP_RUNTIME_IMAGE="$SIBILLA_BACKUP_RUNTIME_IMAGE" \
+		--build-arg WALG_VERSION="$WALG_VERSION" \
+		--build-arg WALG_SHA256_AMD64="$WALG_SHA256_AMD64" \
+		--build-arg WALG_SHA256_ARM64="$WALG_SHA256_ARM64" \
 		-t "$2" "$here" >/dev/null || die "cannot build $2"
 }
 
@@ -80,12 +84,14 @@ printf 'building the %s bundle for %s\n' "$version" "$arch"
 api_image="sibilla.local/sibilla-api:$version"
 router_image="sibilla.local/sibilla-router:$version"
 console_image="sibilla.local/sibilla-console:$version"
+backup_image="sibilla.local/sibilla-backup:$version"
 build_image "$here/deploy/api/Dockerfile" "$api_image"
 build_image "$here/deploy/router/Dockerfile" "$router_image"
 build_image "$here/deploy/console/Dockerfile" "$console_image"
+build_image "$here/deploy/backup/Dockerfile" "$backup_image"
 
-note "saving the three images"
-docker save -o "$cache/images-$arch.tar" "$api_image" "$router_image" "$console_image" ||
+note "saving the four images"
+docker save -o "$cache/images-$arch.tar" "$api_image" "$router_image" "$console_image" "$backup_image" ||
 	die "cannot save the images"
 
 fetch "https://github.com/k3s-io/k3s/releases/download/$(printf '%s' "$K3S_VERSION" | sed 's/+/%2B/')/$k3s_asset" \
@@ -108,6 +114,7 @@ install -m 0644 "$here/scripts/manifests.sh" "$work/manifests.sh"
 install -m 0644 "$here/deploy/versions.env" "$work/versions.env"
 install -m 0644 "$here/deploy/platform.yaml" "$work/deploy/platform.yaml"
 install -m 0644 "$here/deploy/mailpit.yaml" "$work/deploy/mailpit.yaml"
+install -m 0644 "$here/deploy/backup.yaml" "$work/deploy/backup.yaml"
 install -m 0644 "$here/deploy/charts/$OPERATOR_CHART.tgz" "$work/charts/$OPERATOR_CHART.tgz"
 install -m 0644 "$here/deploy/charts/cert-manager.tgz" "$work/charts/cert-manager.tgz"
 for manifest in https.yaml https-certificate.yaml letsencrypt.yaml; do

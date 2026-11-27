@@ -96,6 +96,11 @@ type Config struct {
 	// cluster.
 	APIImage string
 	APIURL   string
+
+	// BackupImage is the image of the backup sidecar, and BackupSettings the
+	// files of the install's backup Secret; none means backups are off.
+	BackupImage    string
+	BackupSettings map[string][]byte
 }
 
 // Engine creates, reads and deletes projects. It is safe for concurrent use.
@@ -124,6 +129,9 @@ func New(config Config) (*Engine, error) {
 	}
 	if config.SMTPUser != "" && config.SMTPPassword == "" {
 		return nil, errors.New("engine: Config.SMTPUser is set and Config.SMTPPassword is empty")
+	}
+	if len(config.BackupSettings) > 0 && config.BackupImage == "" {
+		return nil, errors.New("engine: Config.BackupSettings is set and Config.BackupImage is empty")
 	}
 	if config.SMTPPassword != "" && config.SMTPUser == "" {
 		return nil, errors.New("engine: Config.SMTPPassword is set and Config.SMTPUser is empty")
@@ -273,6 +281,9 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 	if err := e.ensureFunctionsMainConfigMap(ctx, ref); err != nil {
 		return err
 	}
+	if err := e.ensureBackupSecret(ctx, ref); err != nil {
+		return err
+	}
 
 	last, err := e.lastReleaseStatus(ctx, ref)
 	if err != nil {
@@ -347,6 +358,10 @@ func (e *Engine) ApplySettings(ctx context.Context, ref string, auth AuthSetting
 		}
 	}
 
+	// The sidecar reads the backup settings at start, which the upgrade is.
+	if err := e.ensureBackupSecret(ctx, ref); err != nil {
+		return err
+	}
 	values, err := e.values(ref, auth)
 	if err != nil {
 		return err

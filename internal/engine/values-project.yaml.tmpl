@@ -24,12 +24,26 @@ ingress:
 # Postgres serves TLS so the 5432 router can route by the server name. The
 # overlay is a strategic merge: containers merge by name, but args has no merge
 # key and replaces the operator's list, so its settings are repeated here.
+# With backups on (decision 0024), Postgres copies each finished segment into a
+# spool on its own volume and the backup sidecar pushes it to S3.
 singleDatabase:
   pod:
     spec:
       securityContext:
         # Postgres loads a root-owned key (a Secret volume's) only at 0640 or less.
         fsGroup: 101
+{{- if .Backups}}
+      initContainers:
+        - name: backup-spool
+          image: "{{.BackupImage}}"
+          args: ["prepare", "--root", "/pvc"]
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /pvc
+{{- end}}
       containers:
         - name: postgres
           args:
@@ -43,15 +57,92 @@ singleDatabase:
             - ssl_cert_file=/etc/postgresql-tls/tls.crt
             - -c
             - ssl_key_file=/etc/postgresql-tls/tls.key
+{{- if .Backups}}
+            - -c
+            - archive_mode=on
+            - -c
+            - archive_timeout=60s
+            - -c
+            - {{.ArchiveCommand}}
+{{- end}}
           volumeMounts:
             - name: postgres-tls
               mountPath: /etc/postgresql-tls
               readOnly: true
+{{- if .Backups}}
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/wal-spool
+              subPath: wal-spool
+{{- end}}
+{{- if .Backups}}
+        # The S3 keys and the public key are in this container alone.
+        - name: backup
+          image: "{{.BackupImage}}"
+          args: ["sidecar"]
+          securityContext:
+            runAsUser: 100
+            runAsGroup: 101
+          env:
+            - name: SIBILLA_PROJECT_REF
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+              subPath: postgres-data
+              readOnly: true
+            - name: postgres-data
+              mountPath: /etc/postgresql-custom
+              subPath: postgres-custom
+              readOnly: true
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/wal-spool
+              subPath: wal-spool
+            - name: sibilla-backup
+              mountPath: /etc/sibilla-backup
+              readOnly: true
+            - name: backup-jwt
+              mountPath: /var/run/sibilla/secrets/jwt
+              readOnly: true
+            - name: backup-keys
+              mountPath: /var/run/sibilla/secrets/keys
+              readOnly: true
+            - name: backup-postgres-auth
+              mountPath: /var/run/sibilla/secrets/postgres-auth
+              readOnly: true
+            - name: backup-functions
+              mountPath: /var/run/sibilla/secrets/functions
+              readOnly: true
+{{- end}}
       volumes:
         - name: postgres-tls
           secret:
             secretName: "{{.TLSSecretName}}"
             defaultMode: 0640
+{{- if .Backups}}
+        - name: sibilla-backup
+          secret:
+            secretName: "{{.BackupSecretName}}"
+        # The operator writes these after the database is up, so the pod must
+        # start without them; the kubelet fills them in when they appear.
+        - name: backup-jwt
+          secret:
+            secretName: "{{.JWTSecretName}}"
+            optional: true
+        - name: backup-keys
+          secret:
+            secretName: "{{.KeysSecretName}}"
+            optional: true
+        - name: backup-postgres-auth
+          secret:
+            secretName: "{{.AuthSecretName}}"
+            optional: true
+        - name: backup-functions
+          secret:
+            secretName: "{{.FunctionSecretsName}}"
+            optional: true
+{{- end}}
 
 # The Edge Runtime serves the functions the CLI deploys. The overlay is a
 # strategic merge: containers merge by name, but args, volumeMounts and

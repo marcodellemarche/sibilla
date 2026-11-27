@@ -28,6 +28,9 @@ func ParseTarget(value string) (Target, error) {
 	return Target{Time: at.UTC()}, nil
 }
 
+// PostgresTime is the target as recovery_target_time takes it.
+func (t Target) PostgresTime() string { return t.Time.UTC().Format("2006-01-02 15:04:05.999999-07") }
+
 func (t Target) String() string {
 	if t.Latest {
 		return "latest"

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"sibilla/internal/backup"
 )
 
 // Config is everything the API takes from its environment.
@@ -42,6 +46,10 @@ type Config struct {
 	// inside the cluster.
 	APIImage string
 	APIURL   string
+	// BackupImage is the sidecar's image; BackupSettings the files of the
+	// sibilla-backup Secret, mounted at SIBILLA_BACKUP_DIR, none when off.
+	BackupImage    string
+	BackupSettings map[string][]byte
 }
 
 // FromEnv reads the environment, with the same names the deployment sets. An
@@ -93,7 +101,47 @@ func FromEnv() (Config, error) {
 	}
 	config.SMTPUser, config.SMTPPassword = credentials.User, credentials.Password
 	config.SMTPCAPEM, config.SMTPGeneration = credentials.CAPEM, credentials.Generation
+	config.BackupImage = strings.TrimSpace(os.Getenv("SIBILLA_BACKUP_IMAGE"))
+	if config.BackupSettings, err = readBackupSettings(strings.TrimSpace(os.Getenv("SIBILLA_BACKUP_DIR"))); err != nil {
+		return Config{}, err
+	}
+	if len(config.BackupSettings) > 0 && config.BackupImage == "" {
+		return Config{}, fmt.Errorf("backups are configured and SIBILLA_BACKUP_IMAGE is empty")
+	}
 	return config, nil
+}
+
+// readBackupSettings reads the mounted backup Secret, the same files the engine
+// copies into each project. An empty or missing directory means backups are off.
+func readBackupSettings(dir string) (map[string][]byte, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the backup settings in %s: %w", dir, err)
+	}
+	settings := map[string][]byte{}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "..") || entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read the backup settings in %s: %w", dir, err)
+		}
+		settings[entry.Name()] = data
+	}
+	if len(settings) == 0 {
+		return nil, nil
+	}
+	if _, err := backup.ReadSettings(dir, backup.FilePublicKey); err != nil {
+		return nil, err
+	}
+	return settings, nil
 }
 
 // mailSettingsFromEnv is the part of the configuration mail needs alone, which

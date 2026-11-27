@@ -160,6 +160,7 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
 	mux.Handle("POST /platform/projects/{ref}/studio-ticket", a.withToken(a.handleStudioTicket))
 	mux.Handle("GET /platform/projects/{ref}/site", a.withToken(a.handleSiteGet))
+	mux.Handle("GET /platform/projects/{ref}/backups", a.withToken(a.handleBackups))
 	mux.Handle("POST /platform/projects/{ref}/site/deploys", a.withToken(a.handleSiteDeploy))
 	mux.Handle("POST /platform/projects/{ref}/site/rollback", a.withToken(a.handleSiteRollback))
 	mux.Handle("GET /platform/projects/{ref}/site/domains", a.withToken(a.handleDomainsList))

@@ -1,0 +1,52 @@
+# The platform database's dump, applied only when backups are on (decision
+# 0024): pg_dump writes it, the backup image encrypts it with the public key and
+# keeps the last seven in the bucket.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sibilla-platform-dump
+  namespace: sibilla-system
+spec:
+  schedule: "30 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          volumes:
+            - name: work
+              emptyDir: {}
+            - name: backup-settings
+              secret:
+                secretName: sibilla-backup
+          initContainers:
+            - name: dump
+              image: __PLATFORM_POSTGRES_IMAGE__
+              command: ["pg_dump", "--format=custom", "--host=sibilla-db", "--username=sibilla", "--dbname=sibilla", "--file=/work/platform.dump"]
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: sibilla-db
+                      key: password
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+          containers:
+            - name: upload
+              image: __BACKUP_IMAGE__
+              imagePullPolicy: __IMAGE_PULL_POLICY__
+              args: ["platform-dump", "--file", "/work/platform.dump"]
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+                - name: backup-settings
+                  mountPath: /etc/sibilla-backup
+                  readOnly: true

@@ -41,6 +41,16 @@ acme_email=""
 tls_cert=""
 tls_key=""
 fix_firewall=false
+# Backups to S3 (decision 0024): all four of endpoint, bucket, credentials and
+# public key, or none. The prefix keeps two installs apart in one bucket.
+backup_endpoint=""
+backup_bucket=""
+backup_region=""
+backup_credentials_file=""
+backup_public_key_file=""
+backup_prefix=""
+backup_access_key=""
+backup_secret_key=""
 
 # The architecture the bundle was built for, from bundle.env. A bundle built
 # before the architecture was recorded held amd64 binaries only.
@@ -60,6 +70,7 @@ systemd_dir=/etc/systemd/system
 api_image="sibilla.local/sibilla-api:$SIBILLA_BUNDLE_VERSION"
 router_image="sibilla.local/sibilla-router:$SIBILLA_BUNDLE_VERSION"
 console_image="sibilla.local/sibilla-console:$SIBILLA_BUNDLE_VERSION"
+backup_image="sibilla.local/sibilla-backup:$SIBILLA_BUNDLE_VERSION"
 # The commit's own date, from bundle.env. A bundle or an install record without
 # one is from before the date was kept, and either side without one takes the
 # other.
@@ -94,7 +105,7 @@ step() { printf '\n==> %s\n' "$*"; }
 usage() {
 	cat <<'EOF'
 usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
-       sudo ./install.sh --upgrade
+       sudo ./install.sh --upgrade [backup options]
 
   --domain <d>          the domain projects live under: a project is
                         <ref>.<d>, the API api.<d>, the console console.<d>
@@ -102,8 +113,9 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
                         belongs to
   --upgrade             move the install on this server to the bundle this
                         script is in, and its projects with it. It takes no
-                        other option: everything it needs is in the install
-                        record and in the cluster
+                        other option but the backup ones, which turn backups
+                        on (or change them) on a running install: everything
+                        else is in the install record and in the cluster
   --with-test-mail      install Mailpit at mail.<domain> and send every
                         project's mail there (test installs only)
   --smtp-host <h>       the SMTP server a project's auth sends mail through
@@ -123,6 +135,20 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
                         Let's Encrypt
   --fix-firewall        let the pod and service networks through this host's
                         firewall, and keep the rules across a reboot
+
+  --backup-s3-endpoint <url>
+                        back every project up to this S3 endpoint, such as
+                        https://s3.example.com; the four backup options go together
+  --backup-s3-bucket <b> the bucket
+  --backup-s3-credentials-file <file>
+                        a file with the access key id on its first line and
+                        the secret access key on its second; mode 600
+  --backup-public-key <file>
+                        the armored OpenPGP public key everything is encrypted
+                        with. The private key never goes on the server
+  --backup-s3-region <r> the bucket's region, us-east-1 by default
+  --backup-prefix <p>   where this install's backups go in the bucket, the
+                        domain by default
   -h, --help            this text
 
 Every host answers on HTTPS (443); port 80 only redirects. Pass --acme-email,
@@ -148,16 +174,23 @@ parse_args() {
 		--tls-cert) tls_cert=${2:-}; shift 2 || die "--tls-cert needs a value" ;;
 		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
 		--fix-firewall) fix_firewall=true; shift ;;
+		--backup-s3-endpoint) backup_endpoint=${2:-}; shift 2 || die "--backup-s3-endpoint needs a value" ;;
+		--backup-s3-bucket) backup_bucket=${2:-}; shift 2 || die "--backup-s3-bucket needs a value" ;;
+		--backup-s3-region) backup_region=${2:-}; shift 2 || die "--backup-s3-region needs a value" ;;
+		--backup-s3-credentials-file) backup_credentials_file=${2:-}; shift 2 || die "--backup-s3-credentials-file needs a value" ;;
+		--backup-public-key) backup_public_key_file=${2:-}; shift 2 || die "--backup-public-key needs a value" ;;
+		--backup-prefix) backup_prefix=${2:-}; shift 2 || die "--backup-prefix needs a value" ;;
 		--upgrade) upgrade=true; shift ;;
 		-h | --help) usage; exit 0 ;;
 		*) usage >&2; die "unknown argument: $1" ;;
 		esac
 	done
+	check_backup_args
 	if [ "$upgrade" = true ]; then
-		[ $# -eq 0 ] || die "--upgrade takes no other option"
+		[ $# -eq 0 ] || die "--upgrade takes no other option but the backup ones"
 		[ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
 			[ -z "$acme_email" ] && [ -z "$smtp_user" ] && [ "$with_test_mail" = false ] &&
-			[ "$fix_firewall" = false ] || die "--upgrade takes no other option"
+			[ "$fix_firewall" = false ] || die "--upgrade takes no other option but the backup ones"
 		return 0
 	fi
 	[ -n "$domain" ] || { usage >&2; die "--domain is required"; }
@@ -200,6 +233,89 @@ parse_args() {
 		[ -n "$tls_cert" ] && [ -n "$tls_key" ] ||
 			die "every host is served on HTTPS: pass --acme-email for Let's Encrypt, or --tls-cert and --tls-key"
 	fi
+}
+
+# backups_wanted says whether this run was given backup settings.
+backups_wanted() { [ -n "$backup_endpoint" ]; }
+
+# check_backup_args takes the four backup options together or not at all.
+check_backup_args() {
+	local given=0
+	[ -n "$backup_endpoint" ] && given=$((given + 1))
+	[ -n "$backup_bucket" ] && given=$((given + 1))
+	[ -n "$backup_credentials_file" ] && given=$((given + 1))
+	[ -n "$backup_public_key_file" ] && given=$((given + 1))
+	if [ "$given" -eq 0 ]; then
+		[ -z "$backup_region" ] && [ -z "$backup_prefix" ] ||
+			die "--backup-s3-region and --backup-prefix go with --backup-s3-endpoint, --backup-s3-bucket, --backup-s3-credentials-file and --backup-public-key"
+		return 0
+	fi
+	[ "$given" -eq 4 ] ||
+		die "backups need all four of --backup-s3-endpoint, --backup-s3-bucket, --backup-s3-credentials-file and --backup-public-key"
+	[[ "$backup_endpoint" =~ ^https?://[^/]+/?$ ]] ||
+		die "--backup-s3-endpoint must be a URL such as https://s3.example.com, not '$backup_endpoint'"
+	[[ "$backup_bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || die "--backup-s3-bucket must be a bucket name, not '$backup_bucket'"
+	[ -n "$backup_region" ] || backup_region=us-east-1
+	[ -z "$backup_prefix" ] || [[ "$backup_prefix" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]] ||
+		die "--backup-prefix must be letters, digits, dots, dashes and slashes, not '$backup_prefix'"
+}
+
+# read_backup_files reads the credentials and the public key, and refuses a
+# readable credentials file and a private key: neither belongs on the server.
+read_backup_files() {
+	backups_wanted || return 0
+	[ -r "$backup_credentials_file" ] || die "cannot read --backup-s3-credentials-file $backup_credentials_file"
+	local mode
+	mode=$(stat -c '%a' "$backup_credentials_file") || die "cannot read the mode of $backup_credentials_file"
+	[ "${mode: -2}" = "00" ] || die "$backup_credentials_file is readable by others (mode $mode): chmod 600 it first"
+	backup_access_key=$(sed -n 1p "$backup_credentials_file" | tr -d '[:space:]')
+	backup_secret_key=$(sed -n 2p "$backup_credentials_file" | tr -d '[:space:]')
+	[ -n "$backup_access_key" ] && [ -n "$backup_secret_key" ] ||
+		die "$backup_credentials_file must hold the access key id on its first line and the secret access key on its second"
+	[ -r "$backup_public_key_file" ] || die "cannot read --backup-public-key $backup_public_key_file"
+	if grep -q 'PRIVATE KEY' "$backup_public_key_file"; then
+		die "$backup_public_key_file is a private key: give the server the public key alone, and keep the private one off it"
+	fi
+	grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' "$backup_public_key_file" ||
+		die "$backup_public_key_file is not an armored OpenPGP public key (gpg --armor --export)"
+}
+
+# ensure_backup_secret writes the backup settings the API and every project's
+# sidecar read, and says (by its exit) whether they changed.
+ensure_backup_secret() {
+	backups_wanted || return 1
+	local prefix=${backup_prefix:-$domain} wanted current
+	wanted=$(printf '%s\n' "$backup_endpoint" "$backup_bucket" "$backup_region" "$prefix" "$backup_access_key" "$backup_secret_key" | sha256sum | cut -d' ' -f1)
+	wanted="$wanted $(sha256sum "$backup_public_key_file" | cut -d' ' -f1)"
+	current=$(k3s kubectl get secret -n "$namespace" sibilla-backup -o jsonpath='{.metadata.annotations.sibilla\.dev/settings}' 2>/dev/null || true)
+	[ "$current" != "$wanted" ] || return 1
+	# On stdin, not the command line: a command line is visible in ps.
+	printf '%s' "$backup_secret_key" | k3s kubectl create secret generic -n "$namespace" sibilla-backup \
+		--from-literal=endpoint="$backup_endpoint" \
+		--from-literal=bucket="$backup_bucket" \
+		--from-literal=region="$backup_region" \
+		--from-literal=prefix="$prefix" \
+		--from-literal=access-key-id="$backup_access_key" \
+		--from-file=secret-access-key=/dev/stdin \
+		--from-file=public-key.asc="$backup_public_key_file" \
+		--dry-run=client -o yaml |
+		k3s kubectl annotate --local -f - "sibilla.dev/settings=$wanted" -o yaml |
+		k3s kubectl apply -f - >/dev/null || die "cannot write the backup settings into the cluster"
+	note "backups go to $backup_endpoint, bucket $backup_bucket, under $prefix/"
+}
+
+# backups_installed says whether the cluster has backup settings, which is what
+# an upgrade without backup options keeps.
+backups_installed() { k3s kubectl get secret -n "$namespace" sibilla-backup >/dev/null 2>&1; }
+
+# apply_backup_manifest applies the platform database's dump schedule when
+# backups are on.
+apply_backup_manifest() {
+	backups_installed || return 0
+	render_manifest "$bundle/deploy/backup.yaml" "$(manifests_dir)/backup.yaml" \
+		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" "BACKUP_IMAGE=$backup_image" "IMAGE_PULL_POLICY=IfNotPresent" ||
+		die "cannot render the backup manifest"
+	k3s kubectl apply -f "$(manifests_dir)/backup.yaml" >/dev/null || die "cannot apply the backup manifest"
 }
 
 # check_certificate refuses a certificate that would leave a host unverifiable:
@@ -716,10 +832,10 @@ import_images() {
 	# Read whole first: grep -q closes the pipe at its match, and with pipefail
 	# the list it cuts short counts as a failure.
 	present=$(k3s ctr images ls -q) || die "cannot list the images of the cluster"
-	for image in "$api_image" "$router_image" "$console_image"; do
+	for image in "$api_image" "$router_image" "$console_image" "$backup_image"; do
 		grep -qx "$image" <<<"$present" || die "$image is not in the cluster after the import"
 	done
-	note "api, console and router imported"
+	note "api, console, router and backup imported"
 }
 
 # --- the operator and the platform ----------------------------------------------
@@ -886,6 +1002,7 @@ install_platform() {
 	k3s kubectl create namespace "$namespace" >/dev/null 2>&1 || true
 	ensure_database_password
 	ensure_smtp_secret
+	ensure_backup_secret || true
 	render_platform "$bundle" "$state_dir/manifests" \
 		"DOMAIN=$domain" \
 		"PUBLIC_URL_PORT=" \
@@ -902,10 +1019,13 @@ install_platform() {
 		"API_IMAGE=$api_image" \
 		"ROUTER_IMAGE=$router_image" \
 		"CONSOLE_IMAGE=$console_image" \
+		"BACKUP_IMAGE=$backup_image" \
+		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAILPIT_IMAGE=$mailpit_image" ||
 		die "cannot render the platform manifests"
 	k3s kubectl apply -f "$state_dir/manifests/platform.yaml" >/dev/null ||
 		die "cannot apply the platform manifest"
+	apply_backup_manifest
 	if [ "$with_test_mail" = true ]; then
 		k3s kubectl apply -f "$state_dir/manifests/mailpit.yaml" >/dev/null ||
 			die "cannot apply the Mailpit manifest"
@@ -1266,7 +1386,8 @@ run_upgrade() {
 	[ -f "$owned_marker" ] ||
 		die "the k3s on this machine was not made by this install: there is nothing here to upgrade"
 	refuse_other_bundle
-	if [ "$(state_value BUILT)" = "$bundle_built" ] && [ -n "$bundle_built" ] && ! upgrade_unfinished; then
+	read_backup_files
+	if [ "$(state_value BUILT)" = "$bundle_built" ] && [ -n "$bundle_built" ] && ! upgrade_unfinished && ! backups_wanted; then
 		printf 'Sibilla on this server is already at %s: nothing to do.\n' "${SIBILLA_BUNDLE_VERSION}"
 		return 0
 	fi
@@ -1290,8 +1411,16 @@ run_upgrade() {
 	step "importing the images of $SIBILLA_BUNDLE_VERSION"
 	import_images
 	apply_https_manifests
+	local backups_changed=false
+	if ensure_backup_secret; then backups_changed=true; fi
 	step "moving the platform to $SIBILLA_BUNDLE_VERSION"
 	apply_platform_manifests
+	# The API reads the backup settings at start, and an unchanged Deployment
+	# does not restart by itself.
+	if [ "$backups_changed" = true ]; then
+		k3s kubectl rollout restart deployment/sibilla-api -n "$namespace" >/dev/null ||
+			go_back "cannot restart the API with the backup settings"
+	fi
 	if ! wait_platform_available; then
 		go_back "a Deployment did not become available within $((platform_timeout / 60)) minutes"
 	fi
@@ -1378,10 +1507,13 @@ apply_platform_manifests() {
 		"API_IMAGE=$api_image" \
 		"ROUTER_IMAGE=$router_image" \
 		"CONSOLE_IMAGE=$console_image" \
+		"BACKUP_IMAGE=$backup_image" \
+		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAILPIT_IMAGE=$mailpit_image" ||
 		die "cannot render the platform manifests"
 	k3s kubectl apply -f "$(manifests_dir)/platform.yaml" >/dev/null ||
 		die "cannot apply the platform manifest"
+	apply_backup_manifest
 	if [ "$with_test_mail" = true ] && [ -f "$(manifests_dir)/mailpit.yaml" ]; then
 		k3s kubectl apply -f "$(manifests_dir)/mailpit.yaml" >/dev/null ||
 			die "cannot apply the Mailpit manifest"
@@ -1431,19 +1563,35 @@ record_install() {
 		printf 'SMTP_USER=%s\n' "$smtp_user"
 		printf 'TEST_MAIL=%s\n' "$with_test_mail"
 		printf 'TLS=%s\n' "$(tls_source)"
+		backup_record
 		printf 'VERSION=%s\n' "${SIBILLA_BUNDLE_VERSION:-}"
 		printf 'BUILT=%s\n' "$bundle_built"
 	} >"$state_file"
 	chmod 600 "$state_file"
 }
 
+# backup_record is what the install record keeps of the backups: where they
+# go, never the credentials.
+backup_record() {
+	backups_wanted || return 0
+	printf 'BACKUP_S3_ENDPOINT=%s\n' "$backup_endpoint"
+	printf 'BACKUP_S3_BUCKET=%s\n' "$backup_bucket"
+	printf 'BACKUP_S3_REGION=%s\n' "$backup_region"
+	printf 'BACKUP_PREFIX=%s\n' "${backup_prefix:-$domain}"
+}
+
 # record_upgraded rewrites the record with the version and the date of the
 # bundle this upgrade came from, and leaves every other line as it was.
 record_upgraded() {
 	local kept
-	kept=$(grep -vE '^(VERSION|BUILT)=' "$state_file" || true)
+	if backups_wanted; then
+		kept=$(grep -vE '^(VERSION|BUILT|BACKUP_[A-Z0-9_]+)=' "$state_file" || true)
+	else
+		kept=$(grep -vE '^(VERSION|BUILT)=' "$state_file" || true)
+	fi
 	{
 		printf '%s\n' "$kept"
+		backup_record
 		printf 'VERSION=%s\n' "$SIBILLA_BUNDLE_VERSION"
 		printf 'BUILT=%s\n' "$bundle_built"
 	} >"$state_file.new"
@@ -1487,6 +1635,7 @@ main() {
 	api_url="https://api.$domain"
 	console_url="https://console.$domain"
 	read_smtp_password
+	read_backup_files
 	# shellcheck disable=SC2153 # MAILPIT_IMAGE is the pin, mailpit_image the value
 	if [ "$with_test_mail" = true ]; then
 		mailpit_image=$MAILPIT_IMAGE

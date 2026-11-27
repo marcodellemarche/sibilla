@@ -106,8 +106,14 @@ func (s Status) Evaluate(now time.Time) Status {
 	}
 
 	s.WindowFrom, s.WindowTo = nil, nil
-	if s.BaseBackups.OldestAt != nil && s.WAL.ClosedAt != nil && !s.WAL.ClosedAt.Before(*s.BaseBackups.OldestAt) {
-		s.WindowFrom, s.WindowTo = s.BaseBackups.OldestAt, s.WAL.ClosedAt
+	// A base backup ends only once its WAL is archived, so with the spool empty
+	// its finish is on S3 too: an idle database closes no segment for hours.
+	to := s.WAL.ClosedAt
+	if s.WAL.Spooled == 0 && s.BaseBackups.NewestAt != nil && (to == nil || s.BaseBackups.NewestAt.After(*to)) {
+		to = s.BaseBackups.NewestAt
+	}
+	if s.BaseBackups.OldestAt != nil && to != nil && !to.Before(*s.BaseBackups.OldestAt) {
+		s.WindowFrom, s.WindowTo = s.BaseBackups.OldestAt, to
 	}
 
 	switch {

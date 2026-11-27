@@ -161,7 +161,13 @@ func (w *WALServer) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 // failure exits above 125, so Postgres aborts the recovery instead of ending it.
 func FetchWAL(name, destination string) int {
 	client := &http.Client{Timeout: 30 * time.Minute}
-	response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/wal/%s", ServePort, name))
+	url := fmt.Sprintf("http://127.0.0.1:%d/wal/%s", ServePort, name)
+	response, err := client.Get(url)
+	// The server starts next to Postgres, not before it: give it two minutes.
+	for wait := 0; err != nil && wait < 120; wait++ {
+		time.Sleep(time.Second)
+		response, err = client.Get(url)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wal-fetch %s: %v\n", name, err)
 		return 255

@@ -21,6 +21,9 @@ import (
 type WALG struct {
 	Binary string
 	Env    []string
+	// Reload, when set, rereads the environment before every run, so new
+	// credentials in the mounted Secret need no restart.
+	Reload func() ([]string, error)
 }
 
 // NewWALG is wal-g for the objects under path.
@@ -52,10 +55,18 @@ var ErrTimeout = errors.New("backup: wal-g did not finish in time")
 // Run runs wal-g with args, stdin and extra environment, and stops it after
 // timeout. A non-zero exit is an error carrying wal-g's last error line.
 func (w WALG) Run(ctx context.Context, timeout time.Duration, stdin io.Reader, extraEnv []string, args ...string) (Result, error) {
+	env := w.Env
+	if w.Reload != nil {
+		reloaded, err := w.Reload()
+		if err != nil {
+			return Result{}, err
+		}
+		env = reloaded
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, w.Binary, args...)
-	cmd.Env = append(append(os.Environ(), w.Env...), extraEnv...)
+	cmd.Env = append(append(os.Environ(), env...), extraEnv...)
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

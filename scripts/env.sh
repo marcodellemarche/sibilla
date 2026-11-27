@@ -23,6 +23,7 @@ host_ip=127.0.0.1
 api_image="localhost:$registry_port/sibilla-api:dev"
 router_image="localhost:$registry_port/sibilla-router:dev"
 console_image="localhost:$registry_port/sibilla-console:dev"
+backup_image="localhost:$registry_port/sibilla-backup:dev"
 inotify_limit=/proc/sys/fs/inotify/max_user_instances
 # SIBILLA_E2E_SMTP_AUTH=1 makes Mailpit require STARTTLS and a password, so the
 # suite runs a magic link through credentials. The default is the open catcher.
@@ -39,9 +40,15 @@ source "$here/deploy/versions.env"
 # shellcheck disable=SC1091
 # the manifest renderer, shared with the server install
 source "$here/scripts/manifests.sh"
+# shellcheck disable=SC1091
+# the local S3 server and the backup keys, shared with the upgrade test
+source "$here/scripts/dev-s3.sh"
+# The key pair and the S3 key of the environment's backups: the private key is
+# what a restore test hands the platform.
+backup_dir="$cache/backup"
 # shellcheck disable=SC2153
 read -ra preload_images -d "" <<<"$PRELOAD_IMAGES" || true
-preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE")
+preload_images+=("$MAILPIT_IMAGE" "$PLATFORM_POSTGRES_IMAGE" "$DEV_S3_IMAGE")
 
 # One architecture for everything this script downloads, decided once. The
 # cache path carries it so a binary of the other architecture is never reused.
@@ -322,6 +329,11 @@ build_image() { # dockerfile tag name
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
 		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
+		--build-arg SIBILLA_BACKUP_RUNTIME_IMAGE="$SIBILLA_BACKUP_RUNTIME_IMAGE" \
+		--build-arg WALG_VERSION="$WALG_VERSION" \
+		--build-arg WALG_SHA256_AMD64="$WALG_SHA256_AMD64" \
+		--build-arg WALG_SHA256_ARM64="$WALG_SHA256_ARM64" \
+		--build-arg TARGETARCH="$host_arch" \
 		-t "$2" . >/dev/null ||
 		die "cannot build the $3 image"
 	docker push -q "$2" >/dev/null || die "cannot push $2"
@@ -336,6 +348,25 @@ build_api_image() {
 build_router_image() {
 	note "building the sibilla-router image"
 	build_image deploy/router/Dockerfile "$router_image" sibilla-router
+}
+
+build_backup_image() {
+	note "building the sibilla-backup image"
+	build_image deploy/backup/Dockerfile "$backup_image" sibilla-backup
+}
+
+# install_dev_backups gives the environment what an install with backups has: an
+# S3 server (Garage, in the cluster), a key pair and the platform's Secret.
+install_dev_backups() {
+	note "starting the local S3 server and writing the backup settings"
+	dev_backup_keys "$backup_dir" || die "cannot make the backup key pair (gpg)"
+	dev_s3_up "$here" "$backup_dir" kubectl || die "the local S3 server did not come up"
+	kubectl create namespace "$system_ns" >/dev/null 2>&1 || true
+	dev_backup_secret "$backup_dir" "$domain" kubectl || die "cannot write the backup settings"
+}
+
+dev_s3_healthy() {
+	[ "$(kubectl get deployment -n sibilla-dev-s3 garage -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
 }
 
 build_console_image() {
@@ -500,7 +531,7 @@ cmd_up() {
 	download_k3d
 	if cluster_exists; then
 		write_kubeconfig
-		if cluster_healthy && operator_healthy && https_healthy && mailpit_healthy && api_healthy && db_healthy && router_healthy && console_healthy && sites_healthy; then
+		if cluster_healthy && operator_healthy && https_healthy && mailpit_healthy && dev_s3_healthy && api_healthy && db_healthy && router_healthy && console_healthy && sites_healthy; then
 			raise_inotify_limit
 			# The registry can be missing while everything else is up: a deleted
 			# registry would only surface at the next env-api push.
@@ -519,8 +550,10 @@ cmd_up() {
 	install_operator
 	install_https
 	install_mailpit
+	install_dev_backups
 	registry_healthy || create_registry
 	build_api_image
+	build_backup_image
 	build_router_image
 	build_console_image
 	install_platform
@@ -567,6 +600,7 @@ write_project_keys() {
 cluster_api_image() { printf 'k3d-%s:%s/sibilla-api:dev' "$registry_name" "$registry_port"; }
 cluster_router_image() { printf 'k3d-%s:%s/sibilla-router:dev' "$registry_name" "$registry_port"; }
 cluster_console_image() { printf 'k3d-%s:%s/sibilla-console:dev' "$registry_name" "$registry_port"; }
+cluster_backup_image() { printf 'k3d-%s:%s/sibilla-backup:dev' "$registry_name" "$registry_port"; }
 
 api_healthy() {
 	[ "$(kubectl get deployment -n "$system_ns" sibilla-api -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)" = True ]
@@ -639,9 +673,14 @@ install_platform() {
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
 		"API_IMAGE=$(cluster_api_image)" \
 		"ROUTER_IMAGE=$(cluster_router_image)" \
-		"CONSOLE_IMAGE=$(cluster_console_image)" ||
+		"CONSOLE_IMAGE=$(cluster_console_image)" \
+		"BACKUP_IMAGE=$(cluster_backup_image)" \
+		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" ||
 		die "cannot render the platform manifest"
-	kubectl apply -f "$manifest" >/dev/null || die "cannot apply the platform manifest"
+	render_manifest "$here/deploy/backup.yaml" "$cache/backup.yaml" \
+		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" "BACKUP_IMAGE=$(cluster_backup_image)" "IMAGE_PULL_POLICY=Always" ||
+		die "cannot render the backup manifest"
+	kubectl apply -f "$manifest" -f "$cache/backup.yaml" >/dev/null || die "cannot apply the platform manifest"
 	note "waiting for the platform database and the API"
 	kubectl wait -n "$system_ns" --for=condition=Ready pod -l app=sibilla-db --timeout=300s >/dev/null ||
 		die "the platform database did not become ready"
