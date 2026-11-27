@@ -1,10 +1,11 @@
 // A project's overview: its status, its site, the key an app is configured with
 // and the commands that carry it. Deleting is on the settings page.
 
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, projectKeys, projectSite, publishableKey } from '../api.ts'
+import { ApiError, projectBackups, projectKeys, projectSite, publishableKey } from '../api.ts'
+import { backupSummary } from '../backups.ts'
 import { formatSize, relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
 import { isARef } from '../ref.ts'
@@ -33,6 +34,13 @@ function Overview({ ref }: { ref: string }): ReactNode {
 
 	const keys = useQuery({ queryKey: ['keys', ref], queryFn: () => projectKeys(ref), enabled: healthy(status), retry: false })
 	const site = useQuery({ queryKey: ['site', ref], queryFn: () => projectSite(ref), enabled: healthy(status), retry: false })
+	const backups = useQuery({
+		queryKey: ['backups', ref],
+		queryFn: () => projectBackups(ref),
+		enabled: healthy(status),
+		retry: false,
+		refetchInterval: 30000,
+	})
 	useTitle(shown.data?.name ?? 'Project')
 
 	if (shown.isPending) {
@@ -172,7 +180,40 @@ function Overview({ ref }: { ref: string }): ReactNode {
 				</div>
 			</section>
 
+			<section className="card" aria-label="Backups">
+				<div className="card-header">
+					<h2>Backups</h2>
+				</div>
+				{!healthy(project.status) && <p className="muted">Backups show up once the project is healthy.</p>}
+				{healthy(project.status) && backups.isError && <p className="muted">The backups could not be read.</p>}
+				{healthy(project.status) && backups.data !== undefined && <BackupFacts summary={backupSummary(backups.data, new Date())} />}
+			</section>
 		</Shell>
+	)
+}
+
+function BackupFacts({ summary }: { summary: ReturnType<typeof backupSummary> }): ReactNode {
+	return (
+		<>
+			<Notice kind={summary.kind}>{summary.headline}</Notice>
+			{summary.problems.length > 0 && (
+				<ul>
+					{summary.problems.map((problem) => (
+						<li key={problem}>{problem}</li>
+					))}
+				</ul>
+			)}
+			{summary.facts.length > 0 && (
+				<dl className="facts">
+					{summary.facts.map(([term, value]) => (
+						<Fragment key={term}>
+							<dt>{term}</dt>
+							<dd>{value}</dd>
+						</Fragment>
+					))}
+				</dl>
+			)}
+		</>
 	)
 }
 

@@ -52,6 +52,7 @@ var allowedRoutes = []route{
 	routeOf(`/v1/projects/`+refPattern+`/config/auth`, http.MethodGet, http.MethodPatch),
 	routeOf(`/v1/projects/`+refPattern+`/secrets`, http.MethodGet, http.MethodPost, http.MethodDelete),
 	routeOf(`/platform/projects/`+refPattern+`/site`, http.MethodGet),
+	routeOf(`/platform/projects/`+refPattern+`/backups`, http.MethodGet),
 	routeOf(`/platform/projects/`+refPattern+`/site/rollback`, http.MethodPost),
 	routeOf(`/platform/projects/`+refPattern+`/site/domains`, http.MethodGet, http.MethodPost),
 	routeOf(`/platform/projects/`+refPattern+`/site/domains/`+hostPattern, http.MethodDelete),

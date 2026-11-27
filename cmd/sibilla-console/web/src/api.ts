@@ -134,6 +134,21 @@ export type Domain = {
 }
 
 /** authConfig is the answer of GET and PATCH /v1/projects/{ref}/config/auth. */
+/** Backups is GET /platform/projects/{ref}/backups: the sidecar's report. */
+export type Backups = {
+	enabled: boolean
+	reachable: boolean
+	problem?: string
+	status?: {
+		state: string
+		problems: string[] | null
+		window_from: string | null
+		window_to: string | null
+		wal: { closed_at: string | null; spooled: number }
+		base_backups: { newest_at: string | null }
+	}
+}
+
 export type AuthConfig = { site_url: string; uri_allow_list: string }
 
 /** secret is one element of GET /v1/projects/{ref}/secrets: the digest, never the value. */
@@ -184,6 +199,7 @@ export const deleteSecret = (ref: string, name: string): Promise<void> =>
 	request('DELETE', `/api/v1/projects/${ref}/secrets`, [name])
 
 export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
+export const projectBackups = (ref: string): Promise<Backups> => request('GET', `/api/platform/projects/${ref}/backups`)
 
 export const siteDomains = (ref: string): Promise<Domain[]> =>
 	request<{ domains: Domain[] }>('GET', `/api/platform/projects/${ref}/site/domains`).then((answer) => answer.domains)
