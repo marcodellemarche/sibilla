@@ -229,9 +229,8 @@ func (e *Engine) restorePod(ref, name string) *corev1.Pod {
 			AutomountServiceAccountToken:  ptr.To(false),
 			TerminationGracePeriodSeconds: ptr.To(int64(30)),
 			Volumes: []corev1.Volume{{Name: "settings", VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: restoreSecretName, DefaultMode: ptr.To(int32(0o440))},
+				Secret: &corev1.SecretVolumeSource{SecretName: restoreSecretName, DefaultMode: ptr.To(int32(0o444))},
 			}}},
-			SecurityContext: &corev1.PodSecurityContext{FSGroup: ptr.To(int64(backup.PostgresGID))},
 		},
 	}
 }
