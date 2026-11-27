@@ -340,7 +340,7 @@ func (s *Store) MarkProjectDeleted(ctx context.Context, actor Actor, ref string)
 
 		// A deleted project serves nothing, and its site's bodies are the
 		// largest thing the platform holds: they go with it.
-		for _, table := range []string{"project_sites", "site_files", "site_deploys", "site_bodies"} {
+		for _, table := range []string{"site_domains", "project_sites", "site_files", "site_deploys", "site_bodies"} {
 			if _, err := tx.Exec(ctx, "delete from "+table+" where project_ref = $1", ref); err != nil {
 				return fmt.Errorf("remove the site of %s: %w", ref, err)
 			}
