@@ -18,7 +18,7 @@ Every host answers on HTTPS, port 443; port 80 only redirects to it. The certifi
 | `charts/cert-manager.tgz` | the pinned cert-manager chart, installed only for Let's Encrypt |
 | `k3s` | the pinned k3s binary, checked by SHA-256 before it runs |
 | `helm` | the pinned Helm CLI, checked by SHA-256 |
-| `cli/sibilla-<os>-<arch>` | the `sibilla` CLI for linux and darwin on amd64 and arm64, in `SHA256SUMS` like every other file |
+| `cli/sibilla-<os>-<arch>` | the `sibilla` CLI for linux and darwin on amd64 and arm64, in `SHA256SUMS` like every other file; the console's image carries the same four at `/cli`, which is where a server serves them |
 | `images.tar` | our three images (API, console, router) as one `docker save` archive |
 | `versions.env` | every pin the install reads |
 | `bundle.env` | the version the bundle was built from, which the image tags carry, its architecture, and the date of its commit, which an upgrade compares with the install record |
@@ -28,7 +28,7 @@ A bundle holds one architecture only: its k3s and its helm are the release binar
 
 ## The CLI on a laptop
 
-`make dist` builds four binaries into `cli/`, and they are the ones a person copies to their machine: the server installs nothing new.
+`make dist` builds four binaries into `cli/`, and they are the ones a person copies to their machine: the server installs nothing new. The console's image builds the same four from the same sources, so the server also serves them (below).
 
 | File | Runs on |
 |---|---|
@@ -45,6 +45,8 @@ chmod +x sibilla-darwin-arm64
 ```
 
 `login` asks for the access token, typed without echo, and for the platform address when `--address` is not given. The token comes from the console's access-token page. A platform whose certificate comes from an authority the machine does not trust (a test install with its own CA) needs `--ca <file>`, the authority in PEM.
+
+A server also serves the CLI of the version it runs, so a machine can download the one that matches instead of copying a binary: `https://console.<domain>/cli/sibilla-linux-amd64`, `-linux-arm64`, `-darwin-amd64` and `-darwin-arm64`, with their `SHA256SUMS` next to them. A GitHub Actions workflow does exactly that and deploys a built folder on every push; `docs/github-actions.md` has the whole file.
 
 After that `sibilla projects` lists the projects and every command of the official Supabase CLI works through it: `sibilla db push`, `sibilla functions deploy`, `sibilla link <name>`. The first command that needs the official CLI downloads it once into `~/.cache/sibilla/supabase-cli/<version>-<os>-<arch>/`, checked against the pin; `SIBILLA_SUPABASE_CLI=<path>` uses a copy the machine already has instead.
 

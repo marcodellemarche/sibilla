@@ -54,6 +54,19 @@ Every request that is not `GET` or `HEAD` needs the session's forgery token in `
 
 The answer of `POST /api/platform/access-tokens` carries the new token's plaintext, the one time it exists. It is the only answer of the proxy a token can be in, it is `no-store`, and no log line holds it.
 
+## `/cli/`, the platform's own CLI
+
+The console serves the `sibilla` binaries and their checksums, so a machine that deploys a site downloads a CLI of the version the platform runs instead of trusting a copy of its own. It is the console's and not the API's because the API's image also runs the sites server and a sidecar in every project's pod: the binaries belong in the image that runs once.
+
+| Path | Answer |
+|---|---|
+| `GET /cli/SHA256SUMS` | the checksums of the four binaries, `text/plain`, whose first line is `# sibilla <version>`: the version they were built from, which is what `sibilla version` prints |
+| `GET /cli/sibilla-linux-amd64`, `sibilla-linux-arm64`, `sibilla-darwin-amd64`, `sibilla-darwin-arm64` | that binary, `application/octet-stream` |
+
+No session and no token: a runner that deploys has neither, and a published binary is not a secret. The four names are an allow list, so no path ever leaves the folder, and a name that is not one of the five is a 404 even when a file of that name is there. A console whose image carries no binaries answers 503 naming `SIBILLA_CLI_DIR`, rather than an empty file a runner would execute.
+
+The files are in the console's image at `/cli`, built by `deploy/console/Dockerfile` with `scripts/cli.sh`'s own version string, and `SIBILLA_CLI_DIR` says where they are. The console's image builds all four platforms, since the runner's machine is not the server's. A console upgrade replaces them, so the answer carries `Cache-Control: no-cache`: a stored copy is worth having only once it has been revalidated. `actions/deploy/` is the workflow that uses them (`docs/github-actions.md`).
+
 ## The pages
 
 | Page | Path | What it does |
