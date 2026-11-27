@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+	api,
 	bucket,
 	createProject,
 	deploySite,
@@ -188,6 +189,17 @@ async function after(): Promise<void> {
 	assert.equal(site.status, 200, `the site answered ${site.status}`)
 	assert.ok(siteBody.includes(keys.siteMarker), `the site serves ${siteBody.slice(0, 120)}`)
 	note('the site serves the deploy from before the upgrade')
+
+	// The box's certificate is the operator's own, so nothing can issue one for a
+	// custom domain: the route is there and says why it refuses.
+	const domain = await api(`/platform/projects/${keys.keys.projectRef}/site/domains`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ host: 'upgrade.example.com' }),
+	})
+	assert.equal(domain.status, 409, `adding a domain answered ${domain.status}: ${JSON.stringify(domain.body)}`)
+	assert.match(JSON.stringify(domain.body), /no certificate issuer/)
+	note('a custom domain is refused, since this install has no certificate issuer')
 
 	// A new project can still be created, which is what the platform being whole
 	// means.
