@@ -133,6 +133,9 @@ func (c *Client) deployAnswer(ref string, call siteCall) (SiteDeploy, error) {
 // errNotADeploy is a 2xx that is not the deploy the route promises.
 var errNotADeploy = errors.New("the answer is not a deploy")
 
+// errNotADomain is a 2xx that is not the domain the route promises.
+var errNotADomain = errors.New("the answer is not a domain")
+
 // callSite builds, sends and decodes one request to the site routes, and turns
 // everything that is not a success into an error with the right words for it.
 func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) error {

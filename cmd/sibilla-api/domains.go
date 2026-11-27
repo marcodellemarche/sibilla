@@ -162,7 +162,7 @@ func (a *api) renderDomains(ctx context.Context, ref string, domains []store.Sit
 		case stateFailure != "":
 			state = engine.DomainState{State: engine.DomainFailed, Reason: stateFailure}
 		case !found:
-			state = engine.DomainState{State: engine.DomainPending, Reason: "the state of the certificate could not be read"}
+			state = engine.DomainState{State: engine.DomainWaiting, Reason: "the state of the certificate could not be read"}
 		}
 		rendered = append(rendered, domainResponse{
 			Host:      d.Host,

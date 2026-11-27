@@ -20,6 +20,7 @@ Usage:
   sibilla link <name-or-ref> [arguments for the official link]
   sibilla deploy <dir> [--project <name-or-ref>] [--json]
   sibilla rollback [number] [--project <name-or-ref>] [--json]
+  sibilla domains [add <host> | remove <host>] [--project <name-or-ref>] [--json]
   sibilla version
   sibilla <command of the official Supabase CLI> [arguments...]
 
@@ -33,7 +34,7 @@ Flags:
   --token <t>     the access token, made in the console
   --token-stdin   read the access token from stdin
   --ca <file>     the certificate authority that signs the platform's certificate
-  --project <p>   the project deploy and rollback act on, by ref or by name
+  --project <p>   the project deploy, rollback and domains act on, by ref or by name
 `
 
 // help prints the banner and the help. The banner is a picture, so it is only on

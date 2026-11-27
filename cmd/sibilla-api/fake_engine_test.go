@@ -621,7 +621,7 @@ func (f *fakeEngine) DomainStates(ctx context.Context, hosts []string) (map[stri
 			states[host] = state
 			continue
 		}
-		states[host] = engine.DomainState{State: engine.DomainPending, Reason: "waiting for the certificate"}
+		states[host] = engine.DomainState{State: engine.DomainWaiting, Reason: "waiting for the certificate"}
 	}
 	return states, nil
 }

@@ -31,7 +31,7 @@ const domainNamePrefix = "sibilla-domain-"
 
 // The states of a domain, as a person reads them.
 const (
-	DomainPending = "pending"
+	DomainWaiting = "waiting"
 	DomainReady   = "ready"
 	DomainFailed  = "failed"
 )
@@ -210,7 +210,7 @@ func (e *Engine) DomainStates(ctx context.Context, hosts []string) (map[string]D
 	for _, host := range hosts {
 		certificate, found := byName[DomainObjectName(host)]
 		if !found {
-			states[host] = DomainState{State: DomainPending, Reason: "waiting for the certificate to be asked for"}
+			states[host] = DomainState{State: DomainWaiting, Reason: "waiting for the certificate to be asked for"}
 			continue
 		}
 		states[host] = certificateState(certificate, challengeReasons[host])
@@ -230,11 +230,11 @@ func certificateState(certificate unstructured.Unstructured, challengeReason str
 	case issuing.status == "False" && issuing.reason == "Failed":
 		return DomainState{State: DomainFailed, Reason: issuing.message}
 	case challengeReason != "":
-		return DomainState{State: DomainPending, Reason: challengeReason}
+		return DomainState{State: DomainWaiting, Reason: challengeReason}
 	case ready.message != "":
-		return DomainState{State: DomainPending, Reason: ready.message}
+		return DomainState{State: DomainWaiting, Reason: ready.message}
 	default:
-		return DomainState{State: DomainPending, Reason: "waiting for the certificate"}
+		return DomainState{State: DomainWaiting, Reason: "waiting for the certificate"}
 	}
 }
 

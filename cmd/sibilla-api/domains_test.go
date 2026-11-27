@@ -92,7 +92,7 @@ func TestDomainRoutesAddListAndRemove(t *testing.T) {
 		t.Fatalf("POST the domain answered %d: %s", rec.Code, rec.Body.String())
 	}
 	added := decodeJSON[domainResponse](t, rec)
-	if added.Host != "app.example.com" || added.URL != "https://app.example.com" || added.State != engine.DomainPending {
+	if added.Host != "app.example.com" || added.URL != "https://app.example.com" || added.State != engine.DomainWaiting {
 		t.Errorf("added = %+v", added)
 	}
 	if added.DNS != (dnsRecord{Type: "CNAME", Name: "app.example.com", Value: created.Ref + ".site." + testProjectDomain}) {

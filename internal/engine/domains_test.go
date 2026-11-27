@@ -205,9 +205,9 @@ func TestDomainStatesReadCertManager(t *testing.T) {
 	want := map[string]DomainState{
 		"ready.example.com":   {State: DomainReady},
 		"failed.example.com":  {State: DomainFailed, Reason: "429 rateLimited"},
-		"dns.example.com":     {State: DomainPending, Reason: "Waiting for HTTP-01 challenge propagation: no such host"},
-		"issuing.example.com": {State: DomainPending, Reason: "Issuing certificate as Secret does not exist"},
-		"new.example.com":     {State: DomainPending, Reason: "waiting for the certificate to be asked for"},
+		"dns.example.com":     {State: DomainWaiting, Reason: "Waiting for HTTP-01 challenge propagation: no such host"},
+		"issuing.example.com": {State: DomainWaiting, Reason: "Issuing certificate as Secret does not exist"},
+		"new.example.com":     {State: DomainWaiting, Reason: "waiting for the certificate to be asked for"},
 	}
 	for host, expected := range want {
 		if states[host] != expected {
