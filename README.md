@@ -1,7 +1,87 @@
-# Sibilla
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/readme/banner-dark.svg">
+    <img src="docs/design/readme/banner-light.svg" alt="Sibilla" width="230">
+  </picture>
+</p>
 
-A self-hosted platform for running many isolated Supabase projects on your own servers, with the official `supabase` command-line tool working against it.
+<p align="center">Many Supabase-compatible projects on a server you own, each one a whole app: backend and frontend.</p>
 
-Sibilla is not affiliated with Supabase. It runs the unmodified upstream images and adds the missing piece: the control plane.
+Sibilla is a self-hosted platform. You run one command on a server, open a console, and create projects. Each project is an isolated backend with its own Postgres, auth, REST API, realtime, storage, functions and Studio, and it can serve the app's web frontend too.
 
-This project is at the feasibility stage. Nothing here is usable yet. Start with [docs/vision.md](docs/vision.md) and [docs/status.md](docs/status.md).
+The official `supabase` command-line tool works against it unchanged: `link`, `db push`, `functions deploy` and the rest. Our own CLI, `sibilla`, signs you in and deploys the frontend.
+
+We build only the control plane (the API, the console, the CLI, the deploys). Every Supabase service runs from its unmodified upstream image, at a pinned version. Sibilla is not affiliated with Supabase.
+
+## Where it is
+
+Early, but it runs. Projects, the database workflow, functions, keys, site deploys with rollback and one console with Studio inside all work, and the end-to-end suite covers them on a fresh server. Upgrades and backups are what we are working on now. It is meant for one developer and a handful of apps per server, not for hundreds of untrusted tenants (yet).
+
+What is done and what comes next: [docs/status.md](docs/status.md) and [docs/roadmap.md](docs/roadmap.md). Why it exists: [docs/vision.md](docs/vision.md).
+
+## Install on a server
+
+You need an Ubuntu server (24.04 or 20.04, amd64 or arm64), a domain with a wildcard DNS record pointing at it, and ports 80 and 443 open.
+
+1. Build the bundle for the server's architecture. It holds the install script, the pinned k3s and Helm, our images and the manifests:
+
+   ```sh
+   make dist ARCH=arm64    # or amd64
+   ```
+
+2. Copy `dist/sibilla-<version>-<arch>.tar.gz` to the server and install:
+
+   ```sh
+   tar -xzf sibilla-<version>-<arch>.tar.gz
+   sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
+     --acme-email me@example.com --with-test-mail
+   ```
+
+   `--acme-email` gets the certificates from Let's Encrypt. `--with-test-mail` catches every email in Mailpit at `mail.<domain>`; pass `--smtp-*` instead to send real mail. The script prints the addresses and the admin password once (it also stays in `/var/lib/sibilla/admin-password`).
+
+3. Open `https://console.<domain>`, sign in, and create a project.
+
+Every option, mail through Resend, your own certificate, firewalls and Oracle Cloud: [docs/install.md](docs/install.md).
+
+## Use it from your laptop
+
+The bundle has the `sibilla` CLI for Linux and macOS in `cli/`. Make an access token in the console, then:
+
+```sh
+sibilla login --address https://sibilla.example.com
+sibilla projects                 # your projects
+sibilla link my-app              # link this folder to a project
+sibilla db push                  # any command of the official Supabase CLI
+sibilla functions deploy hello
+sibilla deploy dist              # publish the built frontend
+sibilla rollback                 # put the previous deploy back live
+```
+
+The first command that needs the official CLI downloads the pinned version once. From the app, `supabase-js` talks to `https://<ref>.<domain>` like it would to supabase.com, and the site lives at `https://<ref>.site.<domain>`.
+
+## Develop
+
+You need Docker, Go and Node. Everything runs on your machine in a k3d cluster:
+
+```sh
+make check      # format, vet, lint, unit tests
+make env-up     # the platform at https://console.sibilla.localhost:18443
+make e2e        # the end-to-end suite (CLI, supabase-js, the console in a browser)
+make env-down
+make box-e2e    # the whole suite against the real install, in a throwaway server
+```
+
+[docs/testing.md](docs/testing.md) explains how to verify anything, and [AGENTS.md](AGENTS.md) how we work.
+
+## Docs
+
+| What | Where |
+|---|---|
+| The idea and who it is for | [docs/vision.md](docs/vision.md) |
+| How the pieces fit | [docs/architecture/](docs/architecture/) |
+| Decisions, one per file | [docs/decisions/](docs/decisions/) |
+| The API, sites and the rest | [docs/spec/](docs/spec/) |
+| The look: palette, type, terminal | [docs/design/system.md](docs/design/system.md) |
+| Known gaps | [docs/backlog.md](docs/backlog.md) |
+
+The look comes from the Sibillini mountains: limestone and cave dark for the surfaces, the blue of the far mountains for the main action, the pasture green for what worked. The mark is the ridge of Monte Sibilla, with the Sibyl's cave at its foot.
