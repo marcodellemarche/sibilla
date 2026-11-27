@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -50,6 +51,8 @@ func main() {
 		os.Exit(backup.FetchWAL(args[0], args[1]))
 	case "platform-dump":
 		err = runPlatformDump(ctx, args)
+	case "wal-g":
+		err = runWALG(args)
 	default:
 		fmt.Fprintf(os.Stderr, "sibilla-backup: unknown command %q\n", os.Args[1])
 		os.Exit(2)
@@ -211,4 +214,25 @@ func runPlatformDump(ctx context.Context, args []string) error {
 	}
 	log.Printf("platform database dumped to %s/%s", backup.PlatformPath(settings.Prefix), name)
 	return nil
+}
+
+// runWALG runs wal-g by hand with the sidecar's settings, on the project's
+// objects or, with --platform first, on the platform's dumps.
+func runWALG(args []string) error {
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+	if err != nil {
+		return err
+	}
+	path := backup.ProjectPath(settings.Prefix, os.Getenv("SIBILLA_PROJECT_REF"))
+	if len(args) > 0 && args[0] == "--platform" {
+		path, args = backup.PlatformPath(settings.Prefix), args[1:]
+	} else if os.Getenv("SIBILLA_PROJECT_REF") == "" {
+		return fmt.Errorf("SIBILLA_PROJECT_REF is empty: run this in a project's backup sidecar, or pass --platform")
+	}
+	binary, err := exec.LookPath("wal-g")
+	if err != nil {
+		return err
+	}
+	env := append(os.Environ(), settings.Env(path)...)
+	return syscall.Exec(binary, append([]string{"wal-g"}, args...), env)
 }
