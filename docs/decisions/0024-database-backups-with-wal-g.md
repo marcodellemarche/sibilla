@@ -22,3 +22,7 @@ The spike (`spikes/backup/FINDINGS.md`, task 049) measured WAL-G and pgBackRest 
 - Each project restarts its Postgres once when backups are turned on, at creation or at the upgrade that brings them.
 - A restore needs the private key, which only the owner holds.
 - Not covered by this decision: Storage files (they are on the server's disk) and a whole server rebuilt from nothing. Each is its own task.
+- The sidecar image carries our own `sibilla-backup` next to WAL-G: the push loop, the schedule, the status and the restore's steps are Go, on a distroless base with the glibc WAL-G needs. WAL-G's Ubuntu 22.04 build is the one that runs there.
+- A project's keys (the operator's Secrets, the function secrets and `/etc/postgresql-custom`) are uploaded next to its WAL whenever they change, encrypted with the same public key, so a restored project answers with the same keys.
+- A restore needs pods of the API's own: the engine account may create pods and volumes in project namespaces, held by an admission policy to the backup image and the stock Postgres image, off the host.
+- Defaults: a base backup a day, a full a week, a window of 14 days, the platform database dumped daily with the last seven kept.

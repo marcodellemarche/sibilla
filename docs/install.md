@@ -165,7 +165,7 @@ cd sibilla-<newer-version>-<arch>
 sudo ./install.sh --upgrade
 ```
 
-It takes no other option: the domain, the admin address, the mail settings and the certificate choice are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password is in the Secret. Running it from the bundle the server already runs says the server is already at that version and changes nothing.
+It takes no other option but the backup ones (see [Backups](#backups)): the domain, the admin address, the mail settings, the certificate choice and where backups go are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password and the S3 keys are in Secrets. Running it from the bundle the server already runs says the server is already at that version and changes nothing, unless it is given backup options.
 
 What it does, in this order, and nothing before the checks:
 
@@ -187,6 +187,83 @@ The last lines say the two versions, how many projects moved, and the ones left 
 An upgrade cut half way, by a lost connection or a reboot, is finished by running it again with the same bundle. It picks up where it stopped: the mark the first run left names its dump, and that run's dump and kept manifests are the ones it keeps pointing at.
 
 What an upgrade does not do: move k3s, the operator chart, cert-manager, or a project's own service images. Each of those restarts every project's services, and each is its own task (decision 0022).
+
+## Backups
+
+Every project's Postgres is backed up continuously to an S3 bucket, encrypted with an OpenPGP public key before it leaves the server (decision 0024). The private key is never on the server: a stolen server cannot read old backups. Any S3-compatible store works; the S3 provider (`https://s3.example.com`) is the one we use.
+
+What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are not backed up (they are on the server's disk). The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept.
+
+### Setting it up
+
+On your own computer, make the key pair once and keep the private key there (and somewhere safe besides: without it no backup can be read):
+
+```sh
+gpg --batch --passphrase '' --quick-gen-key "Sibilla backups" default default never
+gpg --armor --export "Sibilla backups" > sibilla-backups-public.asc
+gpg --armor --export-secret-keys "Sibilla backups" > sibilla-backups-private.asc
+```
+
+The restore takes a private key without a passphrase; keep that file encrypted at rest on your side (an encrypted disk or a password manager).
+
+Copy the public key to the server, and write the bucket's credentials in a file only root can read, the access key id on the first line and the secret on the second:
+
+```sh
+sudo install -m 600 /dev/null /root/s3-credentials
+sudo sh -c 'printf "%s\n%s\n" "<access key id>" "<secret access key>" > /root/s3-credentials'
+```
+
+Then pass the four options to the install, or to `--upgrade` on a server that is already installed:
+
+```sh
+sudo ./install.sh --upgrade \
+  --backup-s3-endpoint https://s3.example.com --backup-s3-bucket <bucket> --backup-s3-region eu-west-1 \
+  --backup-s3-credentials-file /root/s3-credentials --backup-public-key /root/sibilla-backups-public.asc
+```
+
+`--backup-prefix` sets where in the bucket this install's backups go, the domain by default, so two installs can share one bucket: a project's backups are under `<prefix>/projects/<ref>/`, the platform's dumps under `<prefix>/platform/dumps/`. The install refuses a credentials file others can read and a private key given as the public one.
+
+Turning backups on is `--upgrade` with these options because it is exactly what an upgrade already does: write the settings, re-render the platform and move every project to it one at a time. Each project restarts its Postgres once (archiving is a setting Postgres reads only at start), so REST answers 503 for the seconds that takes. A later `--upgrade` without the options keeps the backups as they are; running it again with other options (new credentials, another bucket, another key) moves the projects to those.
+
+### Is it working
+
+Each project's overview in the console has a Backups card: whether backups work, when the newest WAL segment and the newest base backup reached S3, and the window a restore can reach. The same is `GET /platform/projects/<ref>/backups`. A push that fails for two minutes, a segment waiting five minutes in the spool, a base backup a day late, or a hole in the archive (checked with `wal-g wal-verify` every hour) turns the card red with the reason.
+
+When S3 is away the project keeps working: Postgres hands each segment to a spool on the project's own volume, and the sidecar pushes the backlog as soon as S3 answers again. The spool takes about 16 MiB a minute while the database writes, so an outage of a day on a busy project is a few GB of disk.
+
+### Restoring a project
+
+A restore makes a new project from a project's backups, at a second you choose or at the newest one, with the same keys: an app keeps working with only its URL changed. It runs on the server, with the private key handed in on stdin (it stays in the cluster only while the restore runs):
+
+```sh
+sudo k3s kubectl exec -i -n sibilla-system deploy/sibilla-api -- \
+  /sibilla-api admin restore --project <ref> --to 2026-11-27T10:00:05Z --key - < sibilla-backups-private.asc
+```
+
+`--to latest` restores as far as the archive goes. It works on a fresh install pointed at the same bucket: pass `--org <slug>` (the source is not a project there) and `--prefix <the old install's prefix>` if the domain changed. It refuses, before creating anything, when no base backup is old enough, when the archive ends before the target, or when `wal-g wal-verify` finds a segment missing between the base backup and the target, and it names what is missing. Each fetch has a deadline (`--fetch-timeout`, 30 minutes for the base backup; `--wal-timeout`, 5 minutes for each segment), so a corrupted object fails the restore instead of retrying forever. A restore that fails removes what it made.
+
+It prints the base backup it started from, the last commit it replayed, and the new project's ref and URL. The new project has the old one's database, keys, Vault and function secrets; its site and its functions are deployed again with `sibilla deploy` and `supabase functions deploy`, and its Storage files are not restored.
+
+### Restoring the platform database
+
+The dumps are `pg_dump --format=custom` files encrypted with the public key. On your computer, download the one you want with any S3 client and decrypt it with the private key:
+
+```sh
+aws s3 ls s3://<bucket>/<prefix>/platform/dumps/ --endpoint-url https://s3.example.com
+aws s3 cp s3://<bucket>/<prefix>/platform/dumps/platform-<time>.dump platform.dump.gpg --endpoint-url https://s3.example.com
+gpg --import sibilla-backups-private.asc
+gpg --output platform.dump --decrypt platform.dump.gpg
+```
+
+Copy `platform.dump` to the server and load it into the platform's database, with the API stopped so nothing writes meanwhile:
+
+```sh
+sudo k3s kubectl scale -n sibilla-system deployment/sibilla-api --replicas=0
+sudo k3s kubectl exec -i -n sibilla-system sibilla-db-0 -- pg_restore --clean --if-exists --no-owner -U sibilla -d sibilla < platform.dump
+sudo k3s kubectl scale -n sibilla-system deployment/sibilla-api --replicas=1
+```
+
+A dump runs every day at 03:30 UTC; `sudo k3s kubectl create job -n sibilla-system dump-now --from=cronjob/sibilla-platform-dump` takes one now.
 
 ## Certificates
 
