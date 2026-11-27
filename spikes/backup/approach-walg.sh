@@ -356,15 +356,18 @@ result "walg backups before and after delete" "$listed -> $(walg_once main backu
 step "data loss when the server vanishes ($rounds rounds)"
 for round in $(seq "$rounds"); do
 	start_source "rpo-$round" empty
-	backup_push "rpo-$round-base" || { fail "walg rpo $round" "base backup"; continue; }
 	start_ticks "$db"
+	sleep 5
+	backup_push "rpo-$round-base" || { fail "walg rpo $round" "base backup"; continue; }
+	# A random point in the 60 s archive_timeout cycle.
 	sleep $((20 + RANDOM % 60))
 	kill_at=$(date +%s.%N)
 	docker kill "$db" "$sidecar" >/dev/null
 	rm_containers "$db" "$sidecar"
 	rm_volumes "$prefix-walg-data" "$prefix-walg-spool" "$prefix-walg-custom"
 	if restore "rpo-$round" LATEST "" "rpo-$round"; then
-		last=$(sql "$restored" "select extract(epoch from max(at)) from app.ticks")
+		last=$(sql "$restored" "select coalesce(extract(epoch from max(at)), 0) from app.ticks")
+		[ "$last" = 0 ] && fail "walg rpo $round" "not even the ticks before the base backup survived"
 		result "walg rpo round $round" "$(awk -v k="$kill_at" -v l="$last" 'BEGIN { printf "%.1f s", k - l }')" "lost since the newest surviving commit"
 	else
 		fail "walg rpo $round" "restore failed: $(why "$logdir/walg-rpo-$round.log")"
