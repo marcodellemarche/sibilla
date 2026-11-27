@@ -14,6 +14,10 @@ run_part() { # part
 	return "$rc"
 }
 
+# Every part shares one S3 server, proxy and network, so one run at a time.
+exec 9>"$cache/run.lock"
+flock -n 9 || die "another run.sh is running (lock $cache/run.lock)"
+
 case "${1:-}" in
 	deps) download_deps && build_tools_image && build_pgbackrest_image ;;
 	q1) require_disk 30 && run_part q1-idle ;;

@@ -286,8 +286,11 @@ rclone copyto "s3:$s3_bucket/pgbackrest/main/archive/main/$hole_obj" /work/aside
 rclone deletefile "s3:$s3_bucket/pgbackrest/main/archive/main/$hole_obj" >/dev/null 2>&1 || die "cannot delete $hole_seg"
 docker exec "$sidecar" pgbackrest check >"$logdir/pgbackrest-check-hole.log" 2>&1
 result "pgbackrest check with a segment missing" "exit $?" "$(grep -E 'ERROR|WARN|completed' "$logdir/pgbackrest-check-hole.log" | tail -1 | cut -c1-200)"
-pgbr_once main verify --output=text --verbose >"$logdir/pgbackrest-verify-hole.log" 2>&1
-result "pgbackrest verify with a segment missing" "exit $?" "$(grep -E 'status:|archiveId|missing:' "$logdir/pgbackrest-verify-hole.log" | head -4 | tr -s ' ' | tr '\n' ' ' | cut -c1-300)"
+# The WAL ranges verify found are logged only at the detail level.
+pgbr_once main verify --output=text --verbose --log-level-console=detail >"$logdir/pgbackrest-verify-hole.log" 2>&1
+result "pgbackrest verify with a segment missing" "exit $?" "$(grep -E '^status:|^ +missing:' "$logdir/pgbackrest-verify-hole.log" | head -2 | tr -s ' ' | tr '\n' ' ')"
+result "pgbackrest verify WAL ranges" "$(grep -c 'wal start:' "$logdir/pgbackrest-verify-hole.log")" \
+	"$(grep -oE 'wal start: [0-9A-F]+, wal stop: [0-9A-F]+' "$logdir/pgbackrest-verify-hole.log" | tr '\n' ';')"
 docker exec "$sidecar" pgbackrest archive-get "$hole_seg" /tmp/seg >"$logdir/pgbackrest-archive-get-hole.log" 2>&1
 result "pgbackrest archive-get of the missing segment" "exit $?" "$(grep -E 'unable to find|ERROR|WARN' "$logdir/pgbackrest-archive-get-hole.log" | tail -1 | cut -c1-200)"
 restore main "$target" missing-wal
