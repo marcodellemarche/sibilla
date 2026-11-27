@@ -41,6 +41,8 @@ You need an Ubuntu server (24.04 or 20.04, amd64 or arm64), a domain with a wild
 
 3. Open `https://console.<domain>`, sign in, and create a project.
 
+To upgrade later, unpack a newer bundle and run `sudo ./install.sh --upgrade`: it keeps the settings, dumps the platform database first and goes back by itself if the new version does not come up.
+
 Every option, mail through Resend, your own certificate, firewalls and Oracle Cloud: [docs/install.md](docs/install.md).
 
 ## Use it from your laptop

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-25.
+Last updated: 2026-11-27.
 
 ## Where we are
 
@@ -63,13 +63,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Milestone 4, task 043: the backend sections | done: Database (Tables, SQL, Policies), Authentication, Storage, Functions and Realtime are pages of the console with Studio in a frame from edge to edge, opened by a one-time address checked to be the project's own Studio host; usable at 390 px; "Open in Studio" stays |
 | Milestone 4, task 044: Settings | done: the sign-in addresses, the keys (the secret one asked for on a route of its own, kept by one component), the function secrets and the delete; the suite walks the milestone's exit in a browser at 1440 and 390 px, and refuses a test file nobody runs. 144 of 145 e2e tests (the mail credentials one is off by default) |
 | Task 047: a throwaway server in a container | done: `deploy/dev/box/Dockerfile` (pinned `ubuntu:24.04` with systemd) and `scripts/box.sh up|install|kubeconfig|status|down|shell`, the same bundle, certificate, domain and published ports as the VM, so `SIBILLA_E2E_TARGET=vm` reaches either; the box's own ext4 on a file for `/var/lib/rancher`, which keeps the kubelet's eviction off the host's disk. `make box-e2e` green from nothing twice, then once more by the planner, 144 of 145: milestone 4's exit on a fresh server. Found and fixed in the suite, because a real server has them too: the browser files compared every address with the ported origin, and the Studio host pattern required a `:` or the end of the URL, which only holds when the URL carries a port. Cold run 28 minutes, of which the install 3.5 |
+| Task 048: upgrading an install | done: `sudo ./install.sh --upgrade` from a newer bundle (decision 0022): it refuses another architecture, an older bundle, a different k3s, operator chart or cert-manager; dumps the platform database, keeps the manifests it starts from, replaces our images and manifests, waits for the projects to move one at a time, and goes back to the bundle just before when the new platform does not come up. A cut upgrade is finished by running it again. `make upgrade-test` on the box upgrades the bundle of `9a657a1` (the test server's) to the new one in 13 s, says nothing to do on a second run, refuses the old bundle and rolls a broken one back; one site request in seventy fails on the first upgrade from a bundle without the drain pause, which Marco accepted. Model B ran out of its 8 h; an Opus subagent finished it and found that an upgrade dropped the Let's Encrypt email, so moved projects would have lost their certificates |
 | Sibilla on a test server | installed on 2026-11-24, for trying. The first project, its site, a sign-in link, a rollback and `db push --remote` from Marco's PC work: see `handoff.md` |
 
 ## Next
 
 The tasks of milestone 4 are done, its exit passes on the local environment, and task 047 gives a fresh server on any machine: `make box-e2e` installs the bundle in a container and runs the whole suite against it.
 
-1. Upgrading an install (decision 0022, task 048), on the box task 047 made. The upgrade of the test server itself waits for Marco's yes.
+1. Upgrade the test server with `install.sh --upgrade`, when Marco says yes.
 2. Backups to the S3 provider S3 with a tested restore: the spike on the database (task 049), then one on the rest of a project, then a decision for Marco.
 3. The real Notes, which needs custom domains for sites, or another address.
 
@@ -98,6 +99,7 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | the merge of the fixes after task 043 | amd64 machine, from scratch: `make check`, `make e2e` 130 of 131 (the mail credentials test is off by default); not on a VM |
 | `0987584`, the merge of task 044 | amd64 machine, from scratch: `make check`, `make e2e` 144 of 145 (the mail credentials test is off by default); not on a server |
 | `a3ec57a`, the merge of task 047 | amd64 machine: `make check`, `make box-e2e` from nothing 144 of 145 (the box installs the bundle with the real `install.sh`) |
+| the merge of task 048 | amd64 machine, from scratch: `make check`, `make upgrade-test` (70 requests, 1 failed on the site, 0 on REST), `make e2e` 143 of 145: the one failure is the Studio history test, in the backlog |
 
 ## Open questions
 
@@ -155,3 +157,4 @@ Default is `model-b`; some tasks go to `model-b-pro`. One row per task.
 | 043 | `model-b` | 0 | no | 5 h (cut by its time limit with everything committed, no report) | Found what Studio's phone layout hides and what a finger needs, and gave the route that opens a section every refusal. Eleven runs of the same slow file to fix its own expectations (Studio reopens the last table), some by loosening the tests: the "rows" test looked for a column's name, back and forward had no order. The menu of a project coming up had lost Overview and Site. Planner after it: the frame from edge to edge as in the mockup, the tests held to what they say, a second and wrong copy of the hand-off address, the sign-in form flashing to who is signed in, and the cause of frames that never opened on the development machine: Chromium drops its requests when a Docker network is made or removed on the host, which the suite now recognises. |
 | 044 | `model-b` | 0 | no | 4 h (stopped by the planner during its last `make e2e`, no report) | Good server side: the key's route has every refusal and its breaks hold. The two new browser files were not in the list `run.ts` runs, so nothing would have run them; the exit made its project through the API; its frame breaks were run with a name pattern that skipped the sign-in, so any of them would have looked caught; the helpers it moved lost the network recovery. Planner: pages keyed by the project, a save that keeps what is typed meanwhile, the leave dialog over a deleted project, the sign-in landing on the backend sections, fields and buttons a finger can hit, the mockup's spacing. |
 | 047 | `model-b` | 0 | yes | about 3 h 30 min (one run, with a night's suspension in it) | Clean and honest: the box's own ext4 on a file keeps the kubelet's eviction off the host's full disk, `down` checks it left nothing, and it found two real bugs in the browser files (addresses with a port, a Studio pattern that needed one) that would have failed every run on a server. Its report is the best so far. Planner: the exit walk counted an error Studio logs in a frame as the console's. |
+| 048 | `model-b`, then an Opus subagent | 1 | no | 8 h of Model B (one run stopped when a build without `.dockerignore` filled the disk) + about 4 h of Opus | Model B built the whole upgrade and its box test, but ran out of time on two console tests it had not broken (timing races) and left no report. Opus found them, and in review a real bug (Let's Encrypt email lost on upgrade), going back to the first bundle instead of the one before, dead code and a doubled drain pause. |

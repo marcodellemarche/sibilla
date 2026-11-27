@@ -4,6 +4,7 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 
 | Gap | Where it comes from |
 |---|---|
+| Back and forward in the console can stay inside Studio: Studio adds history entries of its own from inside the frame (its editor opens the last table), so `console-studio.test.ts` "back and forward go through the console's pages" fails now and then. The spec promises the back button walks the console's pages | task 048, Marco 2026-11-27 |
 | The React console with Studio inside (decision 0021), which is the design pass Marco asked for on 2026-11-23 | Marco, 2026-11-24 |
 | `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config` | task 034 |
 | No rate limit or lockout on sign-in. The console of Marco's server is on the internet since 2026-11-24 | `spec/console.md`, Limits |
