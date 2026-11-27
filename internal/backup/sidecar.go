@@ -1,0 +1,401 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// StatusPort is where the sidecar answers GET /status inside the pod.
+const StatusPort = 9187
+
+// Sidecar runs next to a project's Postgres: it pushes the spool, takes the
+// base backups, keeps the retention, uploads the keys and checks the archive.
+type Sidecar struct {
+	WALG       WALG
+	Ref        string
+	Spool      string
+	PGData     string
+	CustomDir  string
+	SecretDirs map[string]string
+	Logger     *log.Logger
+
+	now      func() time.Time
+	mu       sync.Mutex
+	status   Status
+	verified chan struct{}
+}
+
+func (s *Sidecar) update(change func(*Status)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change(&s.status)
+}
+
+// Status is the sidecar's current status, evaluated now.
+func (s *Sidecar) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status.Evaluate(s.now())
+}
+
+// Run runs every loop until ctx ends.
+func (s *Sidecar) Run(ctx context.Context) error {
+	if s.now == nil {
+		s.now = time.Now
+	}
+	s.verified = make(chan struct{}, 1)
+	s.update(func(st *Status) { st.StartedAt = s.now().UTC() })
+	s.seedFromArchive(ctx)
+
+	server := &http.Server{
+		Addr:              fmt.Sprintf(":%d", StatusPort),
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/status" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(s.Status())
+		}),
+	}
+	go func() {
+		<-ctx.Done()
+		_ = server.Close()
+	}()
+	go func() {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			s.Logger.Printf("status server: %v", err)
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for _, loop := range []func(context.Context){s.pushLoop, s.backupLoop, s.bundleLoop, s.verifyLoop} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			loop(ctx)
+		}()
+	}
+	wg.Wait()
+	return nil
+}
+
+// seedFromArchive learns the newest segment already on S3, so a restarted
+// sidecar reports a window before it pushes anything.
+func (s *Sidecar) seedFromArchive(ctx context.Context) {
+	objects, err := s.WALG.ListObjects(ctx, "wal_005/")
+	if err != nil {
+		s.Logger.Printf("list the archive: %v", err)
+		return
+	}
+	var newest Segment
+	var found bool
+	for segment := range WALSegments(objects) {
+		if !found || segment.Timeline > newest.Timeline || (segment.Timeline == newest.Timeline && segment.Number > newest.Number) {
+			newest, found = segment, true
+		}
+	}
+	if !found {
+		return
+	}
+	modified := WALSegments(objects)[newest].Modified
+	s.update(func(st *Status) {
+		st.WAL.LastPushed, st.WAL.LastPushedAt, st.WAL.ClosedAt = newest.Name(), &modified, &modified
+	})
+}
+
+// pushLoop pushes the spool oldest first, and deletes each file once WAL-G has
+// it. A failed push is retried with a growing pause; nothing is skipped.
+func (s *Sidecar) pushLoop(ctx context.Context) {
+	pause := time.Second
+	for ctx.Err() == nil {
+		failed := s.pushSpool(ctx)
+		if failed {
+			pause = min(pause*2, 30*time.Second)
+		} else {
+			pause = time.Second
+		}
+		sleep(ctx, pause)
+	}
+}
+
+type spooled struct {
+	name     string
+	modified time.Time
+}
+
+func (s *Sidecar) readSpool() ([]spooled, error) {
+	entries, err := os.ReadDir(s.Spool)
+	if err != nil {
+		return nil, err
+	}
+	var files []spooled
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasSuffix(entry.Name(), ".tmp") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, spooled{entry.Name(), info.ModTime().UTC()})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	return files, nil
+}
+
+// pushSpool makes one pass over the spool and says whether a push failed.
+func (s *Sidecar) pushSpool(ctx context.Context) bool {
+	files, err := s.readSpool()
+	if err != nil {
+		s.pushFailed(fmt.Sprintf("read the spool: %v", err))
+		return true
+	}
+	s.recordSpool(files)
+	for i, file := range files {
+		// One upload at a time: WAL-G's parallel mode looks for an
+		// archive_status folder the spool does not have.
+		_, err := s.WALG.Run(ctx, 5*time.Minute, nil, []string{"WALG_UPLOAD_CONCURRENCY=1"}, "wal-push", filepath.Join(s.Spool, file.name))
+		if err != nil {
+			s.pushFailed(err.Error())
+			s.recordSpool(files[i:])
+			return true
+		}
+		if err := os.Remove(filepath.Join(s.Spool, file.name)); err != nil {
+			s.pushFailed(fmt.Sprintf("remove %s from the spool: %v", file.name, err))
+			return true
+		}
+		pushedAt := s.now().UTC()
+		modified := file.modified
+		segment, isSegment := ParseSegment(file.name)
+		s.update(func(st *Status) {
+			st.WAL.LastError, st.WAL.FailingSince = "", nil
+			if isSegment {
+				st.WAL.LastPushed, st.WAL.LastPushedAt, st.WAL.ClosedAt = segment.Name(), &pushedAt, &modified
+			}
+		})
+		s.recordSpool(files[i+1:])
+	}
+	return false
+}
+
+func (s *Sidecar) recordSpool(files []spooled) {
+	s.update(func(st *Status) {
+		st.WAL.Spooled, st.WAL.OldestSpool = len(files), nil
+		for _, file := range files {
+			if st.WAL.OldestSpool == nil || file.modified.Before(*st.WAL.OldestSpool) {
+				modified := file.modified
+				st.WAL.OldestSpool = &modified
+			}
+		}
+	})
+}
+
+func (s *Sidecar) pushFailed(message string) {
+	now := s.now().UTC()
+	s.update(func(st *Status) {
+		if st.WAL.FailingSince == nil {
+			st.WAL.FailingSince = &now
+			s.Logger.Printf("push failed: %s", message)
+		}
+		st.WAL.LastError = message
+	})
+}
+
+// backupLoop takes a base backup when one is due, then applies the retention.
+func (s *Sidecar) backupLoop(ctx context.Context) {
+	if !s.waitForPostgres(ctx) {
+		return
+	}
+	for ctx.Err() == nil {
+		backups, err := s.WALG.ListBackups(ctx)
+		if err != nil {
+			s.backupFailed(err)
+			sleep(ctx, 10*time.Minute)
+			continue
+		}
+		s.recordBackups(backups)
+		next := NextBackup(backups, s.now())
+		s.update(func(st *Status) { st.BaseBackups.NextAt = &next })
+		if wait := next.Sub(s.now()); wait > 0 {
+			sleep(ctx, min(wait, 10*time.Minute))
+			continue
+		}
+
+		s.update(func(st *Status) { st.BaseBackups.Running = true })
+		_, err = s.WALG.Run(ctx, 6*time.Hour, nil, nil, "backup-push", s.PGData)
+		s.update(func(st *Status) { st.BaseBackups.Running = false })
+		if err != nil {
+			s.backupFailed(err)
+			sleep(ctx, 10*time.Minute)
+			continue
+		}
+		s.update(func(st *Status) { st.BaseBackups.LastError = "" })
+		s.Logger.Printf("base backup done")
+		s.applyRetention(ctx)
+		select {
+		case s.verified <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Sidecar) waitForPostgres(ctx context.Context) bool {
+	for ctx.Err() == nil {
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		conn, err := pgx.Connect(pingCtx, "host=127.0.0.1 port=5432 user=supabase_admin dbname=postgres sslmode=disable")
+		if err == nil {
+			_ = conn.Close(pingCtx)
+			cancel()
+			return true
+		}
+		cancel()
+		sleep(ctx, 5*time.Second)
+	}
+	return false
+}
+
+func (s *Sidecar) backupFailed(err error) {
+	s.Logger.Printf("base backup: %v", err)
+	s.update(func(st *Status) { st.BaseBackups.LastError = err.Error() })
+}
+
+func (s *Sidecar) recordBackups(backups []BaseBackup) {
+	s.update(func(st *Status) {
+		st.BaseBackups.Count = len(backups)
+		st.BaseBackups.Newest, st.BaseBackups.NewestAt, st.BaseBackups.OldestAt = "", nil, nil
+		if len(backups) == 0 {
+			return
+		}
+		oldest, newest := backups[0].FinishTime.UTC(), backups[len(backups)-1].FinishTime.UTC()
+		st.BaseBackups.Newest = backups[len(backups)-1].Name
+		st.BaseBackups.NewestAt, st.BaseBackups.OldestAt = &newest, &oldest
+	})
+}
+
+// NextBackup is when the next base backup is due: now when there is none, a
+// day after the newest otherwise.
+func NextBackup(backups []BaseBackup, now time.Time) time.Time {
+	if len(backups) == 0 {
+		return now.UTC()
+	}
+	return backups[len(backups)-1].FinishTime.Add(BackupInterval).UTC()
+}
+
+// RetentionCutoff is the oldest second a restore must still reach.
+func RetentionCutoff(now time.Time) time.Time { return now.Add(-Retention).UTC() }
+
+// applyRetention deletes what no restore inside the window needs: WAL-G keeps
+// the full backup a restore to the cutoff starts from, and everything after.
+func (s *Sidecar) applyRetention(ctx context.Context) {
+	cutoff := RetentionCutoff(s.now())
+	if _, err := s.WALG.Run(ctx, 30*time.Minute, nil, nil, "delete", "before", "FIND_FULL", cutoff.Format(time.RFC3339), "--confirm"); err != nil {
+		s.Logger.Printf("retention: %v", err)
+	}
+	bundles, err := s.WALG.ListObjects(ctx, BundleFolder)
+	if err != nil {
+		s.Logger.Printf("retention of the bundles: %v", err)
+		return
+	}
+	for _, name := range bundlesToDelete(bundles, cutoff) {
+		if _, err := s.WALG.Run(ctx, 5*time.Minute, nil, nil, "st", "rm", BundleFolder+name); err != nil {
+			s.Logger.Printf("retention of %s: %v", name, err)
+		}
+	}
+}
+
+// bundleLoop uploads the keys whenever they change, checking once a minute.
+func (s *Sidecar) bundleLoop(ctx context.Context) {
+	uploaded := ""
+	for ctx.Err() == nil {
+		digest, err := s.uploadBundle(ctx, uploaded)
+		now := s.now().UTC()
+		s.update(func(st *Status) {
+			if err != nil {
+				st.Bundle.Problem = err.Error()
+				return
+			}
+			st.Bundle.Problem, st.Bundle.CheckedAt = "", &now
+		})
+		if err == nil {
+			uploaded = digest
+		}
+		sleep(ctx, time.Minute)
+	}
+}
+
+func (s *Sidecar) uploadBundle(ctx context.Context, uploaded string) (string, error) {
+	bundle, err := CollectBundle(s.Ref, s.SecretDirs, s.CustomDir)
+	if err != nil {
+		return "", err
+	}
+	data, digest, err := bundle.Encode()
+	if err != nil {
+		return "", err
+	}
+	if digest == uploaded {
+		return digest, nil
+	}
+	name := BundleName(s.now(), digest)
+	if _, err := s.WALG.Run(ctx, 5*time.Minute, bytes.NewReader(data), nil, "st", "put", "--no-compress", "--read-stdin", BundleFolder+name); err != nil {
+		return "", err
+	}
+	s.Logger.Printf("keys uploaded as %s", name)
+	return digest, nil
+}
+
+// verifyLoop checks once an hour, and after every base backup, that the archive
+// has no hole between the oldest base backup and the newest pushed segment.
+func (s *Sidecar) verifyLoop(ctx context.Context) {
+	sleep(ctx, 2*time.Minute)
+	for ctx.Err() == nil {
+		s.verify(ctx)
+		select {
+		case <-ctx.Done():
+		case <-s.verified:
+		case <-time.After(time.Hour):
+		}
+	}
+}
+
+func (s *Sidecar) verify(ctx context.Context) {
+	s.mu.Lock()
+	last, haveBackup := s.status.WAL.LastPushed, s.status.BaseBackups.Count > 0
+	s.mu.Unlock()
+	segment, ok := ParseSegment(last)
+	if !ok || !haveBackup {
+		return
+	}
+	result, err := s.WALG.Run(ctx, 10*time.Minute, nil, nil, "wal-verify", "integrity", "--json",
+		"--timeline", fmt.Sprint(segment.Timeline), "--lsn", segment.VerifyLSN())
+	now := s.now().UTC()
+	if err != nil {
+		s.Logger.Printf("wal-verify: %v", err)
+		return
+	}
+	problem := readVerify(result.Stdout)
+	if problem != "" {
+		s.Logger.Printf("the archive has a hole: %s", problem)
+	}
+	s.update(func(st *Status) { st.Integrity.CheckedAt, st.Integrity.Problem = &now, problem })
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}

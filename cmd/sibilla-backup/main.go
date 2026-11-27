@@ -1,0 +1,206 @@
+// Command sibilla-backup is what runs next to WAL-G in the backup image: the
+// sidecar of a project's Postgres, the restore's steps and the platform dump.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"sibilla/internal/backup"
+)
+
+// settingsDir is where the pod mounts the backup Secret.
+const settingsDir = "/etc/sibilla-backup"
+
+func main() {
+	log.SetFlags(log.LstdFlags | log.LUTC)
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: sibilla-backup sidecar|prepare|plan|restore-fetch|restore-serve|wal-fetch|platform-dump")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	args := os.Args[2:]
+	var err error
+	switch os.Args[1] {
+	case "sidecar":
+		err = runSidecar(ctx)
+	case "prepare":
+		err = runPrepare(args)
+	case "plan":
+		err = runPlan(ctx, args)
+	case "restore-fetch":
+		err = runRestoreFetch(ctx, args)
+	case "restore-serve":
+		err = runRestoreServe(ctx, args)
+	case "wal-fetch":
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: sibilla-backup wal-fetch <file name> <destination>")
+			os.Exit(2)
+		}
+		os.Exit(backup.FetchWAL(args[0], args[1]))
+	case "platform-dump":
+		err = runPlatformDump(ctx, args)
+	default:
+		fmt.Fprintf(os.Stderr, "sibilla-backup: unknown command %q\n", os.Args[1])
+		os.Exit(2)
+	}
+	if err != nil {
+		log.Printf("FAILED: %v", err)
+		os.Exit(1)
+	}
+}
+
+func runSidecar(ctx context.Context) error {
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+	if err != nil {
+		return err
+	}
+	ref := os.Getenv("SIBILLA_PROJECT_REF")
+	if ref == "" {
+		return fmt.Errorf("SIBILLA_PROJECT_REF is empty")
+	}
+	secrets := "/var/run/sibilla/secrets/"
+	sidecar := &backup.Sidecar{
+		WALG:      backup.NewWALG(settings, backup.ProjectPath(settings.Prefix, ref)),
+		Ref:       ref,
+		Spool:     "/var/lib/postgresql/" + backup.SpoolDir,
+		PGData:    "/var/lib/postgresql/data",
+		CustomDir: "/etc/postgresql-custom",
+		SecretDirs: map[string]string{
+			backup.BundleJWT:       secrets + backup.BundleJWT,
+			backup.BundleKeys:      secrets + backup.BundleKeys,
+			backup.BundleDatabase:  secrets + backup.BundleDatabase,
+			backup.BundleFunctions: secrets + backup.BundleFunctions,
+		},
+		Logger: log.Default(),
+	}
+	log.Printf("backing up %s to %s", ref, backup.ProjectPath(settings.Prefix, ref))
+	return sidecar.Run(ctx)
+}
+
+func runPrepare(args []string) error {
+	flags := flag.NewFlagSet("prepare", flag.ContinueOnError)
+	root := flags.String("root", "/pvc", "where the project's volume is mounted")
+	restore := flags.Bool("restore", false, "also make the data and custom folders of a restore")
+	copySelf := flags.String("copy-self", "", "copy this binary here, for the restore_command")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	dirs := []string{backup.SpoolDir}
+	if *restore {
+		dirs = append(dirs, backup.DataDir, backup.CustomDir)
+	}
+	if err := backup.Prepare(*root, dirs...); err != nil {
+		return err
+	}
+	if *copySelf != "" {
+		return backup.CopySelf(*copySelf)
+	}
+	return nil
+}
+
+func storageFlags(name string, args []string) (*flag.FlagSet, *string) {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	storage := flags.String("storage", "", "the project's path in the bucket")
+	return flags, storage
+}
+
+func runPlan(ctx context.Context, args []string) error {
+	flags, storage := storageFlags("plan", args)
+	targetValue := flags.String("target", "latest", "latest, or an RFC 3339 time")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	target, err := backup.ParseTarget(*targetValue)
+	if err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, "")
+	if err != nil {
+		return err
+	}
+	plan, err := backup.MakePlan(ctx, backup.NewWALG(settings, *storage), target)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(plan)
+}
+
+func runRestoreFetch(ctx context.Context, args []string) error {
+	flags, storage := storageFlags("restore-fetch", args)
+	root := flags.String("root", "/pvc", "where the new project's volume is mounted")
+	backupName := flags.String("backup", "", "the base backup to start from")
+	bundle := flags.String("bundle", "", "the copy of the keys to take")
+	timeout := flags.Duration("timeout", 30*time.Minute, "how long fetching the base backup may take")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePrivateKey)
+	if err != nil {
+		return err
+	}
+	if err := backup.FetchBase(ctx, backup.NewWALG(settings, *storage), *root, *backupName, *bundle, *timeout); err != nil {
+		return err
+	}
+	log.Printf("base backup %s fetched", *backupName)
+	return nil
+}
+
+func runRestoreServe(ctx context.Context, args []string) error {
+	flags, storage := storageFlags("restore-serve", args)
+	pgdata := flags.String("pgdata", "/var/lib/postgresql/data", "the restored cluster")
+	fetchTimeout := flags.Duration("fetch-timeout", 5*time.Minute, "how long fetching one WAL segment may take")
+	deadline := flags.Duration("deadline", 6*time.Hour, "how long the whole recovery may take")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePrivateKey)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, *deadline)
+	defer cancel()
+	work, err := os.MkdirTemp("", "wal")
+	if err != nil {
+		return err
+	}
+	server := &backup.WALServer{WALG: backup.NewWALG(settings, *storage), FetchTimeout: *fetchTimeout, Logger: log.Default()}
+	if err := server.Load(ctx, work); err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", backup.ServePort))
+	if err != nil {
+		return err
+	}
+	go func() { _ = http.Serve(listener, server) }()
+	defer listener.Close()
+	return backup.WaitForPromotion(ctx, *pgdata, log.Default())
+}
+
+func runPlatformDump(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("platform-dump", flag.ContinueOnError)
+	file := flags.String("file", "/work/platform.dump", "the pg_dump -Fc file")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+	if err != nil {
+		return err
+	}
+	name, err := backup.UploadPlatformDump(ctx, backup.NewWALG(settings, backup.PlatformPath(settings.Prefix)), *file, time.Now())
+	if err != nil {
+		return err
+	}
+	log.Printf("platform database dumped to %s/%s", backup.PlatformPath(settings.Prefix), name)
+	return nil
+}
