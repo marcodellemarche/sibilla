@@ -288,7 +288,7 @@ docker exec "$sidecar" pgbackrest check >"$logdir/pgbackrest-check-hole.log" 2>&
 result "pgbackrest check with a segment missing" "exit $?" "$(grep -E 'ERROR|WARN|completed' "$logdir/pgbackrest-check-hole.log" | tail -1 | cut -c1-200)"
 # The WAL ranges verify found are logged only at the detail level.
 pgbr_once main verify --output=text --verbose --log-level-console=detail >"$logdir/pgbackrest-verify-hole.log" 2>&1
-result "pgbackrest verify with a segment missing" "exit $?" "$(grep -E '^status:|^ +missing:' "$logdir/pgbackrest-verify-hole.log" | head -2 | tr -s ' ' | tr '\n' ' ')"
+result "pgbackrest verify with a segment missing" "exit $?" "$(grep -E '^status:' "$logdir/pgbackrest-verify-hole.log" | head -1), $(grep -E '^    missing:' "$logdir/pgbackrest-verify-hole.log" | head -1 | tr -s ' ')"
 result "pgbackrest verify WAL ranges" "$(grep -c 'wal start:' "$logdir/pgbackrest-verify-hole.log")" \
 	"$(grep -oE 'wal start: [0-9A-F]+, wal stop: [0-9A-F]+' "$logdir/pgbackrest-verify-hole.log" | tr '\n' ';')"
 docker exec "$sidecar" pgbackrest archive-get "$hole_seg" /tmp/seg >"$logdir/pgbackrest-archive-get-hole.log" 2>&1
