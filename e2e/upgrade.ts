@@ -228,8 +228,41 @@ async function after(): Promise<void> {
 	// platform, not a project's database.
 	const uid = postgresUid(keys.keys.projectRef)
 	const before = readFileSync(join(repoRoot, '.cache', 'upgrade-test', 'postgres-uid'), 'utf8').trim()
+	// Turning backups on restarts Postgres once (decision 0024); any other
+	// upgrade leaves it alone.
+	if (process.env.UPGRADE_BACKUPS_TURNED_ON === '1') {
+		assert.notEqual(uid, before, 'turning backups on did not restart the project\'s Postgres with its archive settings')
+		note(`the project's Postgres restarted once, for its backups (uid ${before} to ${uid})`)
+		return
+	}
 	assert.equal(uid, before, `the project's Postgres pod is ${uid}, and was ${before} before the upgrade`)
 	note(`the project's Postgres pod is the same one (uid ${uid})`)
+}
+
+// backups waits for the project's backups to work: a base backup and its WAL
+// on S3, and the keys with them.
+async function backups(): Promise<void> {
+	const { keys } = kept()
+	const deadline = Date.now() + 10 * 60 * 1000
+	let last = ''
+	while (Date.now() < deadline) {
+		const response = await fetch(`${target.apiUrl}/platform/projects/${keys.projectRef}/backups`, {
+			headers: { Authorization: `Bearer ${target.platformToken()}` },
+			signal: AbortSignal.timeout(15000),
+		}).catch((error: unknown) => error as Error)
+		if (!(response instanceof Error) && response.status === 200) {
+			const body = (await response.json()) as { status?: { state: string; window_from: string | null; window_to: string | null } }
+			last = JSON.stringify(body)
+			if (body.status?.state === 'ok') {
+				note(`the project is backed up, window ${body.status.window_from} to ${body.status.window_to}`)
+				return
+			}
+		} else {
+			last = response instanceof Error ? response.message : `answered ${response.status}`
+		}
+		await new Promise((resolve) => setTimeout(resolve, 5000))
+	}
+	throw new Error(`the project's backups did not work within 10 minutes: ${last}`)
 }
 
 // kubectl runs one read against the box and answers what it printed.
@@ -371,6 +404,7 @@ const steps: Record<string, () => Promise<void> | void> = {
 	before,
 	after,
 	uidBefore,
+	backups,
 	loop: () => loop(Number(process.env.UPGRADE_LOOP_SECONDS ?? 600)),
 	// The platform answers again, and the project with it: what a failed upgrade
 	// has to leave behind is a server that works, not one that is starting.

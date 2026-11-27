@@ -9,6 +9,15 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
 # the domain, the ports and the certificate, shared with the box and the VM
 source "$here/scripts/throwaway.sh"
+# shellcheck disable=SC1091
+# the pins: the local S3 server's image
+source "$here/deploy/versions.env"
+# shellcheck disable=SC1091
+# render_manifest, which the S3 server's manifest goes through
+source "$here/scripts/manifests.sh"
+# shellcheck disable=SC1091
+# the local S3 server and the key pair the upgrade turns backups on with
+source "$here/scripts/dev-s3.sh"
 
 # The commit whose bundle the first real install runs (docs/handoff.md).
 old_commit=${UPGRADE_FROM:-9a657a1}
@@ -171,14 +180,17 @@ ENTRYPOINT ["/entrypoint"]
 DOCKERFILE
 	docker build -q -t "$image" "$work/broken" >/dev/null || die "cannot build the broken API image"
 	rm -f "$work/broken/Dockerfile" "$work/broken/entrypoint"
-	# All three images of the bundle, under the version this bundle says it is:
-	# only the API is broken, and the install asks for the three of them.
+	# All four images of the bundle, under the version this bundle says it is:
+	# only the API is broken, and the install asks for every one of them.
 	docker tag "sibilla.local/sibilla-router:$version" "sibilla.local/sibilla-router:$version-broken" ||
 		die "cannot tag the router image"
 	docker tag "sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-console:$version-broken" ||
 		die "cannot tag the console image"
+	docker tag "sibilla.local/sibilla-backup:$version" "sibilla.local/sibilla-backup:$version-broken" ||
+		die "cannot tag the backup image"
 	docker save -o "$work/broken/images.tar" \
-		"$image" "sibilla.local/sibilla-router:$version-broken" "sibilla.local/sibilla-console:$version-broken" >/dev/null ||
+		"$image" "sibilla.local/sibilla-router:$version-broken" "sibilla.local/sibilla-console:$version-broken" \
+		"sibilla.local/sibilla-backup:$version-broken" >/dev/null ||
 		die "cannot save the broken bundle's images"
 	# The archive's own sums have to match again, or the install refuses it for
 	# the wrong reason: both files this changed are in them.
@@ -195,6 +207,7 @@ DOCKERFILE
 
 # install_bundle <archive> [--upgrade]: the install or the upgrade in the box,
 # the same command a person runs.
+# shellcheck disable=SC2154 # dev_s3_endpoint and dev_s3_bucket come from dev-s3.sh
 install_bundle() {
 	local archive=$1 mode=${2:-}
 	in_box rm -rf /root/sibilla /root/bundle.tar.gz
@@ -204,10 +217,31 @@ install_bundle() {
 		tar -xzf /root/bundle.tar.gz -C /root/sibilla
 		if [ '$mode' = --upgrade ]; then
 			/root/sibilla/install.sh --upgrade
+		elif [ '$mode' = --upgrade-with-backups ]; then
+			/root/sibilla/install.sh --upgrade --backup-s3-endpoint $dev_s3_endpoint --backup-s3-bucket $dev_s3_bucket \
+				--backup-s3-region garage --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc
 		else
 			/root/sibilla/install.sh --domain $THROWAWAY_DOMAIN --admin-email admin@$THROWAWAY_DOMAIN --with-test-mail \
 				--tls-cert /root/tls.crt --tls-key /root/tls.key
 		fi"
+}
+
+# box_kubectl is kubectl against the box's cluster.
+box_kubectl() { KUBECONFIG="$here/.cache/vm/kubeconfig" kubectl "$@"; }
+
+# box_backups_ready puts what the upgrade turns backups on with in the box: the
+# local S3 server in its cluster, and the credentials and the public key as the
+# files a person passes the install.
+box_backups_ready() {
+	local dir="$work/backup"
+	dev_backup_keys "$dir" || die "cannot make the backup key pair (gpg)"
+	docker image inspect "$DEV_S3_IMAGE" >/dev/null 2>&1 || docker pull -q "$DEV_S3_IMAGE" >/dev/null ||
+		die "cannot pull $DEV_S3_IMAGE"
+	docker save "$DEV_S3_IMAGE" | in_box k3s ctr images import - >/dev/null || die "cannot import $DEV_S3_IMAGE into the box"
+	dev_s3_up "$here" "$dir" box_kubectl || die "the local S3 server did not come up in the box"
+	printf '%s\n%s\n' "$(cat "$dir/s3-access")" "$(cat "$dir/s3-secret")" |
+		in_box sh -c 'umask 077 && cat >/root/backup-credentials' || die "cannot copy the S3 credentials into the box"
+	in_box sh -c 'cat >/root/backup-public.asc' <"$dir/public-key.asc" || die "cannot copy the public key into the box"
 }
 
 # upgrade_step runs one step of the Node driver.
@@ -249,6 +283,8 @@ note "a project with everything a project has"
 make -C "$here" --no-print-directory e2e-deps >/dev/null || die "cannot install the suite's dependencies"
 upgrade_step before | tee -a "$state_log"
 upgrade_step uidBefore | tee -a "$state_log"
+note "a local S3 server in the box, for the backups the upgrade turns on"
+box_backups_ready
 
 # The loop runs from the first second of the upgrade to the last, so a request
 # that failed is one the upgrade caused.
@@ -266,7 +302,7 @@ note "the upgrade to $(basename "$new_bundle")"
 setsid bash -c "cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts healthy" >"$work/healthy.log" 2>&1 &
 background+=("$!")
 started=$SECONDS
-install_bundle "$new_bundle" --upgrade 2>&1 | tee -a "$state_log" ||
+install_bundle "$new_bundle" --upgrade-with-backups 2>&1 | tee -a "$state_log" ||
 	die "the upgrade failed: see $state_log"
 note "the upgrade took $((SECONDS - started))s"
 
@@ -275,7 +311,11 @@ wait "$loop_pid" 2>/dev/null || true
 grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
 
 note "everything the project had before the upgrade"
-UPGRADE_EXPECT_VERSION=$new_version upgrade_step after | tee -a "$state_log"
+UPGRADE_EXPECT_VERSION=$new_version UPGRADE_BACKUPS_TURNED_ON=1 upgrade_step after | tee -a "$state_log"
+note "the project's backups work"
+upgrade_step backups | tee -a "$state_log"
+# From here on the project's Postgres is the one with its backups.
+upgrade_step uidBefore | tee -a "$state_log"
 
 read -r site_failures rest_failures <<<"$(count_failures)"
 requests_seen=$(wc -l <"$requests")
@@ -290,7 +330,14 @@ if [ "$site_failures" -gt 0 ]; then
 fi
 [ "$site_failures" -le 1 ] ||
 	die "$site_failures requests to the site failed during the upgrade, and only the one the old pod takes is expected: see $requests"
-[ "$rest_failures" -eq 0 ] || die "$rest_failures requests to the REST API failed during the upgrade: see $requests"
+# Turning backups on restarts the project's Postgres once (decision 0024), and
+# REST answers 503 while it comes back: that is the only gap allowed, a minute.
+if [ "$rest_failures" -gt 0 ]; then
+	printf 'upgrade-test: %d request(s) to REST failed, while Postgres restarted for its backups: %s\n' \
+		"$rest_failures" "$requests" >&2
+fi
+[ "$rest_failures" -le 60 ] ||
+	die "$rest_failures requests to the REST API failed during the upgrade, more than the minute a Postgres restart takes: see $requests"
 
 # The upgrade again: nothing to do.
 note "the same bundle again"
