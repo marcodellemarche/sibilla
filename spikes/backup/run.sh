@@ -1,66 +1,25 @@
 #!/usr/bin/env bash
-# Driver: run.sh <deps|s3|q1|walg|pgbackrest|streaming|all|down>. SIBILLA_SPIKE_IDLE
-# (sec, 3600) and SIBILLA_SPIKE_ROUNDS (10) shrink the slow parts for smoke runs.
-
-set -u -o pipefail
+# Driver: run.sh <deps|q1|walg|all|down>. SIBILLA_SPIKE_IDLE (seconds, default 3600)
+# and SIBILLA_SPIKE_ROUNDS (default 10) shorten the slow parts.
 
 # shellcheck source=lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-idle_seconds=${SIBILLA_SPIKE_IDLE:-3600}
-kill_rounds=${SIBILLA_SPIKE_ROUNDS:-10}
+run_part() { # part
+	local rc
+	: >"$results/$1.txt"
+	bash "$here/$1.sh" 2>&1 | tee "$logdir/$1.log"
+	rc=${PIPESTATUS[0]}
+	[ "$rc" = 0 ] && echo "PASS $1" || echo "FAIL $1 (exit $rc), log in $logdir/$1.log"
+	return "$rc"
+}
 
-cmd=${1:-help}
-
-case "$cmd" in
-	down)
-		down_all
-		exit 0
-		;;
-	help | "")
-		grep '^#' "$0" | head -8
-		echo "commands: deps s3 q1 walg pgbackrest streaming all down"
-		exit 0
-		;;
-	deps | s3 | q1 | walg | pgbackrest | streaming | all)
-		;;
-	*)
-		die "unknown command $cmd"
-		;;
+case "${1:-}" in
+	deps) download_deps && build_tools_image ;;
+	q1) require_disk 30 && run_part q1-idle ;;
+	walg) require_disk 30 && build_tools_image && run_part approach-walg ;;
+	pgbackrest | streaming) die "approach $1 is not written yet (see FINDINGS.md)" ;;
+	all) require_disk 30 && build_tools_image && run_part q1-idle && run_part approach-walg ;;
+	down) down_all && note "every sibilla-backup-* container, volume and image is gone, and $net" ;;
+	*) sed -n '2,3p' "$0"; exit 2 ;;
 esac
-
-: >"$resdir/measurements.txt"
-log="$logdir/$cmd.log"
-
-require_disk 12
-[ "$cmd" = down ] || clean_own
-
-case "$cmd" in
-	deps)
-		download_deps
-		build_pgbackrest
-		note "tools ready"
-		;;
-	s3)
-		start_s3
-		;;
-	q1)
-		bash "$here/q1-idle.sh" |& tee "$log"
-		;;
-	walg | pgbackrest | streaming)
-		bash "$here/approach-$cmd.sh" |& tee "$log"
-		[ "${PIPESTATUS[0]}" = 0 ] || fail "$cmd" "the driver exited non-zero"
-		;;
-	all)
-		download_deps
-		build_pgbackrest
-		start_s3
-		for part in q1 walg pgbackrest streaming; do
-			bash "$here/run.sh" "$part"
-		done
-		down_all
-		;;
-esac
-
-[ $failures = 0 ] && echo "ALL PASS" || echo "$failures FAILURES"
-exit $([ $failures = 0 ] && echo 0 || echo 1)
