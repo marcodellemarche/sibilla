@@ -16,6 +16,8 @@ On 2026-11-26, with Marco's yes, the console and the API on the test server move
 
 Task 048 is merged (2026-11-27). Marco upgraded the test server with it the same day, 11:27 UTC: `sudo ./install.sh --upgrade` from `/opt/sibilla-6390367`. Checked after: `install.env` says `6390367`; the API, console, router and sites server run `6390367`, and so do the functions sidecars of `prova` and `notes-prova`; 33 pods running, none failing; both projects answer on REST and on their sites. The dump it made is in `/var/lib/sibilla/backups/upgrade-20261127T112705Z-4JDXQe/`. The hand-set images of 2026-11-26 are gone with it.
 
+On 2026-11-28 Marco upgraded the test server again, to `8097cea` (task 050, custom domains), from `/opt/sibilla-8097cea`; all four deployments on `8097cea`, no pod failing. He added a CNAME `notes-prova.example.com` to `bbbbbbbbbbbbbbbbbbbb.site.sibilla.example.com`, and the planner added it to `notes-prova` through the API: ready in about 40 s (cert-manager saw 503 for the challenge for 30 s while its solver came up), certificate from Let's Encrypt `YR1`, the site answers 200 on it. The first custom domain with a real ACME exchange. `notes-prova`'s sign-in addresses were not changed.
+
 Task 049 is merged (2026-11-27): `spikes/backup/FINDINGS.md`, decision 0024 (WAL-G with OpenPGP, Marco's choice). Next: the backups themselves, then Notes goes live on the test server (Marco, 2026-11-27: as soon as the WAL-G backups are in).
 
 Left on the machine: the Docker network `sibilla-backup-net`, which cannot be removed because Marco's `kind-control-plane` is attached to it (not by our scripts); Marco decides.
