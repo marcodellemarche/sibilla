@@ -39,6 +39,7 @@ const allTestFiles = [
 	'test/storage.test.ts',
 	'test/sites.test.ts',
 	'test/sibilla-deploy.test.ts',
+	'test/github-action.test.ts',
 	'test/console-site.test.ts',
 	'test/domains.test.ts',
 	'test/studio-frame.test.ts',
