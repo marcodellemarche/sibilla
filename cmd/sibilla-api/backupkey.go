@@ -27,7 +27,7 @@ func adminBackupKey(args []string) {
 }
 
 func runBackupKey(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	usage := "usage: sibilla-api admin backup-key fingerprint < key.asc | wait [--timeout 30m]"
+	usage := "usage: sibilla-api admin backup-key fingerprint < key.asc | wait [--key <fingerprint>] [--timeout 30m]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -55,6 +55,7 @@ func runBackupKeyWait(ctx context.Context, args []string, stdout, stderr io.Writ
 	flags := flag.NewFlagSet("sibilla-api admin backup-key wait", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	timeout := flags.Duration("timeout", 30*time.Minute, "how long to wait for every project")
+	expected := flags.String("key", "", "the fingerprint the install expects; refused when this API runs with another key")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -71,6 +72,12 @@ func runBackupKeyWait(ctx context.Context, args []string, stdout, stderr io.Writ
 	key, err := backup.Fingerprint(armored)
 	if err != nil {
 		fmt.Fprintf(stderr, "admin backup-key wait: the install's public key: %v\n", err)
+		return 1
+	}
+	// A pod of the API from before the change still runs with the old key, and
+	// every project would look done to it.
+	if *expected != "" && *expected != key {
+		fmt.Fprintf(stderr, "admin backup-key wait: this API runs with the key %s, not %s\n", backup.ShortKey(key), backup.ShortKey(*expected))
 		return 1
 	}
 	s, err := store.Open(ctx, config.DatabaseURL)

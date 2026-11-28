@@ -96,6 +96,8 @@ backups_kept=5
 # to come up, before it gives up.
 settle_timeout=600
 platform_timeout=600
+# How long a backup key change waits for every project's full base backup.
+rekey_timeout=1800
 upgrade=false
 # Set by the upgrade: where the dump is, and the projects it moved and left.
 dump_file=""
@@ -306,6 +308,57 @@ ensure_backup_secret() {
 		k3s kubectl annotate --local -f - "sibilla.dev/settings=$wanted" -o yaml |
 		k3s kubectl apply -f - >/dev/null || die "cannot write the backup settings into the cluster"
 	note "backups go to $backup_endpoint, bucket $backup_bucket, under $prefix/"
+}
+
+# keep_previous_backup_key copies the public key the cluster backs up with now,
+# before this run writes its own, so the run can tell whether the key changes.
+keep_previous_backup_key() {
+	previous_backup_key=""
+	backups_wanted && backups_installed || return 0
+	previous_backup_key=$(mktemp)
+	k3s kubectl get secret -n "$namespace" sibilla-backup -o jsonpath='{.data.public-key\.asc}' |
+		base64 -d >"$previous_backup_key" 2>/dev/null || previous_backup_key=""
+}
+
+# api_admin runs a sibilla-api admin command in the API, stdin passed through.
+api_admin() { k3s kubectl exec -i -n "$namespace" deploy/sibilla-api -- /sibilla-api admin "$@"; }
+
+# rekey_backups runs when the backup key changed: every project takes a full
+# base backup and uploads its keys with the new key, and the platform database
+# is dumped with it, so nothing a restore needs is encrypted with the old key
+# only. It waits for them (bounded) and leaves what did not finish for the
+# summary.
+rekey_backups() {
+	backup_key_change="" backup_key_failed=""
+	[ -s "${previous_backup_key:-}" ] || return 0
+	if cmp -s "$previous_backup_key" "$backup_public_key_file"; then
+		rm -f "$previous_backup_key"
+		return 0
+	fi
+	local old new job dumped
+	old=$(api_admin backup-key fingerprint <"$previous_backup_key" 2>/dev/null) || old="an unreadable key"
+	rm -f "$previous_backup_key"
+	if ! new=$(api_admin backup-key fingerprint <"$backup_public_key_file"); then
+		backup_key_change="unknown" backup_key_failed="the API cannot read the fingerprint of $backup_public_key_file"
+		return 0
+	fi
+	[ "$old" != "$new" ] || return 0
+	step "the backup key changed from ${old: -16} to ${new: -16}: new backups with it"
+	backup_key_change=${new: -16}
+	job="sibilla-platform-dump-key-$(date -u +%Y%m%d%H%M%S)"
+	k3s kubectl create job -n "$namespace" "$job" --from=cronjob/sibilla-platform-dump >/dev/null || job=""
+	api_admin backup-key wait --key "$new" --timeout "$((rekey_timeout / 60))m" ||
+		backup_key_failed="some projects are not on the new key yet (above)"
+	if [ -z "$job" ]; then
+		printf '  platform database: the dump did not start\n'
+		backup_key_failed="${backup_key_failed:+$backup_key_failed; }the platform dump did not start"
+	elif k3s kubectl wait -n "$namespace" "job/$job" --for=condition=Complete --timeout=600s >/dev/null 2>&1; then
+		dumped=$(k3s kubectl logs -n "$namespace" "job/$job" -c upload 2>/dev/null | sed -n 's/.*dumped to //p' | tail -1)
+		printf '  platform database: %s\n' "${dumped:-dumped}"
+	else
+		printf '  platform database: the dump did not finish: k3s kubectl logs -n %s job/%s -c upload\n' "$namespace" "$job"
+		backup_key_failed="${backup_key_failed:+$backup_key_failed; }the platform dump did not finish"
+	fi
 }
 
 # backups_installed says whether the cluster has backup settings, which is what
@@ -1400,6 +1453,13 @@ print_upgrade_summary() {
 		printf '  not serving: %s\n' "$projects_not_serving"
 		printf '  why one is not: k3s kubectl get pods -n <ref>\n'
 	fi
+	if [ -n "${backup_key_change:-}" ]; then
+		if [ -n "${backup_key_failed:-}" ]; then
+			printf '  backup key: %s, not finished: %s\n' "$backup_key_change" "$backup_key_failed"
+		else
+			printf '  backup key: %s, every project and the platform database have a backup with it\n' "$backup_key_change"
+		fi
+	fi
 	printf '  the dump from before this upgrade: %s\n' "${dump_file:-none, the upgrade had nothing to do}"
 	printf '  console: %s\n' "$console_url"
 }
@@ -1444,6 +1504,7 @@ run_upgrade() {
 	import_images
 	apply_https_manifests
 	local backups_changed=false
+	keep_previous_backup_key
 	if ensure_backup_secret; then backups_changed=true; fi
 	step "moving the platform to $SIBILLA_BUNDLE_VERSION"
 	apply_platform_manifests
@@ -1460,6 +1521,7 @@ run_upgrade() {
 	install_upgrade_command
 	mark_upgrade_finished
 	wait_projects_moved
+	rekey_backups
 	print_upgrade_summary
 }
 
