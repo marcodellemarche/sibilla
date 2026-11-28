@@ -73,14 +73,14 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Task 055: sign-in limits | done: 5 failed sign-ins in 15 minutes lock an email for 15 minutes, 20 sign-ins a minute per client address, both answered 429 with `Retry-After` before any password is hashed; the client address read through Traefik with `externalTrafficPolicy: Local` (not yet measured on a real server) |
 | Task 056: releases | done: `make release VERSION=X.Y.Z` builds and signs both bundles with an OpenSSH key kept off the repository (decision 0025), a bundle unpacks into `sibilla-<version>-<arch>/`, `sudo sibilla-upgrade [VERSION]` checks the signature and the checksum and upgrades; `make upgrade-test` covers it but has not run yet |
 | Task 057: the sign-in page | done: the console's header, a card, the ridge of Monte Sibilla under it, labels only |
+| Task 058: upgrades without stopping every project | done: the images inside a project's pods are tagged by their content, so an upgrade that does not change them restarts nothing; when they change, projects move one at a time, each serving again before the next; `make upgrade-test` passes with both |
+| Releases `0.9.0` and `1.0.0` | done: published and signed through `make release`; a real server went to `0.9.0` by hand from the release and to `1.0.0` with `sudo sibilla-upgrade 1.0.0` |
 
 ## Next
 
-Tasks 054 to 057 are merged. What is left before `1.0.0`:
-
-1. The slow suites on `main`, never run on tasks 055, 056 and 057: `make e2e` from scratch and `make upgrade-test` (its release step is new). `make box-e2e` keeps the bundle's sign-in limit of 20 a minute, which the suite may hit: loosen it for the box as `env.sh` does for the local environment.
-2. A first release, `0.9.0`, through `make release`, and a real server upgraded from it by hand (the server has no `sibilla-upgrade` before it), then `1.0.0` through `sudo sibilla-upgrade 1.0.0` on the same server, to prove the flow.
-3. Tag `1.0.0` (not `v1`, which is the deploy action's tag), then make the repository public (Marco says when).
+1. Release `1.0.1` with task 058, so an upgrade stops a project only when its pods change. The first upgrade to it still restarts each project once (the tags move from the version to the content), one at a time.
+2. `make e2e` from scratch on `main`: tasks 055 to 058 had only their own files run.
+3. Make the repository public (Marco says when).
 
 GitHub Actions does not start on the repository's account (billing) since 2026-11-28: there is no CI. Until it is back, merge on the implementer's green `make check` and the planner's review, and run `make e2e` and `make upgrade-test` after the merge, in the background.
 
