@@ -273,7 +273,10 @@ cmd_install() {
 	in_box bash -c "set -e
 		mkdir -p /root/sibilla
 		tar -xzf /root/bundle.tar.gz -C /root/sibilla
-		/root/sibilla/install.sh --domain $THROWAWAY_DOMAIN --admin-email admin@$THROWAWAY_DOMAIN --with-test-mail \
+		# A bundle unpacks into a folder of its own; one from before that, into
+		# the folder it is unpacked in.
+		install=\$(find /root/sibilla -maxdepth 2 -name install.sh | head -1)
+		\"\$install\" --domain $THROWAWAY_DOMAIN --admin-email admin@$THROWAWAY_DOMAIN --with-test-mail \
 			--tls-cert /root/tls.crt --tls-key /root/tls.key"
 	printf 'installed in %ss\n' "$((SECONDS - started))"
 }
