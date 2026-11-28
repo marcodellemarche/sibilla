@@ -424,6 +424,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			f.mu.Unlock()
 			writeFakeJSON(w, http.StatusOK, answer)
 		}
+	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/functions") && r.Method == http.MethodGet:
+		writeFakeJSON(w, http.StatusOK, []map[string]any{{"slug": "hello", "name": "hello", "status": "ACTIVE", "version": 1}})
 	case strings.HasPrefix(r.URL.Path, "/v1/projects/") && strings.HasSuffix(r.URL.Path, "/api-keys"):
 		if _, ok := f.userOf(r); !ok {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
