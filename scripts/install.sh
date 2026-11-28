@@ -1173,7 +1173,7 @@ check_upgrade_space() {
 # services, which is another task (decision 0022).
 check_upgrade_pins() {
 	local installed_k3s installed_operator installed_cert_manager
-	installed_k3s=$(k3s --version 2>/dev/null | head -1 | awk '{ print $3 }') ||
+	installed_k3s=$(k3s --version 2>/dev/null | awk 'NR == 1 { print $3 }') ||
 		die "cannot read the version of the installed k3s"
 	[ "$installed_k3s" = "$K3S_VERSION" ] ||
 		die "this bundle carries k3s $K3S_VERSION and this server runs $installed_k3s. Upgrading k3s is not part of this: install a bundle of the same k3s."
@@ -1282,7 +1282,7 @@ dump_database() {
 check_dump() {
 	local file=$1
 	gzip -t "$file" 2>/dev/null || return 1
-	gzip -dc "$file" 2>/dev/null | grep -q '^-- PostgreSQL database dump complete$'
+	gzip -dc "$file" 2>/dev/null | grep '^-- PostgreSQL database dump complete$' >/dev/null
 }
 
 # prune_dumps keeps the last backups_kept dumps and removes the older ones.
