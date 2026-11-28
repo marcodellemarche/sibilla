@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { deleted, healthy, resting, statusKind, statusWord } from './status.ts'
+import { backendGoing, deleted, healthy, removable, resting, siteOnly, siteOpen, statusKind, statusWord } from './status.ts'
 
 test('every status the API answers has the word the design system lists', () => {
 	assert.equal(statusWord('ACTIVE_HEALTHY'), 'healthy')
@@ -12,6 +12,8 @@ test('every status the API answers has the word the design system lists', () => 
 	assert.equal(statusWord('GOING_DOWN'), 'going down')
 	assert.equal(statusWord('INIT_FAILED'), 'failed')
 	assert.equal(statusWord('REMOVED'), 'removed')
+	assert.equal(statusWord('INACTIVE'), 'site only')
+	assert.equal(statusWord('PAUSING'), 'removing backend')
 })
 
 test('a status we have no word for is not made up', () => {
@@ -25,6 +27,8 @@ test('every status has the class of its dot', () => {
 	assert(statusKind('GOING_DOWN') === 'going-down')
 	assert.equal(statusKind('INIT_FAILED'), 'failed')
 	assert.equal(statusKind('REMOVED'), 'removed')
+	assert.equal(statusKind('INACTIVE'), 'site-only')
+	assert.equal(statusKind('PAUSING'), 'removing-backend')
 	// A status we do not know is drawn as what is gone, not as what works.
 	assert.equal(statusKind('SOMETHING_ELSE'), 'removed')
 })
@@ -33,14 +37,15 @@ test('only a status that has stopped moving is resting', () => {
 	assert.equal(resting('ACTIVE_HEALTHY'), true)
 	assert.equal(resting('INIT_FAILED'), true)
 	assert.equal(resting('REMOVED'), true)
-	for (const moving of ['COMING_UP', 'UPGRADING', 'GOING_DOWN']) {
+	assert.equal(resting('INACTIVE'), true)
+	for (const moving of ['COMING_UP', 'UPGRADING', 'GOING_DOWN', 'PAUSING']) {
 		assert.equal(resting(moving), false, `${moving} is not resting`)
 	}
 })
 
 test('only a healthy project can be used', () => {
 	assert.equal(healthy('ACTIVE_HEALTHY'), true)
-	for (const other of ['COMING_UP', 'INIT_FAILED', 'UPGRADING', 'GOING_DOWN', 'REMOVED']) {
+	for (const other of ['COMING_UP', 'INIT_FAILED', 'UPGRADING', 'GOING_DOWN', 'REMOVED', 'INACTIVE', 'PAUSING']) {
 		assert.equal(healthy(other), false, `${other} is not healthy`)
 	}
 })
@@ -50,5 +55,34 @@ test('a project going down or removed is a deleted one', () => {
 	assert.equal(deleted('REMOVED'), true)
 	for (const other of ['ACTIVE_HEALTHY', 'COMING_UP', 'UPGRADING', 'INIT_FAILED']) {
 		assert.equal(deleted(other), false, `${other} is not deleted`)
+	}
+})
+
+test('a project with no backend is site only, and one losing it is apart', () => {
+	assert.equal(siteOnly('INACTIVE'), true)
+	assert.equal(backendGoing('PAUSING'), true)
+	for (const other of ['ACTIVE_HEALTHY', 'COMING_UP', 'UPGRADING', 'INIT_FAILED', 'PAUSING', 'GOING_DOWN']) {
+		assert.equal(siteOnly(other), false, `${other} is not site only`)
+	}
+	for (const other of ['ACTIVE_HEALTHY', 'COMING_UP', 'INACTIVE']) {
+		assert.equal(backendGoing(other), false, `${other} is not losing its backend`)
+	}
+})
+
+test('the site is there in every status of a project that is there', () => {
+	for (const open of ['ACTIVE_HEALTHY', 'COMING_UP', 'UPGRADING', 'INIT_FAILED', 'INACTIVE', 'PAUSING']) {
+		assert.equal(siteOpen(open), true, `${open} has no site`)
+	}
+	for (const shut of ['', 'GOING_DOWN', 'REMOVED']) {
+		assert.equal(siteOpen(shut), false, `${shut} has a site`)
+	}
+})
+
+test('a backend can be removed when it is there and not upgrading', () => {
+	for (const yes of ['ACTIVE_HEALTHY', 'COMING_UP', 'INIT_FAILED']) {
+		assert.equal(removable(yes), true, `${yes} cannot lose its backend`)
+	}
+	for (const no of ['UPGRADING', 'INACTIVE', 'PAUSING', 'GOING_DOWN', 'REMOVED']) {
+		assert.equal(removable(no), false, `${no} can lose its backend`)
 	}
 })

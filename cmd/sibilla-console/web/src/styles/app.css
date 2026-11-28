@@ -801,13 +801,15 @@ td.when {
 
 .status-healthy i,
 .status-live i,
-.status-ready i {
+.status-ready i,
+.status-site-only i {
 	background: var(--sib-success);
 }
 
 .status-coming-up i,
 .status-upgrading i,
 .status-going-down i,
+.status-removing-backend i,
 .status-waiting i {
 	background: var(--sib-info);
 }
