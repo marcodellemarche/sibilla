@@ -55,6 +55,9 @@ type Config struct {
 	// sibilla-backup Secret, mounted at SIBILLA_BACKUP_DIR, none when off.
 	BackupImage    string
 	BackupSettings map[string][]byte
+	// SignInLimits are the sign-in limits; only the attempts per address are a
+	// setting, which the local environment loosens for the end-to-end suite.
+	SignInLimits signInLimits
 }
 
 // FromEnv reads the environment, with the same names the deployment sets. An
@@ -96,6 +99,9 @@ func FromEnv() (Config, error) {
 	}
 
 	if config.PublicURLPort, err = optionalPort("SIBILLA_PUBLIC_URL_PORT"); err != nil {
+		return Config{}, err
+	}
+	if config.SignInLimits, err = signInLimitsFromEnv(); err != nil {
 		return Config{}, err
 	}
 	if config.ListenAddr == "" {
@@ -186,6 +192,22 @@ func optionalPort(name string) (int, error) {
 		return 0, fmt.Errorf("%s must be a port number, not %q", name, value)
 	}
 	return port, nil
+}
+
+// signInLimitsFromEnv reads SIBILLA_SIGN_IN_ATTEMPTS_PER_MINUTE over the
+// defaults.
+func signInLimitsFromEnv() (signInLimits, error) {
+	limits := defaultSignInLimits
+	value := strings.TrimSpace(os.Getenv("SIBILLA_SIGN_IN_ATTEMPTS_PER_MINUTE"))
+	if value == "" {
+		return limits, nil
+	}
+	attempts, err := strconv.Atoi(value)
+	if err != nil || attempts < 1 {
+		return signInLimits{}, fmt.Errorf("SIBILLA_SIGN_IN_ATTEMPTS_PER_MINUTE must be a positive number, not %q", value)
+	}
+	limits.attemptsPerMinute = attempts
+	return limits, nil
 }
 
 func requiredPort(name string) (int, error) {

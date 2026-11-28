@@ -3,7 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,11 +71,27 @@ func (a *api) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Both refusals come before the password is hashed, so a flood costs no
+	// argon2id.
+	address := a.trustedProxies.From(r)
+	if wait, first := a.signInLimiter.attempt(address); wait > 0 {
+		if first {
+			a.logger.Printf("sign-in throttled: %s tried more than %d sign-ins in a minute, the last for %q",
+				address, a.signInLimiter.limits.attemptsPerMinute, email)
+		}
+		refuseTooMany(w, wait, "too many sign-ins from this address")
+		return
+	}
+	if wait := a.signInLimiter.locked(email); wait > 0 {
+		refuseTooMany(w, wait, "too many failed sign-ins for this email")
+		return
+	}
+
 	user, hash, err := a.backend.PasswordHash(r.Context(), email)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		_ = password.Verify(dummyHash, body.Password)
-		a.refuseSignIn(w, r, email, "unknown email")
+		a.refuseSignIn(w, r, email, address, "unknown email")
 		return
 	case err != nil:
 		a.logger.Printf("read the password hash of a user: %v", err)
@@ -79,7 +99,7 @@ func (a *api) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	case hash == "":
 		_ = password.Verify(dummyHash, body.Password)
-		a.refuseSignIn(w, r, email, "no password")
+		a.refuseSignIn(w, r, email, address, "no password")
 		return
 	}
 
@@ -87,10 +107,11 @@ func (a *api) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, password.ErrMismatch) {
 			a.logger.Printf("verify a password: %v", err)
 		}
-		a.refuseSignIn(w, r, email, "wrong password")
+		a.refuseSignIn(w, r, email, address, "wrong password")
 		return
 	}
 
+	a.signInLimiter.succeeded(email)
 	expiresAt := time.Now().Add(consoleTokenTTL).UTC()
 	_, plaintext, err := a.backend.IssueToken(r.Context(), store.Actor{UserID: user.ID}, store.IssueTokenParams{
 		UserID:    user.ID,
@@ -112,13 +133,31 @@ func (a *api) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
-// refuseSignIn answers the one 401 every refusal shares and records the
-// attempt. The reason goes to the audit log, the password nowhere.
-func (a *api) refuseSignIn(w http.ResponseWriter, r *http.Request, email, reason string) {
+// refuseSignIn answers the one 401 every refusal shares, records the attempt
+// and counts it against the email. The reason goes to the audit log, the
+// password nowhere.
+func (a *api) refuseSignIn(w http.ResponseWriter, r *http.Request, email string, address netip.Addr, reason string) {
 	if err := a.backend.RecordFailedSignIn(r.Context(), email, reason); err != nil {
 		a.logger.Printf("record a failed sign-in: %v", err)
 	}
+	if lockout := a.signInLimiter.failed(email); lockout > 0 {
+		a.logger.Printf("sign-in locked: %q is locked for %s after %d failed sign-ins, the last from %s",
+			email, lockout, a.signInLimiter.limits.maxFailures, address)
+	}
 	writeError(w, http.StatusUnauthorized, signInError)
+}
+
+// refuseTooMany answers 429 with the wait in Retry-After and in the message,
+// in minutes, which is what the console's form shows.
+func refuseTooMany(w http.ResponseWriter, wait time.Duration, why string) {
+	seconds := int(math.Ceil(wait.Seconds()))
+	minutes := (seconds + 59) / 60
+	unit := "minutes"
+	if minutes == 1 {
+		unit = "minute"
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	writeError(w, http.StatusTooManyRequests, fmt.Sprintf("%s: try again in %d %s", why, minutes, unit))
 }
 
 // handleSignOut revokes the token the request came with, which is the console's

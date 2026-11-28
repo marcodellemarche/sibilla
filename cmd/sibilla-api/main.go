@@ -83,9 +83,11 @@ func main() {
 	}
 	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
 
+	platform, handler := newAPIWithURL(storeBackend{s}, eng, versions, platformURL, log.Default())
+	platform.signInLimiter = newSignInLimiter(config.SignInLimits)
 	server := &http.Server{
 		Addr:              config.ListenAddr,
-		Handler:           newAPIHandlerWithURL(storeBackend{s}, eng, versions, platformURL, log.Default()),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
