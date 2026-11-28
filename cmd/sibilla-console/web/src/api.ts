@@ -175,6 +175,20 @@ export type AccessToken = {
 	revoked_at: string | null
 }
 
+/** EdgeFunction is one element of GET /v1/projects/{ref}/functions; the times are milliseconds. */
+export type EdgeFunction = {
+	slug: string
+	name: string
+	status: string
+	version: number
+	created_at: number
+	updated_at: number
+	verify_jwt?: boolean
+}
+
+/** ConsoleVersion is GET /_console/version: the platform's version and the newest release, when it is known. */
+export type ConsoleVersion = { version: string; latest: string | null; release_url: string | null }
+
 /** createdToken is the one answer a token's plaintext is ever in. */
 export type CreatedToken = AccessToken & { access_token: string }
 
@@ -208,6 +222,10 @@ export const setSecret = (ref: string, name: string, value: string): Promise<voi
 
 export const deleteSecret = (ref: string, name: string): Promise<void> =>
 	request('DELETE', `/api/v1/projects/${ref}/secrets`, [name])
+
+export const projectFunctions = (ref: string): Promise<EdgeFunction[]> => request('GET', `/api/v1/projects/${ref}/functions`)
+
+export const consoleVersion = (): Promise<ConsoleVersion> => request('GET', '/_console/version')
 
 export const projectSite = (ref: string): Promise<Site> => request('GET', `/api/platform/projects/${ref}/site`)
 export const projectBackups = (ref: string): Promise<Backups> => request('GET', `/api/platform/projects/${ref}/backups`)

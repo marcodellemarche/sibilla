@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError } from './api.ts'
 import { MOVING_INTERVAL, RESTING_INTERVAL } from './poll.ts'
-import { missing, pollUntil, present } from './queries.ts'
+import { listedProject, missing, pollUntil, present } from './queries.ts'
 
 test('a project that is not there is asked about no more', () => {
 	assert.equal(pollUntil({ state: { error: new ApiError(404, 'project not found') } }), false)
@@ -65,4 +65,12 @@ test('the list leaves out the projects that are deleted', () => {
 		['healthy', 'coming', 'failed'],
 	)
 	assert.deepEqual(present([]), [])
+})
+
+test('a project the list knows is shown from the list until its own read is in', () => {
+	const one = (ref: string, name: string) => ({ ref, name, status: 'ACTIVE_HEALTHY', organization_slug: 'org' })
+	const listed = [one('aaaaaaaaaaaaaaaaaaaa', 'notes'), one('bbbbbbbbbbbbbbbbbbbb', 'tasks')]
+	assert.equal(listedProject(listed, 'bbbbbbbbbbbbbbbbbbbb')?.name, 'tasks')
+	assert.equal(listedProject(listed, 'cccccccccccccccccccc'), undefined)
+	assert.equal(listedProject(undefined, 'aaaaaaaaaaaaaaaaaaaa'), undefined)
 })

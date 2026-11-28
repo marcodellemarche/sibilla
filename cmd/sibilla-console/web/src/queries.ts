@@ -3,7 +3,7 @@
 // about it: they read the same query.
 
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, project as readProject, projects, type Project } from './api.ts'
 import { pollInterval } from './poll.ts'
 import { deleted } from './status.ts'
@@ -42,12 +42,21 @@ export function pollUntil(query: { state: { data?: unknown; error?: unknown } })
 	return pollInterval(data?.status ?? 'COMING_UP', false)
 }
 
+/** listedProject is a project as the list last answered it, until its own read is in. */
+export function listedProject(listed: Project[] | undefined, ref: string): Project | undefined {
+	return listed?.find((project) => project.ref === ref)
+}
+
 /** useProject is one project, polled for as long as it is moving. */
 export function useProject(ref: string) {
 	const visible = useVisible()
+	const client = useQueryClient()
 	return useQuery({
 		queryKey: ['project', ref],
 		queryFn: () => readProject(ref),
+		// The list already knows the name and the status, so a page opened from the
+		// switcher or the list has its header at once.
+		placeholderData: () => listedProject(client.getQueryData<Project[]>(['projects']), ref),
 		refetchInterval: (query) => (visible ? pollUntil(query) : false),
 		// A project that is not there is not worth asking about again, and a page
 		// that has data keeps it while a poll fails.

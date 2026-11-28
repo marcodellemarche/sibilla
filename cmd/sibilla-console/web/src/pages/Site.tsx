@@ -10,9 +10,9 @@ import { relativeTime, utcTime } from '../format.ts'
 import { contentOf, deployRows, rollbackOutcome, serving, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
 import { isARef } from '../ref.ts'
 import { healthy } from '../status.ts'
-import { missing, useProject } from '../queries.ts'
+import { useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
-import { Shell } from '../components/Shell.tsx'
+import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
 import { SiteDomains } from './SiteDomains.tsx'
 import { CopyButton, Notice, Status } from '../components/ui.tsx'
@@ -38,96 +38,56 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 	})
 	useTitle(shown.data === undefined ? 'Site' : `Site of ${shown.data.name}`)
 
-	if (shown.isPending) {
-		return (
-			<Shell ref={ref}>
-				<div className="page-column">
-					<header className="page-header">
-						<div className="page-header-text">
-							<h1>Site</h1>
-						</div>
-					</header>
-					<p className="muted">Reading the project…</p>
-				</div>
-			</Shell>
-		)
-	}
-	if (missing(shown)) return <UnknownProjectPage />
-	if (shown.data === undefined) {
-		return (
-			<Shell ref={ref}>
-				<div className="page-column">
-					<header className="page-header">
-						<div className="page-header-text">
-							<h1>Site</h1>
-						</div>
-					</header>
-					<Notice kind="danger">
-						{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
-					</Notice>
-					<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
-						Try again
-					</button>
-				</div>
-			</Shell>
-		)
-	}
+	const live = healthy(status) && site.data !== undefined && serving(site.data) ? site.data.url : null
 
-	const project = shown.data
 	return (
-		<Shell ref={ref}>
-			<div className="page-column">
-				<SiteHeader name={project.name} site={healthy(project.status) ? site.data : undefined} />
-				{!healthy(project.status) && (
-					<>
-						<Status status={project.status} />
-						<Notice kind="info">A site shows up once the project is healthy, so there is nothing to deploy to yet.</Notice>
-					</>
-				)}
-				{/* A read that fails with nothing to show is the page's failure; one that
-				    fails after the list arrived keeps the list and only says so. */}
-				{healthy(project.status) && site.isError && site.data === undefined && (
+		<ProjectPage
+			ref={ref}
+			shown={shown}
+			page="Site"
+			actions={
+				live === null ? undefined : (
+					<a className="button button-primary" href={live} target="_blank" rel="noreferrer">
+						Visit site
+					</a>
+				)
+			}
+		>
+			{(project) =>
+				!healthy(project.status) ? (
+					<Notice kind="info">A site shows up once the project is healthy, so there is nothing to deploy to yet.</Notice>
+				) : site.isError && site.data === undefined ? (
+					// A read that fails with nothing to show is the page's failure; one that
+					// fails after the list arrived keeps the list and only says so.
 					<Notice kind="danger">
 						{site.error instanceof ApiError ? site.error.message : 'the site could not be read'}{' '}
 						<button type="button" className="button button-plain" onClick={() => void site.refetch()}>
 							Try again
 						</button>
 					</Notice>
-				)}
-				{healthy(project.status) && site.data !== undefined && (
+				) : site.data === undefined ? null : (
 					<SiteBody ref={ref} site={site.data} failure={site.isError ? site.error : null} onRetry={() => void site.refetch()} />
-				)}
-			</div>
-		</Shell>
+				)
+			}
+		</ProjectPage>
 	)
 }
 
-// SiteHeader is the page's title, the address, and the way to the site: a link
-// only while something is live, since nothing else is there to open.
-function SiteHeader({ name, site }: { name: string; site: Site | undefined }): ReactNode {
+// SiteFacts is the site's address, a link only while something is live, and the live deploy.
+function SiteFacts({ site }: { site: Site }): ReactNode {
 	return (
-		<header className="page-header">
-			<div className="page-header-text">
-				<h1>{name}</h1>
-				{site !== undefined && (
-					<p className="site-address">
-						{!serving(site) ? (
-							<span className="muted">{site.url}</span>
-						) : (
-							<a href={site.url} target="_blank" rel="noreferrer">
-								{site.url}
-							</a>
-						)}
-					</p>
+		<section className="site-facts">
+			<p className="site-address">
+				{!serving(site) ? (
+					<span className="muted">{site.url}</span>
+				) : (
+					<a href={site.url} target="_blank" rel="noreferrer">
+						{site.url}
+					</a>
 				)}
-				{site !== undefined && <LiveLine site={site} />}
-			</div>
-			{site !== undefined && serving(site) && (
-				<a className="button button-primary" href={site.url} target="_blank" rel="noreferrer">
-					Visit site
-				</a>
-			)}
-		</header>
+			</p>
+			<LiveLine site={site} />
+		</section>
 	)
 }
 
@@ -192,6 +152,7 @@ function SiteBody({
 
 	return (
 		<>
+			<SiteFacts site={site} />
 			{outcome !== null && <RollbackNotice outcome={outcome} />}
 			{failure !== null && (
 				<Notice kind="warning">

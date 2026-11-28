@@ -19,7 +19,6 @@ export const studioViews: StudioView[] = [
 	{ section: 'policies', label: 'Database', path: 'database/policies', title: 'Policies' },
 	{ section: 'users', label: 'Authentication', path: 'authentication', title: 'Authentication' },
 	{ section: 'storage', label: 'Storage', path: 'storage', title: 'Storage' },
-	{ section: 'functions', label: 'Functions', path: 'functions', title: 'Functions' },
 	{ section: 'realtime', label: 'Realtime', path: 'realtime', title: 'Realtime' },
 ]
 

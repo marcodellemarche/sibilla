@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { studioHandOff, studioViews, tabsOf, viewOf } from './studio.ts'
 
-test('the seven pages are the five entries of the menu and the two tabs of Database', () => {
+test('the six pages are the four Studio entries of the menu and the two tabs of Database', () => {
 	assert.deepEqual(
 		studioViews.map((view) => view.path),
-		['database', 'database/sql', 'database/policies', 'authentication', 'storage', 'functions', 'realtime'],
+		['database', 'database/sql', 'database/policies', 'authentication', 'storage', 'realtime'],
 	)
 	assert.deepEqual(
 		studioViews.map((view) => view.section),
-		['database', 'sql', 'policies', 'users', 'storage', 'functions', 'realtime'],
+		['database', 'sql', 'policies', 'users', 'storage', 'realtime'],
 	)
 })
 
@@ -24,7 +24,7 @@ test('Database has its three tabs, in the menu’s order, and no other page has 
 		['Tables', 'SQL', 'Policies'],
 	)
 	assert.equal(tabsOf(database)[1], viewOf('sql'))
-	for (const section of ['users', 'storage', 'functions', 'realtime']) {
+	for (const section of ['users', 'storage', 'realtime']) {
 		const view = viewOf(section)
 		assert.ok(view !== undefined)
 		assert.deepEqual(
@@ -36,7 +36,7 @@ test('Database has its three tabs, in the menu’s order, and no other page has 
 })
 
 test('a section name the server does not know is no view', () => {
-	for (const section of ['', 'settings', 'DATABASE', '/project/default/editor']) {
+	for (const section of ['', 'settings', 'functions', 'DATABASE', '/project/default/editor']) {
 		assert.equal(viewOf(section), undefined, `${section} was taken for a section`)
 	}
 })

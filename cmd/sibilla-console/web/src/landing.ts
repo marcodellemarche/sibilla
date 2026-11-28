@@ -3,7 +3,7 @@
 
 import { studioViews } from './studio.ts'
 
-const projectPages = ['site', 'settings', ...studioViews.map((view) => view.path)]
+const projectPages = ['site', 'settings', 'mail', 'functions', ...studioViews.map((view) => view.path)]
 
 /** The pages the console serves, all of them the application's own. */
 const pageShapes = [

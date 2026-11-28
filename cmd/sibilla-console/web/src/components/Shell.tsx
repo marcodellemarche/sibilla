@@ -5,10 +5,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router'
 import { healthy } from '../status.ts'
-import { menu, pagePath, type Section } from '../sections.ts'
+import { menu, pagePath, switchedPath, type Section } from '../sections.ts'
 import { useProjects, useProject } from '../queries.ts'
 import { useSession } from '../session.tsx'
 import { Status } from './ui.tsx'
+import { Switcher, type SwitcherProject } from './Switcher.tsx'
+import { Version } from './Version.tsx'
+
 
 export function Shell({ ref: projectRef, children }: { ref?: string; children: ReactNode }): ReactNode {
 	const { session, signOut, signOutError } = useSession()
@@ -35,6 +38,7 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 						Sibilla
 					</Link>
 					<nav aria-label="Your account">
+						<Version />
 						<span className="email">{session?.email}</span>
 						<Link to="/access-tokens">Access tokens</Link>
 						<button type="button" className="button button-secondary" onClick={() => void leave()}>
@@ -46,7 +50,7 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 				<ProjectMenu
 					ref={projectRef}
 					email={session?.email ?? ''}
-					projects={(listed.data ?? []).map((project) => ({ ref: project.ref, name: project.name }))}
+					projects={(listed.data ?? []).map(({ ref, name, status }) => ({ ref, name, status }))}
 					open={menuOpen}
 					onToggle={() => setMenuOpen((wasOpen) => !wasOpen)}
 					onSignOut={() => void leave()}
@@ -74,12 +78,13 @@ function ProjectMenu({
 }: {
 	ref: string
 	email: string
-	projects: { ref: string; name: string }[]
+	projects: SwitcherProject[]
 	open: boolean
 	onToggle: () => void
 	onSignOut: () => void
 }): ReactNode {
 	const navigate = useNavigate()
+	const { pathname } = useLocation()
 	// The menu's status is the page's own query, so the entries turn into links
 	// as soon as the overview's poll sees the project healthy, with no reload.
 	const shown = useProject(projectRef)
@@ -100,33 +105,12 @@ function ProjectMenu({
 				</button>
 			</div>
 			<div className="sidebar-body">
-				{/* The switcher is a native select under its look, so the keyboard works. */}
-				<div className="switcher">
-					<label className="visually-hidden" htmlFor="project-switcher">
-						Switch project
-					</label>
-					<select
-						id="project-switcher"
-						value={projectRef}
-						onChange={(event) => navigate(`/projects/${event.target.value}`)}
-					>
-						{!listed.some((project) => project.ref === projectRef) && <option value={projectRef}>{projectRef}</option>}
-						{listed.map((project) => (
-							<option key={project.ref} value={project.ref}>
-								{project.name}
-							</option>
-						))}
-					</select>
-					<span className="switcher-face" aria-hidden="true">
-						<span className="switcher-text">
-							<span className="switcher-name">{shown.data?.name ?? projectRef}</span>
-							<span className="switcher-hint">Switch project</span>
-						</span>
-						<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-							<path d="M5 6 L8 3 L11 6 M5 10 L8 13 L11 10" />
-						</svg>
-					</span>
-				</div>
+				<Switcher
+					current={projectRef}
+					name={shown.data?.name}
+					projects={listed}
+					onPick={(ref) => navigate(switchedPath(pathname, projectRef, ref))}
+				/>
 				{menu.map((group) => (
 					<div className="menu-group" key={group.label}>
 						<p>{group.label}</p>
@@ -140,13 +124,16 @@ function ProjectMenu({
 						The backend opens once the project is healthy: it is <Status status={status} />.
 					</p>
 				)}
-				<div className="sidebar-account">
-					<span className="email">{email}</span>
+			</div>
+			<div className="sidebar-account">
+				<span className="email">{email}</span>
+				<div className="sidebar-account-row">
 					<Link to="/access-tokens">Access tokens</Link>
 					<button type="button" className="button button-secondary" onClick={onSignOut}>
 						Sign out
 					</button>
 				</div>
+				<Version />
 			</div>
 		</aside>
 	)
@@ -161,6 +148,7 @@ const icons: Record<string, string> = {
 	storage: 'M2 4 H6 L8 6 H14 V13 H2 Z',
 	functions: 'M6 3 L2 8 L6 13 M10 3 L14 8 L10 13',
 	realtime: 'M9 1 L3 9 H8 L7 15 L13 7 H8 Z',
+	mail: 'M2 4 H14 V12 H2 Z M2 4 L8 9 L14 4',
 	settings: 'M2 5 H14 M2 11 H14 M5 3.5 A1.5 1.5 0 1 0 5 6.5 A1.5 1.5 0 1 0 5 3.5 M11 9.5 A1.5 1.5 0 1 0 11 12.5 A1.5 1.5 0 1 0 11 9.5',
 }
 

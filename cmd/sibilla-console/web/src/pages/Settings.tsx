@@ -1,47 +1,31 @@
-// A project's settings: the name and the ref, the sign-in addresses, the mail,
-// the keys, the function secrets and the delete.
+// A project's settings: the name and the ref, the sign-in addresses, the keys,
+// the function secrets and the delete.
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
-import { useBlocker, useNavigate, useParams } from 'react-router'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
 	ApiError,
-	authConfig,
 	deleteProject,
 	deleteSecret,
-	patchAuthConfig,
 	projectKeys,
 	publishableKey,
 	secretKey,
 	secrets as readSecrets,
 	setSecret,
-	type AuthConfig,
-	type AuthConfigChange,
-	type MailKind,
 	type Project,
 	type Secret,
 } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
-import { missing, useProject } from '../queries.ts'
+import { useProject } from '../queries.ts'
 import { isARef } from '../ref.ts'
-import {
-	applying,
-	changedFields,
-	changedMailFields,
-	fieldsOf,
-	mailFieldsOf,
-	mailKinds,
-	type AuthFields,
-	type MailFields,
-} from '../settings.ts'
+import { applying, changedFields, fieldsOf, type AuthFields } from '../settings.ts'
 import { healthy } from '../status.ts'
 import { useTitle } from '../useTitle.ts'
-import { Shell } from '../components/Shell.tsx'
+import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
-import { CopyButton, Dialog, Notice, PageHeader, Status } from '../components/ui.tsx'
-
-// The state of the navigation away from a deleted project, which has nothing left to save.
-const projectDeleted = 'project deleted'
+import { projectDeleted, useSettingsForm, useUnsavedGuard, type MarkUnsaved } from './forms.tsx'
+import { CopyButton, Dialog, Notice, Status } from '../components/ui.tsx'
 
 export function SettingsPage(): ReactNode {
 	const { ref = '' } = useParams()
@@ -49,9 +33,6 @@ export function SettingsPage(): ReactNode {
 	// Keyed by the ref: what is typed and revealed for one project is never on another's page.
 	return <Settings key={ref} ref={ref} />
 }
-
-// MarkUnsaved is how a card tells the page whether it holds a change nobody saved.
-type MarkUnsaved = (card: string, unsaved: boolean) => void
 
 function Settings({ ref }: { ref: string }): ReactNode {
 	const shown = useProject(ref)
@@ -61,158 +42,33 @@ function Settings({ ref }: { ref: string }): ReactNode {
 		[],
 	)
 	const leaving = useUnsavedGuard(Object.values(unsavedCards).some(Boolean))
-	useTitle(shown.data === undefined ? 'Settings' : `${shown.data.name} settings`)
-
-	if (shown.isPending) {
-		return (
-			<Shell ref={ref}>
-				<div className="page-column">
-					<PageHeader title="Settings" />
-					<p className="muted">Reading the project…</p>
-				</div>
-			</Shell>
-		)
-	}
-	if (missing(shown)) return <UnknownProjectPage />
-	if (shown.data === undefined) {
-		return (
-			<Shell ref={ref}>
-				<div className="page-column">
-					<PageHeader title="Something did not work" />
-					<Notice kind="danger">
-						{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
-					</Notice>
-					<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
-						Try again
-					</button>
-				</div>
-			</Shell>
-		)
-	}
-
-	const project = shown.data
-	const usable = healthy(project.status)
+	useTitle(shown.data === undefined ? 'Settings' : `Settings of ${shown.data.name}`)
 
 	return (
-		<Shell ref={ref}>
-			<div className="page-column">
-				<PageHeader title={`${project.name} settings`} />
-				{/* A poll that fails keeps the page it has: the facts are the last
-				    ones read, and the person is told the refresh did not happen. */}
-				{shown.error !== null && (
-					<Notice kind="warning">
-						The refresh did not happen: {shown.error instanceof ApiError ? shown.error.message : 'the console is not reachable'}.{' '}
-						<button type="button" className="button button-plain" onClick={() => void shown.refetch()}>
-							Try again
-						</button>
-					</Notice>
-				)}
-				<General name={project.name} ref={project.ref} />
-				{usable ? (
-					<>
-						<SignInAddresses ref={project.ref} markUnsaved={markUnsaved} />
-						<Mail ref={project.ref} markUnsaved={markUnsaved} />
-						<APIKeys ref={project.ref} />
-						<FunctionSecrets ref={project.ref} />
-					</>
-				) : (
-					<section className="card">
-						<p className="muted">
-							The sign-in addresses, the mail, the keys and the secrets are here once the project is healthy: it is{' '}
-							<Status status={project.status} />.
-						</p>
-					</section>
-				)}
-				<DeleteProject name={project.name} ref={project.ref} />
-			</div>
-			{leaving}
-		</Shell>
+		<ProjectPage ref={ref} shown={shown} page="Settings">
+			{(project) => (
+				<>
+					<General name={project.name} ref={project.ref} />
+					{healthy(project.status) ? (
+						<>
+							<SignInAddresses ref={project.ref} markUnsaved={markUnsaved} />
+							<APIKeys ref={project.ref} />
+							<FunctionSecrets ref={project.ref} />
+						</>
+					) : (
+						<section className="card">
+							<p className="muted">
+								The sign-in addresses, the keys and the secrets are here once the project is healthy: it is{' '}
+								<Status status={project.status} />.
+							</p>
+						</section>
+					)}
+					<DeleteProject name={project.name} ref={project.ref} />
+					{leaving}
+				</>
+			)}
+		</ProjectPage>
 	)
-}
-
-// useUnsavedGuard asks before a page with an unsaved change is left: the router
-// owns the pages, and the browser owns a reload or a closed tab. A router has
-// one blocker, so the page holds it for every card. It answers the dialog.
-function useUnsavedGuard(unsaved: boolean): ReactNode {
-	const blocker = useBlocker(
-		({ currentLocation, nextLocation }) =>
-			unsaved && currentLocation.pathname !== nextLocation.pathname && nextLocation.state !== projectDeleted,
-	)
-	useEffect(() => {
-		if (!unsaved) return
-		const warn = (event: BeforeUnloadEvent): void => event.preventDefault()
-		window.addEventListener('beforeunload', warn)
-		return () => window.removeEventListener('beforeunload', warn)
-	}, [unsaved])
-
-	if (blocker.state !== 'blocked') return null
-	return (
-		<Dialog title="Leave without saving?" onClose={() => blocker.reset?.()}>
-			<p>The settings you changed were not saved. Leaving loses them.</p>
-			<div className="dialog-actions">
-				<button type="button" className="button button-secondary" onClick={() => blocker.reset?.()}>
-					Stay
-				</button>
-				<button type="button" className="button button-danger" onClick={() => blocker.proceed?.()}>
-					Leave
-				</button>
-			</div>
-		</Dialog>
-	)
-}
-
-// useSettingsForm is what the sign-in addresses and the mail share: the fields
-// are the API's answer until a person types, a save sends only what changed,
-// and the answer of the save is the new saved state.
-function useSettingsForm<Fields extends object>(
-	ref: string,
-	card: string,
-	markUnsaved: MarkUnsaved,
-	read: (config: AuthConfig) => Fields,
-	changes: (saved: AuthConfig, typed: Fields) => AuthConfigChange,
-	refused: string,
-) {
-	const client = useQueryClient()
-	const config = useQuery({ queryKey: ['auth-config', ref], queryFn: () => authConfig(ref), retry: false })
-	const [typed, setTyped] = useState<Partial<Fields>>({})
-	const [error, setError] = useState<string | null>(null)
-	const [saved, setSaved] = useState(false)
-	const [busy, setBusy] = useState(false)
-
-	const savedFields = config.data === undefined ? null : read(config.data)
-	const fields = savedFields === null ? null : { ...savedFields, ...typed }
-	const dirty = config.data !== undefined && fields !== null && Object.keys(changes(config.data, fields)).length > 0
-	useEffect(() => markUnsaved(card, dirty), [markUnsaved, card, dirty])
-	useEffect(() => () => markUnsaved(card, false), [markUnsaved, card])
-
-	function edit(change: Partial<Fields>): void {
-		setTyped((now) => ({ ...now, ...change }))
-		setSaved(false)
-	}
-
-	async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
-		event.preventDefault()
-		if (config.data === undefined || fields === null || busy) return
-		const body = changes(config.data, fields)
-		if (Object.keys(body).length === 0) return
-		setBusy(true)
-		setError(null)
-		setSaved(false)
-		try {
-			const answer = await patchAuthConfig(ref, body)
-			client.setQueryData(['auth-config', ref], answer)
-			// What was typed while the save was on its way is not saved yet.
-			setTyped((now) => (now === typed ? {} : now))
-			setSaved(true)
-		} catch (failure) {
-			// The refusal is the API's own, and what was typed stays where it is.
-			setError(failure instanceof ApiError ? failure.message : refused)
-		} finally {
-			setBusy(false)
-		}
-	}
-
-	return { config, fields, dirty, error, saved, busy, edit, save }
 }
 
 function General({ name, ref }: { name: string; ref: string }): ReactNode {
@@ -283,126 +139,6 @@ function SignInAddresses({ ref, markUnsaved }: { ref: string; markUnsaved: MarkU
 					</div>
 					<button type="submit" className="button button-primary" disabled={!dirty || busy}>
 						{busy ? 'Saving' : 'Save sign-in addresses'}
-					</button>
-				</form>
-			)}
-		</section>
-	)
-}
-
-function Mail({ ref, markUnsaved }: { ref: string; markUnsaved: MarkUnsaved }): ReactNode {
-	const { config, fields, dirty, error, saved, busy, edit, save } = useSettingsForm<MailFields>(
-		ref,
-		'mail',
-		markUnsaved,
-		mailFieldsOf,
-		changedMailFields,
-		'the mail was not saved',
-	)
-	const [unreadable, setUnreadable] = useState<string | null>(null)
-
-	function editKind(part: 'subjects' | 'templates', kind: MailKind, value: string): void {
-		if (fields === null) return
-		edit({ [part]: { ...fields[part], [kind]: value } })
-	}
-
-	async function load(kind: MailKind, event: ChangeEvent<HTMLInputElement>): Promise<void> {
-		const file = event.target.files?.[0]
-		event.target.value = ''
-		if (file === undefined) return
-		try {
-			setUnreadable(null)
-			editKind('templates', kind, await file.text())
-		} catch {
-			setUnreadable(`${file.name} could not be read`)
-		}
-	}
-
-	return (
-		<section className="card">
-			<h2>Mail</h2>
-			{config.isError && (
-				<Notice kind="danger">
-					{config.error instanceof ApiError ? config.error.message : 'the mail could not be read'}{' '}
-					<button type="button" className="button button-plain" onClick={() => void config.refetch()}>
-						Try again
-					</button>
-				</Notice>
-			)}
-			{fields !== null && config.data !== undefined && (
-				<form className="mail-form" onSubmit={(event) => void save(event)}>
-					{error !== null && <Notice kind="danger">{error}</Notice>}
-					{unreadable !== null && <Notice kind="danger">{unreadable}</Notice>}
-					{saved && <Notice kind="success">{applying}</Notice>}
-					<div className="field">
-						<label htmlFor="mail-sender-email">Sender address</label>
-						<input
-							id="mail-sender-email"
-							name="smtp_admin_email"
-							type="email"
-							autoComplete="off"
-							placeholder="Platform default"
-							value={fields.senderEmail}
-							onChange={(event) => edit({ senderEmail: event.target.value })}
-						/>
-					</div>
-					<p className="muted">A sender the mail server does not accept for its domain makes every mail fail.</p>
-					<div className="field">
-						<label htmlFor="mail-sender-name">Sender name</label>
-						<input
-							id="mail-sender-name"
-							name="smtp_sender_name"
-							type="text"
-							autoComplete="off"
-							placeholder="Platform default"
-							value={fields.senderName}
-							onChange={(event) => edit({ senderName: event.target.value })}
-						/>
-					</div>
-					{mailKinds.map(({ kind, label }) => (
-						<fieldset key={kind} className="mail-kind" data-kind={kind}>
-							<legend>{label}</legend>
-							<div className="field">
-								<label htmlFor={`mail-subject-${kind}`}>Subject</label>
-								<input
-									id={`mail-subject-${kind}`}
-									name={`mailer_subjects_${kind}`}
-									type="text"
-									autoComplete="off"
-									placeholder="Platform default"
-									value={fields.subjects[kind]}
-									onChange={(event) => editKind('subjects', kind, event.target.value)}
-								/>
-							</div>
-							<div className="field">
-								<label htmlFor={`mail-template-${kind}`}>Template</label>
-								<textarea
-									id={`mail-template-${kind}`}
-									name={`mailer_templates_${kind}_content`}
-									className="mono"
-									rows={6}
-									placeholder="Platform default"
-									spellCheck={false}
-									value={fields.templates[kind]}
-									onChange={(event) => editKind('templates', kind, event.target.value)}
-								/>
-							</div>
-							<div className="mail-file">
-								<input
-									id={`mail-file-${kind}`}
-									className="visually-hidden"
-									type="file"
-									accept=".html,.htm,text/html"
-									onChange={(event) => void load(kind, event)}
-								/>
-								<label htmlFor={`mail-file-${kind}`} className="button button-secondary">
-									Load from file
-								</label>
-							</div>
-						</fieldset>
-					))}
-					<button type="submit" className="button button-primary" disabled={!dirty || busy}>
-						{busy ? 'Saving' : 'Save mail'}
 					</button>
 				</form>
 			)}
