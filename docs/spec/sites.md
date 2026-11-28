@@ -119,3 +119,40 @@ The same 404 answers a ref that does not exist, a project with no live deploy an
 ## The auth default
 
 A project whose owner set no auth URLs has its site address as `site_url`, and the site and the project URL in the allow list (`<site>/**`, `<project URL>`), so a sign-in link from the site lands back on it with nothing to set. Stored settings are untouched. The migration that adds the tables bumps the auth revision of every project that is not deleted, so the reconciler brings each existing project to the new default, and the same upgrade gives its Ingress the site host.
+
+## Sites of projects without a backend (planned)
+
+Planned, not built: decision 0026 is the design, `spec/projects.md` has the project's side. Nothing in this section is true of the code yet.
+
+### The site in every status
+
+The site routes (`site`, `site/deploys`, `site/rollback`, `site/domains`) answer for a project in any status but `deleting` and `deleted`, where today they need `healthy` (`siteProject` in `cmd/sibilla-api/sites.go`, and the checks under the lock in `internal/store/sites.go` and `internal/store/domains.go`). A project that has no backend, is getting one, is losing one or failed to get one deploys, rolls back and gains domains like a healthy one. Serving is unchanged: `LiveSiteFor` already serves every status but those two.
+
+### The site's own Ingress
+
+Every live project has one Ingress in `sibilla-system`, `sibilla-site-<ref>`, labelled `sibilla.dev/project-site=true` and `sibilla.dev/site-project=<ref>`, with `sibilla-sites` on port 80 as its backend:
+
+- its first host is `<ref>.site.<domain>`, always;
+- while the project is `no_backend`, a second host, `<ref>.<domain>`;
+- with an issuer, the `cert-manager.io/cluster-issuer` annotation and one `tls` entry with both hosts and the Secret of the Ingress's own name; with the operator's own certificate (a wildcard for `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`), neither.
+
+The reconciler keeps these in line with the database on every pass, in the same list as the domain Ingresses: it creates the missing ones, puts back the ones that differ, and deletes the ones of a project that is deleting or gone. A status change writes the Ingress at once as well, so `<ref>.<domain>` leaves the site's Ingress as soon as a backend is asked for and before the project's own Ingress claims it, and comes back as soon as the backend is gone. Two Ingresses never name the same host.
+
+The project's own Ingress (`internal/engine/values-project.yaml.tmpl`) stops naming the site host in its `tls` list, so a backend's certificate covers `<ref>.<domain>` and `<ref>.studio.<domain>` only. Projects that exist get that through the platform move after the upgrade; the site's own certificate is asked for on the first pass after the upgrade, before any of them moves, so a site never goes without one.
+
+A second validation of the admission policy in `sibilla-system` lets the API's account write exactly that shape: the name `sibilla-site-` followed by 20 lower case letters, hosts that are exactly that ref under `.site.<domain>` and, optionally, under `.<domain>`, the backend `sibilla-sites` on port 80, a `tls` Secret named after the Ingress, and the install's issuer as the only annotation besides the sites' compression.
+
+### The answer on `<ref>.<domain>`
+
+A request whose host is `<ref>.<domain>`, for a 20-letter ref, is the API's address of a project with no backend. `serve-sites` answers it whatever the method and the path:
+
+- `OPTIONS` with 204, `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` naming what the request asked for, so a browser lets the real request go;
+- anything else with 503, `Content-Type: application/json`, `Cache-Control: no-store`, `Access-Control-Allow-Origin: *`, and `{"code": "no_backend", "message": "project <ref> has no backend"}`; for a project that is `creating`, which can meet this host for the seconds before the Ingress changes, the message says the backend is coming up.
+
+The status is read on each request with the server's read-only session, like a site's. A ref that is not a project, or one that is deleting or gone, gets the platform's 404 as today. This is the only host that is not a site's that `serve-sites` answers, and the only place it takes a method other than `GET` and `HEAD`.
+
+supabase-js should turn that 503 into an error that carries the message, from REST, auth and `functions.invoke` alike: not verified here, the second task of decision 0026's plan checks each client in the e2e suite and writes down what it shows. Realtime opens a WebSocket, which this answer refuses, and retries on its own schedule.
+
+### Removed with the project, kept with the backend
+
+A deleted project's site rows go in the transaction that marks it deleted, as today. A removed backend touches none of them: the deploys, the bodies, the live pointer and the domains stay.

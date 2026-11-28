@@ -269,3 +269,150 @@ Every status change is audited as `store.SystemActor`, with the reason.
 - No key rotation. The operator writes one signing key per project at creation and never adds one, and every service reads the keys from its environment at start, so the write routes of the Management API (`POST`/`PATCH`/`DELETE` on `api-keys`, `PUT api-keys/legacy`, `POST`/`PATCH`/`DELETE` on `signing-keys`, `POST signing-keys/legacy`) stay unregistered: answering them would be a lie, there is nothing behind them to change.
 - The legacy HS256 keys stay on: the operator generates them and the stack reads them, so turning them off is not ours to do.
 - Nothing refuses a secret key sent from a browser. The hosted platform rejects `sb_secret_` keys by their `User-Agent`; our Envoy does not check that, so a secret key pasted into a web client works. Doing that check would mean changing the operator's Envoy template.
+
+## Projects without a backend (planned)
+
+Planned, not built: decision 0026 is the design, and its plan says which task builds which part. Nothing in this section is true of the code yet.
+
+### States
+
+The store's `status` gains two values. A project with a backend goes through the statuses above as it does today; a project without one rests in `no_backend`.
+
+| Store | Management API | Meaning |
+|---|---|---|
+| `no_backend` | `INACTIVE` | the project is live and nothing runs in the cluster for it: no namespace, no Helm release, no keys |
+| `removing_backend` | `PAUSING` | the reconciler is taking the final copy and removing the stack; the project stays |
+
+```mermaid
+stateDiagram-v2
+  [*] --> NoBackend: POST /v1/projects, backend false
+  [*] --> Creating: POST /v1/projects
+  NoBackend --> Creating: POST /platform/projects/{ref}/backend
+  Creating --> Healthy
+  Creating --> Failed
+  Healthy --> Upgrading
+  Upgrading --> Healthy
+  Creating --> RemovingBackend: DELETE /platform/projects/{ref}/backend
+  Healthy --> RemovingBackend
+  Failed --> RemovingBackend
+  RemovingBackend --> NoBackend: the reconciler removed the namespace
+  NoBackend --> Deleting: DELETE /v1/projects/{ref}
+  Creating --> Deleting
+  Healthy --> Deleting
+  Failed --> Deleting
+  RemovingBackend --> Deleting
+  Deleting --> Deleted
+```
+
+The transitions the store allows (`allowedTransitions` in `internal/store/projects.go`) become:
+
+| From | To |
+|---|---|
+| `no_backend` | `creating`, `deleting` |
+| `creating` | `healthy`, `failed`, `removing_backend`, `deleting` |
+| `healthy` | `upgrading`, `removing_backend`, `deleting` |
+| `upgrading` | `healthy`, `failed`, `deleting` |
+| `failed` | `removing_backend`, `deleting` |
+| `removing_backend` | `no_backend`, `deleting` |
+
+A create goroutine that finishes after a removal began tries to move the project to `healthy`, the store refuses `removing_backend` to `healthy`, and the reconciler logs it, as it logs any lost race today (`setStatus` in `cmd/sibilla-api/reconciler.go`). A `failed` add is left by removing the backend, which keeps the project and its site, or by deleting the project.
+
+The migration widens the `status` check of `projects` (`0001_platform.sql`) and adds two columns: `backend_requested_at`, the moment the row last moved to `creating`, and `backend_generation`, a count that grows by one on every add. An older API that meets a `no_backend` row (after an upgrade that rolled back its manifests, decision 0022) answers its status as `UNKNOWN`, never works on it, and its sites server serves it: the row leaves the previous version working.
+
+### Create
+
+`POST /v1/projects` takes one more field, `"backend": false`. Absent or `true` is today's create. With `false` the row is written in `no_backend`, the reconciler never sees it, and the answer is 201 with `V1ProjectResponse` and `status: INACTIVE`. The field is not in the official `V1CreateProjectBody`, so the official CLI never sends it; any other value than a boolean is 400.
+
+The quota is the same: a project without a backend counts against `max_projects` like any other (an open question in decision 0026).
+
+### Add a backend
+
+`POST /platform/projects/{ref}/backend`, no body. 202 with `V1ProjectResponse`, the row in `creating`. 409 when the project is in any status but `no_backend`, with the status in the message. In the transaction that moves the row:
+
+- `backend_requested_at` is now and `backend_generation` grows by one;
+- the auth, mail and platform applied revisions are set to the current ones, because the install renders all of them and a project must not be behind on its first second (as `CreateProject` already does for the platform's revision);
+- the `project_sync_tokens` row is removed if one is left, because `EnsureSyncToken` keeps a row it finds (`internal/store/sync.go`) and the new namespace's Secret holds a new token;
+- an audit event `project.backend_added` with the generation.
+
+The reconciler then runs the same `create` it runs for a new project. Its deadline is counted from `backend_requested_at`, not from `created_at`: `failIfOverdue` measures from `project.CreatedAt` today, which would fail any project older than 15 minutes on its first pass.
+
+The keys are born with the stack, so every key route answers the new keys once the project is `healthy`. The sign-in addresses and the mail a person set before are what the install renders; a project that never set them gets the default, its site address and its project URL.
+
+### Remove a backend
+
+`DELETE /platform/projects/{ref}/backend` with the body `{"name": "<the project's name>"}`. The name must be exactly the project's, or 400 says so: the API asks for it as the console's dialog does, so a script that names the wrong project fails. 202 with `V1ProjectResponse`, the row in `removing_backend`. 409 from `no_backend`, `removing_backend`, `upgrading`, `deleting`. An install with no backup settings answers 409 unless the body also carries `"without_copy": true` (an open question in decision 0026).
+
+The reconciler works on `removing_backend` like on `deleting`, in three steps, each of which a later pass can repeat:
+
+1. **The final copy.** With backups on: `select pg_switch_wal()` as `supabase_admin`, then wait for the backup sidecar's status to show the spool empty and a `wal-verify` run after the switch that says `OK`, then write `backend_closed_at` on the row. A pass that finds `backend_closed_at` set skips this step. A copy that cannot be taken (the sidecar does not answer, S3 refuses) is logged, the reason goes in the audit, the backend keeps running and the step is tried again after five minutes.
+2. **The stack.** `engine.Delete`, which already ignores a release and a namespace that are not there (`internal/engine/engine.go`).
+3. **The rows.** One transaction: the status to `no_backend`; the `project_sync_tokens` row removed; every function of the project marked `REMOVED` with its code dropped, as `functions delete` does (`docs/spec/functions.md`); `backend_closed_at` cleared; an audit event `project.backend_removed` with the generation and whether a copy was taken. The auth settings and `project_mail` stay.
+
+The function secrets, the database, the auth users, the Storage files and the keys are in the namespace and go with it. The Envoy credential the Studio proxy caches for 30 seconds (`cmd/sibilla-api/envoyauth.go`) is forgotten for the ref, since the same process ran the removal.
+
+### Backups of a backend
+
+A backend's archive is `<prefix>/projects/<ref>` for generation 1, which is every backend that exists today, and `<prefix>/projects/<ref>-<generation>` for the later ones, so a new backend never writes WAL into the archive of an old one (both start at timeline 1, and their segment names collide). `admin restore --project <ref>` restores the newest generation and takes `--generation <n>` for an older one. A restore still makes a new project.
+
+A project without a backend has nothing to back up: its site is in the platform database, which `install.sh` dumps daily with the rest. Nothing deletes an old generation's archive: retention runs in the sidecar, which went with the stack.
+
+### The routes for a project with no backend
+
+Every route keeps its organization check first, so an unknown or foreign ref is still 404 before anything here.
+
+| Route | Answer with no backend |
+|---|---|
+| `GET /v1/projects`, `GET /v1/projects/{ref}` | 200, `status: INACTIVE`, and the `database` block as for any project, because `V1ProjectWithDatabaseResponse` requires it: the host a backend would have and the pinned Postgres |
+| `DELETE /v1/projects/{ref}` | 200, the row in `deleting`; the reconciler's `engine.Delete` finds nothing and the row is marked deleted |
+| `api-keys`, `api-keys/{id}`, `api-keys/legacy`, `config/auth/signing-keys` and its `{id}` | 409 |
+| `GET` and `PATCH config/auth` | 409; the stored settings stay and come back with a backend |
+| `config/storage`, `config/database/pooler` | 409, where today they answer constants for any status |
+| `cli/login-role`, `database/query`, `database/migrations`, `types/typescript` | 409 |
+| `secrets` (all three) | 409, where today they reach for a namespace without checking the status |
+| `functions` (every route) | 409 |
+| `/platform/projects/{ref}/studio-ticket` | 409 |
+| `/platform/projects/{ref}/backups` | 409 |
+| `/platform/projects/{ref}/site`, `site/deploys`, `site/rollback`, `site/domains` | as for any project (`docs/spec/sites.md`) |
+
+The 409 is one helper and one message for all of them, in `removing_backend` too: `project <name> (<ref>) has no backend: add one from the console or with sibilla backend add`. While the backend is `creating` or `failed` the routes keep today's message with the status in it.
+
+### What the official CLI does
+
+- `supabase link` (and `sibilla link`, which passes it through) reads `GET /v1/projects/{ref}` and, on `INACTIVE`, stops with `project is paused` and a suggestion to unpause it from the dashboard, before it reads any key: the pinned 3.2.0's own code, in the strings of its binary. Which dashboard address it prints for a profile file is not verified; the CLI task records it. On `PAUSING` it prints `WARNING: Project status is PAUSING instead of Active Healthy` and goes on to the keys, which answer 409.
+- `db push`, `db pull`, `functions deploy`, `secrets`, `gen types` reach one of the routes above and fail on its 409. How the CLI prints a 409's message is not verified here; the second task of the plan records each one in `docs/spec/cli.md`.
+- `projects list` shows the project with its status.
+
+### The console
+
+- **Projects.** The new project dialog has the name, the organization when there is more than one, and one switch, Backend, on by default. The list shows a project without a backend with the status word `site only` and its site address and last deploy like any other.
+- **The menu.** A project without a backend has App (Overview, Site) and Project (Settings), and no Backend group. While it is `removing_backend` the Backend group stays, disabled, with the status, as for a project that is not healthy today.
+- **Overview.** The name, the status and the ref, "Visit site" when a deploy is live, the site card. In the place of "Connect your app" a Backend card with one button, Add backend, which sends the add and lets the poll show `coming up` and then the keys. No Backups card.
+- **Settings.** General, a Backend card, and the delete. With a backend, the Backend card holds Remove backend; without one, nothing but Add backend. The sign-in addresses, the mail, the API keys and the function secrets are there only with a backend.
+- **Remove backend.** A dialog like the delete's: what goes (the database, the users, the files, the functions and their secrets, the keys), what stays (the site, its domains, its address), where the final copy will be (the backup bucket, or nothing when the install has no backups), and the project's name to type. Its danger button names the project.
+- **The delete** of a project without a backend says the site and its domains go.
+- **Studio open while the backend goes.** A backend page polls the status and shows it when the project stops being healthy, as it does today. The Studio proxy also ends a session whose project is no longer `healthy`, on its 30 second check (`studioSessionValid` in `cmd/sibilla-api/studio.go` checks the token and the membership only today), so a tab of Studio of its own gets 403 instead of a stack that is going away.
+- Two words in the design system's status table: `site only` (`success`, a project with no backend, serving its site) and `removing backend` (`info`, doing what it should). `resting()` counts `INACTIVE` as resting, so the overview polls it every 30 seconds.
+
+### The `sibilla` CLI
+
+- `sibilla create <name> [--org <slug>] [--no-backend] [--json]` creates a project and prints its ref, its site address and, with a backend, that it is coming up. The official CLI's `projects create` stays passed through. The organization defaults to the only one, and more than one without `--org` is wrong usage.
+- `sibilla backend [--project <p>] [--json]` prints whether the project has a backend and its status.
+- `sibilla backend add [--project <p>] [--json]` asks for one and prints that it is coming up, with the command to watch it.
+- `sibilla backend remove [--project <p>] [--confirm <name>] [--without-copy] [--json]` on a terminal prints what goes and asks for the project's name; off a terminal `--confirm` with the name is required, and anything else is exit 2. It prints where the final copy is once the platform says.
+- `sibilla link <name-or-ref>` on a project with status `INACTIVE` does not pass through: it writes `supabase/.temp/project-ref` where `deploy` looks for it (`cmd/sibilla/linked.go`) and prints `<name> (<ref>) is linked; it has no backend, so only sibilla deploy, rollback and domains work here`. Otherwise it passes through as today.
+- The status words of `sibilla projects` gain `site only` and `removing backend`.
+
+### The reconciler, upgrades and quotas
+
+- `dispatch` lists `creating`, `deleting` and `removing_backend`; `no_backend` is never listed. The platform's moves and the settings queue list only `healthy` projects (`ProjectsWithPendingSettings` in `internal/store/smtp.go`), so a project without a backend is never moved and has nothing to restart on an upgrade.
+- `install.sh --upgrade` waits for `removing_backend` as it waits for `deleting` (the query in `scripts/install.sh`), because both run Helm.
+- An add is a create: it is not one of the platform's moves, so decision 0022's one at a time does not hold it back, and an upgrade that is waiting waits for it too.
+
+### Edge cases
+
+- **The app calls a backend that is not there.** `<ref>.<domain>` is answered by the sites server with 503 (`docs/spec/sites.md`); supabase-js reads the message. A site built against an earlier backend carries that backend's keys and has to be built and deployed again against a new one.
+- **A backend is added or removed while a deploy runs.** A deploy holds the project's row lock for its transaction (`DeploySite` in `internal/store/sites.go`), so the status change waits for it, and the deploy no longer needs `healthy`, so it is not refused either way.
+- **A removal while Studio is open.** As above: the frame shows the status, a Studio tab of its own gets 403 within 30 seconds.
+- **Domains across the change.** A domain belongs to the site, not to the stack: its row and its Ingress are untouched by an add or a removal, and its state is cert-manager's as before (decision 0023).
+- **Sign-in addresses across the change.** They are columns of `projects` and the `project_mail` row, both in the platform database, so a removal keeps them and the next add renders them. A domain added while there was no backend still has to be added to the sign-in addresses to sign in from it.
+- **A delete during a removal.** `removing_backend` to `deleting` is allowed; the delete's `engine.Delete` finishes the job, and the final copy is not waited for.
