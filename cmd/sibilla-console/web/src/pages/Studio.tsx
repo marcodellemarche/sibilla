@@ -6,7 +6,7 @@ import { Link, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, studioAddress } from '../api.ts'
 import { isARef } from '../ref.ts'
-import { healthy } from '../status.ts'
+import { backendGoing, healthy, siteOnly } from '../status.ts'
 import { useProject } from '../queries.ts'
 import { studioHandOff, tabsOf, viewOf, type StudioView } from '../studio.ts'
 import { useTitle } from '../useTitle.ts'
@@ -36,6 +36,7 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 	const shown = useProject(ref)
 	const status = shown.data?.status ?? ''
 	const usable = healthy(status)
+	const backendless = siteOnly(status) || backendGoing(status)
 	// asked counts the mounts, so "Reload" is a new frame with a new ticket and
 	// never the same spent one.
 	const [asked, setAsked] = useState(0)
@@ -60,9 +61,10 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 			ref={ref}
 			shown={shown}
 			page={view.label}
+			backend
 			layout="section"
 			tabs={
-				tabs.length > 1 ? (
+				!backendless && tabs.length > 1 ? (
 					<nav className="section-tabs" aria-label={`${view.label} pages`}>
 						{tabs.map((tab) => (
 							<Link
@@ -78,20 +80,22 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 				) : undefined
 			}
 			actions={
-				<>
-					<button type="button" className="button button-secondary" onClick={reload} disabled={!usable}>
-						Reload
-					</button>
-					{usable ? (
-						<a className="button button-secondary" href={handOff(ref, view)} target="_blank" rel="noreferrer">
-							Open in Studio<span className="visually-hidden">, in a new tab</span>
-						</a>
-					) : (
-						<span className="button button-secondary" aria-disabled="true">
-							Open in Studio
-						</span>
-					)}
-				</>
+				backendless ? undefined : (
+					<>
+						<button type="button" className="button button-secondary" onClick={reload} disabled={!usable}>
+							Reload
+						</button>
+						{usable ? (
+							<a className="button button-secondary" href={handOff(ref, view)} target="_blank" rel="noreferrer">
+								Open in Studio<span className="visually-hidden">, in a new tab</span>
+							</a>
+						) : (
+							<span className="button button-secondary" aria-disabled="true">
+								Open in Studio
+							</span>
+						)}
+					</>
+				)
 			}
 		>
 			{(project) =>

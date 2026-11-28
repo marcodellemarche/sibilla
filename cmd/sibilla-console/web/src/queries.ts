@@ -3,7 +3,7 @@
 // about it: they read the same query.
 
 import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ApiError, project as readProject, projects, type Project } from './api.ts'
 import { pollInterval } from './poll.ts'
 import { deleted } from './status.ts'
@@ -81,4 +81,13 @@ export function useProjects() {
 		},
 		retry: false,
 	})
+}
+
+// The queries whose answer is the backend's: its keys, its settings, its
+// functions and secrets, its backups and its Studio.
+const backendQueries = ['keys', 'auth-config', 'secrets', 'functions', 'backups', 'studio']
+
+/** forgetBackend drops what was read of a backend, so a new one never shows the keys of the last. */
+export function forgetBackend(client: QueryClient, ref: string): void {
+	for (const name of backendQueries) client.removeQueries({ queryKey: [name, ref] })
 }

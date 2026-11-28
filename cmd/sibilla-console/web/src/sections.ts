@@ -1,6 +1,8 @@
 // The project's menu: what each entry is called and which page of the console it
 // is. A Studio entry's name is the server's, because a ticket is asked for by name.
 
+import { siteOnly } from './status.ts'
+
 export type SectionKind = 'page' | 'studio'
 
 export type Section = {
@@ -37,6 +39,11 @@ export const menu: MenuGroup[] = [
 		sections: [{ label: 'Settings', slug: 'settings', kind: 'page' }],
 	},
 ]
+
+/** menuFor is the menu of a project in a status: one with no backend has no Backend group. */
+export function menuFor(status: string): MenuGroup[] {
+	return siteOnly(status) ? menu.filter((group) => group.label !== 'Backend') : menu
+}
 
 /** pagePath is the address of a section of one project. */
 export function pagePath(ref: string, section: Section): string {

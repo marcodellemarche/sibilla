@@ -8,7 +8,7 @@ import { ApiError, createProject, organizations, projectSite, type Project } fro
 import { relativeTime } from '../format.ts'
 import { loginCommand } from '../platform.ts'
 import { serving } from '../site.ts'
-import { healthy } from '../status.ts'
+import { siteOpen } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { useProjects } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
@@ -73,7 +73,6 @@ export function ProjectsPage(): ReactNode {
 				{listed.isSuccess && projects.length === 0 && (
 					<div className="empty">
 						<p>This organization has no projects yet.</p>
-						<p className="muted">A project is a backend of its own: a database, sign-in, storage and functions.</p>
 					</div>
 				)}
 				{grouped.map(({ organization, projects: rows }) => (
@@ -123,7 +122,7 @@ function ProjectRow({ project }: { project: Project }): ReactNode {
 	const site = useQuery({
 		queryKey: ['site', project.ref],
 		queryFn: () => projectSite(project.ref),
-		enabled: healthy(project.status),
+		enabled: siteOpen(project.status),
 		staleTime: 30000,
 		retry: false,
 	})
@@ -182,6 +181,7 @@ function CreateProjectDialog({
 	const client = useQueryClient()
 	const [name, setName] = useState('')
 	const [organization, setOrganization] = useState(choices[0]?.id ?? '')
+	const [backend, setBackend] = useState(true)
 	const [error, setError] = useState<string | null>(null)
 	const [busy, setBusy] = useState(false)
 
@@ -190,7 +190,7 @@ function CreateProjectDialog({
 		setBusy(true)
 		setError(null)
 		try {
-			const created = await createProject(organization, name.trim())
+			const created = await createProject(organization, name.trim(), backend)
 			await client.invalidateQueries({ queryKey: ['projects'] })
 			navigate(`/projects/${created.ref}`)
 		} catch (failure) {
@@ -232,6 +232,17 @@ function CreateProjectDialog({
 						</select>
 					</div>
 				)}
+				<label className="field-switch" htmlFor="project-backend">
+					<span>Backend</span>
+					<input
+						id="project-backend"
+						name="backend"
+						type="checkbox"
+						role="switch"
+						checked={backend}
+						onChange={(event) => setBackend(event.target.checked)}
+					/>
+				</label>
 				<div className="dialog-actions">
 					<button type="button" className="button button-secondary" onClick={onClose}>
 						Cancel

@@ -198,8 +198,16 @@ export const projects = (): Promise<Project[]> => request('GET', '/api/v1/projec
 
 export const project = (ref: string): Promise<Project> => request('GET', `/api/v1/projects/${ref}`)
 
-export const createProject = (organizationSlug: string, name: string): Promise<Project> =>
-	request('POST', '/api/v1/projects', { organization_slug: organizationSlug, name })
+/** createProject sends `backend` only to ask for none: the official body has no such field. */
+export const createProject = (organizationSlug: string, name: string, backend: boolean): Promise<Project> =>
+	request('POST', '/api/v1/projects', { organization_slug: organizationSlug, name, ...(backend ? {} : { backend: false }) })
+
+/** addBackend asks for a backend for a project that has none; it answers the project coming up. */
+export const addBackend = (ref: string): Promise<Project> => request('POST', `/api/platform/projects/${ref}/backend`)
+
+/** removeBackend takes the project's name typed back, and without backups the choice to keep no copy. */
+export const removeBackend = (ref: string, name: string, withoutCopy: boolean): Promise<Project> =>
+	request('DELETE', `/api/platform/projects/${ref}/backend`, { name, ...(withoutCopy ? { without_copy: true } : {}) })
 
 export const deleteProject = (ref: string): Promise<void> => request('DELETE', `/api/v1/projects/${ref}`)
 

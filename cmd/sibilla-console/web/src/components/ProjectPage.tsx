@@ -5,6 +5,8 @@ import type { ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ApiError, type Project } from '../api.ts'
 import { missing } from '../queries.ts'
+import { backendGoing, siteOnly } from '../status.ts'
+import { BackendCard } from './Backend.tsx'
 import { Shell } from './Shell.tsx'
 import { Notice, Status } from './ui.tsx'
 import { UnknownProjectPage } from '../pages/NotFound.tsx'
@@ -17,6 +19,7 @@ export function ProjectPage({
 	page,
 	layout = 'column',
 	ridge = false,
+	backend = false,
 	tabs,
 	actions,
 	children,
@@ -28,6 +31,8 @@ export function ProjectPage({
 	/** A section fills the window with its frame; a column scrolls. */
 	layout?: Layout
 	ridge?: boolean
+	/** A page of the backend, which a project without one has in place of the page. */
+	backend?: boolean
 	tabs?: ReactNode
 	actions?: ReactNode
 	children: (project: Project) => ReactNode
@@ -64,7 +69,7 @@ export function ProjectPage({
 						</button>
 					</Notice>
 				)}
-				{children(project)}
+				{backend && (siteOnly(project.status) || backendGoing(project.status)) ? <BackendCard project={project} /> : children(project)}
 			</>
 		)
 	}

@@ -31,7 +31,7 @@ function Mail({ ref }: { ref: string }): ReactNode {
 	useTitle(shown.data === undefined ? 'Mail' : `Mail of ${shown.data.name}`)
 
 	return (
-		<ProjectPage ref={ref} shown={shown} page="Mail">
+		<ProjectPage ref={ref} shown={shown} page="Mail" backend>
 			{(project) =>
 				healthy(project.status) ? (
 					<>
