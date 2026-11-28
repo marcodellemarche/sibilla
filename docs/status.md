@@ -72,7 +72,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 The tasks of milestone 4 are done, its exit passes on the local environment, and task 047 gives a fresh server on any machine: `make box-e2e` installs the bundle in a container and runs the whole suite against it.
 
-1. Database backups to the S3 provider S3 with WAL-G (decision 0024), then the real Notes moves to the test server (Notes uses no Storage, so the database is what needs a backup).
+1. Notes runs on the test server since 2026-11-28: move its CI to `sibilla`, then shut the cloud project and Vercel down when Marco says so.
 2. The real Notes, which needs custom domains for sites, or another address.
 
 Everything else that is open is in `backlog.md`.
