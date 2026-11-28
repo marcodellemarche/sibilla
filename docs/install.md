@@ -259,7 +259,8 @@ Copy `platform.dump` to the server and load it into the platform's database, wit
 
 ```sh
 sudo k3s kubectl scale -n sibilla-system deployment/sibilla-api --replicas=0
-sudo k3s kubectl exec -i -n sibilla-system sibilla-db-0 -- pg_restore --clean --if-exists --no-owner -U sibilla -d sibilla < platform.dump
+sudo k3s kubectl cp platform.dump sibilla-system/sibilla-db-0:/tmp/platform.dump
+sudo k3s kubectl exec -n sibilla-system sibilla-db-0 -- pg_restore --clean --if-exists --no-owner -U sibilla -d sibilla /tmp/platform.dump
 sudo k3s kubectl scale -n sibilla-system deployment/sibilla-api --replicas=1
 ```
 

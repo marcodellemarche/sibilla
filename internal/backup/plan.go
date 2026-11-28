@@ -35,7 +35,7 @@ func (t Target) String() string {
 	if t.Latest {
 		return "latest"
 	}
-	return t.Time.Format(time.RFC3339)
+	return t.Time.Format(time.RFC3339Nano)
 }
 
 // Plan is what a restore will do, or why it will not.

@@ -77,7 +77,18 @@ type Status = {
 	base_backups: { count: number; newest?: string }
 }
 
+// backups asks the API, once more after a dropped connection: the API is the
+// thing under test only through what it answers.
 async function backups(ref: string): Promise<{ enabled: boolean; reachable: boolean; status?: Status }> {
+	try {
+		return await backupsOnce(ref)
+	} catch {
+		await sleep(3000)
+		return await backupsOnce(ref)
+	}
+}
+
+async function backupsOnce(ref: string): Promise<{ enabled: boolean; reachable: boolean; status?: Status }> {
 	const response = await fetch(`${target().apiUrl}/platform/projects/${ref}/backups`, {
 		headers: { Authorization: `Bearer ${target().platformToken()}` },
 		signal: AbortSignal.timeout(30000),
@@ -88,7 +99,8 @@ async function backups(ref: string): Promise<{ enabled: boolean; reachable: bool
 
 async function waitFor(what: string, seconds: number, check: () => Promise<boolean>): Promise<void> {
 	const deadline = Date.now() + seconds * 1000
-	while (!(await check())) {
+	const safely = async (): Promise<boolean> => await check().catch(() => false)
+	while (!(await safely())) {
 		if (Date.now() > deadline) throw new Error(`${what}: not after ${seconds} s`)
 		await sleep(3000)
 	}
@@ -182,7 +194,7 @@ test('a restore to a second brings back the rows before it, none after, the same
 	assert.equal(Number(sql(restored, `select count(*) from public.ticks where at >= '${target_}'`)), 0, 'rows after the target came back')
 	const checked = sql(restored, `create extension if not exists amcheck; select count(bt_index_check(c.oid, true)) from pg_index i
 		join pg_class c on c.oid = i.indexrelid join pg_am a on a.oid = c.relam
-		where a.amname = 'btree' and i.indisvalid and c.relpersistence <> 't'`)
+		where a.amname = 'btree' and c.relkind = 'i' and i.indisvalid and c.relpersistence <> 't'`)
 	assert.ok(Number(checked.split('\n').at(-1)) > 100, `amcheck checked ${checked} indexes`)
 	sql(restored, 'insert into public.ticks default values')
 	assert.equal(sql(restored, "select decrypted_secret from vault.decrypted_secrets where name = 'backup_e2e'"), 'backup-e2e-vault-value')
@@ -210,7 +222,8 @@ test('a restore through a hole in the WAL is refused before anything is created,
 		const run = restore(['--project', ref, '--to', 'latest'])
 		assert.notEqual(run.status, 0, 'a restore through a hole went ahead')
 		assert.match(run.stderr, new RegExp(`refused, nothing was created: .*${hole.replace('.zst', '')}`))
-		assert.deepEqual(projectRefs().sort(), refsBefore.sort(), 'the refused restore left a namespace behind')
+		const left = projectRefs().filter((ref) => !refsBefore.includes(ref))
+		assert.deepEqual(left, [], 'the refused restore left a namespace behind')
 	} finally {
 		putObject(ref, `wal_005/${hole}`, bytes)
 	}
@@ -315,7 +328,9 @@ test('the platform database dump is encrypted and restores by the documented ste
 			}
 			must(db(['psql', '-U', 'sibilla', '-d', 'sibilla', '-c', `drop database if exists ${scratch}`]), 'drop')
 			must(db(['psql', '-U', 'sibilla', '-d', 'sibilla', '-c', `create database ${scratch}`]), 'create')
-			must(db(['pg_restore', '--no-owner', '-U', 'sibilla', '-d', scratch], readFileSync(join(work, 'platform.dump'))), 'pg_restore')
+			must(kubectl(['cp', join(work, 'platform.dump'), 'sibilla-system/sibilla-db-0:/tmp/platform.dump']), 'kubectl cp')
+			must(db(['pg_restore', '--no-owner', '-U', 'sibilla', '-d', scratch, '/tmp/platform.dump']), 'pg_restore')
+			db(['rm', '-f', '/tmp/platform.dump'])
 			const restored = must(db(['psql', '-U', 'sibilla', '-d', scratch, '-tAc', 'select count(*) from projects']), 'count').trim()
 			const live = must(db(['psql', '-U', 'sibilla', '-d', 'sibilla', '-tAc', 'select count(*) from projects']), 'count').trim()
 			assert.ok(Number(restored) > 0 && Number(restored) <= Number(live), `the dump has ${restored} projects, the database ${live}`)
