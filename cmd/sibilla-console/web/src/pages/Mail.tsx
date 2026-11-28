@@ -212,10 +212,18 @@ function MailForm({ ref, markUnsaved }: { ref: string; markUnsaved: MarkUnsaved 
 	)
 }
 
-// PreviewFrame posts the mail to the console, which answers it as a document of
+function PreviewFrame({ title, html }: { title: string; html: string }): ReactNode {
+	// The tour has no console to post to and no policy to escape, so the mail is the frame's own document.
+	if (import.meta.env.MODE === 'demo') {
+		return <iframe className="mail-preview-frame" title={title} sandbox="" srcDoc={html} />
+	}
+	return <PostedPreviewFrame title={title} html={html} />
+}
+
+// PostedPreviewFrame posts the mail to the console, which answers it as a document of
 // its own: a frame of the page's origin would inherit the page's policy, which
 // refuses the inline styles a mail is written with.
-function PreviewFrame({ title, html }: { title: string; html: string }): ReactNode {
+function PostedPreviewFrame({ title, html }: { title: string; html: string }): ReactNode {
 	const { session } = useSession()
 	const form = useRef<HTMLFormElement>(null)
 	const name = `mail-preview-${useId().replace(/[^a-z0-9]/gi, '')}`

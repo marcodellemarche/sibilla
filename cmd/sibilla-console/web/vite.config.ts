@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -36,12 +36,46 @@ const placeholder = 'This file keeps the folder in git. The application is built
 // person sees the application they are editing against a real platform.
 const consoleURL = process.env.SIBILLA_CONSOLE_URL ?? 'https://console.sibilla.localhost:18443'
 
+// tourFiles gives the tour the mark the Go console serves, at an address relative to the page.
+function tourFiles(): Plugin {
+	return {
+		name: 'sibilla-tour-files',
+		apply: 'build',
+		transformIndexHtml: (html) => html.replaceAll('"/static/mark.svg"', '"static/mark.svg"'),
+		generateBundle() {
+			this.emitFile({
+				type: 'asset',
+				fileName: 'static/mark.svg',
+				source: readFileSync(join(import.meta.dirname, '../../../docs/design/mark.svg')),
+			})
+		},
+	}
+}
+
+// `vite build --mode demo` is the tour (make demo): static files with relative
+// addresses, the stills of Studio, and the made-up platform main.tsx loads.
+const tourOut = resolve(import.meta.dirname, '../../../dist/demo')
+
+const tourBuild = defineConfig({
+	plugins: [react(), tourFiles()],
+	base: './',
+	publicDir: 'demo',
+	build: {
+		outDir: tourOut,
+		emptyOutDir: true,
+		assetsDir: 'assets',
+		sourcemap: false,
+		reportCompressedSize: false,
+	},
+})
+
 // The application is served by the Go console under /assets/, so every asset
 // address is built from the root of that server and nothing is fetched from
 // anywhere else.
-export default defineConfig({
+const consoleBuild = defineConfig({
 	plugins: [react(), gzippedCopies()],
 	base: '/',
+	publicDir: false,
 	server: {
 		// The console's own address, so the session cookie and the Origin a write
 		// carries are the ones it expects. The environment's CA is not in Vite's
@@ -68,3 +102,5 @@ export default defineConfig({
 		},
 	},
 })
+
+export default defineConfig(({ mode }) => (mode === 'demo' ? tourBuild : consoleBuild))
