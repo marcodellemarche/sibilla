@@ -69,18 +69,16 @@ func TestAddSiteDomainStopsAtTheLimit(t *testing.T) {
 	}
 }
 
-func TestAddSiteDomainRefusesAProjectThatIsNotHealthy(t *testing.T) {
+func TestAddSiteDomainRefusesAProjectThatIsGoingAway(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	f := newFixture(t, s, 3)
-	project, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
-		OrganizationID: f.org.ID, Name: "coming", Region: "eu-west",
-	})
-	if err != nil {
-		t.Fatalf("create the project: %v", err)
+	project := healthyProject(t, s, f, "going")
+	if _, err := s.SetProjectStatus(ctx, f.actor, project.Ref, store.ProjectDeleting); err != nil {
+		t.Fatalf("move to deleting: %v", err)
 	}
-	if _, err := s.AddSiteDomain(ctx, f.actor, project.Ref, "app.example.com"); !errors.Is(err, store.ErrProjectNotHealthy) {
-		t.Errorf("a domain on a creating project = %v, want ErrProjectNotHealthy", err)
+	if _, err := s.AddSiteDomain(ctx, f.actor, project.Ref, "app.example.com"); !errors.Is(err, store.ErrProjectGoingAway) {
+		t.Errorf("a domain on a deleting project = %v, want ErrProjectGoingAway", err)
 	}
 }
 

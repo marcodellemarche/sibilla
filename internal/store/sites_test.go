@@ -515,7 +515,7 @@ func TestSiteAuditNamesTheNumberFilesAndBytes(t *testing.T) {
 // under the lock, or a deploy lands on a project that is going away and leaves
 // bodies nobody removes.
 func TestDeploySiteRefusesAProjectThatMovedOn(t *testing.T) {
-	for _, status := range []store.ProjectStatus{store.ProjectDeleting, store.ProjectDeleted, store.ProjectCreating} {
+	for _, status := range []store.ProjectStatus{store.ProjectDeleting, store.ProjectDeleted} {
 		t.Run(string(status), func(t *testing.T) {
 			s := open(t)
 			ctx := context.Background()
@@ -532,8 +532,8 @@ func TestDeploySiteRefusesAProjectThatMovedOn(t *testing.T) {
 
 			_, input := siteFiles(map[string]string{"index.html": "one"})
 			_, err := s.DeploySite(ctx, f.actor, project.Ref, input)
-			if !errors.Is(err, store.ErrProjectNotHealthy) {
-				t.Fatalf("err = %v, want ErrProjectNotHealthy", err)
+			if !errors.Is(err, store.ErrProjectGoingAway) {
+				t.Fatalf("err = %v, want ErrProjectGoingAway", err)
 			}
 
 			// Nothing was stored, so nothing is left behind.
@@ -561,8 +561,8 @@ func TestRollbackSiteRefusesAProjectThatMovedOn(t *testing.T) {
 	if _, err := s.SetProjectStatus(ctx, f.actor, project.Ref, store.ProjectDeleting); err != nil {
 		t.Fatalf("move to deleting: %v", err)
 	}
-	if _, err := s.RollbackSite(ctx, f.actor, project.Ref, 1); !errors.Is(err, store.ErrProjectNotHealthy) {
-		t.Fatalf("err = %v, want ErrProjectNotHealthy", err)
+	if _, err := s.RollbackSite(ctx, f.actor, project.Ref, 1); !errors.Is(err, store.ErrProjectGoingAway) {
+		t.Fatalf("err = %v, want ErrProjectGoingAway", err)
 	}
 }
 
@@ -668,8 +668,9 @@ func TestSiteBodiesAreNeverReadAcrossProjects(t *testing.T) {
 }
 
 // Every project that is not going away has a site to route, a creating one
-// included, so its certificate is there before its backend is.
-func TestServedSiteRefsAreTheLiveProjects(t *testing.T) {
+// included, so its certificate is there before its backend is. One with no
+// backend is marked, since its Ingress takes the API host too.
+func TestServedSitesAreTheLiveProjects(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	f := newFixture(t, s, 4)
@@ -692,11 +693,14 @@ func TestServedSiteRefsAreTheLiveProjects(t *testing.T) {
 		t.Fatalf("mark deleted: %v", err)
 	}
 
-	refs, err := s.ServedSiteRefs(ctx)
+	siteOnly := siteOnlyProject(t, s, f, "site only")
+
+	sites, err := s.ServedSites(ctx)
 	if err != nil {
 		t.Fatalf("list the served sites: %v", err)
 	}
-	if want := []string{kept.Ref, creating.Ref}; fmt.Sprint(refs) != fmt.Sprint(want) {
-		t.Errorf("served sites = %v, want %v", refs, want)
+	want := []store.ServedSite{{Ref: kept.Ref}, {Ref: creating.Ref}, {Ref: siteOnly.Ref, NoBackend: true}}
+	if fmt.Sprint(sites) != fmt.Sprint(want) {
+		t.Errorf("served sites = %+v, want %+v", sites, want)
 	}
 }
