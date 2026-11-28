@@ -26,3 +26,7 @@ The spike (`spikes/backup/FINDINGS.md`, task 049) measured WAL-G and pgBackRest 
 - A project's keys (the operator's Secrets, the function secrets and `/etc/postgresql-custom`) are uploaded next to its WAL whenever they change, encrypted with the same public key, so a restored project answers with the same keys.
 - A restore needs pods of the API's own: the engine account may create pods and volumes in project namespaces, held by an admission policy to the backup image and the stock Postgres image, off the host.
 - Defaults: a base backup a day, a full a week, a window of 14 days, the platform database dumped daily with the last seven kept.
+
+## Amendment, 2026-11-28: changing the key (task 059)
+
+A base backup records the fingerprint of the key it is encrypted with, in its WAL-G sentinel. When the mounted public key is not the newest base backup's, the sidecar takes a full base backup at once and uploads the project's keys again, so after a key change a restore never needs both private keys. The sidecar acts on its own rather than on an order from the API: there is no new endpoint that writes, a sidecar that was down during the change catches up when it is back, and the server never needs the private key. `install.sh --upgrade` with a new key starts a platform dump and waits for every project, through `sibilla-api admin backup-key wait`. Old backups stay until the retention removes them.
