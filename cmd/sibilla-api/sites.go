@@ -41,14 +41,15 @@ func (a *api) siteURL(ref string) string {
 }
 
 // siteProject is the project check the site routes start with: another
-// organization's project and an unknown ref are 404, a project that is not
-// healthy is 409.
+// organization's project and an unknown ref are 404, a project that is going
+// away is 409. The site does not wait for the backend, so every other status
+// passes, one with no backend included.
 func (a *api) siteProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
 	project, ok := a.projectForUser(w, r, user)
 	if !ok {
 		return store.Project{}, false
 	}
-	if project.Status != store.ProjectHealthy {
+	if project.Status.GoingAway() {
 		writeError(w, http.StatusConflict,
 			"project "+project.Ref+" is "+managementStatus(project.Status)+", its site cannot be changed")
 		return store.Project{}, false
@@ -118,10 +119,10 @@ func (a *api) handleSiteDeploy(w http.ResponseWriter, r *http.Request, user stor
 	deploy, err := a.backend.DeploySite(r.Context(), store.Actor{UserID: user.ID}, project.Ref,
 		store.SiteDeployInput{Files: archive.files, Bodies: archive.Bodies})
 	switch {
-	case errors.Is(err, store.ErrProjectNotHealthy):
-		// The project moved on while the upload was arriving: the deploy is
-		// refused rather than stored on a project that is going away.
-		writeError(w, http.StatusConflict, "the project is not ready any more, so the deploy was not stored")
+	case errors.Is(err, store.ErrProjectGoingAway):
+		// The project was deleted while the upload was arriving: the deploy
+		// is refused rather than stored on a project that is going away.
+		writeError(w, http.StatusConflict, "the project is being deleted, so the deploy was not stored")
 		return
 	case err != nil:
 		a.logger.Printf("deploy the site of %s: %v", project.Ref, err)
@@ -153,8 +154,8 @@ func (a *api) handleSiteRollback(w http.ResponseWriter, r *http.Request, user st
 	case errors.Is(err, store.ErrDeployNotFound):
 		writeError(w, http.StatusNotFound, rollbackMessage(err))
 		return
-	case errors.Is(err, store.ErrProjectNotHealthy):
-		writeError(w, http.StatusConflict, "the project is not ready any more, so nothing was rolled back")
+	case errors.Is(err, store.ErrProjectGoingAway):
+		writeError(w, http.StatusConflict, "the project is being deleted, so nothing was rolled back")
 		return
 	case errors.Is(err, store.ErrNoLiveDeploy), errors.Is(err, store.ErrDeployLive):
 		writeError(w, http.StatusConflict, rollbackMessage(err))

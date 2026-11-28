@@ -33,6 +33,16 @@ type fakeSiteStore struct {
 	// lookup of one.
 	domains     map[string]string
 	domainError error
+	// statuses is the status of each project the store knows.
+	statuses map[string]store.ProjectStatus
+}
+
+func (f *fakeSiteStore) ProjectByRef(_ context.Context, ref string) (store.Project, error) {
+	status, ok := f.statuses[ref]
+	if !ok {
+		return store.Project{}, fmt.Errorf("%w: %s", store.ErrNotFound, ref)
+	}
+	return store.Project{Ref: ref, Status: status}, nil
 }
 
 func (f *fakeSiteStore) SiteDomainProject(_ context.Context, host string) (string, error) {

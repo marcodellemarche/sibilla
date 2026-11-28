@@ -200,12 +200,18 @@ func TestDomainRoutesWithoutAnIssuer(t *testing.T) {
 	}
 }
 
-func TestDomainRoutesNeedAHealthyProject(t *testing.T) {
+func TestDomainRoutesNeedOnlyALiveProject(t *testing.T) {
 	handler, s, _ := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "coming")
-	if code, body := addDomain(t, handler, created.Ref, token, "app.example.com"); code != http.StatusConflict {
-		t.Errorf("an add on a creating project answered %d %s, want 409", code, body)
+	if code, body := addDomain(t, handler, created.Ref, token, "app.example.com"); code != http.StatusCreated {
+		t.Errorf("an add on a creating project answered %d %s, want 201", code, body)
+	}
+	if rec := do(t, handler, http.MethodDelete, "/v1/projects/"+created.Ref, token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d: %s", rec.Code, rec.Body.String())
+	}
+	if code, body := addDomain(t, handler, created.Ref, token, "other.example.com"); code != http.StatusConflict {
+		t.Errorf("an add on a deleting project answered %d %s, want 409", code, body)
 	}
 }
 

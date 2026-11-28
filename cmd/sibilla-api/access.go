@@ -60,7 +60,7 @@ type typesResponse struct {
 // to push migrations with. Every mint is audited with the role's name and
 // never its password.
 func (a *api) handleLoginRole(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}
@@ -107,7 +107,7 @@ func (a *api) handleLoginRole(w http.ResponseWriter, r *http.Request, user store
 
 // handleSecretsList answers the names and the digest of each secret.
 func (a *api) handleSecretsList(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}
@@ -131,7 +131,7 @@ func (a *api) handleSecretsList(w http.ResponseWriter, r *http.Request, user sto
 
 // handleSecretsSet writes the secrets of the request and answers 201.
 func (a *api) handleSecretsSet(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}
@@ -173,7 +173,7 @@ func (a *api) handleSecretsSet(w http.ResponseWriter, r *http.Request, user stor
 
 // handleSecretsDelete removes the named secrets.
 func (a *api) handleSecretsDelete(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}
@@ -230,7 +230,7 @@ func checkSecretName(name string) string {
 // handleTypes answers the project's TypeScript types, read from the project's
 // own postgres-meta. A failure there is an error, never an empty answer.
 func (a *api) handleTypes(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}

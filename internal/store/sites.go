@@ -132,8 +132,8 @@ func (s *Store) DeploySite(ctx context.Context, actor Actor, projectRef string, 
 		// The route checked this before the upload, which can take minutes: the
 		// row under the lock is the one that counts, or a deploy lands on a
 		// project that is going away and leaves bodies nobody removes.
-		if project.Status != ProjectHealthy {
-			return fmt.Errorf("%w: %s is %s", ErrProjectNotHealthy, projectRef, project.Status)
+		if project.Status.GoingAway() {
+			return fmt.Errorf("%w: %s is %s", ErrProjectGoingAway, projectRef, project.Status)
 		}
 
 		var number int
@@ -299,8 +299,8 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read the site of %s: %w", projectRef, err)
 		}
-		if project.Status != ProjectHealthy {
-			return fmt.Errorf("%w: %s is %s", ErrProjectNotHealthy, projectRef, project.Status)
+		if project.Status.GoingAway() {
+			return fmt.Errorf("%w: %s is %s", ErrProjectGoingAway, projectRef, project.Status)
 		}
 		if live == nil {
 			return refuse(ErrNoLiveDeploy, "nothing is live yet")
@@ -443,17 +443,25 @@ func SiteDigest(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ServedSiteRefs lists the ref of every project that is not going away, oldest
-// first: each one's site needs its Ingress.
-func (s *Store) ServedSiteRefs(ctx context.Context) ([]string, error) {
+// ServedSite is a project whose site needs its Ingress, and whether that
+// Ingress also answers the project's API host because nothing else does.
+type ServedSite struct {
+	Ref       string
+	NoBackend bool
+}
+
+// ServedSites lists every project that is not going away, oldest first: each
+// one's site needs its Ingress.
+func (s *Store) ServedSites(ctx context.Context) ([]ServedSite, error) {
 	rows, err := s.pool.Query(ctx,
-		`select ref from projects where status not in ('deleting', 'deleted') order by created_at, ref`)
+		`select ref, status = $1 from projects where status not in ('deleting', 'deleted') order by created_at, ref`,
+		ProjectNoBackend)
 	if err != nil {
 		return nil, fmt.Errorf("list the served sites: %w", err)
 	}
-	refs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	sites, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ServedSite])
 	if err != nil {
 		return nil, fmt.Errorf("list the served sites: %w", err)
 	}
-	return refs, nil
+	return sites, nil
 }

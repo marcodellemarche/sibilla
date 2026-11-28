@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -100,6 +101,7 @@ type siteStore interface {
 	SiteFileAt(ctx context.Context, projectRef string, deploy int, path string) (store.SiteFile, error)
 	SiteBodyAt(ctx context.Context, projectRef, sha string, offset, length int64) ([]byte, error)
 	SiteDomainProject(ctx context.Context, host string) (string, error)
+	ProjectByRef(ctx context.Context, ref string) (store.Project, error)
 }
 
 // sitesServer answers one project's site on its host.
@@ -118,6 +120,10 @@ func newSitesHandler(s siteStore, projectDomain string, logger *log.Logger) http
 func (s *sitesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ref, ok := hostRef(r.Host, siteLabel, s.projectDomain)
 	if !ok {
+		if apiRef, isAPI := hostRef(r.Host, "", s.projectDomain); isAPI {
+			s.serveAbsentBackend(w, r, apiRef)
+			return
+		}
 		ref, ok = s.customDomainRef(w, r)
 		if ref != "" {
 			s.serveSite(w, r, ref)
@@ -204,4 +210,61 @@ func writePlain(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(body))
+}
+
+// absentBackendAnswer is the body a client of a project's API gets while the
+// project has no backend: supabase-js turns its message into the error.
+type absentBackendAnswer struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// serveAbsentBackend answers <ref>.<domain>, which reaches this server only
+// through the site Ingress of a project with no backend. Any method is
+// answered, with the CORS headers a browser needs to let the app read it.
+func (s *sitesServer) serveAbsentBackend(w http.ResponseWriter, r *http.Request, ref string) {
+	project, err := s.store.ProjectByRef(r.Context(), ref)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		s.notFound(w, r, "there is no project at this address")
+		return
+	case err != nil:
+		s.logger.Printf("read the project %s: %v", ref, err)
+		writePlain(w, http.StatusServiceUnavailable, "the project is not available right now")
+		return
+	case project.Status.GoingAway():
+		s.notFound(w, r, "there is no project at this address")
+		return
+	}
+
+	header := w.Header()
+	header.Set("Access-Control-Allow-Origin", "*")
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	if r.Method == http.MethodOptions {
+		allowMethods := r.Header.Get("Access-Control-Request-Method")
+		if allowMethods == "" {
+			allowMethods = "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+		}
+		header.Set("Access-Control-Allow-Methods", allowMethods)
+		if headers := r.Header.Get("Access-Control-Request-Headers"); headers != "" {
+			header.Set("Access-Control-Allow-Headers", headers)
+		}
+		header.Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	answer := absentBackendAnswer{Code: "no_backend", Message: "project " + ref + " has no backend"}
+	// A project with a backend meets this host only for the moment its
+	// Ingress takes to change, which for a new backend is while it comes up.
+	if project.Status.HasBackend() {
+		answer = absentBackendAnswer{Code: "backend_coming_up", Message: "the backend of project " + ref + " is coming up"}
+	}
+	body, _ := json.Marshal(answer)
+	header.Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
 }

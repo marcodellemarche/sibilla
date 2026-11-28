@@ -66,7 +66,7 @@ func (s *Store) siteDomains(ctx context.Context, query string, args ...any) ([]S
 	return domains, nil
 }
 
-// AddSiteDomain gives a healthy project's site one more host. A host any
+// AddSiteDomain gives a live project's site one more host. A host any
 // project has already is ErrDomainTaken, and a project at SiteDomainLimit is
 // ErrDomainLimit, both as a Refusal.
 func (s *Store) AddSiteDomain(ctx context.Context, actor Actor, projectRef, host string) (SiteDomain, error) {
@@ -82,8 +82,8 @@ func (s *Store) AddSiteDomain(ctx context.Context, actor Actor, projectRef, host
 		if err := requireMember(ctx, tx, actor, project.OrganizationID); err != nil {
 			return err
 		}
-		if project.Status != ProjectHealthy {
-			return fmt.Errorf("%w: %s is %s", ErrProjectNotHealthy, projectRef, project.Status)
+		if project.Status.GoingAway() {
+			return fmt.Errorf("%w: %s is %s", ErrProjectGoingAway, projectRef, project.Status)
 		}
 
 		var owner string

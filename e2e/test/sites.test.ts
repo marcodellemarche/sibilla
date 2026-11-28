@@ -431,7 +431,17 @@ if (target().name === 'local') {
 		const ingress = (
 			name: string,
 			host: string,
-			options: { service?: string; secret?: string; labels?: Record<string, string>; annotations?: Record<string, string>; tls?: boolean } = {},
+			options: {
+				service?: string
+				secret?: string
+				labels?: Record<string, string>
+				annotations?: Record<string, string>
+				tls?: boolean
+				// more is the hosts after the first, with tlsHosts what the
+				// certificate names when it is not every host.
+				more?: string[]
+				tlsHosts?: string[]
+			} = {},
 		) =>
 			JSON.stringify({
 				apiVersion: 'networking.k8s.io/v1',
@@ -444,19 +454,23 @@ if (target().name === 'local') {
 				},
 				spec: {
 					ingressClassName: 'traefik',
-					rules: [{
-						host,
+					rules: [host, ...(options.more ?? [])].map((one) => ({
+						host: one,
 						http: { paths: [{ path: '/', pathType: 'Prefix', backend: { service: { name: options.service ?? 'sibilla-sites', port: { number: 80 } } } }] },
-					}],
-					...(options.tls === false ? {} : { tls: [{ hosts: [host], secretName: options.secret ?? name }] }),
+					})),
+					...(options.tls === false ? {} : { tls: [{ hosts: options.tlsHosts ?? [host, ...(options.more ?? [])], secretName: options.secret ?? name }] }),
 				},
 			})
 		const create = (manifest: string) => kubectl(['create', '--dry-run=server', '--as', engineAccount, '-f', '-'], manifest)
 		const otherName = `sibilla-site-${other}`
 		const otherHost = `${other}.site.${target().domain}`
 
+		const otherAPIHost = `${other}.${target().domain}`
 		const allowed = create(ingress(otherName, otherHost))
 		assert.equal(allowed.status, 0, `the policy refused a site's own shape:\n${allowed.output}`)
+		// A project with no backend: its API host after its site host.
+		const withAPIHost = create(ingress(otherName, otherHost, { more: [otherAPIHost] }))
+		assert.equal(withAPIHost.status, 0, `the policy refused the site of a project with no backend:\n${withAPIHost.output}`)
 
 		const refusals: [string, string][] = [
 			['another project’s host', ingress(otherName, siteHost)],
@@ -472,6 +486,12 @@ if (target().name === 'local') {
 			['another project’s label', ingress(otherName, otherHost, { labels: { 'sibilla.dev/project-site': 'true', 'sibilla.dev/site-project': projectRef } })],
 			['both kinds’ labels', ingress(otherName, otherHost, { labels: { 'sibilla.dev/project-site': 'true', 'sibilla.dev/site-project': other, 'sibilla.dev/custom-domain': 'true' } })],
 			['no label', ingress(otherName, otherHost, { labels: { 'sibilla.dev/site-project': other } })],
+			['another project’s API host second', ingress(otherName, otherHost, { more: [`${projectRef}.${target().domain}`] })],
+			['the console second', ingress(otherName, otherHost, { more: [`console.${target().domain}`] })],
+			['the API host first', ingress(otherName, otherAPIHost, { more: [otherHost] })],
+			['a third host', ingress(otherName, otherHost, { more: [otherAPIHost, 'app.example.com'] })],
+			['the API host twice', ingress(otherName, otherHost, { more: [otherAPIHost, otherAPIHost] })],
+			['a certificate without the API host', ingress(otherName, otherHost, { more: [otherAPIHost], tlsHosts: [otherHost] })],
 		]
 		for (const [what, manifest] of refusals) {
 			const refused = create(manifest)

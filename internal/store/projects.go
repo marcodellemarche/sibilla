@@ -23,17 +23,34 @@ const (
 	ProjectUpgrading ProjectStatus = "upgrading"
 	ProjectDeleting  ProjectStatus = "deleting"
 	ProjectDeleted   ProjectStatus = "deleted"
+	// A project with no backend is live and has nothing in the cluster; one
+	// removing its backend is having its stack taken down and stays.
+	ProjectNoBackend       ProjectStatus = "no_backend"
+	ProjectRemovingBackend ProjectStatus = "removing_backend"
 )
 
-// allowedTransitions is the lifecycle of docs/architecture/overview.md. A
-// deleted project goes nowhere.
+// allowedTransitions is the lifecycle of docs/spec/projects.md. A deleted
+// project goes nowhere.
 var allowedTransitions = map[ProjectStatus][]ProjectStatus{
-	ProjectCreating:  {ProjectHealthy, ProjectFailed, ProjectDeleting},
-	ProjectHealthy:   {ProjectUpgrading, ProjectDeleting},
-	ProjectUpgrading: {ProjectHealthy, ProjectFailed, ProjectDeleting},
-	ProjectFailed:    {ProjectDeleting},
-	ProjectDeleting:  {},
-	ProjectDeleted:   {},
+	ProjectCreating:        {ProjectHealthy, ProjectFailed, ProjectDeleting},
+	ProjectHealthy:         {ProjectUpgrading, ProjectDeleting},
+	ProjectUpgrading:       {ProjectHealthy, ProjectFailed, ProjectDeleting},
+	ProjectFailed:          {ProjectDeleting},
+	ProjectNoBackend:       {ProjectDeleting},
+	ProjectRemovingBackend: {ProjectNoBackend, ProjectDeleting},
+	ProjectDeleting:        {},
+	ProjectDeleted:         {},
+}
+
+// HasBackend says whether a project in this status has, or is getting, a
+// stack in the cluster that its backend routes can reach for.
+func (s ProjectStatus) HasBackend() bool {
+	return s != ProjectNoBackend && s != ProjectRemovingBackend
+}
+
+// GoingAway says whether the project itself is being deleted or is gone.
+func (s ProjectStatus) GoingAway() bool {
+	return s == ProjectDeleting || s == ProjectDeleted
 }
 
 // Project is one instance of the stack, owned by an organization.
@@ -57,6 +74,9 @@ type CreateProjectParams struct {
 	// its namespace was filled, and the project and point it came from.
 	Ref          string
 	RestoredFrom string
+	// NoBackend makes a project that is only a site: it rests in no_backend
+	// and does not count against max_projects, which counts backends.
+	NoBackend bool
 }
 
 // A project ref is exactly 20 lowercase letters, the shape the CLI checks before
@@ -67,7 +87,8 @@ const (
 )
 
 // CreateProject creates a project in an organization, provided the user belongs
-// to it and the organization is under its max_projects.
+// to it and, for a project with a backend, the organization runs fewer
+// backends than its max_projects.
 func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreateProjectParams) (Project, error) {
 	if err := actor.validate(); err != nil {
 		return Project{}, err
@@ -86,28 +107,11 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 			return err
 		}
 
-		// The row lock serialises every create in this organization, so two of
-		// them cannot both read a count below the quota.
-		var maxProjects int
-		err := tx.QueryRow(ctx,
-			"select max_projects from organization_quotas where organization_id = $1 for update",
-			params.OrganizationID).Scan(&maxProjects)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: quota of organization %s", ErrNotFound, params.OrganizationID)
-		}
-		if err != nil {
-			return fmt.Errorf("read the organization quota: %w", err)
-		}
-
-		var live int
-		if err := tx.QueryRow(ctx,
-			"select count(*) from projects where organization_id = $1 and deleted_at is null",
-			params.OrganizationID).Scan(&live); err != nil {
-			return fmt.Errorf("count the organization projects: %w", err)
-		}
-		if live >= maxProjects {
-			return fmt.Errorf("%w: organization %s has %d of %d projects",
-				ErrQuotaExceeded, params.OrganizationID, live, maxProjects)
+		status := ProjectCreating
+		if params.NoBackend {
+			status = ProjectNoBackend
+		} else if err := requireBackendQuota(ctx, tx, params.OrganizationID); err != nil {
+			return err
 		}
 
 		for attempt := 0; ; attempt++ {
@@ -125,7 +129,7 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 				`insert into projects (ref, organization_id, name, region, status, platform_applied_revision)
 				 values ($1, $2, $3, $4, $5, (select revision from platform_revision))
 				 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at`,
-				ref, params.OrganizationID, params.Name, params.Region, ProjectCreating).
+				ref, params.OrganizationID, params.Name, params.Region, status).
 				Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
 					&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt)
 			if err == nil {
@@ -142,7 +146,7 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 			organization: &params.OrganizationID,
 			projectRef:   &project.Ref,
 			action:       "project.created",
-			details:      map[string]any{"name": project.Name, "region": project.Region},
+			details:      map[string]any{"name": project.Name, "region": project.Region, "backend": !params.NoBackend},
 		}
 		if params.RestoredFrom != "" {
 			event.action = "project.restored"
@@ -154,6 +158,36 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 		return Project{}, err
 	}
 	return project, nil
+}
+
+// requireBackendQuota refuses one more backend in an organization at its
+// max_projects. A project with no backend runs none and is not counted; one
+// removing its backend still runs it and is.
+func requireBackendQuota(ctx context.Context, tx pgx.Tx, organizationID uuid.UUID) error {
+	// The row lock serialises every create in this organization, so two of
+	// them cannot both read a count below the quota.
+	var maxProjects int
+	err := tx.QueryRow(ctx,
+		"select max_projects from organization_quotas where organization_id = $1 for update",
+		organizationID).Scan(&maxProjects)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: quota of organization %s", ErrNotFound, organizationID)
+	}
+	if err != nil {
+		return fmt.Errorf("read the organization quota: %w", err)
+	}
+
+	var backends int
+	if err := tx.QueryRow(ctx,
+		"select count(*) from projects where organization_id = $1 and deleted_at is null and status <> $2",
+		organizationID, ProjectNoBackend).Scan(&backends); err != nil {
+		return fmt.Errorf("count the organization backends: %w", err)
+	}
+	if backends >= maxProjects {
+		return fmt.Errorf("%w: organization %s has %d of %d backends",
+			ErrQuotaExceeded, organizationID, backends, maxProjects)
+	}
+	return nil
 }
 
 // newProjectRef draws a random ref of 20 lowercase letters.

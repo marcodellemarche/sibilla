@@ -28,9 +28,9 @@ var (
 	ErrNotAllowed = errors.New("store: the actor may not do this")
 	// ErrInvalidTransition is a project status change outside the lifecycle.
 	ErrInvalidTransition = errors.New("store: invalid project status transition")
-	// ErrProjectNotHealthy is a change to a project that is coming up, going
-	// away or gone: a site of it has nowhere to be served.
-	ErrProjectNotHealthy = errors.New("store: the project is not healthy")
+	// ErrProjectGoingAway is a change to the site of a project that is being
+	// deleted or is gone: it has nowhere to be served.
+	ErrProjectGoingAway = errors.New("store: the project is going away")
 	// The refusals of a rollback, each one a thing a person can be told. The
 	// message of a Refusal is what the API answers with.
 	ErrNoLiveDeploy   = errors.New("store: the project has no live deploy")

@@ -58,7 +58,7 @@ type backend interface {
 	RollbackSite(ctx context.Context, actor store.Actor, projectRef string, number int) (store.SiteDeploy, error)
 	SiteDomains(ctx context.Context, projectRef string) ([]store.SiteDomain, error)
 	ServedSiteDomains(ctx context.Context) ([]store.SiteDomain, error)
-	ServedSiteRefs(ctx context.Context) ([]string, error)
+	ServedSites(ctx context.Context) ([]store.ServedSite, error)
 	AddSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) (store.SiteDomain, error)
 	RemoveSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) error
 	RecordAudit(ctx context.Context, actor store.Actor, organizationID uuid.UUID, projectRef, action string, details map[string]any) error

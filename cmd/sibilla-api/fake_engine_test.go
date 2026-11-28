@@ -136,9 +136,9 @@ type fakeEngine struct {
 	domains      map[string]string
 	domainStates map[string]engine.DomainState
 	statesError  error
-	// sites is the refs whose site Ingress the last sync left, and
+	// sites is the sites whose Ingress the last sync left, and
 	// sitesPending the ones whose certificate is not ready yet.
-	sites        []string
+	sites        []engine.Site
 	sitesPending map[string]bool
 	syncError    error
 	syncs        int
@@ -671,14 +671,14 @@ func (f *fakeEngine) DomainStates(ctx context.Context, hosts []string) (map[stri
 	return states, nil
 }
 
-func (f *fakeEngine) SyncSites(ctx context.Context, wanted func(context.Context) ([]string, error)) error {
-	refs, err := wanted(ctx)
+func (f *fakeEngine) SyncSites(ctx context.Context, wanted func(context.Context) ([]engine.Site, error)) error {
+	sites, err := wanted(ctx)
 	if err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sites = refs
+	f.sites = sites
 	return nil
 }
 
@@ -695,7 +695,23 @@ func (f *fakeEngine) SiteCertificateReady(ctx context.Context, ref string) (bool
 func (f *fakeEngine) syncedSites() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.sites...)
+	refs := make([]string, 0, len(f.sites))
+	for _, site := range f.sites {
+		refs = append(refs, site.Ref)
+	}
+	return refs
+}
+
+// syncedSite is the site Ingress the last sync left for a ref.
+func (f *fakeEngine) syncedSite(ref string) (engine.Site, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, site := range f.sites {
+		if site.Ref == ref {
+			return site, true
+		}
+	}
+	return engine.Site{}, false
 }
 
 // setSitePending holds a site's certificate back, or lets it be ready.

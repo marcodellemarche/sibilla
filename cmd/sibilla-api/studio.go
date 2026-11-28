@@ -203,12 +203,15 @@ const (
 	refLength = 20
 )
 
-// hostRef reads the project a host names: exactly <ref>.<label>.<domain>, with a
-// ref of 20 lowercase letters. Hosts compare case-insensitively, and a port is
-// not part of the name.
+// hostRef reads the project a host names: exactly <ref>.<label>.<domain>, or
+// <ref>.<domain> for an empty label, with a ref of 20 lowercase letters. Hosts
+// compare case-insensitively, and a port is not part of the name.
 func hostRef(host, label, domain string) (string, bool) {
 	name, _, _ := strings.Cut(host, ":")
-	suffix := "." + label + "." + domain
+	suffix := "." + domain
+	if label != "" {
+		suffix = "." + label + suffix
+	}
 	ref, found := strings.CutSuffix(strings.ToLower(name), strings.ToLower(suffix))
 	if !found || len(ref) != refLength {
 		return "", false
@@ -242,7 +245,7 @@ type studioTicketResponse struct {
 // handleStudioTicket makes a one-time ticket for a project the user may see.
 // Another organization's project is 404, like every other project route.
 func (a *api) handleStudioTicket(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}

@@ -9,8 +9,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-func wantRefs(refs ...string) func(context.Context) ([]string, error) {
-	return func(context.Context) ([]string, error) { return refs, nil }
+func wantRefs(refs ...string) func(context.Context) ([]Site, error) {
+	sites := make([]Site, 0, len(refs))
+	for _, ref := range refs {
+		sites = append(sites, Site{Ref: ref})
+	}
+	return func(context.Context) ([]Site, error) { return sites, nil }
 }
 
 func siteIngresses(t *testing.T, e *Engine) map[string]networkingv1.Ingress {
@@ -32,7 +36,7 @@ func siteIngresses(t *testing.T, e *Engine) map[string]networkingv1.Ingress {
 // a Secret of its own name.
 func TestSiteIngressIsTheShapeThePolicyAllows(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	ingress := domainsEngine(t).siteIngress(ref)
+	ingress := domainsEngine(t).siteIngress(Site{Ref: ref})
 
 	if ingress.Name != "sibilla-site-"+ref || ingress.Namespace != domainsNamespace {
 		t.Errorf("name = %s/%s", ingress.Namespace, ingress.Name)
@@ -69,12 +73,73 @@ func TestSiteIngressIsTheShapeThePolicyAllows(t *testing.T) {
 	}
 }
 
+// A project with no backend has its API host on the same Ingress, after the
+// site host, and on the same certificate, which is the second shape the policy
+// lets through.
+func TestSiteIngressOfAProjectWithNoBackendTakesItsAPIHost(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	e := domainsEngine(t)
+	ingress := e.siteIngress(Site{Ref: ref, NoBackend: true})
+
+	hosts := []string{ref + ".site.sibilla.localhost", ref + ".sibilla.localhost"}
+	if len(ingress.Spec.Rules) != 2 {
+		t.Fatalf("rules = %+v, want %v", ingress.Spec.Rules, hosts)
+	}
+	for i, rule := range ingress.Spec.Rules {
+		if rule.Host != hosts[i] {
+			t.Errorf("rule %d host = %s, want %s", i, rule.Host, hosts[i])
+		}
+		paths := rule.HTTP.Paths
+		if len(paths) != 1 || paths[0].Backend.Service.Name != "sibilla-sites" || paths[0].Backend.Service.Port.Number != 80 {
+			t.Errorf("rule %d paths = %+v", i, paths)
+		}
+	}
+	if len(ingress.Spec.TLS) != 1 || ingress.Spec.TLS[0].SecretName != ingress.Name ||
+		len(ingress.Spec.TLS[0].Hosts) != 2 || ingress.Spec.TLS[0].Hosts[0] != hosts[0] || ingress.Spec.TLS[0].Hosts[1] != hosts[1] {
+		t.Errorf("tls = %+v, want %v in the Secret %s", ingress.Spec.TLS, hosts, ingress.Name)
+	}
+
+	e.config.TLSIssuer = ""
+	if bare := e.siteIngress(Site{Ref: ref, NoBackend: true}); len(bare.Spec.TLS) != 0 || len(bare.Spec.Rules) != 2 {
+		t.Errorf("without an issuer: rules = %+v, tls = %+v, want both hosts and no tls", bare.Spec.Rules, bare.Spec.TLS)
+	}
+}
+
+// A project that loses its backend gains the API host on its next sync, and one
+// that gets a backend gives it back, on the same Ingress.
+func TestSyncSitesFollowsTheBackend(t *testing.T) {
+	ctx := context.Background()
+	e := domainsEngine(t)
+	const ref = "abcdefghijklmnopqrst"
+	hostsOf := func() int {
+		t.Helper()
+		ingress, ok := siteIngresses(t, e)[SiteObjectName(ref)]
+		if !ok {
+			t.Fatalf("no Ingress for %s", ref)
+		}
+		return len(ingress.Spec.Rules)
+	}
+	for _, step := range []struct {
+		noBackend bool
+		hosts     int
+	}{{true, 2}, {false, 1}, {true, 2}} {
+		if err := e.SyncSites(ctx, func(context.Context) ([]Site, error) {
+			return []Site{{Ref: ref, NoBackend: step.noBackend}}, nil
+		}); err != nil {
+			t.Fatalf("SyncSites: %v", err)
+		}
+		if got := hostsOf(); got != step.hosts {
+			t.Errorf("with no backend %v the Ingress has %d hosts, want %d", step.noBackend, got, step.hosts)
+		}
+	}
+}
+
 // With the operator's own certificate nothing is asked of cert-manager, and the
 // site is always served with a certificate that names it.
 func TestSiteIngressWithoutAnIssuer(t *testing.T) {
 	e := domainsEngine(t)
 	e.config.TLSIssuer = ""
-	ingress := e.siteIngress("abcdefghijklmnopqrst")
+	ingress := e.siteIngress(Site{Ref: "abcdefghijklmnopqrst"})
 	if _, ok := ingress.Annotations["cert-manager.io/cluster-issuer"]; ok || len(ingress.Spec.TLS) != 0 {
 		t.Errorf("annotations = %v, tls = %+v, want neither the issuer nor a tls entry", ingress.Annotations, ingress.Spec.TLS)
 	}
