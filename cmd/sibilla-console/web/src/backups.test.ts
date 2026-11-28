@@ -17,7 +17,7 @@ function report(state: string, problems: string[] = [], spooled = 0): Backups {
 			window_from: '2026-11-20T03:00:00Z',
 			window_to: '2026-11-28T11:59:10Z',
 			wal: { closed_at: '2026-11-28T11:59:10Z', spooled },
-			base_backups: { newest_at: '2026-11-28T03:00:00Z' },
+			base_backups: { newest_at: '2026-11-28T03:00:00Z', newest_key: '0123456789ABCDEF012345670123456789ABCDEF' },
 		},
 	}
 }
@@ -37,8 +37,18 @@ test('a working project shows when WAL and the base backup reached S3, and the w
 	assert.deepEqual(summary.facts, [
 		['Newest WAL on S3', '1 minute ago'],
 		['Newest base backup', '9 hours ago'],
+		['Base backup key', '0123 4567 89AB CDEF'],
 		['Restore window', '2026-11-20 03:00 UTC to 2026-11-28 11:59 UTC'],
 	])
+})
+
+test('a base backup made before its key was recorded says so, and no base backup shows no key', () => {
+	const old = report('ok')
+	if (old.status !== undefined) delete old.status.base_backups.newest_key
+	assert.deepEqual(backupSummary(old, now).facts[2], ['Base backup key', 'not recorded'])
+	const none = report('starting')
+	if (none.status !== undefined) none.status.base_backups = { newest_at: null }
+	assert.ok(!backupSummary(none, now).facts.some(([label]) => label === 'Base backup key'))
 })
 
 test('a failing project lists its problems and the backlog', () => {

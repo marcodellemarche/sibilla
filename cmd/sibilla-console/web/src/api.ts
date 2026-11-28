@@ -144,7 +144,7 @@ export type Backups = {
 		window_from: string | null
 		window_to: string | null
 		wal: { closed_at: string | null; spooled: number }
-		base_backups: { newest_at: string | null }
+		base_backups: { newest_at: string | null; newest_key?: string }
 	}
 }
 
