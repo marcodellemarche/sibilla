@@ -81,9 +81,10 @@ The names in the diagram are the store's; a client sees the Management API's, ma
 stateDiagram-v2
   [*] --> Creating: POST /v1/projects
   [*] --> NoBackend: POST /v1/projects, backend false
+  NoBackend --> Creating: POST /platform/projects/{ref}/backend
   NoBackend --> Deleting: DELETE /v1/projects/{ref}
   Creating --> Healthy: the reconciler reads the engine's Ready
-  Creating --> Failed: engine failed, or 15 minutes in creating
+  Creating --> Failed: engine failed, or 15 minutes in creating (from the add, for an added backend)
   Healthy --> Upgrading: new pinned release
   Upgrading --> Healthy
   Healthy --> Deleting: DELETE /v1/projects/{ref}
