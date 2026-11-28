@@ -100,7 +100,7 @@ No session and no token: a runner that deploys has neither, and a published bina
 
 The console and not the API, because the API's image is also the sites server and the sidecar in every project's pod, so every copy of it would carry four binaries it never serves. The console's image runs once per install. The files are in it at `/cli`, built by `deploy/console/Dockerfile` from the same sources and with the same version string as `make dist`'s bundle, and `SIBILLA_CLI_DIR` says where they are. `docs/spec/console.md` has the route's contract.
 
-The action downloads the binary for the runner's machine, checks it against the platform's `SHA256SUMS`, refuses a binary that does not match, and asks the binary its version: a platform whose checksums and binary disagree stops the run instead of deploying. Nothing else is downloaded: `deploy` is one of our own commands, so the 141 MB official Supabase CLI is not fetched.
+The action downloads the binary for the runner's machine, checks it against the platform's `SHA256SUMS`, refuses a binary that does not match, and asks the binary its version: a platform whose checksums, its own `X-Sibilla-Version` header and the binary's `sibilla version` do not all agree stops the run instead of deploying a CLI of an unknown version. Nothing else is downloaded: `deploy` is one of our own commands, so the 141 MB official Supabase CLI is not fetched.
 
 ## Using a private action from another private repository
 

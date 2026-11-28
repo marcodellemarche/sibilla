@@ -65,6 +65,8 @@ The console serves the `sibilla` binaries and their checksums, so a machine that
 
 No session and no token: a runner that deploys has neither, and a published binary is not a secret. The four names are an allow list, so no path ever leaves the folder, and a name that is not one of the five is a 404 even when a file of that name is there. A console whose image carries no binaries answers 503 naming `SIBILLA_CLI_DIR`, rather than an empty file a runner would execute.
 
+Every answer carries `X-Sibilla-Version`, the version the image was built from, and `SHA256SUMS`'s first line says the same string: a runner checks the two agree before it runs a binary, so a half-replaced image is a platform to fix rather than a CLI of an unknown version. `deploy/console/Dockerfile` writes both from the same `SIBILLA_VERSION` build argument, which `scripts/env.sh` and `scripts/dist.sh` take from `git describe`, the same string `scripts/cli.sh` puts in the bundle's binaries.
+
 The files are in the console's image at `/cli`, built by `deploy/console/Dockerfile` with `scripts/cli.sh`'s own version string, and `SIBILLA_CLI_DIR` says where they are. The console's image builds all four platforms, since the runner's machine is not the server's. A console upgrade replaces them, so the answer carries `Cache-Control: no-cache`: a stored copy is worth having only once it has been revalidated. `actions/deploy/` is the workflow that uses them (`docs/github-actions.md`).
 
 ## The pages

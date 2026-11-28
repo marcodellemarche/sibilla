@@ -114,8 +114,10 @@ if [ -n "$ca_pem" ]; then
 fi
 
 note "downloading $cli_name from $console_url/cli/"
-curl "${curl_arguments[@]}" -o "$work/SHA256SUMS" "$console_url/cli/SHA256SUMS" ||
+# The console's own version comes with the same answer, in a header.
+curl "${curl_arguments[@]}" -o "$work/SHA256SUMS" -D "$work/headers" "$console_url/cli/SHA256SUMS" ||
 	fail "cannot download $console_url/cli/SHA256SUMS: is $console_url a Sibilla platform of a version that serves its CLI?"
+console_version=$(awk 'tolower($1) == "x-sibilla-version:" { print $2 }' "$work/headers" | tr -d '\r' | tail -1)
 curl "${curl_arguments[@]}" -o "$work/$cli_name" "$console_url/cli/$cli_name" ||
 	fail "cannot download $console_url/cli/$cli_name"
 
@@ -146,6 +148,11 @@ cli="$work/$cli_name"
 binary_version=$("$cli" version | awk 'NR == 1 { print $2 }')
 [ "$binary_version" = "$platform_version" ] ||
 	fail "the $cli_name $console_url served says it is $binary_version, and its SHA256SUMS says $platform_version"
+# The console says which version its image is built from, and it has to be the
+# one of the binaries: an image half replaced is a platform to fix.
+if [ -n "$console_version" ] && [ "$console_version" != "$platform_version" ]; then
+	fail "$console_url says it is $console_version and serves a CLI of $platform_version"
+fi
 note "$cli_name $binary_version, checked against $console_url/cli/SHA256SUMS"
 
 # --- sign in ---------------------------------------------------------------------
