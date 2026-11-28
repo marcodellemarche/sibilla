@@ -311,9 +311,10 @@ wait "$loop_pid" 2>/dev/null || true
 grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
 
 note "everything the project had before the upgrade"
-UPGRADE_EXPECT_VERSION=$new_version UPGRADE_BACKUPS_TURNED_ON=1 upgrade_step after | tee -a "$state_log"
+# The project's Postgres restarted for its backups: once they work, it is up.
 note "the project's backups work"
 upgrade_step backups | tee -a "$state_log"
+UPGRADE_EXPECT_VERSION=$new_version UPGRADE_BACKUPS_TURNED_ON=1 upgrade_step after | tee -a "$state_log"
 # From here on the project's Postgres is the one with its backups.
 upgrade_step uidBefore | tee -a "$state_log"
 
