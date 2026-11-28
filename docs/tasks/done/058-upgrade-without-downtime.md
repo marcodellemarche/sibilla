@@ -34,11 +34,11 @@ Upgrading the platform restarts a project's Postgres only when something of that
 
 ## Verification
 
-From scratch. The box and the local environment are one each on this machine: run every command that starts them inside `flock /home/marcodellemarche/sibilla/.cache/env.lock <command>`, never a wait loop on `pgrep` inside the lock. A box from an earlier failed run may be kept: `make box-down` first, inside the lock.
+From scratch. The box and the local environment are one each on this machine: run every command that starts them inside `flock <repo>/.cache/env.lock <command>`, never a wait loop on `pgrep` inside the lock. A box from an earlier failed run may be kept: `make box-down` first, inside the lock.
 
 ```sh
 make check
-flock /home/marcodellemarche/sibilla/.cache/env.lock make upgrade-test
+flock <repo>/.cache/env.lock make upgrade-test
 ```
 
 ## Report
