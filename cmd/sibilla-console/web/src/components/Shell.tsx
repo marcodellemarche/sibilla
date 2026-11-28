@@ -34,7 +34,7 @@ export function Shell({ ref: projectRef, children }: { ref?: string; children: R
 			{projectRef === undefined ? (
 				<header className="site-header">
 					<Link className="brand" to="/projects">
-						<img src="/static/mark.svg" alt="" width="20" height="20" />
+						<img src={`${import.meta.env.BASE_URL}static/mark.svg`} alt="" width="20" height="20" />
 						Sibilla
 					</Link>
 					<nav aria-label="Your account">
@@ -97,7 +97,7 @@ function ProjectMenu({
 			    on a wider screen the button is not there at all. */}
 			<div className="sidebar-top">
 				<Link className="brand" to="/projects">
-					<img src="/static/mark.svg" alt="" width="20" height="20" />
+					<img src={`${import.meta.env.BASE_URL}static/mark.svg`} alt="" width="20" height="20" />
 					<span>Sibilla</span>
 				</Link>
 				<button type="button" className="menu-toggle" aria-expanded={open} onClick={onToggle}>

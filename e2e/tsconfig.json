@@ -14,5 +14,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["run.ts", "upgrade.ts", "src/**/*.ts", "test/**/*.ts"]
+  "include": ["run.ts", "upgrade.ts", "src/**/*.ts", "test/**/*.ts", "demo/**/*.ts"]
 }

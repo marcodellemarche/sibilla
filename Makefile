@@ -51,7 +51,7 @@ SHELL_SOURCES := { find . $(PRUNE) -o -name '*.sh' -print; echo ./scripts/sibill
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest install-test upgrade-test release console-web console-dev env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
+.PHONY: check check-selftest install-test upgrade-test release console-web console-dev demo demo-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -141,6 +141,20 @@ console-web:
 console-dev:
 	@$(CONSOLE_WEB_DEPS)
 	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run dev
+
+# The tour: the console built against a made-up platform that lives in the page,
+# as static files in dist/demo/ that work under any path. No server is needed.
+demo:
+	@$(CONSOLE_WEB_DEPS)
+	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run build:demo
+
+# The tour in Chromium at 390 and 1440 px, served as plain files under /sibilla/.
+# It builds the tour itself and needs no environment. Playwright reads where its
+# browsers are when it loads, so the path is set before the test starts.
+demo-test:
+	@$(E2E_DEPS)
+	@$(CONSOLE_WEB_DEPS)
+	@cd "$(E2E_DIR)" && PLAYWRIGHT_BROWSERS_PATH="$(CACHE)/ms-playwright" node --test --test-reporter=spec demo/console-demo.test.ts
 
 env-up:
 	@scripts/env.sh up

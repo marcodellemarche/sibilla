@@ -1,8 +1,8 @@
 // The application's entry point: the router, the query cache and the session.
 
-import { StrictMode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, createHashRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { routes } from './App.tsx'
@@ -21,19 +21,36 @@ const queries = new QueryClient({
 	},
 })
 
+// `make demo` builds the tour: the same console against a made-up platform in
+// the page. A production build has neither branch nor the code they import.
+const demo = import.meta.env.MODE === 'demo'
+
 const root = document.getElementById('root')
 if (root === null) throw new Error('the page has no root element')
+const mount = root
 
-// A data router, not a `<BrowserRouter>`: the sign-in addresses ask before they
-// are left unsaved, and a blocker only works inside one.
-const router = createBrowserRouter(routes)
+async function start(): Promise<void> {
+	let bar: ReactNode = null
+	if (demo) {
+		const tour = await import('./demo/tour.ts')
+		tour.installDemoPlatform()
+		bar = <tour.DemoBar />
+	}
+	// A data router, not a `<BrowserRouter>`: the sign-in addresses ask before they
+	// are left unsaved, and a blocker only works inside one. The tour is static
+	// files under any path, so its pages live after the `#`.
+	const router = demo ? createHashRouter(routes) : createBrowserRouter(routes)
 
-createRoot(root).render(
-	<StrictMode>
-		<QueryClientProvider client={queries}>
-			<SessionProvider>
-				<RouterProvider router={router} />
-			</SessionProvider>
-		</QueryClientProvider>
-	</StrictMode>,
-)
+	createRoot(mount).render(
+		<StrictMode>
+			{bar}
+			<QueryClientProvider client={queries}>
+				<SessionProvider>
+					<RouterProvider router={router} />
+				</SessionProvider>
+			</QueryClientProvider>
+		</StrictMode>,
+	)
+}
+
+void start()

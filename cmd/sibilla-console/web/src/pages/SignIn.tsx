@@ -94,7 +94,7 @@ function Door({ children }: { children: ReactNode }): ReactNode {
 		<div className="door">
 			<header className="site-header">
 				<p className="brand">
-					<img src="/static/mark.svg" alt="" width="20" height="20" />
+					<img src={`${import.meta.env.BASE_URL}static/mark.svg`} alt="" width="20" height="20" />
 					Sibilla
 				</p>
 			</header>

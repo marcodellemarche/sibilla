@@ -1,0 +1,68 @@
+/* The tour's bar, and the window heights of app.css made shorter by it. */
+
+:root {
+	--demo-bar: 2rem;
+}
+
+.demo-bar {
+	position: sticky;
+	top: 0;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: var(--sib-space-5);
+	height: var(--demo-bar);
+	padding: 0 var(--sib-space-6);
+	background: var(--sib-raised);
+	border-bottom: 1px solid var(--sib-border);
+	font-size: var(--sib-text-sm);
+	white-space: nowrap;
+}
+
+.demo-bar b {
+	color: var(--sib-primary);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	font-size: var(--sib-text-xs);
+}
+
+.demo-bar a {
+	color: var(--sib-link);
+}
+
+.shell,
+.door {
+	min-height: calc(100dvh - var(--demo-bar));
+}
+
+.shell:has(.section-page) {
+	height: calc(100dvh - var(--demo-bar));
+}
+
+@media (min-width: 48.0625rem) {
+	.sidebar {
+		top: var(--demo-bar);
+		height: calc(100dvh - var(--demo-bar));
+	}
+}
+
+@media (max-width: 48rem) {
+	.demo-bar {
+		padding: 0 var(--sib-space-4);
+	}
+}
+
+/* Studio in the tour: the still of a real run, from the frame's top left corner. */
+.studio-still {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	background: var(--sib-surface);
+}
+
+.studio-still img {
+	display: block;
+	width: 100%;
+	min-width: 48rem;
+	height: auto;
+}

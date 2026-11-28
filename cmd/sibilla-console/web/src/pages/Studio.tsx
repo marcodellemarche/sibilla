@@ -19,6 +19,12 @@ import { Notice, Status } from '../components/ui.tsx'
 // going to.
 const LOAD_TIMEOUT = 30000
 
+// The tour has no Studio: each section is a still of a real run, which is also
+// what its "Open in Studio" opens.
+const demo = import.meta.env.MODE === 'demo'
+const stillOf = (view: StudioView): string => `${import.meta.env.BASE_URL}studio/${view.section}.png`
+const handOff = (ref: string, view: StudioView): string => (demo ? stillOf(view) : studioHandOff(ref, view))
+
 export function StudioPage({ section }: { section: string }): ReactNode {
 	const { ref = '' } = useParams()
 	const view = viewOf(section)
@@ -77,7 +83,7 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 						Reload
 					</button>
 					{usable ? (
-						<a className="button button-secondary" href={studioHandOff(ref, view)} target="_blank" rel="noreferrer">
+						<a className="button button-secondary" href={handOff(ref, view)} target="_blank" rel="noreferrer">
 							Open in Studio<span className="visually-hidden">, in a new tab</span>
 						</a>
 					) : (
@@ -103,7 +109,7 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 							<button type="button" className="button button-secondary" onClick={reload}>
 								Try again
 							</button>
-							<a className="button button-secondary" href={studioHandOff(ref, view)}>
+							<a className="button button-secondary" href={handOff(ref, view)}>
 								Open in Studio
 							</a>
 						</div>
@@ -113,6 +119,10 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 						<p className="studio-opening" role="status">
 							Studio is opening…
 						</p>
+					</div>
+				) : demo ? (
+					<div className="studio-still">
+						<img src={stillOf(view)} alt={`${view.title} of this project, in Studio`} />
 					</div>
 				) : (
 					<StudioFrame key={`${address.data}-${asked}`} ref={ref} view={view} url={address.data} onReload={reload} />
@@ -156,7 +166,7 @@ function StudioFrame({
 						Reload
 					</button>{' '}
 					or{' '}
-					<a href={studioHandOff(ref, view)} target="_blank" rel="noreferrer">
+					<a href={handOff(ref, view)} target="_blank" rel="noreferrer">
 						open it in Studio
 					</a>
 					.
