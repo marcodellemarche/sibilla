@@ -7,7 +7,6 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | The console shows the platform's version and whether a newer release exists, with the command to run (no upgrade from the console: it needs root on the host) | Marco, 2026-11-28 |
 | Upgrading k3s, the operator chart, cert-manager and a project's own service images (Postgres, GoTrue and the rest), tried on the box: today an upgrade refuses a bundle that moves them, so security fixes upstream cannot reach an install | Marco, 2026-11-28 |
 | A link to sign in lasts 24 hours (GoTrue's default `GOTRUE_MAILER_OTP_EXP`) and a project cannot set it; an app whose mail says one hour is wrong | moving a real app, 2026-11-28 |
-| The sign-in page does not follow the rest of the console's look, and its "There is no sign-up..." line is prose the page should not need: redo it in the console's style, with labels only | Marco, 2026-11-28 |
 | Back and forward in the console can stay inside Studio: Studio adds history entries of its own from inside the frame (its editor opens the last table), so `console-studio.test.ts` "back and forward go through the console's pages" fails now and then. The spec promises the back button walks the console's pages | task 048, Marco 2026-11-27 |
 | `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config`, and after the PATCH it decodes the whole `AuthConfigResponse` (239 keys) while the platform answers only the fields it honours | tasks 034 and 053 |
 <<<<<<< HEAD
