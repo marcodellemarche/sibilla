@@ -252,6 +252,9 @@ func (r *reconciler) applySettings(ctx context.Context, project store.Project) b
 	if !stored.Pending() && smtpApplied >= smtpRevision && platformApplied >= platformRevision {
 		return true
 	}
+	if !r.siteReady(ctx, project.Ref) {
+		return false
+	}
 
 	// The Secret comes before the upgrade: the auth pod reads it at start, and
 	// the upgrade is what rolls it. The functions main service is a ConfigMap

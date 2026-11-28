@@ -150,6 +150,10 @@ func (b storeBackend) ServedSiteDomains(ctx context.Context) ([]store.SiteDomain
 	return b.s.ServedSiteDomains(ctx)
 }
 
+func (b storeBackend) ServedSiteRefs(ctx context.Context) ([]string, error) {
+	return b.s.ServedSiteRefs(ctx)
+}
+
 func (b storeBackend) AddSiteDomain(ctx context.Context, actor store.Actor, projectRef, host string) (store.SiteDomain, error) {
 	return b.s.AddSiteDomain(ctx, actor, projectRef, host)
 }

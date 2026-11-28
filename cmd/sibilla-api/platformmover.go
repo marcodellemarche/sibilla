@@ -19,6 +19,9 @@ type platformMover struct {
 	move func(ctx context.Context, project store.Project) bool
 	// current is the platform revision the projects are brought to.
 	current func(ctx context.Context, ref string) (revision, applied int, err error)
+	// siteReady says whether a project's site has a certificate of its own, which
+	// it needs before a move takes the site host off the project's certificate.
+	siteReady func(ctx context.Context, ref string) bool
 	// retryAfter is how long a failed project is left alone. The tests shorten it.
 	retryAfter time.Duration
 	now        func() time.Time
@@ -29,18 +32,20 @@ type platformMover struct {
 }
 
 func newPlatformMover(move func(context.Context, store.Project) bool,
-	current func(context.Context, string) (int, int, error)) *platformMover {
+	current func(context.Context, string) (int, int, error),
+	siteReady func(context.Context, string) bool) *platformMover {
 	return &platformMover{
 		move:       move,
 		current:    current,
+		siteReady:  siteReady,
 		retryAfter: retryAfter,
 		now:        time.Now,
 		failed:     map[string]time.Time{},
 	}
 }
 
-// next picks the one project to move now: the first one that is behind and is
-// not waiting for a retry. A move already running is the caller's to know about:
+// next picks the one project to move now: the first one that is behind, is
+// not waiting for a retry and has its site's own certificate. A move already running is the caller's to know about:
 // the reconciler asks this only when it has none.
 func (m *platformMover) next(ctx context.Context, projects []store.Project) (store.Project, bool) {
 	now := m.now()
@@ -56,6 +61,9 @@ func (m *platformMover) next(ctx context.Context, projects []store.Project) (sto
 		}
 		if applied >= revision {
 			delete(m.failed, project.Ref)
+			continue
+		}
+		if !m.siteReady(ctx, project.Ref) {
 			continue
 		}
 		return project, true

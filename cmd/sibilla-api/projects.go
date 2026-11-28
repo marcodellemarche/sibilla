@@ -28,6 +28,8 @@ type engineBackend interface {
 	HostURL(host string) string
 	CustomDomains() bool
 	SyncDomains(ctx context.Context, wanted func(context.Context) ([]engine.Domain, error)) error
+	SyncSites(ctx context.Context, wanted func(context.Context) ([]string, error)) error
+	SiteCertificateReady(ctx context.Context, ref string) (bool, string, error)
 	DomainStates(ctx context.Context, hosts []string) (map[string]engine.DomainState, error)
 	SyncToken(ctx context.Context, ref string) (string, error)
 	Status(ctx context.Context, ref string) (engine.Status, error)
@@ -254,6 +256,8 @@ func (a *api) handleProjectCreate(w http.ResponseWriter, r *http.Request, user s
 		return
 	}
 
+	a.syncSitesNow(r.Context())
+
 	response, err := a.render(r.Context(), project)
 	if err != nil {
 		a.logger.Printf("render project %s: %v", project.Ref, err)
@@ -290,6 +294,7 @@ func (a *api) handleProjectDelete(w http.ResponseWriter, r *http.Request, user s
 			writeError(w, http.StatusInternalServerError, "cannot delete the project")
 			return
 		}
+		a.syncSitesNow(r.Context())
 	}
 	writeJSON(w, http.StatusOK, deletedProjectResponse{Ref: project.Ref, Name: project.Name})
 }
