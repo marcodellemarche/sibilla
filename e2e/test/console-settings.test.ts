@@ -449,7 +449,11 @@ test('the preview renders the template with sample data in a frame that runs and
 	assert.equal(await inside.locator('h2').textContent(), 'Hello person@example.com', 'the sample address is not in the preview')
 	assert.match((await inside.locator('a').getAttribute('href')) ?? '', /\/auth\/v1\/verify\?token=/, 'the link is not the sample one')
 	assert.equal(await inside.locator('h2').evaluate((element: any) => getComputedStyle(element).color), 'rgb(200, 0, 0)', 'the template’s own style is not applied')
-	assert.equal(((await inside.locator('body').textContent()) ?? '').includes('a script ran'), false, 'a script of the template ran')
+	// The script would replace the whole body with its words; its own source is
+	// text of the page too, so the body is read without the script element.
+	await page.waitForTimeout(500)
+	assert.equal(await inside.locator('h2').count(), 1, 'a script of the template ran and replaced the page')
+	assert.notEqual(((await inside.locator('h2').textContent()) ?? '').trim(), '', 'a script of the template ran')
 	await page.waitForTimeout(1000)
 	const fetched = requests.slice(before).filter((url) => url.startsWith('https://tracker.example.test'))
 	assert.deepEqual(fetched, [], 'the preview fetched an image from outside')
