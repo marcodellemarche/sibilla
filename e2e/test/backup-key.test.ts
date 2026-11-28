@@ -58,7 +58,18 @@ type Status = {
 	bundle: { key?: string; uploaded?: string }
 }
 
+// status asks the API once more after a dropped connection: the API has just
+// restarted for the new key.
 async function status(ref: string): Promise<Status | undefined> {
+	try {
+		return await statusOnce(ref)
+	} catch {
+		await sleep(3000)
+		return await statusOnce(ref)
+	}
+}
+
+async function statusOnce(ref: string): Promise<Status | undefined> {
 	const response = await fetch(`${target().apiUrl}/platform/projects/${ref}/backups`, {
 		headers: { Authorization: `Bearer ${target().platformToken()}` },
 		signal: AbortSignal.timeout(30000),
