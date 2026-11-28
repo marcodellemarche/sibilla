@@ -153,7 +153,7 @@ func TestTableColumnsAreTwoSpacesAndNeverTruncated(t *testing.T) {
 		Header: []string{"NAME", "REF", "STATUS", "URL"},
 		Rows: [][]string{
 			{"notes", "kxwqnbrmtzvphlgdacfe", "healthy", "https://kxwqnbrmtzvphlgdacfe.sibilla.example"},
-			{"notes", "pmvbcrkztlqshdawgxfe", "coming up", "https://pmvbcrkztlqshdawgxfe.sibilla.example"},
+			{"tasks", "pmvbcrkztlqshdawgxfe", "coming up", "https://pmvbcrkztlqshdawgxfe.sibilla.example"},
 		},
 	}
 	if err := table.WriteTo(NewStream(&out, Env{}, false, false)); err != nil {
@@ -161,7 +161,7 @@ func TestTableColumnsAreTwoSpacesAndNeverTruncated(t *testing.T) {
 	}
 	want := "NAME   REF                   STATUS     URL\n" +
 		"notes  kxwqnbrmtzvphlgdacfe  healthy    https://kxwqnbrmtzvphlgdacfe.sibilla.example\n" +
-		"notes  pmvbcrkztlqshdawgxfe  coming up  https://pmvbcrkztlqshdawgxfe.sibilla.example\n"
+		"tasks  pmvbcrkztlqshdawgxfe  coming up  https://pmvbcrkztlqshdawgxfe.sibilla.example\n"
 	if out.String() != want {
 		t.Fatalf("the table is\n%s\nwant\n%s", out.String(), want)
 	}
@@ -198,8 +198,8 @@ func TestAPaintedCellTakesNoMoreRoomThanItsWord(t *testing.T) {
 func TestAnErrorIsTwoLines(t *testing.T) {
 	var out, errOut bytes.Buffer
 	t2 := New(&out, &errOut, Env{}, false)
-	t2.Error("the project notes (pmvbcrkztlqshdawgxfe) is not ready yet", "run sibilla projects to watch it, or wait a minute and try again")
-	want := "error: the project notes (pmvbcrkztlqshdawgxfe) is not ready yet\n" +
+	t2.Error("the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet", "run sibilla projects to watch it, or wait a minute and try again")
+	want := "error: the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet\n" +
 		"       run sibilla projects to watch it, or wait a minute and try again\n"
 	if errOut.String() != want {
 		t.Fatalf("the error is\n%q\nwant\n%q", errOut.String(), want)

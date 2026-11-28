@@ -157,7 +157,7 @@ The banner and the two prompts go to stderr, and the token is typed without echo
 $ sibilla projects
 NAME   REF                   STATUS     URL
 notes  kxwqnbrmtzvphlgdacfe  healthy    https://kxwqnbrmtzvphlgdacfe.sibilla.example
-notes  pmvbcrkztlqshdawgxfe  coming up  https://pmvbcrkztlqshdawgxfe.sibilla.example
+tasks  pmvbcrkztlqshdawgxfe  coming up  https://pmvbcrkztlqshdawgxfe.sibilla.example
 atlas  rtbqwnkzmvlsxhdaepfc  upgrading  https://rtbqwnkzmvlsxhdaepfc.sibilla.example
 ```
 
@@ -190,7 +190,7 @@ $ sibilla rollback
 
 ```
 $ sibilla deploy dist
-error: the project notes (pmvbcrkztlqshdawgxfe) is not ready yet
+error: the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet
        run sibilla projects to watch it, or wait a minute and try again
 ```
 
@@ -208,14 +208,14 @@ The exit code is 1. Nothing is printed on stdout.
 
 ```
 $ sibilla deploy dist --json
-{"error":{"message":"the project notes (pmvbcrkztlqshdawgxfe) is not ready yet","hint":"run sibilla projects to watch it, or wait a minute and try again"}}
+{"error":{"message":"the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet","hint":"run sibilla projects to watch it, or wait a minute and try again"}}
 ```
 
 On stderr, one document, and the exit code is still 1.
 
 ## Voice
 
-A message says what happened and what to do, in that order, in plain words. It names the project by its name and its ref, spelled out, because a person copies them into another command: `the project notes (pmvbcrkztlqshdawgxfe) is not ready yet`. It never says "oops", never jokes about a failure, never explains what a status code means, and never carries the theme: the mountains are in the colors and the banner, not in a sentence. A success line is one line, an error is two, and a hint points at a command the person can run.
+A message says what happened and what to do, in that order, in plain words. It names the project by its name and its ref, spelled out, because a person copies them into another command: `the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet`. It never says "oops", never jokes about a failure, never explains what a status code means, and never carries the theme: the mountains are in the colors and the banner, not in a sentence. A success line is one line, an error is two, and a hint points at a command the person can run.
 
 ## What Marco decided (2026-11-23)
 

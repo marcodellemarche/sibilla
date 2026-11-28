@@ -206,7 +206,7 @@ func TestLinkFindsTheProjectAndRunsTheOfficialLink(t *testing.T) {
 	h.signIn()
 	server := fakePlatform(t, map[string]string{
 		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"notes","status":"ACTIVE_HEALTHY"},` +
-			`{"ref":"pmvbcrkztlqshdawgxfe","name":"notes","status":"COMING_UP"}]`,
+			`{"ref":"pmvbcrkztlqshdawgxfe","name":"tasks","status":"COMING_UP"}]`,
 	})
 	h.usePlatform(server)
 
@@ -438,7 +438,7 @@ func TestJSONIsOneDocument(t *testing.T) {
 	h.signIn()
 	h.usePlatform(fakePlatform(t, map[string]string{
 		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"notes","status":"ACTIVE_HEALTHY"},` +
-			`{"ref":"pmvbcrkztlqshdawgxfe","name":"notes","status":"COMING_UP"}]`,
+			`{"ref":"pmvbcrkztlqshdawgxfe","name":"tasks","status":"COMING_UP"}]`,
 	}))
 	if code := h.run("projects", "--json"); code != exitOK {
 		t.Fatalf("exit = %d: %s", code, h.stderr())
