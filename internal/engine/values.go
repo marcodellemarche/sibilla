@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 	"text/template"
 
 	"sigs.k8s.io/yaml"
@@ -13,11 +15,60 @@ import (
 //go:embed values-project.yaml.tmpl
 var valuesTemplate string
 
-// AuthSettings are the auth URL settings a project's owner sets: where a
-// sign-in lands by default, and which other origins may finish it.
+// AuthSettings are the auth settings a project's owner sets: where a sign-in
+// lands by default, which other origins may finish it, and the project's mail.
 type AuthSettings struct {
 	SiteURL      string
 	URIAllowList string
+	Mail         MailSettings
+}
+
+// MailSettings is a project's own auth mail. An empty sender, or a mail missing
+// from the maps, is the platform's default.
+type MailSettings struct {
+	SenderEmail string
+	SenderName  string
+	// Subjects maps a mail (magic_link, confirmation, ...) to its subject, and
+	// TemplateDigests to the SHA-256 of its HTML, which names the URL GoTrue
+	// fetches it from.
+	Subjects        map[string]string
+	TemplateDigests map[string]string
+}
+
+// MailTemplatePath is where the platform's internal listener serves one of a
+// project's mail templates. The digest is part of it so a new template is a
+// new URL, and a URL nobody was handed cannot be guessed.
+func MailTemplatePath(ref, kind, digest string) string {
+	return "/mail-templates/" + ref + "/" + kind + "/" + digest
+}
+
+// envVar is one variable of a container's environment.
+type envVar struct {
+	Name  string
+	Value string
+}
+
+// mailEnv is the GoTrue environment of a project's own subjects and templates,
+// sorted by name so the same settings render the same values.
+func (e *Engine) mailEnv(ref string, mail MailSettings) ([]envVar, error) {
+	var env []envVar
+	for kind, subject := range mail.Subjects {
+		if subject != "" {
+			env = append(env, envVar{"GOTRUE_MAILER_SUBJECTS_" + strings.ToUpper(kind), subject})
+		}
+	}
+	for kind, digest := range mail.TemplateDigests {
+		if digest == "" {
+			continue
+		}
+		if e.config.InternalURL == "" {
+			return nil, fmt.Errorf("engine: %s has a %s template and the platform has no internal URL to serve it from", ref, kind)
+		}
+		env = append(env, envVar{"GOTRUE_MAILER_TEMPLATES_" + strings.ToUpper(kind),
+			e.config.InternalURL + MailTemplatePath(ref, kind, digest)})
+	}
+	sort.Slice(env, func(i, j int) bool { return env[i].Name < env[j].Name })
+	return env, nil
 }
 
 // valuesData is what the values template substitutes.
@@ -45,6 +96,9 @@ type valuesData struct {
 	// The two auth URL settings, rendered as YAML strings.
 	SiteURL      string
 	URIAllowList string
+	// MailEnv is the project's own subjects and template URLs, none when its
+	// owner set none.
+	MailEnv []envVar
 	// The Edge Runtime's parts: the image of the runtime itself, the main
 	// service's ConfigMap, the image the sync sidecar runs (the API's own) and
 	// where the sidecar reaches the platform API from inside the cluster.
@@ -107,6 +161,17 @@ func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
 		AuthSecretName:         e.authSecretName(ref),
 		FunctionSecretsName:    SecretsName,
 	}
+	if auth.Mail.SenderEmail != "" {
+		data.SMTPAdminEmail = auth.Mail.SenderEmail
+	}
+	if auth.Mail.SenderName != "" {
+		data.SMTPSender = auth.Mail.SenderName
+	}
+	mailEnv, err := e.mailEnv(ref, auth.Mail)
+	if err != nil {
+		return nil, err
+	}
+	data.MailEnv = mailEnv
 	if data.Backups {
 		command, err := yamlString(ArchiveCommand)
 		if err != nil {
