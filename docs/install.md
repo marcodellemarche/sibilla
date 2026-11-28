@@ -221,7 +221,7 @@ What an upgrade does not do: move k3s, the operator chart, cert-manager, or a pr
 
 Every project's Postgres is backed up continuously to an S3 bucket, encrypted with an OpenPGP public key before it leaves the server (decision 0024). The private key is never on the server: a stolen server cannot read old backups. Any S3-compatible store works.
 
-What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are not backed up (they are on the server's disk). The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept.
+What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they or the backup key change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are not backed up (they are on the server's disk). The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept.
 
 ### Setting it up
 
@@ -252,13 +252,29 @@ sudo ./install.sh --upgrade \
 
 `--backup-prefix` sets where in the bucket this install's backups go, the domain by default, so two installs can share one bucket: a project's backups are under `<prefix>/projects/<ref>/`, the platform's dumps under `<prefix>/platform/dumps/`. The install refuses a credentials file others can read and a private key given as the public one.
 
-Turning backups on is `--upgrade` with these options because it is exactly what an upgrade already does: write the settings, re-render the platform and move every project to it one at a time. Each project restarts its Postgres once (archiving is a setting Postgres reads only at start), so REST answers 503 for the seconds that takes. A later `--upgrade` without the options keeps the backups as they are; running it again with other options (new credentials, another bucket, another key) moves the projects to those.
+Turning backups on is `--upgrade` with these options because it is exactly what an upgrade already does: write the settings, re-render the platform and move every project to it one at a time. Each project restarts its Postgres once (archiving is a setting Postgres reads only at start), so REST answers 503 for the seconds that takes. A later `--upgrade` without the options keeps the backups as they are; running it again with other options (new credentials, another bucket, another key) moves the projects to those. Another key is a section of its own: [Changing the key](#changing-the-key).
 
 ### Is it working
 
-Each project's overview in the console has a Backups card: whether backups work, when the newest WAL segment and the newest base backup reached S3, and the window a restore can reach. The same is `GET /platform/projects/<ref>/backups`. A push that fails for two minutes, a segment waiting five minutes in the spool, a base backup a day late, or a hole in the archive (checked with `wal-g wal-verify` every hour) turns the card red with the reason.
+Each project's overview in the console has a Backups card: whether backups work, when the newest WAL segment and the newest base backup reached S3, the key that base backup is encrypted with (the last 16 digits of its fingerprint, as `gpg --list-keys --keyid-format long` shows it), and the window a restore can reach. The same is `GET /platform/projects/<ref>/backups`. A push that fails for two minutes, a segment waiting five minutes in the spool, a base backup a day late, or a hole in the archive (checked with `wal-g wal-verify` every hour) turns the card red with the reason.
 
 When S3 is away the project keeps working: Postgres hands each segment to a spool on the project's own volume, and the sidecar pushes the backlog as soon as S3 answers again. The spool takes about 16 MiB a minute while the database writes, so an outage of a day on a busy project is a few GB of disk.
+
+### Changing the key
+
+Change the key when the private key is lost or might be in someone else's hands, or when you simply want a new one. Make the new pair on your own computer as above, then run the upgrade with the same four backup options and the new public key:
+
+```sh
+sudo ./install.sh --upgrade \
+  --backup-s3-endpoint https://s3.example.com --backup-s3-bucket <bucket> --backup-s3-region eu-west-1 \
+  --backup-s3-credentials-file /root/s3-credentials --backup-public-key /root/sibilla-backups-public-new.asc
+```
+
+The install compares the fingerprint of the new key with the one the server has. When they differ, it says so, moves the projects to the new settings one at a time (Postgres does not restart for a key change), and then waits, for up to 30 minutes, for every project to take a full base backup and upload a copy of its keys with the new key, and for a dump of the platform database with it. It prints the new base backup of each project and the dump's name, or the projects that did not finish and why; those finish on their own once their backups work, and the Backups card shows when they did. From then on everything the server sends to the bucket is encrypted with the new key, and a restore to any second after the new base backup needs only the new private key. The same key again starts none of this.
+
+The backups from before the change stay in the bucket, encrypted with the old key, until the retention removes them as it removes any old backup (14 days for a project, seven dumps for the platform). They are unreadable without the old private key, so they are a cost in space, not a risk; a restore to a second before the new base backup needs the old private key, and refuses the new one by name. Before you rely on the new private key, test it: restore a project with it (below) to `latest` and look at its rows, then delete the restored project.
+
+The first upgrade to a version that records keys takes one full base backup in every project even with the same key, since the base backups made before carry no key.
 
 ### Restoring a project
 

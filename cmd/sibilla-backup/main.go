@@ -87,6 +87,7 @@ func runSidecar(ctx context.Context) error {
 		Spool:     "/var/lib/postgresql/" + backup.SpoolDir,
 		PGData:    "/var/lib/postgresql/data",
 		CustomDir: "/etc/postgresql-custom",
+		KeyFile:   settings.KeyPath,
 		SecretDirs: map[string]string{
 			backup.BundleJWT:       secrets + backup.BundleJWT,
 			backup.BundleKeys:      secrets + backup.BundleKeys,

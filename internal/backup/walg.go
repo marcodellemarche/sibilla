@@ -92,6 +92,8 @@ type BaseBackup struct {
 	StartLSN    uint64    `json:"start_lsn"`
 	FinishLSN   uint64    `json:"finish_lsn"`
 	Compressed  int64     `json:"compressed_size"`
+	// UserData is what backup-push --add-user-data wrote; see Key.
+	UserData json.RawMessage `json:"user_data,omitempty"`
 }
 
 // Delta says whether the backup is a delta of another one.

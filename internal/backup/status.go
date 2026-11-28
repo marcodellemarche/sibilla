@@ -32,8 +32,12 @@ type Status struct {
 	WAL         WALStatus    `json:"wal"`
 	BaseBackups BackupStatus `json:"base_backups"`
 	Integrity   CheckStatus  `json:"integrity"`
-	Bundle      CheckStatus  `json:"bundle"`
+	Bundle      BundleStatus `json:"bundle"`
 	StartedAt   time.Time    `json:"started_at"`
+	// Key is the fingerprint of the public key the sidecar encrypts with now,
+	// and KeySince when it first saw that key.
+	Key      string     `json:"key,omitempty"`
+	KeySince *time.Time `json:"key_since"`
 }
 
 // The states a Status is in.
@@ -58,9 +62,12 @@ type WALStatus struct {
 
 // BackupStatus is the base backup side.
 type BackupStatus struct {
-	Count     int        `json:"count"`
-	Newest    string     `json:"newest,omitempty"`
-	NewestAt  *time.Time `json:"newest_at"`
+	Count    int        `json:"count"`
+	Newest   string     `json:"newest,omitempty"`
+	NewestAt *time.Time `json:"newest_at"`
+	// NewestKey is the fingerprint of the key the newest base backup is
+	// encrypted with, empty for one made before the sidecar recorded it.
+	NewestKey string     `json:"newest_key,omitempty"`
 	OldestAt  *time.Time `json:"oldest_at"`
 	NextAt    *time.Time `json:"next_at"`
 	LastError string     `json:"last_error,omitempty"`
@@ -71,6 +78,15 @@ type BackupStatus struct {
 type CheckStatus struct {
 	CheckedAt *time.Time `json:"checked_at"`
 	Problem   string     `json:"problem,omitempty"`
+}
+
+// BundleStatus is the copy of the project's keys: the last check, and the name
+// and the key of the last upload.
+type BundleStatus struct {
+	CheckedAt *time.Time `json:"checked_at"`
+	Problem   string     `json:"problem,omitempty"`
+	Uploaded  string     `json:"uploaded,omitempty"`
+	Key       string     `json:"key,omitempty"`
 }
 
 // Evaluate fills State, Problems and the window from the facts, as of now.
@@ -100,6 +116,11 @@ func (s Status) Evaluate(now time.Time) Status {
 	}
 	if s.Integrity.Problem != "" {
 		s.Problems = append(s.Problems, "the archive has a hole: "+s.Integrity.Problem)
+	}
+	if s.Key != "" && s.BaseBackups.NewestAt != nil && s.BaseBackups.NewestKey != s.Key &&
+		s.KeySince != nil && now.Sub(*s.KeySince) >= firstBackupGrace {
+		s.Problems = append(s.Problems, fmt.Sprintf("the newest base backup is not encrypted with the key %s, which the backups use since %s",
+			ShortKey(s.Key), stamp(s.KeySince)))
 	}
 	if s.Bundle.Problem != "" && now.Sub(s.StartedAt) >= firstBackupGrace {
 		s.Problems = append(s.Problems, "the project's keys are not backed up: "+s.Bundle.Problem)

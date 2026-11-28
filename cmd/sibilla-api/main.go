@@ -41,6 +41,10 @@ func main() {
 		adminRestore(os.Args[3:])
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == "admin" && os.Args[2] == "backup-key" {
+		adminBackupKey(os.Args[3:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "functions-sync" {
 		runFunctionsSync(os.Args[2:])
 		return

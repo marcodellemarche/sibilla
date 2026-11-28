@@ -153,6 +153,10 @@ func (r *restorer) run(ctx context.Context, options restoreOptions) error {
 		r.abandon(ref)
 		return fmt.Errorf("refused, nothing was created: %s", plan.Refusal)
 	}
+	if refusal := keyRefusal(plan, options.key); refusal != "" {
+		r.abandon(ref)
+		return fmt.Errorf("refused, nothing was created: %s", refusal)
+	}
 	r.say("  base backup %s, finished at %s", plan.Backup, plan.BackupFinishedAt.Format(time.RFC3339))
 	r.say("  WAL continuous from it to %s (uploaded at %s), checked with wal-g wal-verify", plan.Through, plan.ArchiveTo.Format(time.RFC3339))
 
@@ -288,4 +292,21 @@ func (r *restorer) abandon(ref string) {
 	if err := r.engine.AbandonRestore(ctx, ref); err != nil {
 		r.say("  could not remove the namespace %s: %v", ref, err)
 	}
+}
+
+// keyRefusal says why the private key cannot read the plan's base backup, or ""
+// when it can or the backup does not say which key it is encrypted with.
+func keyRefusal(plan backup.Plan, privateKey []byte) string {
+	if plan.BackupKey == "" {
+		return ""
+	}
+	given, err := backup.Fingerprint(privateKey)
+	if err != nil {
+		return err.Error()
+	}
+	if given == plan.BackupKey {
+		return ""
+	}
+	return fmt.Sprintf("the base backup %s is encrypted with the key %s, and the private key given is %s",
+		plan.Backup, backup.ShortKey(plan.BackupKey), backup.ShortKey(given))
 }

@@ -500,6 +500,34 @@ printf '%s\n' "$again" | tee -a "$state_log"
 printf '%s\n' "$again" | grep -q 'already at' ||
 	die "the same bundle again did not say the server is already at this version"
 
+# A new backup key: every project and the platform database get a backup with
+# it, and the same key once more starts none of that.
+note "the same bundle with a new backup key"
+dev_backup_keys "$work/backup-b" || die "cannot make the second backup key pair (gpg)"
+in_box sh -c 'cat >/root/backup-public.asc' <"$work/backup-b/public-key.asc" || die "cannot copy the new public key into the box"
+started=$SECONDS
+rekeyed=$(install_bundle "$new_bundle" --upgrade-with-backups 2>&1) || {
+	printf '%s\n' "$rekeyed" | tee -a "$state_log"
+	die "the upgrade with a new backup key failed"
+}
+printf '%s\n' "$rekeyed" | tee -a "$state_log"
+note "the key change took $((SECONDS - started))s"
+printf '%s\n' "$rekeyed" | grep -q 'the backup key changed from' || die "the upgrade did not say the backup key changed"
+for ref in $(box_kubectl get namespaces -l sibilla.dev/project=true -o jsonpath='{.items[*].metadata.name}'); do
+	printf '%s\n' "$rekeyed" | grep -qE "^  $ref: base backup base_[0-9A-F]{24}, keys " ||
+		die "the upgrade printed no new base backup for $ref"
+done
+printf '%s\n' "$rekeyed" | grep -qE '^  platform database: .*/platform/dumps/platform-' ||
+	die "the upgrade printed no platform dump with the new key"
+printf '%s\n' "$rekeyed" | grep -q 'every project and the platform database have a backup with it' ||
+	die "the summary does not say every backup is on the new key"
+same_key=$(install_bundle "$new_bundle" --upgrade-with-backups 2>&1) || {
+	printf '%s\n' "$same_key" | tee -a "$state_log"
+	die "the upgrade with the same backup key failed"
+}
+printf '%s\n' "$same_key" | tee -a "$state_log"
+! printf '%s\n' "$same_key" | grep -qE 'backup key (changed|:)' || die "the same backup key again started new backups"
+
 # The old bundle again: refused, and nothing changes.
 note "the old bundle again"
 set +e

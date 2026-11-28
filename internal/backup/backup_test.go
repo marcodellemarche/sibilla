@@ -2,6 +2,8 @@ package backup
 
 import (
 	"bytes"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -160,11 +162,22 @@ func TestDumpRetention(t *testing.T) {
 
 func TestSchedule(t *testing.T) {
 	now := at("2026-11-28T12:00:00Z")
-	if next := NextBackup(nil, now); !next.Equal(now) {
-		t.Fatalf("no backup is due now, got %s", next)
+	if next, full := NextBackup(nil, "", now); !next.Equal(now) || !full {
+		t.Fatalf("no backup is a full one due now, got %s, full %v", next, full)
 	}
-	if next := NextBackup(backups, now); !next.Equal(at("2026-11-29T10:00:00Z")) {
-		t.Fatalf("next %s", next)
+	if next, full := NextBackup(backups, "", now); !next.Equal(at("2026-11-29T10:00:00Z")) || full {
+		t.Fatalf("next %s, full %v", next, full)
+	}
+	keyed := append([]BaseBackup(nil), backups...)
+	keyed[1].UserData = json.RawMessage(UserData("AAAA"))
+	if next, full := NextBackup(keyed, "AAAA", now); !next.Equal(at("2026-11-29T10:00:00Z")) || full {
+		t.Fatalf("same key: next %s, full %v", next, full)
+	}
+	if next, full := NextBackup(keyed, "BBBB", now); !next.Equal(now) || !full {
+		t.Fatalf("a new key is a full backup now, got %s, full %v", next, full)
+	}
+	if next, full := NextBackup(backups, "BBBB", now); !next.Equal(now) || !full {
+		t.Fatalf("a newest backup with no recorded key is a full backup now, got %s, full %v", next, full)
 	}
 	if cutoff := RetentionCutoff(now); !cutoff.Equal(at("2026-11-14T12:00:00Z")) {
 		t.Fatalf("cutoff %s", cutoff)
@@ -182,7 +195,7 @@ func TestEvaluate(t *testing.T) {
 		StartedAt:   at("2026-11-27T00:00:00Z"),
 		WAL:         WALStatus{LastPushed: "000000010000000000000008", ClosedAt: timePointer("2026-11-28T11:59:30Z")},
 		BaseBackups: BackupStatus{Count: 2, NewestAt: timePointer("2026-11-28T03:00:00Z"), OldestAt: timePointer("2026-11-20T03:00:00Z")},
-		Bundle:      CheckStatus{CheckedAt: timePointer("2026-11-28T11:59:00Z")},
+		Bundle:      BundleStatus{CheckedAt: timePointer("2026-11-28T11:59:00Z")},
 	}
 	if got := healthy.Evaluate(now); got.State != StateOK || !got.WindowTo.Equal(at("2026-11-28T11:59:30Z")) {
 		t.Fatalf("healthy: %+v", got)
@@ -218,6 +231,21 @@ func TestEvaluate(t *testing.T) {
 	fresh := Status{StartedAt: at("2026-11-28T11:55:00Z")}
 	if got := fresh.Evaluate(now); got.State != StateStarting {
 		t.Fatalf("fresh: %+v", got)
+	}
+
+	rekeyed := healthy
+	rekeyed.Key, rekeyed.BaseBackups.NewestKey = "00000000000000000000000011112222BBBBCCCC", "AAAA"
+	rekeyed.KeySince = timePointer("2026-11-28T11:50:00Z")
+	if got := rekeyed.Evaluate(now); got.State != StateOK {
+		t.Fatalf("a key seen ten minutes ago is not yet a failure: %+v", got)
+	}
+	rekeyed.KeySince = timePointer("2026-11-28T11:00:00Z")
+	if got := rekeyed.Evaluate(now); got.State != StateFailing || !strings.Contains(got.Problems[0], "not encrypted with the key 11112222BBBBCCCC") {
+		t.Fatalf("a key an hour old with no base backup: %+v", got)
+	}
+	rekeyed.BaseBackups.NewestKey = rekeyed.Key
+	if got := rekeyed.Evaluate(now); got.State != StateOK {
+		t.Fatalf("a base backup with the new key: %+v", got)
 	}
 
 	idle := healthy
@@ -281,5 +309,51 @@ func TestDumpEncryptionGivesBackTheSameBytes(t *testing.T) {
 	}
 	if err := CheckPrivateKey(public.Bytes()); err == nil {
 		t.Fatal("a public key passed as a private one")
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	entity, err := openpgp.NewEntity("Sibilla test", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armored := func(write func(io.Writer) error) []byte {
+		var out bytes.Buffer
+		w, err := armor.Encode(&out, openpgp.PublicKeyType, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := write(w); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	public := armored(entity.Serialize)
+	private := armored(func(w io.Writer) error { return entity.SerializePrivate(w, nil) })
+	want := strings.ToUpper(hex.EncodeToString(entity.PrimaryKey.Fingerprint))
+	for name, key := range map[string][]byte{"public": public, "private": private} {
+		got, err := Fingerprint(key)
+		if err != nil || got != want {
+			t.Fatalf("%s: %q, %v; want %q", name, got, err, want)
+		}
+	}
+	if _, err := Fingerprint([]byte("not a key")); err == nil {
+		t.Fatal("a non-key has a fingerprint")
+	}
+	if got := ShortKey(want); got != want[24:] {
+		t.Fatalf("short %q", got)
+	}
+}
+
+func TestBackupKey(t *testing.T) {
+	var listed []BaseBackup
+	if err := json.Unmarshal([]byte(`[{"backup_name":"a"},{"backup_name":"b","user_data":{"key":"ABCD"}},{"backup_name":"c","user_data":"other"}]`), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if listed[0].Key() != "" || listed[1].Key() != "ABCD" || listed[2].Key() != "" {
+		t.Fatalf("keys %q %q %q", listed[0].Key(), listed[1].Key(), listed[2].Key())
 	}
 }
