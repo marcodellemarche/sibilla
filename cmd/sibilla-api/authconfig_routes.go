@@ -290,6 +290,11 @@ func (r *reconciler) applySettings(ctx context.Context, project store.Project) b
 		}
 	}
 	if platformApplied < platformRevision {
+		// The next project moves only once this one serves again, so an upgrade
+		// that restarts every Postgres restarts them one at a time.
+		if !r.waitServing(ctx, project.Ref) && ctx.Err() != nil {
+			return false
+		}
 		if err := r.backend.MarkPlatformApplied(ctx, project.Ref, platformRevision); err != nil {
 			r.logger.Printf("reconciler: mark the platform of %s applied: %v", project.Ref, err)
 			return false

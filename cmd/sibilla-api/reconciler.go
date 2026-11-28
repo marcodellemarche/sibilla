@@ -12,6 +12,10 @@ import (
 	"sibilla/internal/store"
 )
 
+// servingPoll is how often a moved project is asked whether it serves. The
+// tests shorten it.
+var servingPoll = 5 * time.Second
+
 // reconciler creates the projects in `creating` and deletes the ones in
 // `deleting`. It keeps no state: a restart resumes from the store.
 type reconciler struct {
@@ -26,7 +30,12 @@ type reconciler struct {
 	// deleteTimeout bounds one Delete, so a namespace that will not go does not
 	// stall the loop forever.
 	deleteTimeout time.Duration
-	now           func() time.Time
+	// A moved project serves on servingSteady checks in a row: pods that lost
+	// their Postgres can look ready for a few seconds before they fail.
+	servingPoll    time.Duration
+	servingSteady  int
+	servingTimeout time.Duration
+	now            func() time.Time
 
 	// inFlight holds the refs a goroutine is working on, so a project is never
 	// created or deleted twice at once.
@@ -46,6 +55,9 @@ func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler
 		interval:       5 * time.Second,
 		createDeadline: 15 * time.Minute,
 		deleteTimeout:  10 * time.Minute,
+		servingPoll:    servingPoll,
+		servingSteady:  3,
+		servingTimeout: 5 * time.Minute,
 		now:            time.Now,
 		inFlight:       map[string]bool{},
 	}
@@ -354,5 +366,39 @@ func (r *reconciler) markFailed(ctx context.Context, project store.Project, reas
 func (r *reconciler) setStatus(ctx context.Context, project store.Project, status store.ProjectStatus, reason string) {
 	if _, err := r.backend.SetProjectStatusWithReason(ctx, store.SystemActor, project.Ref, status, reason); err != nil {
 		r.logger.Printf("reconciler: move %s to %s: %v", project.Ref, status, err)
+	}
+}
+
+// waitServing waits for a moved project to serve again. One that does not is
+// logged and counted as moved, so the next one goes on and install.sh names it.
+func (r *reconciler) waitServing(ctx context.Context, ref string) bool {
+	started := r.now()
+	deadline := started.Add(r.servingTimeout)
+	steady := 0
+	reason := ""
+	for {
+		serving, why, err := r.engine.Serving(ctx, ref)
+		switch {
+		case err != nil:
+			steady, reason = 0, err.Error()
+		case serving:
+			steady++
+		default:
+			steady, reason = 0, why
+		}
+		if steady >= r.servingSteady {
+			r.logger.Printf("reconciler: %s serves on this platform, %s after its move", ref, r.now().Sub(started).Round(time.Second))
+			return true
+		}
+		if !r.now().Before(deadline) {
+			r.logger.Printf("reconciler: %s does not serve %s after its move (%s): moving on to the next project",
+				ref, r.servingTimeout, reason)
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(r.servingPoll):
+		}
 	}
 }

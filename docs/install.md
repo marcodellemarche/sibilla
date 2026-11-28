@@ -199,13 +199,19 @@ What it does, in this order, and nothing before the checks:
 5. Dumps the platform database to `/var/lib/sibilla/backups/`, gzipped, in a directory only root may enter, and checks the dump is whole. The last five are kept. This is the way back if a migration ever breaks the rule that it leaves the version before it working.
 6. Keeps the manifests the server runs in `/var/lib/sibilla/manifests.previous`, which is what going back applies. Each upgrade keeps its own; a run that finishes a cut one keeps the first run's.
 7. Imports the new images, applies the HTTPS manifests and the platform's, and waits for the API, the console, the sites server and the router.
-8. Rewrites the version and the date in the install record, and waits for the projects to move to the new platform, one at a time.
+8. Rewrites the version and the date in the install record, and waits for the projects to move to the new platform, one at a time, for as long as one more moves every ten minutes. Then it checks that every project's pods are ready.
 
-The API's Deployment is `Recreate`, not rolled: two APIs at once are two reconcilers, and both would run Helm on the same project. The API and the console are away for the seconds that takes; the projects, their databases and their sites are not. Each project's Edge Runtime restarts once, because the image of its sidecar is the API's, and nothing else of a project restarts unless its values changed. Open connections through the 5432 router are cut when its pod is replaced. The sites server finishes the requests it has before it stops, but a bundle built before `install.sh --upgrade` existed has no such pause, so the first upgrade from one of those can drop a site request or two while its pod is replaced (one in seventy in `make upgrade-test`).
+The API's Deployment is `Recreate`, not rolled: two APIs at once are two reconcilers, and both would run Helm on the same project. The API and the console are away for the seconds that takes; the projects, their databases and their sites are not. What restarts inside a project depends on what changed, since the two images of ours a project runs are tagged by their content, not by the version:
+
+- The API's code changed: each project's Edge Runtime rolls once, without a gap, because its sidecar runs the API image.
+- The backup code, WAL-G or the backup image's base changed, or backups were turned on: each project's Postgres restarts once, and the project's REST API and Realtime are away for the minute or so that takes. The projects go one at a time, and the next one starts only when the one before serves again (its pods ready and its REST API answering), or after five minutes.
+- Neither: no project's pod restarts.
+
+Nothing else of a project restarts unless its values changed. Open connections through the 5432 router are cut when its pod is replaced. The sites server finishes the requests it has before it stops, but a bundle built before `install.sh --upgrade` existed has no such pause, so the first upgrade from one of those can drop a site request or two while its pod is replaced (one in seventy in `make upgrade-test`).
 
 When the new platform does not come up, the kept manifests are applied again, which puts the platform back on the bundle it ran just before, and the command fails saying what was put back, where the dump is and how to see why. The schema does not go back: a migration has to leave the previous version working, add in one release and remove in a later one.
 
-The last lines say the two versions, how many projects moved, and the ones left with what to look at. A project left is a warning, not a failure: the platform tries it again every five minutes.
+The last lines say the two versions, how many projects moved, the ones left and the ones not serving, with what to look at. A project left or not serving is a warning, not a failure: the platform tries a project left again every five minutes.
 
 An upgrade cut half way, by a lost connection or a reboot, is finished by running it again with the same bundle. It picks up where it stopped: the mark the first run left names its dump, and that run's dump and kept manifests are the ones it keeps pointing at.
 

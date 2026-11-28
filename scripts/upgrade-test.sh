@@ -158,11 +158,13 @@ bundle_version() {
 # repacked_bundle <archive> <version> [broken]: a copy of a bundle under another
 # version and a date of its own, as sibilla-<version>-<arch>.tar.gz with its
 # top folder. The images are the same ones retagged, so the install finds the
-# tags bundle.env names, and the archive's sums are written again. With broken,
+# tags bundle.env names, and the archive's sums are written again. The two that
+# are tagged by their content keep their tags, as a real build of the same
+# files does. With broken,
 # the API image is one that exits at start, so the new platform never comes up
 # and the upgrade has to put the old one back.
 repacked_bundle() {
-	local archive=$1 version=$2 broken=${3:-} dir name root from copy sum file image
+	local archive=$1 version=$2 broken=${3:-} dir name root from copy sum file image api_content backup
 	name="sibilla-$version-$(host_arch)"
 	copy="$work/$name.tar.gz"
 	dir="$work/repack"
@@ -175,13 +177,17 @@ repacked_bundle() {
 	root="$dir/$name"
 	from=$(sed -n 's/^SIBILLA_BUNDLE_VERSION=//p' "$root/bundle.env")
 	[ -n "$from" ] || die "cannot read the version of $archive"
+	api_content=$(sed -n 's/^SIBILLA_BUNDLE_API_CONTENT_TAG=//p' "$root/bundle.env")
+	backup=$(sed -n 's/^SIBILLA_BUNDLE_BACKUP_TAG=//p' "$root/bundle.env")
+	[ -n "$api_content" ] && [ -n "$backup" ] || die "$archive names no content tags in its bundle.env"
 	# A date of its own: the same one would make it the bundle the server
 	# already runs, which the upgrade rightly says there is nothing to do about.
 	sed -i "s|^SIBILLA_BUNDLE_VERSION=.*|SIBILLA_BUNDLE_VERSION=$version|" "$root/bundle.env"
 	sed -i "s|^SIBILLA_BUNDLE_BUILT=.*|SIBILLA_BUNDLE_BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)|" "$root/bundle.env"
 	docker load -i "$root/images.tar" >/dev/null || die "cannot load the images of $archive"
-	# All four images under the new version: the install asks for every one.
-	for image in api router console backup; do
+	# The three images tagged by version under the new one: the install asks for
+	# every one.
+	for image in api router console; do
 		docker tag "sibilla.local/sibilla-$image:$from" "sibilla.local/sibilla-$image:$version" ||
 			die "$archive carries no sibilla.local/sibilla-$image:$from"
 	done
@@ -193,11 +199,12 @@ repacked_bundle() {
 			>"$dir/build/Dockerfile"
 		docker build -q -t "sibilla.local/sibilla-api:$version" "$dir/build" >/dev/null || die "cannot build the broken API image"
 	fi
-	docker save -o "$root/images.tar" "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-router:$version" \
-		"sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-backup:$version" ||
+	docker save -o "$root/images.tar" "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-api:$api_content" \
+		"sibilla.local/sibilla-router:$version" "sibilla.local/sibilla-console:$version" \
+		"sibilla.local/sibilla-backup:$backup" ||
 		die "cannot save the images of $name"
 	docker rmi "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-router:$version" \
-		"sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-backup:$version" >/dev/null 2>&1 || true
+		"sibilla.local/sibilla-console:$version" >/dev/null 2>&1 || true
 	# The archive's own sums have to match again, or the install refuses it for
 	# the wrong reason: both files this changed are in them.
 	for file in images.tar bundle.env; do
@@ -256,10 +263,26 @@ upgrade_step() {
 	(cd "$here/e2e" && SIBILLA_E2E_TARGET=vm node upgrade.ts "$1")
 }
 
-# record_request_failures reads the loop's log and answers the two counts the
-# report needs.
+# count_failures reads a loop's log, the first upgrade's by default, and answers
+# the two counts the report needs.
 count_failures() {
-	awk '/ site /{ site++ } / rest /{ rest++ } END { printf "%d %d\n", site + 0, rest + 0 }' "$requests"
+	awk '/ site /{ site++ } / rest /{ rest++ } END { printf "%d %d\n", site + 0, rest + 0 }' "${1:-$requests}"
+}
+
+# start_loop <log>: asks the site and the REST API every second into <log>
+# until stop_loop, so a request that failed is one the upgrade caused.
+start_loop() {
+	setsid env UPGRADE_LOOP_SECONDS="${UPGRADE_LOOP_SECONDS:-900}" UPGRADE_REQUESTS_LOG="$1" bash -c \
+		"cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts loop" >"$work/loop.log" 2>&1 &
+	loop_pid=$!
+	background+=("$loop_pid")
+	sleep 2
+}
+
+stop_loop() {
+	kill "$loop_pid" 2>/dev/null || true
+	wait "$loop_pid" 2>/dev/null || true
+	grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
 }
 
 # The release step: a release of this tree under a version no real release
@@ -387,6 +410,8 @@ mkdir -p "$work"
 
 the_box_is_not_up
 require_room "the upgrade test"
+note "the content tags of the images a project's pods run"
+"$here/scripts/image-tag-test.sh" | tee -a "$state_log" || die "the content tags do not follow the binaries"
 note "the bundle of $old_commit and the bundle of this tree"
 old_bundle=$(bundle_of "$old_commit" "$old_tree")
 require_room "this tree's bundle"
@@ -408,6 +433,9 @@ make -C "$here" --no-print-directory box-install BOX_BUNDLE="$old_bundle" >>"$wo
 
 note "a project with everything a project has"
 make -C "$here" --no-print-directory e2e-deps >/dev/null || die "cannot install the suite's dependencies"
+# The driver links the project with this tree's sibilla CLI, which a fresh
+# clone has not built yet.
+make -C "$here" --no-print-directory cli >/dev/null || die "cannot build the sibilla CLI"
 upgrade_step before | tee -a "$state_log"
 upgrade_step uidBefore | tee -a "$state_log"
 note "a local S3 server in the box, for the backups the upgrade turns on"
@@ -416,11 +444,7 @@ box_backups_ready
 # The loop runs from the first second of the upgrade to the last, so a request
 # that failed is one the upgrade caused.
 note "asking the site and the REST API every second while the upgrade runs"
-setsid env UPGRADE_LOOP_SECONDS="${UPGRADE_LOOP_SECONDS:-900}" bash -c \
-	"cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts loop" >"$work/loop.log" 2>&1 &
-loop_pid=$!
-background+=("$loop_pid")
-sleep 2
+start_loop "$requests"
 
 require_floor "before the upgrade"
 note "the upgrade to $(basename "$new_bundle")"
@@ -433,14 +457,16 @@ install_bundle "$new_bundle" --upgrade-with-backups 2>&1 | tee -a "$state_log" |
 	die "the upgrade failed: see $state_log"
 note "the upgrade took $((SECONDS - started))s"
 
-kill "$loop_pid" 2>/dev/null || true
-wait "$loop_pid" 2>/dev/null || true
-grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
+stop_loop
 
 note "everything the project had before the upgrade"
 # The project's Postgres restarted for its backups: once they work, it is up.
 note "the project's backups work"
 upgrade_step backups | tee -a "$state_log"
+# Both projects' Postgres pods restarted for their backups, and the second only
+# once the first served again.
+note "the two projects' Postgres pods restarted one at a time"
+upgrade_step oneAtATime | tee -a "$state_log"
 UPGRADE_EXPECT_VERSION=$new_version UPGRADE_BACKUPS_TURNED_ON=1 upgrade_step after | tee -a "$state_log"
 # From here on the project's Postgres is the one with its backups.
 upgrade_step uidBefore | tee -a "$state_log"
@@ -529,12 +555,22 @@ expect_refused "a file:// release signed by another key" "the signature check fa
 	file:///root/release-files "$release_version"
 expect_refused "a file:// release without a version" "name the version" file:///root/release-files
 
-note "sudo sibilla-upgrade $release_version"
+# The release holds the same images as the bundle the box runs: the backup
+# image keeps its tag, so the project's Postgres pod stays and REST never stops.
+note "sudo sibilla-upgrade $release_version, with REST asked every second"
+upgrade_step uidBefore | tee -a "$state_log"
+release_requests="$work/release-requests.log"
+start_loop "$release_requests"
 started=$SECONDS
 box_upgrade "$release_base/good" "$release_version" 2>&1 | tee -a "$state_log" ||
 	die "sibilla-upgrade $release_version failed: see $state_log"
 note "sibilla-upgrade took $((SECONDS - started))s"
 upgrade_step healthy | tee -a "$state_log"
+stop_loop
+read -r release_site_failures release_rest_failures <<<"$(count_failures "$release_requests")"
+note "$(wc -l <"$release_requests") requests, $release_site_failures failed on the site, $release_rest_failures on REST"
+[ "$release_rest_failures" -eq 0 ] ||
+	die "$release_rest_failures requests to REST failed during an upgrade that changed no project's pods: see $release_requests"
 UPGRADE_EXPECT_VERSION=$release_version upgrade_step after | tee -a "$state_log"
 in_box test ! -e "/var/lib/sibilla/releases/$release_version/$(basename "$release_tarball")" ||
 	die "the tarball was left in /var/lib/sibilla/releases after the upgrade"
@@ -549,3 +585,5 @@ printf '\nupgrade-test: all of it passed\n'
 printf '  the site and the REST API: %s requests, %s failed on the site, %s on REST\n' \
 	"$requests_seen" "$site_failures" "$rest_failures"
 printf '  sibilla-upgrade %s from a signed release, and its six refusals\n' "$release_version"
+printf '  the same images as %s: %s failed on the site, %s on REST, and the Postgres pod is the same one\n' \
+	"$release_version" "$release_site_failures" "$release_rest_failures"

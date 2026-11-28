@@ -123,6 +123,11 @@ type fakeEngine struct {
 	applying   int
 	// calls is the order the ConfigMap write and the settings upgrade came in.
 	calls []string
+	// notServingFor is how many Serving checks a ref fails before it serves,
+	// -1 for never; moves is every upgrade and every first serving answer, in
+	// order, as "apply <ref>" and "serves <ref>".
+	notServingFor map[string]int
+	moves         []string
 
 	// The custom domains side: whether the install has an issuer, the
 	// Ingresses the last sync left, the states a test sets and the errors it
@@ -138,15 +143,16 @@ type fakeEngine struct {
 func newFakeEngine() *fakeEngine {
 	kid, ecPublic := testPublicJWK()
 	return &fakeEngine{
-		statuses:     map[string]engine.Status{},
-		createErrors: map[string]error{},
-		statusErrors: map[string]error{},
-		deleteErrors: map[string]error{},
-		createBlock:  map[string]chan struct{}{},
-		secrets:      map[string]engine.Secret{},
-		domains:      map[string]string{},
-		domainStates: map[string]engine.DomainState{},
-		queryRows:    map[string]fakeRow{},
+		statuses:      map[string]engine.Status{},
+		notServingFor: map[string]int{},
+		createErrors:  map[string]error{},
+		statusErrors:  map[string]error{},
+		deleteErrors:  map[string]error{},
+		createBlock:   map[string]chan struct{}{},
+		secrets:       map[string]engine.Secret{},
+		domains:       map[string]string{},
+		domainStates:  map[string]engine.DomainState{},
+		queryRows:     map[string]fakeRow{},
 		loginRole: engine.LoginRole{
 			Role:     "cli_login_test",
 			Password: "login-role-password",
@@ -207,6 +213,34 @@ func (f *fakeEngine) Status(ctx context.Context, ref string) (engine.Status, err
 		return engine.Status{State: engine.StateCreating, Reason: "waiting"}, nil
 	}
 	return status, nil
+}
+
+func (f *fakeEngine) Serving(ctx context.Context, ref string) (bool, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch left := f.notServingFor[ref]; {
+	case left < 0:
+		return false, "postgres-0 is not ready", nil
+	case left > 0:
+		f.notServingFor[ref] = left - 1
+		return false, "postgres-0 is not ready", nil
+	}
+	if len(f.moves) == 0 || f.moves[len(f.moves)-1] != "serves "+ref {
+		f.moves = append(f.moves, "serves "+ref)
+	}
+	return true, "serving", nil
+}
+
+func (f *fakeEngine) setNotServingFor(ref string, checks int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notServingFor[ref] = checks
+}
+
+func (f *fakeEngine) moveLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.moves...)
 }
 
 func (f *fakeEngine) Keys(ctx context.Context, ref string) (engine.Keys, error) {
@@ -507,6 +541,7 @@ func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, auth engine.
 	f.mu.Lock()
 	f.authApplied = append(f.authApplied, authApplied{ref: ref, auth: auth})
 	f.calls = append(f.calls, "settings")
+	f.moves = append(f.moves, "apply "+ref)
 	f.applying++
 	err := f.authApplyError
 	onApply := f.onApply

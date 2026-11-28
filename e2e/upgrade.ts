@@ -33,7 +33,7 @@ import { cli, officialCLIPath } from './src/cli.ts'
 // upgrade asks about what the one before it made.
 const keptFile = join(repoRoot, '.cache', 'upgrade-test', 'kept.json')
 // Where the request loop writes what it saw, one line per second.
-const loopFile = join(repoRoot, '.cache', 'upgrade-test', 'requests.log')
+const loopFile = process.env.UPGRADE_REQUESTS_LOG ?? join(repoRoot, '.cache', 'upgrade-test', 'requests.log')
 
 const keysFile = join(repoRoot, '.cache', 'upgrade-test', 'keys.json')
 
@@ -116,6 +116,7 @@ async function before(): Promise<void> {
 
 	const siteMarker = `site from before the upgrade ${Date.now()}`
 	const siteDeploy = await deploySite(keys, siteMarker)
+	const second = await createProject(`upgrade-second-${Date.now()}`)
 
 	save({
 		keys,
@@ -127,8 +128,10 @@ async function before(): Promise<void> {
 		fileBody,
 		siteMarker,
 		siteDeploy,
+		secondRef: second.projectRef,
 	})
 	note('the project has a migration, a row, a user, a file, a function with a secret and a site')
+	note(`a second project, ${second.projectRef}, has nothing in it`)
 }
 
 // --- after the upgrade -------------------------------------------------------------
@@ -296,6 +299,25 @@ async function backups(): Promise<void> {
 	throw new Error(`the project's backups did not work within 10 minutes: ${last}`)
 }
 
+// oneAtATime says the two projects' Postgres pods restarted one after the
+// other: the second one started only once the first was ready again, which is
+// what an upgrade that changes a project's database pod promises.
+function oneAtATime(): void {
+	const { keys, secondRef } = kept()
+	const pods = [keys.projectRef, secondRef].map((ref) => {
+		const [started, ready] = kubectl(['get', 'pod', '-n', ref, `${ref}-supabase-project-postgres-0`, '-o',
+			'jsonpath={.metadata.creationTimestamp} {.status.conditions[?(@.type=="Ready")].lastTransitionTime}']).split(' ')
+		note(`${ref}: Postgres started at ${started}, ready at ${ready}`)
+		return { ref, started: Date.parse(started ?? ''), ready: Date.parse(ready ?? '') }
+	}).sort((a, b) => a.started - b.started)
+	const [first, next] = pods
+	assert.ok(first !== undefined && next !== undefined)
+	assert.ok(!Number.isNaN(first.ready) && !Number.isNaN(next.started), 'a Postgres pod has no start or ready time')
+	assert.ok(next.started >= first.ready,
+		`${next.ref}'s Postgres started before ${first.ref}'s was ready again: both restarted at once`)
+	note(`the two Postgres pods restarted one at a time, ${Math.round((next.started - first.ready) / 1000)}s apart`)
+}
+
 // kubectl runs one read against the box and answers what it printed.
 function kubectl(args: string[]): string {
 	const result = spawnSync('kubectl', args, { encoding: 'utf8', env: { ...process.env, KUBECONFIG: target.kubeconfigPath() } })
@@ -436,6 +458,7 @@ const steps: Record<string, () => Promise<void> | void> = {
 	after,
 	uidBefore,
 	backups,
+	oneAtATime,
 	loop: () => loop(Number(process.env.UPGRADE_LOOP_SECONDS ?? 600)),
 	// The platform answers again, and the project with it: what a failed upgrade
 	// has to leave behind is a server that works, not one that is starting.

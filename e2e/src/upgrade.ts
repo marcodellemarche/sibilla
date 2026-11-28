@@ -27,6 +27,9 @@ export type Kept = {
 	fileBody: string
 	siteMarker: string
 	siteDeploy: number
+	// A second project with nothing in it, so an upgrade has two Postgres pods
+	// to restart and the test can see them go one at a time.
+	secondRef: string
 }
 
 const target = new VmTarget()

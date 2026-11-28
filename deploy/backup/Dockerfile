@@ -23,12 +23,17 @@ RUN set -eu; \
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOARCH=$TARGETARCH go build -C cmd/sibilla-backup -trimpath -o /out/sibilla-backup .
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOARCH=$TARGETARCH go build -C cmd/sibilla-backup -trimpath -buildvcs=false -ldflags=-buildid= -o /out/sibilla-backup .
 
-FROM ${SIBILLA_BACKUP_RUNTIME_IMAGE}
+# What the image adds to its base: scripts/image-tag.sh digests it into the
+# image's tag, so the same files never restart a project's Postgres.
+FROM scratch AS content
 # WAL-G looks its user up, and the sidecar runs as the stock image's postgres.
 COPY deploy/backup/passwd /etc/passwd
 COPY --from=build /out-wal-g /usr/local/bin/wal-g
 COPY --from=build /out/sibilla-backup /usr/local/bin/sibilla-backup
+
+FROM ${SIBILLA_BACKUP_RUNTIME_IMAGE}
+COPY --from=content / /
 USER 100:101
 ENTRYPOINT ["/usr/local/bin/sibilla-backup"]

@@ -8,6 +8,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
 # the versions file is part of the repository
 source "$here/deploy/versions.env"
+# shellcheck disable=SC1091
+# image_build_args and content_tag
+source "$here/scripts/image-tag.sh"
 
 cache="$here/.cache/dist"
 downloads="$cache/downloads"
@@ -69,33 +72,33 @@ build_image() {
 	local dockerfile=$1 tag=$2
 	shift 2
 	note "building $tag"
-	docker build -q -f "$dockerfile" \
-		--platform linux/"$arch" \
-		--build-arg TARGETARCH="$arch" \
-		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
-		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
-		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
-		--build-arg SIBILLA_BACKUP_RUNTIME_IMAGE="$SIBILLA_BACKUP_RUNTIME_IMAGE" \
-		--build-arg WALG_VERSION="$WALG_VERSION" \
-		--build-arg WALG_SHA256_AMD64="$WALG_SHA256_AMD64" \
-		--build-arg WALG_SHA256_ARM64="$WALG_SHA256_ARM64" \
+	image_build_args "$arch"
+	# shellcheck disable=SC2154 # image_build_args sets the array
+	docker build -q -f "$dockerfile" "${image_build_args[@]}" \
 		"$@" -t "$tag" "$here" >/dev/null || die "cannot build $tag"
 }
 
 printf 'building the %s bundle for %s\n' "$version" "$arch"
 
+# The two images a project's pods run are tagged by what they hold, not by the
+# version: a new version of the same files leaves every project's pods alone.
+note "digesting what the API and the backup images hold"
+api_content_tag=$(content_tag "$here" "$here/deploy/api/Dockerfile" "$arch") || die "cannot digest the API image"
+backup_tag=$(content_tag "$here" "$here/deploy/backup/Dockerfile" "$arch") || die "cannot digest the backup image"
 api_image="sibilla.local/sibilla-api:$version"
+functions_sync_image="sibilla.local/sibilla-api:$api_content_tag"
 router_image="sibilla.local/sibilla-router:$version"
 console_image="sibilla.local/sibilla-console:$version"
-backup_image="sibilla.local/sibilla-backup:$version"
+backup_image="sibilla.local/sibilla-backup:$backup_tag"
 build_image "$here/deploy/api/Dockerfile" "$api_image"
+docker tag "$api_image" "$functions_sync_image" || die "cannot tag $functions_sync_image"
 build_image "$here/deploy/router/Dockerfile" "$router_image"
 # The console serves the CLI binaries on /cli/, so its image carries the version.
 build_image "$here/deploy/console/Dockerfile" "$console_image" --build-arg SIBILLA_VERSION="$version"
 build_image "$here/deploy/backup/Dockerfile" "$backup_image"
 
 note "saving the four images"
-docker save -o "$cache/images-$arch.tar" "$api_image" "$router_image" "$console_image" "$backup_image" ||
+docker save -o "$cache/images-$arch.tar" "$api_image" "$functions_sync_image" "$router_image" "$console_image" "$backup_image" ||
 	die "cannot save the images"
 
 fetch "https://github.com/k3s-io/k3s/releases/download/$(printf '%s' "$K3S_VERSION" | sed 's/+/%2B/')/$k3s_asset" \
@@ -136,6 +139,9 @@ cat >"$work/bundle.env" <<EOF
 # Written by make dist: what this bundle holds.
 SIBILLA_BUNDLE_VERSION=$version
 SIBILLA_BUNDLE_ARCH=$arch
+# The tags of the two images a project's pods run, which follow their content.
+SIBILLA_BUNDLE_API_CONTENT_TAG=$api_content_tag
+SIBILLA_BUNDLE_BACKUP_TAG=$backup_tag
 # The commit's own date, which an upgrade compares with the install record to
 # refuse a bundle older than the one installed. A tree with changes of its own
 # has no commit of its own, so it carries the date of the commit it starts from.

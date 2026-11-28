@@ -118,6 +118,7 @@ bundle() {
 	fake_versions "$dir/versions.env" "$k3s_amd64_sha" "$k3s_arm64_sha" "$helm_amd64_sha" "$helm_arm64_sha"
 	{
 		printf 'SIBILLA_BUNDLE_VERSION=%s\nSIBILLA_BUNDLE_ARCH=%s\n' "$version" "$arch"
+		printf 'SIBILLA_BUNDLE_API_CONTENT_TAG=test\nSIBILLA_BUNDLE_BACKUP_TAG=test\n'
 		[ -z "$built" ] || printf 'SIBILLA_BUNDLE_BUILT=%s\n' "$built"
 	} >"$dir/bundle.env"
 	the_install "$repo/scripts/install.sh" "$dir"
@@ -1093,6 +1094,26 @@ if [ "$moved" = "aabbbccddeeffgghhiij" ]; then
 	report pass "the projects a Helm run is on are read from the database"
 else
 	report fail "the projects a Helm run is on are read from the database (got '$moved')"
+fi
+
+# A project whose Postgres is not ready is named after the moves, and one whose
+# workloads are all ready is not.
+mkdir -p "$work/db-serving"
+cat >"$work/db-serving/k3s" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+*"app=sibilla-db"*) printf 'sibilla-db-0' ;;
+*"select ref from projects"*) printf 'aaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbb\n' ;;
+*"-n aaaaaaaaaaaaaaaaaaaa"*) printf '1 1\n1 1\n' ;;
+*"-n bbbbbbbbbbbbbbbbbbbb"*) printf '1 1\n1 \n' ;;
+esac
+EOF
+chmod 0755 "$work/db-serving/k3s"
+not_serving=$(run_bundle_check "$work/up-newer" "PATH=$work/db-serving:\$PATH && not_serving_projects")
+if [ "$not_serving" = "bbbbbbbbbbbbbbbbbbbb " ]; then
+	report pass "a project whose Postgres is not ready is named after the moves"
+else
+	report fail "a project whose Postgres is not ready is named after the moves (got '$not_serving')"
 fi
 
 # --- the room the images need ---------------------------------------------------
