@@ -389,9 +389,14 @@ func (r *reconciler) delete(ctx context.Context, project store.Project) {
 }
 
 // failIfOverdue moves a project to failed when it has been creating for longer
-// than the deadline, and does nothing otherwise.
+// than the deadline, and does nothing otherwise. A backend added later counts
+// from its add.
 func (r *reconciler) failIfOverdue(ctx context.Context, project store.Project, reason string) {
-	if r.now().Sub(project.CreatedAt) < r.createDeadline {
+	since := project.CreatedAt
+	if project.BackendRequestedAt != nil {
+		since = *project.BackendRequestedAt
+	}
+	if r.now().Sub(since) < r.createDeadline {
 		return
 	}
 	r.markFailed(ctx, project, "not ready after "+r.createDeadline.String()+": "+reason)

@@ -46,6 +46,10 @@ func (b storeBackend) CreateProject(ctx context.Context, actor store.Actor, para
 	return b.s.CreateProject(ctx, actor, params)
 }
 
+func (b storeBackend) AddBackend(ctx context.Context, actor store.Actor, ref string) (store.Project, error) {
+	return b.s.AddBackend(ctx, actor, ref)
+}
+
 func (b storeBackend) SetProjectStatus(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus) (store.Project, error) {
 	return b.s.SetProjectStatus(ctx, actor, ref, status)
 }
