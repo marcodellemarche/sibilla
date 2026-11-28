@@ -53,11 +53,11 @@ Each task is one reviewable change, in this order. The numbers are given when ea
 5. **The console.** The switch in the new project dialog, the menu and pages of a project without a backend, Add backend, Remove backend, the two new status words in the design system. Acceptance: the console's e2e files create a site-only project, deploy to it, add and remove its backend, at 390 px and in both color schemes.
 6. **The CLI.** `sibilla create`, `sibilla backend`, `add` and `remove`, `sibilla link` for a project with no backend, the status words. Acceptance: the e2e suite does the whole life of a site-only project through `sibilla` alone.
 
-## Open questions for Marco
+## Decided by Marco (2026-11-28)
 
-- Without backup settings there is nowhere off the server to put a final copy. Should a removal there be allowed once the person says so explicitly (the proposal: `"without_copy": true`, and a line in the dialog), or refused until backups are on?
-- Is the closed archive enough as the final copy, or do you also want a `pg_dump` file a person can download and load elsewhere?
-- Should a project with no backend count against `max_projects` like any other (the proposal), or should the quota count backends, which are what costs memory?
-- Function code lives in the platform database. The proposal removes it with the backend (it would run against a new database, with none of its secrets); the sign-in addresses and the mail stay, since they describe the app and not its data. Agreed?
-- The status word for a project with no backend: `site only` in the success color is the proposal. Another word or a muted dot?
-- `<ref>.<domain>` costs one more certificate per site-only project to answer with a message. Worth it, or is a TLS error acceptable for a project whose app should not be calling a backend?
+- Without backup settings a removal is allowed when the person says so explicitly (`"without_copy": true`, and the dialog says the data is lost); with backups on, the final copy is required.
+- The closed and verified archive is the final copy; no `pg_dump` file.
+- `max_projects` counts backends, not projects: a project with no backend does not count.
+- Function code goes with the backend; the sign-in addresses and the mail stay.
+- The status word is `site only`, in the success color.
+- `<ref>.<domain>` answers a clear 503 for a project with no backend, with its own certificate.
