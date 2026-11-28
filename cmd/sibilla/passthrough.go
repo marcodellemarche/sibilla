@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -279,9 +280,56 @@ func (c *cli) link(args []string) int {
 		return c.fail(err)
 	}
 
+	project, err := projectByRef(projects, ref)
+	if err != nil {
+		return c.fail(err)
+	}
+	if project.Status == "INACTIVE" {
+		return c.linkSiteOnly(project, rest)
+	}
+
 	official := []string{"link", "--project-ref", ref}
 	official = append(official, rest...)
 	return c.passThrough(official)
+}
+
+// linkSiteOnly links a project with no backend without the official CLI, whose
+// link stops on a project it reads as paused. The official link's own flags are
+// about the database, which there is none of, so only --workdir is read.
+func (c *cli) linkSiteOnly(project config.Project, args []string) int {
+	workdir, err := linkWorkdir(args)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := writeLink(workdir, project.Ref); err != nil {
+		return c.fail(err)
+	}
+	c.t.Success(fmt.Sprintf("%s (%s) is linked; it has no backend, so only sibilla deploy, rollback and domains work here",
+		project.Name, project.Ref))
+	return exitOK
+}
+
+// linkWorkdir is the directory a link lands in: --workdir, which the official
+// CLI takes as the working directory itself, else the one it finds from here.
+func linkWorkdir(args []string) (string, error) {
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		dir, given := strings.CutPrefix(arg, "--workdir=")
+		if arg == "--workdir" && i+1 < len(args) {
+			dir, given = args[i+1], true
+		}
+		if given {
+			workdir, err := filepath.Abs(dir)
+			if err != nil {
+				return "", fmt.Errorf("cannot read the working directory: %w", err)
+			}
+			return workdir, nil
+		}
+	}
+	workdir, _, err := projectWorkdir(".")
+	return workdir, err
 }
 
 // findProject is the exact ref first, then the exact name. A name two projects

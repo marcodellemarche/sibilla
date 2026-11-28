@@ -398,6 +398,10 @@ func statusWord(status string) string {
 		return "failed"
 	case "REMOVED":
 		return "removed"
+	case "INACTIVE":
+		return "site only"
+	case "PAUSING":
+		return "removing backend"
 	default:
 		return status
 	}
@@ -408,9 +412,9 @@ func statusWord(status string) string {
 // is painted as a warning.
 func paintStatus(s terminal.Stream, word string) string {
 	switch word {
-	case "healthy":
+	case "healthy", "site only":
 		return s.Green(word)
-	case "coming up", "upgrading", "going down":
+	case "coming up", "upgrading", "going down", "removing backend":
 		return s.Cyan(word)
 	case "failed":
 		return s.Red(word)
