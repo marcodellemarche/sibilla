@@ -382,7 +382,7 @@ test('deleting asks for the name, and a wrong one does nothing', async () => {
 	const other = await aHealthyProject()
 	await page.goto(`${platform.consolePublicUrl}/projects/${other}`)
 	await page.waitForSelector('#project-switcher', { timeout: 30_000 })
-	const offered = await page.$$eval('#project-switcher option', (all: Element[]) => all.map((each) => each.getAttribute('value')))
+	const offered = await page.$$eval('#project-switcher option', (all: any[]) => all.map((each) => each.getAttribute('value')))
 	assert.equal(offered.includes(projectRef), false, `the switcher offers the deleted project, which the API answers ${going}`)
 	if (going !== 'GOING_DOWN') console.log(`# the API answered the deleted project ${going}, not GOING_DOWN: the check ran after it was gone`)
 })
