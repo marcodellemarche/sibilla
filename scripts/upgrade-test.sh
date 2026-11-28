@@ -263,10 +263,26 @@ upgrade_step() {
 	(cd "$here/e2e" && SIBILLA_E2E_TARGET=vm node upgrade.ts "$1")
 }
 
-# record_request_failures reads the loop's log and answers the two counts the
-# report needs.
+# count_failures reads a loop's log, the first upgrade's by default, and answers
+# the two counts the report needs.
 count_failures() {
-	awk '/ site /{ site++ } / rest /{ rest++ } END { printf "%d %d\n", site + 0, rest + 0 }' "$requests"
+	awk '/ site /{ site++ } / rest /{ rest++ } END { printf "%d %d\n", site + 0, rest + 0 }' "${1:-$requests}"
+}
+
+# start_loop <log>: asks the site and the REST API every second into <log>
+# until stop_loop, so a request that failed is one the upgrade caused.
+start_loop() {
+	setsid env UPGRADE_LOOP_SECONDS="${UPGRADE_LOOP_SECONDS:-900}" UPGRADE_REQUESTS_LOG="$1" bash -c \
+		"cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts loop" >"$work/loop.log" 2>&1 &
+	loop_pid=$!
+	background+=("$loop_pid")
+	sleep 2
+}
+
+stop_loop() {
+	kill "$loop_pid" 2>/dev/null || true
+	wait "$loop_pid" 2>/dev/null || true
+	grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
 }
 
 # The release step: a release of this tree under a version no real release
@@ -425,11 +441,7 @@ box_backups_ready
 # The loop runs from the first second of the upgrade to the last, so a request
 # that failed is one the upgrade caused.
 note "asking the site and the REST API every second while the upgrade runs"
-setsid env UPGRADE_LOOP_SECONDS="${UPGRADE_LOOP_SECONDS:-900}" bash -c \
-	"cd '$here/e2e' && SIBILLA_E2E_TARGET=vm exec node upgrade.ts loop" >"$work/loop.log" 2>&1 &
-loop_pid=$!
-background+=("$loop_pid")
-sleep 2
+start_loop "$requests"
 
 require_floor "before the upgrade"
 note "the upgrade to $(basename "$new_bundle")"
@@ -442,14 +454,16 @@ install_bundle "$new_bundle" --upgrade-with-backups 2>&1 | tee -a "$state_log" |
 	die "the upgrade failed: see $state_log"
 note "the upgrade took $((SECONDS - started))s"
 
-kill "$loop_pid" 2>/dev/null || true
-wait "$loop_pid" 2>/dev/null || true
-grep -E '^LOOP ' "$work/loop.log" >>"$state_log" || true
+stop_loop
 
 note "everything the project had before the upgrade"
 # The project's Postgres restarted for its backups: once they work, it is up.
 note "the project's backups work"
 upgrade_step backups | tee -a "$state_log"
+# Both projects' Postgres pods restarted for their backups, and the second only
+# once the first served again.
+note "the two projects' Postgres pods restarted one at a time"
+upgrade_step oneAtATime | tee -a "$state_log"
 UPGRADE_EXPECT_VERSION=$new_version UPGRADE_BACKUPS_TURNED_ON=1 upgrade_step after | tee -a "$state_log"
 # From here on the project's Postgres is the one with its backups.
 upgrade_step uidBefore | tee -a "$state_log"
@@ -538,12 +552,22 @@ expect_refused "a file:// release signed by another key" "the signature check fa
 	file:///root/release-files "$release_version"
 expect_refused "a file:// release without a version" "name the version" file:///root/release-files
 
-note "sudo sibilla-upgrade $release_version"
+# The release holds the same images as the bundle the box runs: the backup
+# image keeps its tag, so the project's Postgres pod stays and REST never stops.
+note "sudo sibilla-upgrade $release_version, with REST asked every second"
+upgrade_step uidBefore | tee -a "$state_log"
+release_requests="$work/release-requests.log"
+start_loop "$release_requests"
 started=$SECONDS
 box_upgrade "$release_base/good" "$release_version" 2>&1 | tee -a "$state_log" ||
 	die "sibilla-upgrade $release_version failed: see $state_log"
 note "sibilla-upgrade took $((SECONDS - started))s"
 upgrade_step healthy | tee -a "$state_log"
+stop_loop
+read -r release_site_failures release_rest_failures <<<"$(count_failures "$release_requests")"
+note "$(wc -l <"$release_requests") requests, $release_site_failures failed on the site, $release_rest_failures on REST"
+[ "$release_rest_failures" -eq 0 ] ||
+	die "$release_rest_failures requests to REST failed during an upgrade that changed no project's pods: see $release_requests"
 UPGRADE_EXPECT_VERSION=$release_version upgrade_step after | tee -a "$state_log"
 in_box test ! -e "/var/lib/sibilla/releases/$release_version/$(basename "$release_tarball")" ||
 	die "the tarball was left in /var/lib/sibilla/releases after the upgrade"
@@ -558,3 +582,5 @@ printf '\nupgrade-test: all of it passed\n'
 printf '  the site and the REST API: %s requests, %s failed on the site, %s on REST\n' \
 	"$requests_seen" "$site_failures" "$rest_failures"
 printf '  sibilla-upgrade %s from a signed release, and its six refusals\n' "$release_version"
+printf '  the same images as %s: %s failed on the site, %s on REST, and the Postgres pod is the same one\n' \
+	"$release_version" "$release_site_failures" "$release_rest_failures"
