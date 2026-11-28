@@ -75,11 +75,13 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Task 057: the sign-in page | done: the console's header, a card, the ridge of Monte Sibilla under it, labels only |
 | Task 058: upgrades without stopping every project | done: the images inside a project's pods are tagged by their content, so an upgrade that does not change them restarts nothing; when they change, projects move one at a time, each serving again before the next; `make upgrade-test` passes with both |
 | Releases `0.9.0` and `1.0.0` | done: published and signed through `make release`; a real server went to `0.9.0` by hand from the release and to `1.0.0` with `sudo sibilla-upgrade 1.0.0` |
+| Tasks 059 to 063 and release `1.1.0` | done: changing the backup key (059), a deleted project gone from the console at once (060), the design of site-only projects (061, decision 0026), console polish (062), every site with an Ingress of its own (063). Merged on `make check` and review; a real server took `1.1.0` with a new backup key and a restore with only the new key matched the source. The slow suites have not run on them yet |
 
 ## Next
 
-1. `make e2e` from scratch on `main`: tasks 055 to 058 had only their own files run.
-2. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
+1. `make e2e` and `make upgrade-test` from scratch on `main`: tasks 055 to 063 had only some of their files run, and 059 to 063 none of the slow suites.
+2. Site-only projects, steps 2 to 6 of decision 0026's plan.
+3. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
 
 `1.0.1` is released (task 058) and a real server runs it, upgraded with `sudo sibilla-upgrade 1.0.1`: its projects restarted one at a time. The repository is public since 2026-11-28.
 
