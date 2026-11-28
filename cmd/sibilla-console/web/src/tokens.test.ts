@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AccessToken } from './api.ts'
-import { expiries, tokenState } from './tokens.ts'
+import { expiries, retired, tokenState } from './tokens.ts'
 
 const now = new Date('2026-11-24T12:00:00Z')
 
@@ -46,5 +46,18 @@ test('the three expiries are the API’s own hours', () => {
 			['30 days', 720],
 			['90 days', 2160],
 		],
+	)
+})
+
+test('the revoked and the expired tokens are the retired ones', () => {
+	const list = [
+		aToken({ id: 'valid' }),
+		aToken({ id: 'expired', expires_at: '2026-11-24T11:00:00Z' }),
+		aToken({ id: 'revoked', revoked_at: '2026-11-24T10:00:00Z' }),
+		aToken({ id: 'later', expires_at: '2026-12-24T11:00:00Z' }),
+	]
+	assert.deepEqual(
+		retired(list, now).map((one) => one.id),
+		['expired', 'revoked'],
 	)
 })
