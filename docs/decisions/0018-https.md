@@ -41,3 +41,7 @@ Testing, where Let's Encrypt cannot be reached:
 ## Update, task 050: custom domains
 
 A site's custom domain gets its certificate through the mechanism this decision foresaw: one more Ingress with the issuer's annotation and a `tls` entry, through HTTP-01. The Ingress is in `sibilla-system`, not in the project's namespace, because it has to reach the sites server (decision 0023). An install with the operator's own certificate has no issuer and refuses a custom domain.
+
+## Update, task 063: the site's own certificate
+
+A project's site host, `<ref>.site.<domain>`, is no longer on the project's certificate. Every live project has one more Ingress in `sibilla-system`, `sibilla-site-<ref>`, which asks the issuer for a certificate for that host alone (decision 0026), so the site does not depend on the project's stack. A project is now two certificates with Let's Encrypt. An existing project is moved only once its site's certificate is ready, so the site never goes without one.

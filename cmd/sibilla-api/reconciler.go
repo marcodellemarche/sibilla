@@ -41,7 +41,9 @@ type reconciler struct {
 	// created or deleted twice at once.
 	mu       sync.Mutex
 	inFlight map[string]bool
-	wg       sync.WaitGroup
+	// siteWaits holds why each project still waits for its site's certificate.
+	siteWaits map[string]string
+	wg        sync.WaitGroup
 	// platform is how the projects behind the platform's generation are
 	// brought forward, one at a time.
 	platform *platformMover
@@ -60,8 +62,9 @@ func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler
 		servingTimeout: 5 * time.Minute,
 		now:            time.Now,
 		inFlight:       map[string]bool{},
+		siteWaits:      map[string]string{},
 	}
-	r.platform = newPlatformMover(r.applySettings, b.PlatformRevision)
+	r.platform = newPlatformMover(r.applySettings, b.PlatformRevision, r.siteReady)
 	return r
 }
 
@@ -117,8 +120,21 @@ func (r *reconciler) dispatch(ctx context.Context) {
 			r.startSettings(ctx, project)
 		}
 	}
+	// The sites' Ingresses come before any move: a project moves only once its
+	// site has a certificate of its own.
+	r.syncSites(ctx)
 	r.startPlatformMove(ctx, pending)
 	r.syncDomains(ctx)
+}
+
+// syncSites puts back a site's Ingress that went missing or was changed, makes
+// the one of a new project and removes the ones of a project that is going away.
+func (r *reconciler) syncSites(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := syncSites(ctx, r.backend, r.engine); err != nil {
+		r.logger.Printf("reconciler: sync the sites' Ingresses: %v", err)
+	}
 }
 
 // syncDomains puts back a domain's Ingress that went missing or was changed, and
@@ -130,6 +146,30 @@ func (r *reconciler) syncDomains(ctx context.Context) {
 	if err := syncDomains(ctx, r.backend, r.engine); err != nil {
 		r.logger.Printf("reconciler: sync the custom domains: %v", err)
 	}
+}
+
+// siteReady says whether a project's site is served with the certificate of
+// its own Ingress. Until it is, no Helm upgrade runs on the project: an upgrade
+// renders the template that no longer names the site host, and the project's
+// certificate is then the one that covered it.
+// A wait is logged when its reason changes, not on every pass.
+func (r *reconciler) siteReady(ctx context.Context, ref string) bool {
+	ready, reason, err := r.engine.SiteCertificateReady(ctx, ref)
+	if err != nil {
+		reason = err.Error()
+	}
+	r.mu.Lock()
+	changed := r.siteWaits[ref] != reason
+	if ready {
+		delete(r.siteWaits, ref)
+	} else {
+		r.siteWaits[ref] = reason
+	}
+	r.mu.Unlock()
+	if !ready && changed {
+		r.logger.Printf("reconciler: %s waits for its site's own certificate before a Helm upgrade: %s", ref, reason)
+	}
+	return ready
 }
 
 // settingsBehind says whether a project is behind on a setting a person made,

@@ -125,10 +125,21 @@ func (e *Engine) SyncDomains(ctx context.Context, wanted func(context.Context) (
 	if err != nil {
 		return err
 	}
+	desired := make([]*networkingv1.Ingress, 0, len(want))
+	for _, domain := range want {
+		desired = append(desired, e.domainIngress(domain))
+	}
+	return e.syncIngresses(ctx, DomainLabel, desired)
+}
+
+// syncIngresses makes the Ingresses carrying label=true in the platform's
+// namespace exactly the desired ones. It tries every one and answers the first
+// error.
+func (e *Engine) syncIngresses(ctx context.Context, label string, desired []*networkingv1.Ingress) error {
 	ingresses := e.clientset.NetworkingV1().Ingresses(e.config.ServiceAccountNamespace)
-	existing, err := ingresses.List(ctx, metav1.ListOptions{LabelSelector: DomainLabel + "=true"})
+	existing, err := ingresses.List(ctx, metav1.ListOptions{LabelSelector: label + "=true"})
 	if err != nil {
-		return fmt.Errorf("engine: list the domain Ingresses: %w", err)
+		return fmt.Errorf("engine: list the Ingresses labeled %s: %w", label, err)
 	}
 	have := make(map[string]networkingv1.Ingress, len(existing.Items))
 	for _, ingress := range existing.Items {
@@ -141,21 +152,21 @@ func (e *Engine) SyncDomains(ctx context.Context, wanted func(context.Context) (
 			first = err
 		}
 	}
-	keepNames := make(map[string]bool, len(want))
-	for _, domain := range want {
-		desired := e.domainIngress(domain)
-		keepNames[desired.Name] = true
-		current, found := have[desired.Name]
+	keepNames := make(map[string]bool, len(desired))
+	for _, wanted := range desired {
+		keepNames[wanted.Name] = true
+		host := wanted.Spec.Rules[0].Host
+		current, found := have[wanted.Name]
 		switch {
 		case !found:
-			_, err := ingresses.Create(ctx, desired, metav1.CreateOptions{})
+			_, err := ingresses.Create(ctx, wanted, metav1.CreateOptions{})
 			if err != nil && !apierrors.IsAlreadyExists(err) {
-				keep(fmt.Errorf("engine: create the Ingress of %s: %w", domain.Host, err))
+				keep(fmt.Errorf("engine: create the Ingress of %s: %w", host, err))
 			}
-		case !sameDomainIngress(&current, desired):
-			desired.ResourceVersion = current.ResourceVersion
-			if _, err := ingresses.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
-				keep(fmt.Errorf("engine: put back the Ingress of %s: %w", domain.Host, err))
+		case !sameIngress(&current, wanted):
+			wanted.ResourceVersion = current.ResourceVersion
+			if _, err := ingresses.Update(ctx, wanted, metav1.UpdateOptions{}); err != nil {
+				keep(fmt.Errorf("engine: put back the Ingress of %s: %w", host, err))
 			}
 		}
 	}
@@ -170,9 +181,9 @@ func (e *Engine) SyncDomains(ctx context.Context, wanted func(context.Context) (
 	return first
 }
 
-// sameDomainIngress compares what SyncDomains writes and nothing the cluster
-// fills in by itself.
-func sameDomainIngress(current, desired *networkingv1.Ingress) bool {
+// sameIngress compares what syncIngresses writes and nothing the cluster fills
+// in by itself.
+func sameIngress(current, desired *networkingv1.Ingress) bool {
 	return equality.Semantic.DeepEqual(current.Labels, desired.Labels) &&
 		equality.Semantic.DeepEqual(current.Annotations, desired.Annotations) &&
 		equality.Semantic.DeepEqual(current.Spec, desired.Spec)

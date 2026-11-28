@@ -442,3 +442,18 @@ func SiteDigest(content []byte) string {
 	sum := sha256.Sum256(content)
 	return hex.EncodeToString(sum[:])
 }
+
+// ServedSiteRefs lists the ref of every project that is not going away, oldest
+// first: each one's site needs its Ingress.
+func (s *Store) ServedSiteRefs(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`select ref from projects where status not in ('deleting', 'deleted') order by created_at, ref`)
+	if err != nil {
+		return nil, fmt.Errorf("list the served sites: %w", err)
+	}
+	refs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list the served sites: %w", err)
+	}
+	return refs, nil
+}

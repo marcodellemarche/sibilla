@@ -114,8 +114,9 @@ type Engine struct {
 	clientset  kubernetes.Interface
 	dynamic    dynamic.Interface
 	installTTL time.Duration
-	// domainsMu keeps one SyncDomains at a time.
+	// domainsMu keeps one SyncDomains at a time, sitesMu one SyncSites.
 	domainsMu sync.Mutex
+	sitesMu   sync.Mutex
 }
 
 // New builds an engine from config and the pinned versions. It reads the

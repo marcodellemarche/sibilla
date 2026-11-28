@@ -150,7 +150,6 @@ func renderForTest(t *testing.T, config Config, ref string) string {
 		PublicURL:      "https://" + ref + ".sibilla.localhost",
 		Host:           ref + ".sibilla.localhost",
 		StudioHost:     ref + ".studio.sibilla.localhost",
-		SiteHost:       ref + ".site.sibilla.localhost",
 		IngressClass:   "traefik",
 		SMTPAdminEmail: config.SMTPFrom,
 		SMTPHost:       config.SMTPHost,
