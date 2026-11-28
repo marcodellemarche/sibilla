@@ -16,6 +16,12 @@ There is no sign-up: an administrator runs `sibilla-api admin bootstrap`, which 
 
 `POST /_console/sign-in` takes a JSON body with an email and a password and asks the API for a console token, which is kept in memory behind a random session id in a host-only, `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the console is served over HTTPS (`SIBILLA_CONSOLE_SECURE_COOKIES` forces it either way; the platform manifest sets it to `true`, since every host is HTTPS). A restart of the console signs everyone out, which decision 0014 accepts with one replica. The sign-in has no session yet, so its forgery check is the `Origin` header and a JSON content type.
 
+The API limits sign-ins two ways. Five failed sign-ins for one email within 15 minutes lock that email for 15 minutes, whether the email exists or not, and a success resets the count. One client address may try 20 sign-ins a minute, right or wrong (`SIBILLA_SIGN_IN_ATTEMPTS_PER_MINUTE`, which only the local environment loosens, for the end-to-end suite). Both refusals come before the password is hashed, and answer 429 with `Retry-After` in seconds and a message with the minutes left, which the console passes on and the form shows. A lockout, and an address that goes over its limit, each write one line in the API's log with the email and the address.
+
+The counts live in the API's memory. With one replica that is enough: a restart forgets them, and only an operator can restart the API, so someone guessing cannot cut a lockout short.
+
+The client address is read through the hops the cluster has: Traefik in front of the API and the console, and the console in front of the API's sign-in, which sends the address it read in `X-Forwarded-For`. The API and the console believe that header only from a peer in the pod network (`10.42.0.0/16`, k3s's default, which the install keeps), and read it from the right, where those hops write, so whatever a client puts in it never counts past the address Traefik appended (`internal/clientaddr`). Traefik and the console have no fixed address inside that network, so the trust is the network rather than the two pods.
+
 `GET /_console/session` answers the person's email, the session's forgery token and the platform's own address (which every project URL and every command on the pages is built from), or 401 without a session. `POST /_console/sign-out` revokes the session's token and forgets the session.
 
 `SIBILLA_CONSOLE_URL` is the console's own public URL and is required: `https://console.<domain>[:port]`, the same shape on the local environment (`https://console.sibilla.localhost:18443`) and on a server (no port). Its host has to start with `console.`, and what is left is parsed as the platform address by the same code the CLI uses, so an underscore, a doubled dot, an IP address, a path, a query or a scheme other than https are refused. Anything else stops the console at startup with a message naming `SIBILLA_CONSOLE_URL` and that shape. `SIBILLA_API_URL` is required too: it is the API the cluster reaches, `http://sibilla-api.sibilla-system.svc`. Nothing in the console names the local environment.
@@ -25,7 +31,7 @@ There is no sign-up: an administrator runs `sibilla-api admin bootstrap`, which 
 | Route | Answer |
 |---|---|
 | `GET /_console/session` | 200 with `email`, `csrf` and `platform`; 401 without a session |
-| `POST /_console/sign-in` | 200 with the same body; the API's own message for a refused one; 403 for another origin or a body that is not JSON |
+| `POST /_console/sign-in` | 200 with the same body; the API's own message for a refused one, with its `Retry-After` on a 429; 403 for another origin or a body that is not JSON |
 | `POST /_console/sign-out` | 200, the token revoked; 403 without the forgery token or from another origin |
 | `POST /_console/projects/{ref}/studio` | 200 with `url`, the address a section's frame loads, `no-store`; the API's own message and status for a refused one (409, 404, 502); 502 when the address is not on that project's Studio host |
 | `POST /_console/projects/{ref}/secret-key` | 200 with `api_key` and nothing else, `no-store`; 401 without a session, 403 without the forgery token or from another origin, the API's own message and status for a refused project (404, 409, 502) |
@@ -164,7 +170,7 @@ These are for the console and live outside `/v1/`, so the Management API surface
 
 | Route | Answer |
 |---|---|
-| `POST /platform/sign-in` | 200 with `access_token` (a new token named `console`, valid 12 hours), `token_name`, `expires_at` and `user`; 401 with one message for an unknown email or a wrong password; 400 for a body that is not JSON or is missing a field |
+| `POST /platform/sign-in` | 200 with `access_token` (a new token named `console`, valid 12 hours), `token_name`, `expires_at` and `user`; 401 with one message for an unknown email or a wrong password; 429 with `Retry-After` for a locked email or an address over its limit; 400 for a body that is not JSON or is missing a field |
 | `POST /platform/sign-out` | 200, the calling token revoked |
 | `GET /platform/access-tokens` | 200 with the caller's own tokens, newest first, revoked and expired ones included; never a plaintext |
 | `POST /platform/access-tokens` | 201 with the token and its plaintext, the only time it exists; `name` is required, `expires_in_hours` is optional (0 means no expiry) |
@@ -173,7 +179,7 @@ These are for the console and live outside `/v1/`, so the Management API surface
 
 An unknown email and a wrong password cost the same time (a dummy argon2id verify runs for the unknown email) and answer the same body, so the route says nothing about which accounts exist.
 
-Sign-ins, failed sign-ins (with the email and a reason, never the password) and token issues and revocations go in the audit log as `sign_in.succeeded`, `sign_in.failed`, `token.issued` and `token.revoked`. No password, token or session id reaches a log line of the API or the console: both log the method, the path, the status and the duration of a request and nothing else.
+Sign-ins, failed sign-ins (with the email and a reason, never the password) and token issues and revocations go in the audit log as `sign_in.succeeded`, `sign_in.failed`, `token.issued` and `token.revoked`. No password, token or session id reaches a log line of the API or the console: both log the method, the path, the status and the duration of a request, and the API adds the lockout and throttle lines above, with an email and an address.
 
 ## Studio
 
@@ -207,7 +213,8 @@ The rules depend on Studio's markup, so they belong to the pinned version (`STUD
 
 ## Limits
 
-- Sign-in has no rate limit and no lockout: a password can be guessed at the speed argon2id allows.
+- Any pod in the pod network can claim a client address on sign-in, a project's function included, since no NetworkPolicy keeps them apart yet (decision 0008). It still meets the lockout of each email it tries.
+- The sign-in counts live in the API's memory: a second replica would need them in the database.
 - Sessions live in the console's memory; an expired one is dropped when it is next used, not before.
 - Every console page answers with `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other site can frame it. A Studio host names the console instead, so the console may frame Studio and nothing else may.
 - The frame's stylesheet reads Studio's markup, so it is tied to the pinned image and an upgrade has to pass the browser test.
