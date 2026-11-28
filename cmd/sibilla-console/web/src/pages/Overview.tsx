@@ -12,7 +12,7 @@ import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
-import { gone, useProject } from '../queries.ts'
+import { missing, useProject } from '../queries.ts'
 import { serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
@@ -51,9 +51,10 @@ function Overview({ ref }: { ref: string }): ReactNode {
 			</Shell>
 		)
 	}
-	// A 404 is a project that is not there, or another organization's: a page of
-	// its own, not an error nobody can act on.
-	if (gone(shown.error)) return <UnknownProjectPage />
+	// A 404 is a project that is not there, or another organization's, and a
+	// deleted one is gone too while its stack goes: a page of its own, not an
+	// error nobody can act on.
+	if (missing(shown)) return <UnknownProjectPage />
 	if (shown.data === undefined) {
 		return (
 			<Shell ref={ref}>

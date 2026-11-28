@@ -370,12 +370,21 @@ test('deleting asks for the name, and a wrong one does nothing', async () => {
 	await submit.click()
 	await page.waitForURL(/\/projects$/, { timeout: 60_000 })
 	await page.waitForSelector('h1:has-text("Projects")')
-	// The list follows the delete with no reload: the row goes.
-	await page.waitForFunction(
-		(name) => !(document.body?.innerText ?? '').includes(name),
-		projectName,
-		{ timeout: 60_000 },
-	)
+	// The API still answers the project while its stack goes, and the console
+	// shows it nowhere: not in the list, not in the switcher, not on its pages.
+	const answered = await fetch(`${platform.apiUrl}/v1/projects/${projectRef}`, {
+		headers: { Authorization: `Bearer ${platform.platformToken()}` },
+	})
+	const going = answered.status === 200 ? ((await answered.json()) as { status: string }).status : `${answered.status}`
+	assert.equal((await page.textContent('body'))?.includes(projectName), false, `the list shows the deleted project, which the API answers ${going}`)
+	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
+	await page.waitForSelector('h1:has-text("No such project")', { timeout: 30_000 })
+	const other = await aHealthyProject()
+	await page.goto(`${platform.consolePublicUrl}/projects/${other}`)
+	await page.waitForSelector('#project-switcher', { timeout: 30_000 })
+	const offered = await page.$$eval('#project-switcher option', (all: any[]) => all.map((each) => each.getAttribute('value')))
+	assert.equal(offered.includes(projectRef), false, `the switcher offers the deleted project, which the API answers ${going}`)
+	if (going !== 'GOING_DOWN') console.log(`# the API answered the deleted project ${going}, not GOING_DOWN: the check ran after it was gone`)
 })
 
 test('a ref that is not one is the unknown project page, and no request is sent', async () => {

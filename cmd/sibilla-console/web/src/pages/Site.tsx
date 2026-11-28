@@ -10,7 +10,7 @@ import { relativeTime, utcTime } from '../format.ts'
 import { contentOf, deployRows, rollbackOutcome, serving, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
 import { isARef } from '../ref.ts'
 import { healthy } from '../status.ts'
-import { gone, useProject } from '../queries.ts'
+import { missing, useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
@@ -52,7 +52,7 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 			</Shell>
 		)
 	}
-	if (gone(shown.error)) return <UnknownProjectPage />
+	if (missing(shown)) return <UnknownProjectPage />
 	if (shown.data === undefined) {
 		return (
 			<Shell ref={ref}>

@@ -1,9 +1,9 @@
-// The status words, the dot colors and the two questions a page asks about a
+// The status words, the dot colors and the questions a page asks about a
 // status. Run by `node --test`: no DOM, no build.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { healthy, resting, statusKind, statusWord } from './status.ts'
+import { deleted, healthy, resting, statusKind, statusWord } from './status.ts'
 
 test('every status the API answers has the word the design system lists', () => {
 	assert.equal(statusWord('ACTIVE_HEALTHY'), 'healthy')
@@ -42,5 +42,13 @@ test('only a healthy project can be used', () => {
 	assert.equal(healthy('ACTIVE_HEALTHY'), true)
 	for (const other of ['COMING_UP', 'INIT_FAILED', 'UPGRADING', 'GOING_DOWN', 'REMOVED']) {
 		assert.equal(healthy(other), false, `${other} is not healthy`)
+	}
+})
+
+test('a project going down or removed is a deleted one', () => {
+	assert.equal(deleted('GOING_DOWN'), true)
+	assert.equal(deleted('REMOVED'), true)
+	for (const other of ['ACTIVE_HEALTHY', 'COMING_UP', 'UPGRADING', 'INIT_FAILED']) {
+		assert.equal(deleted(other), false, `${other} is not deleted`)
 	}
 })
