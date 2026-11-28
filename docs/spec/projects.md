@@ -263,7 +263,7 @@ A release that never finished installing (`pending-install`) is what a process k
 
 An upgrade that applies auth settings and dies with the API leaves the release `pending-upgrade`, and Helm refuses every later upgrade while it is. Once it is older than the engine's 10 minute install timeout, which a live upgrade never outlives, the engine rolls the release back to its last good revision and upgrades again; a younger one is left alone and retried. So after an API restart mid-upgrade, the settings land within about 10 minutes.
 
-A project in `creating` for longer than 15 minutes is moved to `failed`, with the reason in the audit event. The deadline is what catches an install that leaves no trace: the operator deletes a finished Job after 30 seconds, so a failed Job is visible only briefly.
+A project in `creating` for longer than 15 minutes is moved to `failed`, with the reason in the audit event; for a backend added later the 15 minutes start at the add (`backend_requested_at`). The deadline is what catches an install that leaves no trace: the operator deletes a finished Job after 30 seconds, so a failed Job is visible only briefly.
 
 Every status change is audited as `store.SystemActor`, with the reason.
 
@@ -280,13 +280,13 @@ A project in `no_backend` is never read by any of these: it has no release to in
 
 ## Projects without a backend
 
-Decision 0026. A project can be created with no backend: its ref, its name, its site with its own certificate, its custom domains and who may reach it, and no namespace and no stack. Adding and removing a backend are planned (below).
+Decision 0026. A project can be created with no backend: its ref, its name, its site with its own certificate, its custom domains and who may reach it, and no namespace and no stack. It can get a backend later (below); removing one is planned.
 
 ### States
 
 | From | To |
 |---|---|
-| `no_backend` | `deleting` |
+| `no_backend` | `creating` (only through the add below), `deleting` |
 | `removing_backend` | `no_backend`, `deleting` |
 
 The other statuses keep the lifecycle above. A create with `"backend": false` writes the row in `no_backend`, audited as `project.created` with `"backend": false`; one with a backend has `"backend": true` in the same event.
@@ -319,9 +319,34 @@ A client calling `<ref>.<domain>` (supabase-js, a browser) gets the sites server
 - `db push`, `db pull`, `functions deploy`, `secrets`, `gen types` reach one of the routes above and fail on its 409. How the CLI prints each is not recorded yet.
 - `projects list` shows the project with its status.
 
-## Adding and removing a backend (planned)
+### Add a backend
 
-Planned, not built: decision 0026 is the design, and its plan says which task builds which part. Nothing in this section is true of the code yet.
+`POST /platform/projects/{ref}/backend`, no body, behind the access token and the organization check (another organization's project and an unknown ref are 404). It answers:
+
+| Case | Answer |
+|---|---|
+| the project is `no_backend` | 202 with `V1ProjectResponse`, the row in `creating` (`COMING_UP`) |
+| any other status | 409, `project <name> (<ref>) is <status>: only a project with no backend can get one` |
+| the organization already runs `max_projects` backends | 403, the create's quota message |
+
+In the transaction that moves the row (`AddBackend` in `internal/store/projects.go`):
+
+- `backend_requested_at` is now and `backend_generation` grows by one;
+- the auth, mail and platform applied revisions are set to the current ones, because the install renders all of them and a project must not be behind on its first second (as `CreateProject` does for the platform's revision);
+- the `project_sync_tokens` row is removed if one is left, because `EnsureSyncToken` keeps a row it finds (`internal/store/sync.go`) and the new namespace's Secret holds a new token;
+- an audit event `project.backend_added` with the generation.
+
+Migration `0012` adds the two columns. `backend_generation` is 1 for a project created with a backend and 0 for one created without, so a first add makes it 1; the archive path of later generations is the removal's (below). An older API that meets these columns ignores them. `SetProjectStatus` does not make the `no_backend` to `creating` move: only the add does, so the row never skips the steps above.
+
+The reconciler then runs the same `create` it runs for a new project. Its deadline is counted from `backend_requested_at` when it is set, not from `created_at`, so a project created long ago gets its whole 15 minutes.
+
+The keys are born with the stack, so every key route answers the new keys once the project is `healthy`. The sign-in addresses and the mail a person set before are what the install renders; a project that never set them gets the default, its site address and its project URL.
+
+While the stack comes up, the site's Ingress keeps the API host, and the sites server answers it with its `backend_coming_up` 503 (`spec/sites.md`), until the stack's own Ingress names that host and, with an issuer, its Certificate in the project's namespace is `Ready`. Then the site's Ingress drops the host on the reconciler's next pass and never takes it back while the project has its backend, so `<ref>.<domain>` always has a valid certificate. The two Ingresses name the same host for that short time; which one Traefik picks then is not verified. The API reads that Certificate through the `sibilla-project` role (decision 0012).
+
+## Removing a backend, the console and the CLI (planned)
+
+Planned, not built: decision 0026 is the design, and its plan says which task builds which part. Adding a backend is built (above); what this section says of the add is true already, the rest is not.
 
 The transitions the store will allow then:
 
@@ -357,20 +382,7 @@ stateDiagram-v2
 
 A create goroutine that finishes after a removal began tries to move the project to `healthy`, the store refuses `removing_backend` to `healthy`, and the reconciler logs it, as it logs any lost race today (`setStatus` in `cmd/sibilla-api/reconciler.go`). A `failed` add is left by removing the backend, which keeps the project and its site, or by deleting the project.
 
-The add's migration adds two columns: `backend_requested_at`, the moment the row last moved to `creating`, and `backend_generation`, a count that grows by one on every add. An older API that meets a `no_backend` row (after an upgrade that rolled back its manifests, decision 0022) answers its status as `UNKNOWN`, never works on it, and its sites server serves it: the row leaves the previous version working. An add counts against `max_projects` like a create with a backend.
-
-### Add a backend
-
-`POST /platform/projects/{ref}/backend`, no body. 202 with `V1ProjectResponse`, the row in `creating`. 409 when the project is in any status but `no_backend`, with the status in the message. In the transaction that moves the row:
-
-- `backend_requested_at` is now and `backend_generation` grows by one;
-- the auth, mail and platform applied revisions are set to the current ones, because the install renders all of them and a project must not be behind on its first second (as `CreateProject` already does for the platform's revision);
-- the `project_sync_tokens` row is removed if one is left, because `EnsureSyncToken` keeps a row it finds (`internal/store/sync.go`) and the new namespace's Secret holds a new token;
-- an audit event `project.backend_added` with the generation.
-
-The reconciler then runs the same `create` it runs for a new project. Its deadline is counted from `backend_requested_at`, not from `created_at`: `failIfOverdue` measures from `project.CreatedAt` today, which would fail any project older than 15 minutes on its first pass.
-
-The keys are born with the stack, so every key route answers the new keys once the project is `healthy`. The sign-in addresses and the mail a person set before are what the install renders; a project that never set them gets the default, its site address and its project URL.
+An older API that meets a `no_backend` row (after an upgrade that rolled back its manifests, decision 0022) answers its status as `UNKNOWN`, never works on it, and its sites server serves it: the row leaves the previous version working.
 
 ### Remove a backend
 

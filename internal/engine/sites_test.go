@@ -36,7 +36,7 @@ func siteIngresses(t *testing.T, e *Engine) map[string]networkingv1.Ingress {
 // a Secret of its own name.
 func TestSiteIngressIsTheShapeThePolicyAllows(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	ingress := domainsEngine(t).siteIngress(Site{Ref: ref})
+	ingress := domainsEngine(t).siteIngress(ref, false)
 
 	if ingress.Name != "sibilla-site-"+ref || ingress.Namespace != domainsNamespace {
 		t.Errorf("name = %s/%s", ingress.Namespace, ingress.Name)
@@ -79,7 +79,7 @@ func TestSiteIngressIsTheShapeThePolicyAllows(t *testing.T) {
 func TestSiteIngressOfAProjectWithNoBackendTakesItsAPIHost(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
 	e := domainsEngine(t)
-	ingress := e.siteIngress(Site{Ref: ref, NoBackend: true})
+	ingress := e.siteIngress(ref, true)
 
 	hosts := []string{ref + ".site.sibilla.localhost", ref + ".sibilla.localhost"}
 	if len(ingress.Spec.Rules) != 2 {
@@ -100,7 +100,7 @@ func TestSiteIngressOfAProjectWithNoBackendTakesItsAPIHost(t *testing.T) {
 	}
 
 	e.config.TLSIssuer = ""
-	if bare := e.siteIngress(Site{Ref: ref, NoBackend: true}); len(bare.Spec.TLS) != 0 || len(bare.Spec.Rules) != 2 {
+	if bare := e.siteIngress(ref, true); len(bare.Spec.TLS) != 0 || len(bare.Spec.Rules) != 2 {
 		t.Errorf("without an issuer: rules = %+v, tls = %+v, want both hosts and no tls", bare.Spec.Rules, bare.Spec.TLS)
 	}
 }
@@ -134,12 +134,86 @@ func TestSyncSitesFollowsTheBackend(t *testing.T) {
 	}
 }
 
+// A backend added to a site-only project takes the API host over only once its
+// own Ingress serves it with a certificate, and the site never takes it back.
+func TestSyncSitesKeepsTheAPIHostUntilTheStackServesIt(t *testing.T) {
+	ctx := context.Background()
+	e := domainsEngine(t)
+	const ref = "abcdefghijklmnopqrst"
+	sync := func(site Site) int {
+		t.Helper()
+		if err := e.SyncSites(ctx, func(context.Context) ([]Site, error) { return []Site{site}, nil }); err != nil {
+			t.Fatalf("SyncSites: %v", err)
+		}
+		return len(siteIngresses(t, e)[SiteObjectName(ref)].Spec.Rules)
+	}
+	added := Site{Ref: ref, BackendAdded: true}
+	certificate := func(ready string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "cert-manager.io/v1",
+			"kind":       "Certificate",
+			"metadata":   map[string]any{"name": e.IngressTLSSecretName(ref), "namespace": ref},
+			"status":     map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": ready}}},
+		}}
+	}
+	certificates := e.dynamic.Resource(certificateResource).Namespace(ref)
+
+	if got := sync(Site{Ref: ref, NoBackend: true}); got != 2 {
+		t.Fatalf("with no backend the site has %d hosts, want 2", got)
+	}
+	if got := sync(added); got != 2 {
+		t.Errorf("before the stack has an Ingress the site has %d hosts, want 2", got)
+	}
+	project := &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{Name: "project", Namespace: ref},
+		Spec:       networkingv1.IngressSpec{Rules: []networkingv1.IngressRule{{Host: e.Host(ref)}}},
+	}
+	if _, err := e.clientset.NetworkingV1().Ingresses(ref).Create(ctx, project, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create the project's Ingress: %v", err)
+	}
+	if got := sync(added); got != 2 {
+		t.Errorf("before the stack's certificate is asked for the site has %d hosts, want 2", got)
+	}
+	if _, err := certificates.Create(ctx, certificate("False"), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create the certificate: %v", err)
+	}
+	if got := sync(added); got != 2 {
+		t.Errorf("before the stack's certificate is ready the site has %d hosts, want 2", got)
+	}
+	if _, err := certificates.Update(ctx, certificate("True"), metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("make the certificate ready: %v", err)
+	}
+	if got := sync(added); got != 1 {
+		t.Errorf("with the stack's certificate ready the site has %d hosts, want 1", got)
+	}
+	if _, err := certificates.Update(ctx, certificate("False"), metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("renew the certificate: %v", err)
+	}
+	if got := sync(added); got != 1 {
+		t.Errorf("during a renewal the site took the API host back: %d hosts", got)
+	}
+
+	// The operator's own certificate covers the API host, so the stack's
+	// Ingress is enough.
+	bare := domainsEngine(t)
+	bare.config.TLSIssuer = ""
+	if _, err := bare.clientset.NetworkingV1().Ingresses(ref).Create(ctx, project, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create the project's Ingress: %v", err)
+	}
+	if err := bare.SyncSites(ctx, func(context.Context) ([]Site, error) { return []Site{added}, nil }); err != nil {
+		t.Fatalf("SyncSites: %v", err)
+	}
+	if got := len(siteIngresses(t, bare)[SiteObjectName(ref)].Spec.Rules); got != 1 {
+		t.Errorf("without an issuer the site has %d hosts, want 1", got)
+	}
+}
+
 // With the operator's own certificate nothing is asked of cert-manager, and the
 // site is always served with a certificate that names it.
 func TestSiteIngressWithoutAnIssuer(t *testing.T) {
 	e := domainsEngine(t)
 	e.config.TLSIssuer = ""
-	ingress := e.siteIngress(Site{Ref: "abcdefghijklmnopqrst"})
+	ingress := e.siteIngress("abcdefghijklmnopqrst", false)
 	if _, ok := ingress.Annotations["cert-manager.io/cluster-issuer"]; ok || len(ingress.Spec.TLS) != 0 {
 		t.Errorf("annotations = %v, tls = %+v, want neither the issuer nor a tls entry", ingress.Annotations, ingress.Spec.TLS)
 	}

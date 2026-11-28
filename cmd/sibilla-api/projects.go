@@ -266,7 +266,7 @@ func (a *api) handleProjectCreate(w http.ResponseWriter, r *http.Request, user s
 	})
 	switch {
 	case errors.Is(err, store.ErrQuotaExceeded):
-		writeError(w, http.StatusForbidden, "organization "+org.Slug+" has reached its project quota; a project without a backend does not count")
+		writeError(w, http.StatusForbidden, quotaMessage(org))
 		return
 	case errors.Is(err, store.ErrNotMember):
 		writeError(w, http.StatusForbidden, "you are not a member of organization "+org.Slug)
@@ -321,6 +321,54 @@ func (a *api) handleProjectDelete(w http.ResponseWriter, r *http.Request, user s
 		a.syncSitesNow(r.Context())
 	}
 	writeJSON(w, http.StatusOK, deletedProjectResponse{Ref: project.Ref, Name: project.Name})
+}
+
+// quotaMessage is the refusal of one backend more than an organization's
+// max_projects, on a create and on an add.
+func quotaMessage(org store.Organization) string {
+	return "organization " + org.Slug + " has reached its project quota; a project without a backend does not count"
+}
+
+// handleBackendAdd gives a project with no backend its stack, on the same ref:
+// the row moves to creating and the reconciler installs it as for a new project.
+func (a *api) handleBackendAdd(w http.ResponseWriter, r *http.Request, user store.User) {
+	project, ok := a.projectForUser(w, r, user)
+	if !ok {
+		return
+	}
+	added, err := a.backend.AddBackend(r.Context(), store.Actor{UserID: user.ID}, project.Ref)
+	switch {
+	case errors.Is(err, store.ErrInvalidTransition):
+		// The row under the lock is the one that counts, so the status named is
+		// read again.
+		if current, readErr := a.backend.ProjectByRef(r.Context(), project.Ref); readErr == nil {
+			project = current
+		}
+		writeError(w, http.StatusConflict, "project "+project.Name+" ("+project.Ref+") is "+string(project.Status)+
+			": only a project with no backend can get one")
+		return
+	case errors.Is(err, store.ErrQuotaExceeded):
+		org, orgErr := a.backend.OrganizationByID(r.Context(), project.OrganizationID)
+		if orgErr != nil {
+			a.logger.Printf("read the organization of %s: %v", project.Ref, orgErr)
+			writeError(w, http.StatusInternalServerError, "cannot add the backend")
+			return
+		}
+		writeError(w, http.StatusForbidden, quotaMessage(org))
+		return
+	case err != nil:
+		a.logger.Printf("add a backend to %s: %v", project.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot add the backend")
+		return
+	}
+
+	response, err := a.render(r.Context(), added)
+	if err != nil {
+		a.logger.Printf("render project %s: %v", added.Ref, err)
+		writeError(w, http.StatusInternalServerError, "cannot read the project")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, response)
 }
 
 // revealQuery reads the reveal parameter, which hides the values unless the

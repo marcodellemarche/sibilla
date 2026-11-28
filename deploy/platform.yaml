@@ -167,6 +167,11 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [create, get, list, watch, update, patch, delete]
+  # A backend added to a site-only project takes its API host from the site's
+  # Ingress once its own certificate is ready (decision 0026).
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get]
   - apiGroups: [core.supabase.io]
     resources:
       - projects

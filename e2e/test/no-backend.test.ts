@@ -1,16 +1,17 @@
-// A project created without a backend (decision 0026), from its create to its
-// delete, through the API, the official CLI and supabase-js.
+// A project created without a backend (decision 0026), from its create through
+// the add of a backend to its delete, through the API, the official CLI and
+// supabase-js.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
 import test, { after, before } from 'node:test'
 import { createClient } from '@supabase/supabase-js'
-import { officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
+import { dbEnv, officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { e2eRoot } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
 import { deleteProject } from '../src/project.ts'
@@ -19,6 +20,7 @@ import { target } from '../src/target.ts'
 const platform = target()
 const name = `site only ${randomBytes(3).toString('hex')}`
 const domain = `site-only-${randomBytes(4).toString('hex')}.localhost`
+const marker = `site-only-${randomBytes(4).toString('hex')}`
 let ref = ''
 let deleted = false
 
@@ -105,7 +107,6 @@ test('the project is listed as INACTIVE, counts no backend and has nothing in th
 })
 
 test('a deploy is served on the site host with a valid certificate', async () => {
-	const marker = `site-only-${randomBytes(4).toString('hex')}`
 	const folder = privateDirectory('sibilla-e2e-no-backend-')
 	writeFileSync(join(folder, 'index.html'), `<!doctype html><html><body><h1>${marker}</h1></body></html>`)
 	const deployed = sibilla(['deploy', folder, '--project', ref], { signedIn: signedInFor(platform.platformToken()) })
@@ -187,10 +188,141 @@ if (platform.name === 'local') {
 		assert.equal(added.status, 201, `the add answered ${added.status}: ${await added.text()}`)
 		await waitFor(`${domain} does not serve the site`, 180, async () => {
 			const response = await fetch(`https://${domain}:${platform.httpsPort}/`, { headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(15000) })
-			return response.status === 200 && (await response.text()).includes('site-only-') ? true : null
+			return response.status === 200 && (await response.text()).includes(marker) ? true : null
 		})
 	})
 }
+
+type SiteState = { url: string; live: number | null; deploys: { number: number; live: boolean }[] }
+
+async function siteState(): Promise<SiteState> {
+	const response = await apiRequest(`/platform/projects/${ref}/site`)
+	assert.equal(response.status, 200, `GET site answered ${response.status}`)
+	const site = (await response.json()) as SiteState
+	return { url: site.url, live: site.live, deploys: site.deploys.map(({ number, live }) => ({ number, live })) }
+}
+
+// servedAddresses are the addresses the site answers on: its own host and,
+// where the suite can reach it, its custom domain.
+function servedAddresses(): string[] {
+	const addresses = [`${platform.siteOrigin(ref)}/`]
+	if (platform.name === 'local') addresses.push(`https://${domain}:${platform.httpsPort}/`)
+	return addresses
+}
+
+// missedPages fetches every address once and names the ones that did not
+// answer the deploy.
+async function missedPages(): Promise<string[]> {
+	const missed: string[] = []
+	for (const address of servedAddresses()) {
+		try {
+			const response = await fetch(address, { headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(15000) })
+			const body = await response.text()
+			if (response.status !== 200 || !body.includes(marker)) missed.push(`${address} answered ${response.status}`)
+		} catch (error) {
+			missed.push(`${address}: ${String(error)}`)
+		}
+	}
+	return missed
+}
+
+async function projectKeys(): Promise<{ publishable: string; secret: string }> {
+	const keys = await apiRequest(`/v1/projects/${ref}/api-keys?reveal=true`)
+	assert.equal(keys.status, 200, `api-keys answered ${keys.status}`)
+	const byType = new Map(((await keys.json()) as { type: string; api_key: string }[]).map((key) => [key.type, key.api_key]))
+	const publishable = byType.get('publishable')
+	const secret = byType.get('secret')
+	assert.ok(publishable !== undefined && secret !== undefined, 'the api-keys answer has no publishable or secret key')
+	return { publishable, secret }
+}
+
+// stackAnswers says whether the API host reaches the project's own auth, not
+// the sites server's 503.
+async function stackAnswers(publishable: string): Promise<boolean> {
+	const response = await fetch(`${platform.projectUrl(ref)}/auth/v1/health`, {
+		headers: { apikey: publishable },
+		signal: AbortSignal.timeout(15000),
+	})
+	await response.text()
+	return response.status === 200
+}
+
+test('adding a backend brings the stack up while the site and its domain keep serving', async () => {
+	const before = await siteState()
+	assert.equal(before.deploys.length, 1, `the site has ${before.deploys.length} deploys`)
+
+	const added = await apiRequest(`/platform/projects/${ref}/backend`, platform.platformToken(), { method: 'POST' })
+	const body = (await added.json()) as Project
+	assert.equal(added.status, 202, `the add answered ${added.status}: ${JSON.stringify(body)}`)
+	assert.equal(body.ref, ref)
+	assert.equal(body.status, 'COMING_UP')
+
+	const again = await apiRequest(`/platform/projects/${ref}/backend`, platform.platformToken(), { method: 'POST' })
+	assert.equal(again.status, 409, `a second add answered ${again.status}`)
+
+	// The site is asked on every round, from the add until the API host
+	// answers the stack, so a single miss in between fails the test.
+	const missed: string[] = []
+	const deadline = Date.now() + 20 * 60 * 1000
+	let status = ''
+	let publishable = ''
+	while (true) {
+		missed.push(...(await missedPages()))
+		const shown = await apiRequest(`/v1/projects/${ref}`)
+		status = ((await shown.json()) as Project).status
+		assert.notEqual(status, 'INIT_FAILED', 'the backend failed to come up')
+		if (status === 'ACTIVE_HEALTHY') {
+			if (publishable === '') publishable = (await projectKeys()).publishable
+			if (await stackAnswers(publishable).catch(() => false)) break
+		}
+		assert.ok(Date.now() < deadline, `the API host does not answer the stack after 20 minutes, the project is ${status}`)
+		await new Promise((resolve) => setTimeout(resolve, 3000))
+	}
+	missed.push(...(await missedPages()))
+	assert.deepEqual(missed, [], 'the site missed while the backend came up')
+	assert.deepEqual(await siteState(), before, 'the site changed with the backend')
+
+	if (platform.name === 'local') {
+		const apiHost = new URL(platform.projectUrl(ref)).hostname
+		const served = await verifiedCertificate(apiHost)
+		assert.ok(served.authorized, `${apiHost} presented a certificate that does not verify: ${served.error}`)
+		const ingress = kubectl(['get', 'ingress', '-n', 'sibilla-system', `sibilla-site-${ref}`, '-o', 'jsonpath={.spec.rules[*].host}'])
+		assert.equal(ingress.status, 0, ingress.output)
+		assert.equal(ingress.output, new URL(platform.siteOrigin(ref)).hostname, 'the site Ingress still names the API host')
+	}
+})
+
+test('the official CLI links, pushes a migration and deploys a function, and supabase-js reads a row', async () => {
+	const workdir = mkdtempSync(join(tmpdir(), 'sibilla-add-backend-'))
+	cpSync(join(e2eRoot, 'supabase'), join(workdir, 'supabase'), { recursive: true })
+	const options = { token: platform.platformToken(), workdir, env: dbEnv() }
+
+	const linked = officialCli(['link', '--project-ref', ref], options)
+	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
+	const pushed = officialCli(['db', 'push', '--remote', '--yes'], options)
+	assert.equal(pushed.status, 0, `db push exited ${pushed.status}:\n${pushed.output}`)
+	const deployed = officialCli(['functions', 'deploy', 'withshared', '--yes'], options)
+	assert.equal(deployed.status, 0, `functions deploy exited ${deployed.status}:\n${deployed.output}`)
+
+	const { publishable, secret } = await projectKeys()
+	const greeting = await waitFor('the function does not answer', 120, async () => {
+		const response = await fetch(`${platform.projectUrl(ref)}/functions/v1/withshared`, {
+			headers: { apikey: publishable },
+			signal: AbortSignal.timeout(15000),
+		})
+		const text = await response.text()
+		return response.status === 200 ? text : null
+	})
+	assert.equal(greeting, 'hello withshared from the shared module')
+
+	const client = createClient(platform.projectUrl(ref), secret, { auth: { persistSession: false } })
+	const note = `added backend ${randomBytes(4).toString('hex')}`
+	const inserted = await client.from('notes').insert({ owner: randomUUID(), body: note })
+	assert.equal(inserted.error, null, `the insert failed: ${inserted.error?.message}`)
+	const read = await client.from('notes').select('body').eq('body', note)
+	assert.equal(read.error, null, `the read failed: ${read.error?.message}`)
+	assert.deepEqual(read.data, [{ body: note }])
+})
 
 test('the delete removes the project, its site and its Ingress', async () => {
 	await deleteProject(ref)
