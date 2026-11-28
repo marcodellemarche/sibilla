@@ -27,6 +27,7 @@ func runTestMail(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	to := flags.String("to", "", "the address to send the message to")
 	subject := flags.String("subject", "Sibilla test mail", "the message's subject")
+	from := flags.String("from", "", "the sender address, the platform's when empty: a project's own sender is tried this way")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -41,13 +42,21 @@ func runTestMail(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if *from != "" {
+		if err := validateSenderEmail(*from); err != nil {
+			fmt.Fprintf(stderr, "admin test-mail: --from: %v\n", err)
+			return 2
+		}
+		config.SMTPFrom = *from
+	}
+
 	result, err := sendOne(context.Background(), config, *to, *subject)
 	printReplies(stderr, result)
 	if err != nil {
 		fmt.Fprintf(stderr, "admin test-mail: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "sent: %s accepted the message for %s\n", config.SMTPHost, *to)
+	fmt.Fprintf(stdout, "sent: %s accepted the message for %s, from %s\n", config.SMTPHost, *to, config.mailSettings().From)
 	return 0
 }
 
