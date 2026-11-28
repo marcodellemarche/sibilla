@@ -1,6 +1,18 @@
 # Handoff
 
-## Where the session of 2026-11-28 stopped (read this first)
+## Where the session of 2026-11-29 stopped (read this first)
+
+Paused by Marco (credits). Released and running on the owner's server: `1.1.1`. Merged on `main` since: tasks 064 and 065 (the console tour at `https://marcodellemarche.github.io/sibilla/`), 066 (projects without a backend) and 067 (adding a backend), steps 2 and 3 of decision 0026.
+
+Stopped mid-way, to resume (brief, branch and worktree each):
+
+- Task 068, removing a backend (`docs/tasks/068-remove-backend.md`, `task/068-remove-backend`, `.worktrees/068-remove-backend`): one WIP commit, not built or checked.
+- Task 069, site-only projects in the console (`docs/tasks/069-console-site-only.md`, `task/069-console-site-only`, `.worktrees/069-console`): three commits and a WIP commit, not checked.
+- Task 070, site-only projects in the CLI (`docs/tasks/070-cli-site-only.md`, `task/070-cli-site-only`, `.worktrees/070-cli`): six commits, no report yet.
+
+Then: merge the three on `make check` and review, release `1.2.0`, upgrade the owner's server with Marco's yes, and only then run the slow suites once (`make e2e`, `make upgrade-test`, `make demo-test`), fixing forward. Marco does not want tasks to wait on the slow suites.
+
+## Where the session of 2026-11-28 stopped
 
 Tasks 054 to 057 are merged: the repository ready to be public, sign-in limits, signed releases with `sibilla-upgrade`, and the sign-in page. Marco asked to merge them on `make check` and the planner's review, without the slow suites, so `make e2e` and `make upgrade-test` have not run on them: run both first (`status.md`, "Next"). Checked on `main` after the fixes of task 053's run: `backups`, `auth-mail` and `console-settings` pass.
 
