@@ -4,6 +4,11 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 
 | Gap | Where it comes from |
 |---|---|
+| The sidebar's footer (the user's address, Access tokens, Sign out) sits at the end of the menu's content and scrolls away with it: keep it pinned to the bottom of the sidebar, always visible | Marco, 2026-11-28 |
+| The Mail section makes Settings very long: move it to a page of its own (Supabase keeps it under Authentication, Emails), one mail at a time, with a preview of the template rendered with sample data in a sandboxed frame | Marco, 2026-11-28 |
+| Access tokens lists revoked tokens forever: hide revoked (and expired) ones, with a way to show them | Marco, 2026-11-28 |
+| The page header differs on every page (Settings "notes settings" with a rule, Realtime a title with the project beside it, Site the name with its URL and state, the overview the name over the mountain with state and ref): one header for every page of a project, with the section as the title | Marco, 2026-11-28 |
+| The project switcher opens the browser's native `<select>` list, which ignores the design system: a menu of our own, like the rest of the console | Marco, 2026-11-28 |
 | Releases: `make release` builds the amd64 and arm64 bundles, signs them and publishes them with their checksums as a release, so every install matches something precise that can be downloaded again; the bundle unpacks into a folder of its own | Marco, 2026-11-28 |
 | Upgrade in one command on the server (`sibilla-upgrade <version>`): download the release, check its signature, run `install.sh --upgrade` | Marco, 2026-11-28 |
 | The console shows the platform's version and whether a newer release exists, with the command to run (no upgrade from the console: it needs root on the host) | Marco, 2026-11-28 |
