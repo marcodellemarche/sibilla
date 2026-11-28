@@ -8,6 +8,11 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    # ServiceLB hands Traefik the client's own address only with Local, which
+    # the sign-in limit per address counts. One node, so no traffic is dropped.
+    service:
+      spec:
+        externalTrafficPolicy: Local
     ports:
       web:
         http:
