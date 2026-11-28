@@ -382,10 +382,21 @@ test('a project that comes up opens its Database page by itself', async () => {
 		assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame was put over a project that is not healthy')
 		assert.deepEqual(
 			await page.$$eval('a.menu-entry', (all) => all.map((each) => each.textContent?.trim())),
-			['Overview', 'Site', 'Settings'],
+			['Overview', 'Site', 'Mail', 'Functions', 'Settings'],
 			'the menu of a project that is coming up does not open the console’s own pages, and those alone',
 		)
 		assert.match((await page.textContent('.notice-info')) ?? '', /coming up|healthy/, 'the notice does not say why')
+		// The console's own pages of the backend open, and say what they wait for.
+		for (const entry of ['Mail', 'Functions']) {
+			await page.click(`a.menu-entry:has-text("${entry}")`)
+			await page.waitForSelector(`.project-header-page:text-is("${entry}")`, { timeout: 30_000 })
+			await page.waitForSelector('.project-body :text("once the project is healthy")', { timeout: 30_000 })
+			assert.equal(await page.locator('.project-body .notice-danger').count(), 0, `the ${entry} page of a project that comes up is an error`)
+		}
+		// Back to the Database page through the router, which keeps the document.
+		await page.evaluate(() => window.history.go(-2))
+		await page.waitForURL(new RegExp(`/projects/${ref}/database$`), { timeout: 30_000 })
+		await page.waitForSelector('.project-header-page:text-is("Database")', { timeout: 30_000 })
 
 		// The page polls on its own: no reload, and the frame arrives by itself.
 		const navigations = await page.evaluate(() => window.performance.getEntriesByType('navigation').length)

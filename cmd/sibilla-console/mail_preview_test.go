@@ -47,6 +47,28 @@ func TestMailPreview(t *testing.T) {
 		}
 	})
 
+	t.Run("a form of the console's page, which the browser sends with no origin, is answered", func(t *testing.T) {
+		// What Chromium sends for the page's form under Referrer-Policy: no-referrer.
+		rec := b.call(http.MethodPost, "/_console/mail-preview", url.Values{"csrf": {b.csrf}, "html": {template}}.Encode(), map[string]string{
+			"Content-Type":   "application/x-www-form-urlencoded",
+			"Origin":         "null",
+			"Sec-Fetch-Site": "same-origin",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST from the page's own form = %d: %s", rec.Code, rec.Body.String())
+		}
+		for _, site := range []string{"cross-site", "same-site", "none", ""} {
+			rec := b.call(http.MethodPost, "/_console/mail-preview", url.Values{"csrf": {b.csrf}, "html": {template}}.Encode(), map[string]string{
+				"Content-Type":   "application/x-www-form-urlencoded",
+				"Origin":         "null",
+				"Sec-Fetch-Site": site,
+			})
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("Origin null with Sec-Fetch-Site %q = %d, want 403", site, rec.Code)
+			}
+		}
+	})
+
 	t.Run("another origin, no forgery token or no session is refused", func(t *testing.T) {
 		if answer := post(url.Values{"csrf": {b.csrf}, "html": {template}}, "https://elsewhere.example"); answer.StatusCode != http.StatusForbidden {
 			t.Errorf("another origin = %d, want 403", answer.StatusCode)

@@ -16,6 +16,7 @@ import { target } from '../src/target.ts'
 // without the DOM library, and adding it would change every other file's fetch.
 declare const document: any
 declare const window: any
+declare const getComputedStyle: any
 // The DOM types are not in the suite's own library list, so the callbacks a page
 // evaluates name them here.
 type Element = any
@@ -499,11 +500,26 @@ test('the Domains card holds a long domain and its record without scrolling side
 			await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/site`)
 			const card = page.locator('section.card:has(h2:has-text("Domains"))')
 			await card.locator('.domain-list li').nth(1).waitFor({ timeout: 60_000 })
+			// Nothing in the card reaches past its edge, and nothing in it is a box that
+			// scrolls sideways; text clipped for a screen reader is neither.
 			const sizes = await card.evaluate((element: any) => {
-				const inner = [...element.querySelectorAll('*')].map((one: any) => one.scrollWidth - one.clientWidth)
-				return { card: element.scrollWidth - element.clientWidth, worst: Math.max(...inner), page: document.documentElement.scrollWidth - window.innerWidth }
+				const edge = element.getBoundingClientRect().right
+				const inside = [...element.querySelectorAll('*')]
+				const past = inside.map((one: any) => Math.round(one.getBoundingClientRect().right - edge))
+				const scrolling = inside
+					.filter((one: any) => ['auto', 'scroll'].includes(getComputedStyle(one).overflowX))
+					.map((one: any) => one.scrollWidth - one.clientWidth)
+				return {
+					card: element.scrollWidth - element.clientWidth,
+					past: Math.max(0, ...past),
+					scrolling: Math.max(0, ...scrolling),
+					page: document.documentElement.scrollWidth - window.innerWidth,
+				}
 			})
-			assert.ok(sizes.card <= 0 && sizes.worst <= 0 && sizes.page <= 0, `the Domains card scrolls sideways at ${width} px: ${JSON.stringify(sizes)}`)
+			assert.ok(
+				sizes.card <= 0 && sizes.past <= 0 && sizes.scrolling <= 0 && sizes.page <= 0,
+				`the Domains card scrolls sideways at ${width} px: ${JSON.stringify(sizes)}`,
+			)
 			// The sign-in hint is said once, however many domains are ready, and leads to Settings.
 			assert.equal(await card.locator('a:has-text("sign-in addresses")').count(), 1)
 			assert.equal(await card.locator('.dns-value').first().textContent(), `${projectRef}.site.${platform.domain}`)

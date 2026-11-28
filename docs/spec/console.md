@@ -35,8 +35,8 @@ The client address is read through the hops the cluster has: Traefik in front of
 | `POST /_console/sign-out` | 200, the token revoked; 403 without the forgery token or from another origin |
 | `POST /_console/projects/{ref}/studio` | 200 with `url`, the address a section's frame loads, `no-store`; the API's own message and status for a refused one (409, 404, 502); 502 when the address is not on that project's Studio host |
 | `GET /_console/version` | 200 with `version` (the version the console was built from), `latest` and `release_url` (the newest release and its page when it is newer than `version`, else `null`); 401 without a session |
-| `POST /_console/mail-preview` | A form (`csrf` and `html`) answered with `html` as a document of its own, for the mail page's preview frame; 401 without a session, 403 without the forgery token or from another origin, 400 for a body that is not a form or is over 512 KiB |
-| `POST /_console/projects/{ref}/secret-key` | 200 with `api_key` and nothing else, `no-store`; 401 without a session, 403 without the forgery token or from another origin, the API's own message and status for a refused project (404, 409, 502) |
+| `POST /_console/mail-preview` | A form (`csrf` and `html`) answered with `html` as a document of its own, for the mail page's preview frame; 401 without a session, 403 without the forgery token or from another origin (the console's `Referrer-Policy: no-referrer` makes the browser send the form with `Origin: null`, so that one is taken when `Sec-Fetch-Site` is `same-origin`), 400 for a body that is not a form or is over 512 KiB |
+| `POST /_console/projects/{ref}/secret-key` | 200 with `api_key` and nothing else, `no-store`; 401 without a session, 403 without the forgery token or from another origin (the console's `Referrer-Policy: no-referrer` makes the browser send the form with `Origin: null`, so that one is taken when `Sec-Fetch-Site` is `same-origin`), the API's own message and status for a refused project (404, 409, 502) |
 | `/api/v1/organizations` | `GET`, forwarded |
 | `/api/v1/projects` | `GET` and `POST`, forwarded |
 | `/api/v1/projects/{ref}` | `GET` and `DELETE`, forwarded |
@@ -173,7 +173,7 @@ The access tokens page keeps a new token's plaintext in that page's own state an
 
 Every answer carries them, the refusals included:
 
-- `Content-Security-Policy: default-src 'self'; frame-src 'self' https://*.studio.<domain>[:port]; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`, with no `unsafe-inline` and no `unsafe-eval`. `frame-src 'self'` is for the mail preview, the one answer of the console that a page of it frames.
+- `Content-Security-Policy: default-src 'self'; frame-src https://*.studio.<domain>[:port] <console>/_console/mail-preview; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`, with no `unsafe-inline` and no `unsafe-eval`. The second source is the mail preview, the one answer of the console that a page of it frames, named by its path so no other page of the console can be framed.
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 
 The mail preview replaces the policy with its own (above) and `X-Frame-Options` with `SAMEORIGIN`.

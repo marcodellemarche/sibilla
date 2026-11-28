@@ -105,8 +105,8 @@ function DomainRow({ domain, onRemove }: { domain: Domain; onRemove: () => void 
 					)}
 				</span>
 				<Status status={domain.state} />
-				<button type="button" className="button button-secondary" onClick={onRemove}>
-					Remove<span className="visually-hidden"> {domain.host}</span>
+				<button type="button" className="button button-secondary" aria-label={`Remove ${domain.host}`} onClick={onRemove}>
+					Remove
 				</button>
 			</div>
 			{reasonOf(domain) !== null && <p className="item-reason muted">{reasonOf(domain)}</p>}

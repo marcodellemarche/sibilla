@@ -87,7 +87,7 @@ func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCo
 		origin: parsed.Scheme + "://" + parsed.Host, platform: platform,
 		cliDir: cliDir, trustedProxies: clientaddr.Trusted{clientaddr.PodNetwork},
 	}
-	srv.policy = contentSecurityPolicy(platform)
+	srv.policy = contentSecurityPolicy(platform, srv.origin)
 	srv.app, srv.indexHTML = builtApplication(appFiles)
 	return srv, nil
 }
@@ -110,12 +110,14 @@ func builtApplication(files fs.FS) (fs.FS, []byte) {
 // contentSecurityPolicy is the policy on every answer: nothing from outside the
 // console, no inline script and no eval, and the only thing a console page may
 // frame is a project's Studio.
-func contentSecurityPolicy(platform platformconfig.Address) string {
+func contentSecurityPolicy(platform platformconfig.Address, origin string) string {
 	studio := "https://*.studio." + platform.Host()
 	if platform.Port() != "" {
 		studio += ":" + platform.Port()
 	}
-	return "default-src 'self'; frame-src 'self' " + studio + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+	// The mail preview is the one answer of the console a page of it frames, so
+	// the source names its path and not the whole origin.
+	return "default-src 'self'; frame-src " + studio + " " + origin + mailPreviewPath + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 }
 
 func (s *server) routes() http.Handler {
@@ -141,7 +143,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /_console/sign-in", s.handleSignIn)
 	mux.HandleFunc("POST /_console/sign-out", s.handleSignOut)
 	mux.HandleFunc("GET /_console/version", s.handleVersion)
-	mux.HandleFunc("POST /_console/mail-preview", s.handleMailPreview)
+	mux.HandleFunc("POST "+mailPreviewPath, s.handleMailPreview)
 	// The address a section's frame loads, as JSON: the application asks for it
 	// and shows a refusal as it is.
 	mux.HandleFunc("POST /_console/projects/{ref}/studio", s.handleStudioSection)
