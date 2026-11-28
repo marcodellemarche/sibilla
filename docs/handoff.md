@@ -1,5 +1,13 @@
 # Handoff
 
+## Where the session of 2026-11-28 stopped (read this first)
+
+Tasks 048 to 053 are merged: upgrades, the backup spike, custom domains, WAL-G backups, the deploy action (tag `v1` of this repository) and a project's own auth mail. The planner's last full run on `main` before task 053 passed (`make e2e` 160 of 162, the Studio history test failing as in the backlog; `make upgrade-test` passed). Task 053 was merged on the implementer's `make check` alone, as Marco asked; its `make e2e` was still running at the end of the session, in `.worktrees/mail`, log in the previous session's scratchpad (`/tmp/scratch`, ends with `E2E_RC=<n>`). Look at it, or rerun `make e2e` on `main`, first.
+
+Next is the list in `status.md`, "Next", up to `1.0.0` and a public repository. GitHub Actions is down on the owner's account, so there is no CI: go fast, merge on `make check` and a review, and run the slow suites after.
+
+Every command that starts the local environment or the box runs inside `flock /home/dev/sibilla/.cache/env.lock <command>`: there is one of each on this machine. Never write a wait loop on `pgrep` inside the lock (it matched its own shells once and deadlocked two agents).
+
 ## Where the session of 2026-11-24 stopped
 
 Notes about the owner's own install are kept outside this repository.

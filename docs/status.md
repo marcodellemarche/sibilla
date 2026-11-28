@@ -73,8 +73,13 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 The tasks of milestone 4 are done, its exit passes on the local environment, and task 047 gives a fresh server on any machine: `make box-e2e` installs the bundle in a container and runs the whole suite against it.
 
-1. A repository ready to be public: clean the docs of anything about the owner's own install, a license, a README and contribution notes for strangers.
-2. Sign-in rate limiting, then releases: published, signed bundles and an upgrade in one command (`backlog.md`). A `1.0.0` waits for a version that is clean and safe enough.
+1. A repository ready to be public: the docs cleaned of anything about the owner's own install (already out of the files, still in the git history: decide between a fresh repository and a rewritten history), secrets checked in the whole history, a license, a README and contribution notes for strangers, the test data's names neutral.
+2. Sign-in rate limiting and lockout on the console.
+3. Releases: `make release` with signed bundles for amd64 and arm64 published with their checksums, a bundle that unpacks into its own folder, and an upgrade in one command on the server (`backlog.md`).
+4. The sign-in page in the console's style, with labels only: shipped as the first change that goes out through a release and the one-command upgrade, to prove both.
+5. Tag `1.0.0` (not `v1`, which is the deploy action's tag), then make the repository public.
+
+GitHub Actions does not start on the owner's account (billing) since 2026-11-28: there is no CI. Until it is back, merge on the implementer's green `make check` and the planner's review, and run `make e2e` and `make upgrade-test` after the merge, in the background.
 
 Everything else that is open is in `backlog.md`.
 
