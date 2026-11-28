@@ -78,9 +78,10 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. Release `1.0.1` with task 058, so an upgrade stops a project only when its pods change. The first upgrade to it still restarts each project once (the tags move from the version to the content), one at a time.
-2. `make e2e` from scratch on `main`: tasks 055 to 058 had only their own files run.
-3. Make the repository public (Marco says when).
+1. `make e2e` from scratch on `main`: tasks 055 to 058 had only their own files run.
+2. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
+
+`1.0.1` is released (task 058) and a real server runs it, upgraded with `sudo sibilla-upgrade 1.0.1`: its projects restarted one at a time. The repository is public since 2026-11-28.
 
 GitHub Actions does not start on the repository's account (billing) since 2026-11-28: there is no CI. Until it is back, merge on the implementer's green `make check` and the planner's review, and run `make e2e` and `make upgrade-test` after the merge, in the background.
 
