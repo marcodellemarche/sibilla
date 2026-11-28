@@ -10,7 +10,7 @@ A project's Postgres is backed up continuously to S3 by WAL-G, in a sidecar of t
 - Base backups are delta backups on a schedule, with retention; a restore goes to any second in the window.
 - Everything is encrypted with an OpenPGP public key before it leaves the server. The private key is not on the server, so a stolen server cannot read old backups.
 - Our own code covers the three gaps the spike found: a restore is refused unless `wal-g wal-verify integrity` says `OK` (a hole in the WAL otherwise lets Postgres come up short with no error), every fetch has a timeout (WAL-G retries a corrupted object forever), and a hole in the archive is reported as a failure, not a warning.
-- The S3 credentials and the key are in the sidecar only. The target is any S3-compatible store; the S3 provider is the first one.
+- The S3 credentials and the key are in the sidecar only. The target is any S3-compatible store.
 
 ## Why
 

@@ -21,7 +21,7 @@ Facts read from the CLI source (`supabase/cli`, commit `4606333`, `apps/cli/src/
 
 Upstream image: `supabase/edge-runtime:v1.77.9`, from the self-hosted stack `self-hosted/v0.8.4`. Run it unmodified. Record in `FINDINGS.md` which image and tag the CLI's own Docker bundler pulled, and from which registry.
 
-Local facts: Docker 29.9.3, Go 1.27, Node 24. This machine already has Docker volumes from other projects (for example `supabase_edge_runtime_notes`): never remove a volume or container the scripts did not create. Set `project_id` in the spike's `config.toml` to a name starting with `sibilla-spike-`, so the CLI's cache volume carries it. `<anything>.sibilla.localhost` resolves to `127.0.0.1`. The Go standard library has no brotli decoder: for this spike you may add `github.com/andybalholm/brotli` at an exact version to the module that needs it, and nothing else.
+Local facts: Docker 29.9.3, Go 1.27, Node 24. This machine already has Docker volumes from other projects (for example `supabase_edge_runtime_<name>`): never remove a volume or container the scripts did not create. Set `project_id` in the spike's `config.toml` to a name starting with `sibilla-spike-`, so the CLI's cache volume carries it. `<anything>.sibilla.localhost` resolves to `127.0.0.1`. The Go standard library has no brotli decoder: for this spike you may add `github.com/andybalholm/brotli` at an exact version to the module that needs it, and nothing else.
 
 ## Scope
 

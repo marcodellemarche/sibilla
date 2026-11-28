@@ -201,7 +201,7 @@ What an upgrade does not do: move k3s, the operator chart, cert-manager, or a pr
 
 ## Backups
 
-Every project's Postgres is backed up continuously to an S3 bucket, encrypted with an OpenPGP public key before it leaves the server (decision 0024). The private key is never on the server: a stolen server cannot read old backups. Any S3-compatible store works; the S3 provider (`https://s3.example.com`) is the one we use.
+Every project's Postgres is backed up continuously to an S3 bucket, encrypted with an OpenPGP public key before it leaves the server (decision 0024). The private key is never on the server: a stolen server cannot read old backups. Any S3-compatible store works.
 
 What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are not backed up (they are on the server's disk). The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept.
 

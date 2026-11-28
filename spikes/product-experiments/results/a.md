@@ -2,20 +2,20 @@
 
 Date: 2026-11-22. Coolify 4.7.6 (pinned through the install script argument, confirmed by the running image), its Supabase template (Postgres 15.8.1.085, GoTrue v2.186.0), Railpack build, local VM a.
 
-Scope: Marco tested the platform around the app, not the app itself. Checklist steps 2 to 5 were proven at the backend level by the planner (magic link mail delivered, `pg_cron` to `send-push` through `pg_net` answering 200), not by using Notes. Step 6 (redeploy and rollback), backups and updates were not tried. Minutes were not timed.
+Scope: Marco tested the platform around the app, not the app itself. Checklist steps 2 to 5 were proven at the backend level by the planner (magic link mail delivered, `pg_cron` to `send-push` through `pg_net` answering 200), not by using the app. Step 6 (redeploy and rollback), backups and updates were not tried. Minutes were not timed.
 
 ## What worked
 
 - Install: one command, the pinned version really installed, dashboard and admin in a few minutes.
 - The Supabase template came up; every container we listed that reports its health was healthy, including Studio, imgproxy, Logflare and Supavisor.
-- `pg_cron`, `pg_net` and Vault are there: Notes's 21 migrations applied unchanged and the push cron job reached the function.
+- `pg_cron`, `pg_net` and Vault are there: the app's 21 migrations applied unchanged and the push cron job reached the function.
 - Traefik routes `*.exp-a.localhost` even with the host port in the URL.
 - Railpack built the Vite app with no configuration; static output on nginx.
 - Coolify has a REST API (off by default), used by the planner to set the app's variables and the SPA flag.
 
 ## Snags, in order
 
-1. Environment variables did not reach the containers at first: none of the seven after the first deploy, two after the second, all after the third. The app's build variables were not in Coolify's database either, and the first build went out without them (Notes then runs offline). Whether Coolify lost them or they were not entered and saved was not checked, so this is not counted as a Coolify defect.
+1. Environment variables did not reach the containers at first: none of the seven after the first deploy, two after the second, all after the third. The app's build variables were not in Coolify's database either, and the first build went out without them (the app then runs offline). Whether Coolify lost them or they were not entered and saved was not checked, so this is not counted as a Coolify defect.
 2. The template's `API_EXTERNAL_URL` defaults to `http://supabase-kong:8000`, an internal name: magic link mails would carry a link no browser can open.
 3. Postgres is not reachable from outside. Migrations needed an SSH tunnel to the container's internal IP, and `sslmode=disable` because the template's Postgres has no TLS.
 4. No `functions deploy`: functions are copied by hand into a folder on the server. JWT verification is one switch for all functions (off by default), there is no per-function setting.

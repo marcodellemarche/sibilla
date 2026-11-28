@@ -53,7 +53,7 @@ qemu_binary() {
 up() {
 	running && { echo "already up"; return 0; }
 	mkdir -p "$vm_dir"
-	[ -f "$base_image" ] || die "no base image at $base_image: run 'make vm-up' once in ~/sibilla, or set BASE_IMAGE"
+	[ -f "$base_image" ] || die "no base image at $base_image: run 'make vm-up' once in the repository, or set BASE_IMAGE"
 	[ "$(sha256sum "$base_image" | cut -d' ' -f1)" = "$UBUNTU_IMAGE_SHA256" ] || die "the base image does not match the pin"
 	local qemu hostfwd="" pair host
 	qemu=$(qemu_binary)

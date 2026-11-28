@@ -240,8 +240,8 @@ cat >"$work/iptables-clean" <<'EOF'
 -P OUTPUT ACCEPT
 EOF
 
-# The the test server Ampere server this task is for: Tailscale, Docker, and a REJECT at
-# the end of INPUT and of FORWARD.
+# An Oracle Cloud Ampere server with Tailscale and Docker: a REJECT at the end
+# of INPUT and of FORWARD.
 cat >"$work/iptables-oracle" <<'EOF'
 -P INPUT ACCEPT
 -P FORWARD DROP
@@ -338,16 +338,16 @@ expect_no_blockers() {
 }
 
 expect_no_blockers "a clean Ubuntu server's chains are not a blocker" "$work/iptables-clean"
-expect_blockers "the test server's REJECT in INPUT is a blocker" "$work/iptables-oracle" \
+expect_blockers "an Oracle Cloud server's REJECT in INPUT is a blocker" "$work/iptables-oracle" \
 	"-A INPUT -j REJECT --reject-with icmp-host-prohibited"
-expect_blockers "the test server's REJECT in FORWARD is a blocker" "$work/iptables-oracle" \
+expect_blockers "an Oracle Cloud server's REJECT in FORWARD is a blocker" "$work/iptables-oracle" \
 	"-A FORWARD -j REJECT --reject-with icmp-host-prohibited"
-expect_blockers "the test server's FORWARD policy is a blocker" "$work/iptables-oracle" \
+expect_blockers "an Oracle Cloud server's FORWARD policy is a blocker" "$work/iptables-oracle" \
 	"-P FORWARD DROP"
 if [ "$(blockers "$work/iptables-oracle" | wc -l)" -eq 3 ]; then
-	report pass "the test server has three blockers and no more"
+	report pass "an Oracle Cloud server has three blockers and no more"
 else
-	report fail "the test server has three blockers and no more"
+	report fail "an Oracle Cloud server has three blockers and no more"
 	blockers "$work/iptables-oracle"
 fi
 expect_blockers "ufw's two DROP policies are blockers" "$work/iptables-ufw" \
@@ -584,7 +584,7 @@ broken_install() { # <name> <sed expression>
 	printf '%s' "$dir"
 }
 
-# A firewall check that always passes: the case for the test server must then
+# A firewall check that always passes: the case for an Oracle Cloud server must then
 # find no blocker.
 broken=$(broken_install always-passes 's|^firewall_blockers() {$|firewall_blockers() { return 0;|')
 # shellcheck disable=SC1091 # the copy of the install is made by this script

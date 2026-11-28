@@ -50,7 +50,7 @@ make e2e
 make upgrade-test
 ```
 
-All from scratch (`make env-down` first). The local environment and the box are one each on this machine and another agent may need them: run every command that starts either inside `flock /home/dev/sibilla/.cache/env.lock <command>`, and nothing that starts them outside that lock. Run anything that starts Chromium with `env -u LD_LIBRARY_PATH`. Before every build `df -BG /` must show at least 30 GB free; below 15 GB stop and say so. Containers and networks not made by your scripts are not yours (`kind-control-plane`, `cele-*`, `sibilla-backup-net`); never prune Docker.
+All from scratch (`make env-down` first). The local environment and the box are one each on this machine and another agent may need them: run every command that starts either inside `flock <repo>/.cache/env.lock <command>`, and nothing that starts them outside that lock. Run anything that starts Chromium with `env -u LD_LIBRARY_PATH`. Before every build `df -BG /` must show at least 30 GB free; below 15 GB stop and say so. Containers and networks not made by your scripts are not yours (`kind-control-plane`, `cele-*`, `sibilla-backup-net`); never prune Docker.
 
 ## Report
 

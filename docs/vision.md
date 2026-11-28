@@ -10,7 +10,7 @@ Self-hosted Supabase is one project per installation. The upstream docs say so: 
 
 About fifteen small projects try to fill that hole with a console that starts containers. None of them exposes an API compatible with the Supabase Management API, so the CLI works with none of them. That API is what we build first.
 
-A Supabase backend is half an app: the frontend usually goes to Vercel or Netlify, which nobody can self-host. A general platform like Coolify serves the frontend well and runs Supabase as a template, but knows nothing about it: no Management API, functions copied by hand, the database behind an SSH tunnel. We tried both on a real app (Notes) in November 2026; the results are in `../spikes/product-experiments/results/`. Sibilla won on the backend, Coolify on the frontend. So we add the frontend too, starting small.
+A Supabase backend is half an app: the frontend usually goes to Vercel or Netlify, which nobody can self-host. A general platform like Coolify serves the frontend well and runs Supabase as a template, but knows nothing about it: no Management API, functions copied by hand, the database behind an SSH tunnel. We tried both on a real app in November 2026; the results are in `../spikes/product-experiments/results/`. Sibilla won on the backend, Coolify on the frontend. So we add the frontend too, starting small.
 
 ## For whom
 
@@ -48,7 +48,7 @@ flowchart TB
 | One project, one app | Backend and frontend of an app live in one project, wired together: the site knows its backend's URL and key without copy and paste. |
 | Start small | Static sites with atomic deploys and rollback first. Builds from git, previews and server-rendered apps only when a real app asks for them. |
 | Follow upstream releases | We pin to the official self-hosted releases and test upgrades. |
-| Object storage is pluggable | Any S3-compatible store works. the S3 provider is a first-class option, never a requirement. |
+| Object storage is pluggable | Any S3-compatible store works, none is a requirement. |
 
 The look has its own design system, themed on the Sibillini mountains: close enough to Supabase that its users feel at home, distinct enough to be ours.
 

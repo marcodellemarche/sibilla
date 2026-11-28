@@ -1,13 +1,13 @@
-# Experiment C: Notes on Appwrite, Sites included
+# Experiment C: the app on Appwrite, Sites included
 
 Appwrite 2.7.4 (latest release on 2026-11-22, https://github.com/appwrite/appwrite/releases; the docs' commands still show 2.7.2, swap the tag). Docs: https://appwrite.io/docs/advanced/self-hosting/installation.
 
-Notes cannot run on Appwrite unchanged: Appwrite has no Postgres with SQL, no row-level security, no `pg_cron`. Model B ported it on the branch `exp/appwrite` of the Notes repository (worktree `~/notes-appwrite`). Read its `PORT.md` first: what works, what does not, what it cost. That cost is part of this experiment's result, so copy its hours to the scorecard as a separate line ("port").
+The app cannot run on Appwrite unchanged: Appwrite has no Postgres with SQL, no row-level security, no `pg_cron`. A second model ported it on the branch `exp/appwrite` of the app's repository (worktree `~/app-appwrite`). Read its `PORT.md` first: what works, what does not, what it cost. That cost is part of this experiment's result, so copy its hours to the scorecard as a separate line ("port").
 
 ## 1. VM and install
 
 ```bash
-cd ~/sibilla-experiments/spikes/product-experiments
+cd spikes/product-experiments   # from the repository root
 ./vm.sh c up
 ./vm.sh c ssh
 # inside the VM
@@ -37,7 +37,7 @@ Check the compose network name first (`sudo docker network ls`). Set `_APP_SMTP_
 
 ## 3. Project, schema, functions, site
 
-Follow `~/notes-appwrite/appwrite/README.md`: it sets up an empty Appwrite project from `appwrite.config.json` with the Appwrite CLI (tables, permissions, functions, the site) and says how to build and deploy the site. Deploying the site from git needs Appwrite's GitHub App configured on the instance (`_APP_VCS_GITHUB_*`); a manual upload of the built folder works without it. Note which one you used.
+Follow `~/app-appwrite/appwrite/README.md`: it sets up an empty Appwrite project from `appwrite.config.json` with the Appwrite CLI (tables, permissions, functions, the site) and says how to build and deploy the site. Deploying the site from git needs Appwrite's GitHub App configured on the instance (`_APP_VCS_GITHUB_*`); a manual upload of the built folder works without it. Note which one you used.
 
 If functions start failing with `fetch failed` or an executor timeout after the stack was stopped and started, `sudo docker compose restart` the whole stack: on the port's local instance only a full restart brought the function runtimes back.
 

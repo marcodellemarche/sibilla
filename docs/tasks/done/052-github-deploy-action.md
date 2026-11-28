@@ -46,7 +46,7 @@ make check
 make e2e
 ```
 
-From scratch (`make env-down` first). The local environment is one on this machine and another agent may need it: run every command that starts it inside `flock /home/dev/sibilla/.cache/env.lock <command>`, and nothing that starts it outside that lock. Run anything that starts Chromium with `env -u LD_LIBRARY_PATH`. Before every build `df -BG /` must show at least 30 GB free; below 15 GB stop and say so. Never prune Docker; containers not made by your scripts are not yours.
+From scratch (`make env-down` first). The local environment is one on this machine and another agent may need it: run every command that starts it inside `flock <repo>/.cache/env.lock <command>`, and nothing that starts it outside that lock. Run anything that starts Chromium with `env -u LD_LIBRARY_PATH`. Before every build `df -BG /` must show at least 30 GB free; below 15 GB stop and say so. Never prune Docker; containers not made by your scripts are not yours.
 
 ## Report
 
