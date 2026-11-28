@@ -2,7 +2,7 @@
 
 import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, createHashRouter } from 'react-router'
+import { createBrowserRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { routes } from './App.tsx'
@@ -37,9 +37,9 @@ async function start(): Promise<void> {
 		bar = <tour.DemoBar />
 	}
 	// A data router, not a `<BrowserRouter>`: the sign-in addresses ask before they
-	// are left unsaved, and a blocker only works inside one. The tour is static
-	// files under any path, so its pages live after the `#`.
-	const router = demo ? createHashRouter(routes) : createBrowserRouter(routes)
+	// are left unsaved, and a blocker only works inside one. The console's base is
+	// `/`; the tour's is the path it is published under.
+	const router = createBrowserRouter(routes, { basename: import.meta.env.BASE_URL })
 
 	createRoot(mount).render(
 		<StrictMode>
