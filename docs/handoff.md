@@ -10,7 +10,7 @@ The release key is an ed25519 key kept outside the repository (decision 0025); i
 
 Next is the list in `status.md`, "Next". GitHub Actions is down on the repository's account, so there is no CI.
 
-Every command that starts the local environment or the box runs inside `flock <repo>/.cache/env.lock <command>` (the repository's `.cache/`): there is one of each on a machine. Never write a wait loop on `pgrep` inside the lock (it matched its own shells once and deadlocked two agents). Put `make env-down;` (or `make box-down;`) first inside the same locked command: `make env-up` keeps a cluster another worktree left healthy, with that worktree's images and CA, so a run without it tests someone else's code.
+Every command that starts the local environment or the box runs inside `flock <repo>/.cache/env.lock <command>` (the repository's `.cache/`): there is one of each on a machine. Never write a wait loop on `pgrep` inside the lock (it matched its own shells once and deadlocked two agents). Put `make env-down;` (or `make box-down;`) first inside the same locked command: `make env-up` keeps a cluster another worktree left healthy, with that worktree's images and CA, so a run without it tests someone else's code. On a host with nix, unset `LD_LIBRARY_PATH` for the run too (`flock ... env -u LD_LIBRARY_PATH bash -c '...'`): with it set, Chromium does not start and every browser test fails in milliseconds.
 
 ## Things to know
 
