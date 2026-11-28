@@ -990,7 +990,7 @@ func TestAHostileAnswerReachesTheTerminalWithoutControlCharacters(t *testing.T) 
 	h := newHarness(t)
 	h.signIn()
 	h.usePlatform(fakePlatform(t, map[string]string{
-		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"gh\u001b[2Jisa","status":"NEW\u001b]0;x\u0007"}]`,
+		"/v1/projects": `[{"ref":"kxwqnbrmtzvphlgdacfe","name":"no\u001b[2Jtes","status":"NEW\u001b]0;x\u0007"}]`,
 		"/v1/profile":  `{"gotrue_id":"1","primary_email":"a\u001b[2J@example.com","username":"a"}`,
 	}))
 	for _, command := range []string{"projects", "whoami"} {
