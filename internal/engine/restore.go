@@ -70,10 +70,36 @@ func (e *Engine) PrepareRestore(ctx context.Context, ref string, request Restore
 		ObjectMeta: metav1.ObjectMeta{Name: restoreSecretName, Namespace: ref, Labels: map[string]string{ProjectNamespaceLabel: "true"}},
 		Data:       data,
 	}
-	if _, err := e.clientset.CoreV1().Secrets(ref).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+	err := whileForbidden(ctx, func() error {
+		_, err := e.clientset.CoreV1().Secrets(ref).Create(ctx, secret, metav1.CreateOptions{})
+		return err
+	})
+	if err != nil {
 		return fmt.Errorf("engine: write the restore's settings in %s: %w", ref, err)
 	}
 	return nil
+}
+
+// rbacSettleTimeout bounds how long a request right after a new RoleBinding is
+// retried while the API server's authorizer has not seen the binding yet.
+const rbacSettleTimeout = 10 * time.Second
+
+// whileForbidden runs request until it is not refused as forbidden, for at
+// most rbacSettleTimeout. The authorizer reads RoleBindings from a cache, so
+// the first request in a namespace made a moment ago can be refused.
+func whileForbidden(ctx context.Context, request func() error) error {
+	deadline := time.Now().Add(rbacSettleTimeout)
+	for {
+		err := request()
+		if !apierrors.IsForbidden(err) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // AbandonRestore removes everything a restore made: the namespace, and with it
