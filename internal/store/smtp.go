@@ -46,7 +46,7 @@ func (s *Store) SetSMTPGeneration(ctx context.Context, generation string) (bool,
 // project behind on several is listed once.
 func (s *Store) ProjectsWithPendingSettings(ctx context.Context) ([]Project, error) {
 	rows, err := s.pool.Query(ctx,
-		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at
 		 from projects p
 		 where status = $1
 		   and (auth_applied_revision < auth_revision
@@ -62,7 +62,7 @@ func (s *Store) ProjectsWithPendingSettings(ctx context.Context) ([]Project, err
 	for rows.Next() {
 		var p Project
 		if err := rows.Scan(&p.Ref, &p.OrganizationID, &p.Name, &p.Region, &p.Status,
-			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt); err != nil {
+			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt, &p.BackendRequestedAt); err != nil {
 			return nil, fmt.Errorf("list the projects with pending settings: %w", err)
 		}
 		projects = append(projects, p)
