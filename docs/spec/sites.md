@@ -12,13 +12,13 @@ The server is `sibilla-api serve-sites`, which takes `SIBILLA_DATABASE_URL`, `SI
 
 ## The site's own Ingress
 
-Every project that is not `deleting` or `deleted`, one in `creating` included, has one Ingress in `sibilla-system`, `sibilla-site-<ref>`, labelled `sibilla.dev/project-site=true` and `sibilla.dev/site-project=<ref>`, with `sibilla-sites` on port 80 as its backend and `<ref>.site.<domain>` as its one host. With an issuer it carries the `cert-manager.io/cluster-issuer` annotation and one `tls` entry for that host with the Secret of the Ingress's own name, so the site's certificate is its own and does not go with the project's namespace. With the operator's own certificate (a wildcard for `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`) it carries neither. The sites' compression is its only other annotation.
+Every project that is not `deleting` or `deleted`, one in `creating` included, has one Ingress in `sibilla-system`, `sibilla-site-<ref>`, labelled `sibilla.dev/project-site=true` and `sibilla.dev/site-project=<ref>`, with `sibilla-sites` on port 80 as its backend and `<ref>.site.<domain>` as its first host. A project in `no_backend` has a second rule after it, `<ref>.<domain>`, its API host, because nothing else answers there (below). With an issuer it carries the `cert-manager.io/cluster-issuer` annotation and one `tls` entry for its hosts with the Secret of the Ingress's own name, so the site's certificate is its own and does not go with the project's namespace. With the operator's own certificate (a wildcard for `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`) it carries neither, and the wildcard covers both hosts. The sites' compression is its only other annotation.
 
-The create route writes it at once and the delete route removes it at once; the reconciler keeps the set in line with the database on every pass (every 5 s), creating the missing ones, putting back the ones that differ and deleting the ones of a project that is going away. A deleted project leaves its certificate's Secret behind, like a custom domain does.
+The create route writes it at once, with the API host when the project has no backend, and the delete route removes it at once; the reconciler keeps the set in line with the database on every pass (every 5 s), creating the missing ones, putting back the ones that differ and deleting the ones of a project that is going away. A deleted project leaves its certificate's Secret behind, like a custom domain does.
 
 The project's own Ingress (`internal/engine/values-project.yaml.tmpl`) names `<ref>.<domain>` and `<ref>.studio.<domain>` only. A project that had the site host on its certificate loses it on its next Helm upgrade, which is its platform move after the upgrade that brought this, and the reconciler runs no Helm upgrade on an installed project (no move, no setting) until the Certificate `sibilla-site-<ref>` is ready: the site keeps the project's certificate until its own is there. A project whose site cannot get one waits, and the reconciler logs why.
 
-The API's account may write exactly this shape: decision 0012, the policy `sibilla-engine-domains-only` in `deploy/platform.yaml`.
+The API's account may write exactly this shape: decision 0012, the policy `sibilla-engine-domains-only` in `deploy/platform.yaml`. The rules' hosts are exactly `[<ref>.site.<domain>]` or `[<ref>.site.<domain>, <ref>.<domain>]` for the ref of the Ingress's own name, and the certificate names exactly those hosts. The policy cannot know a project's status, so the account could put the API host on the site of a project that has a backend; two Ingresses would then name that host. The account writes the second host only from the store's `no_backend`.
 
 ## Custom domains
 
@@ -30,7 +30,7 @@ A site also answers on up to 5 hosts its owner brings, such as `app.example.com`
 | `POST /platform/projects/{ref}/site/domains` | body `{"host": "app.example.com"}`; 201 with the domain |
 | `DELETE /platform/projects/{ref}/site/domains/{host}` | 204 |
 
-They are behind the token, the organization check and the `healthy` check of the other site routes. A domain is `{"host", "url", "state", "reason", "created_at", "dns": {"type", "name", "value"}}`. `state` is `waiting` (for the DNS record or the certificate), `ready` or `failed`, and `reason` is cert-manager's own words when it is not ready: the HTTP-01 challenge's while it is being tried (`no such host` until the record is set), the certificate's otherwise, and the failure's message when the last issuance failed. cert-manager tries a failed one again by itself, after a backoff. `dns` is the record to set: a `CNAME` from the host to `<ref>.site.<domain>`. A zone's apex cannot hold a CNAME, so for `example.com` itself the record is an `A` to the address that name resolves to.
+They are behind the token, the organization check and the status check of the other site routes. A domain is `{"host", "url", "state", "reason", "created_at", "dns": {"type", "name", "value"}}`. `state` is `waiting` (for the DNS record or the certificate), `ready` or `failed`, and `reason` is cert-manager's own words when it is not ready: the HTTP-01 challenge's while it is being tried (`no such host` until the record is set), the certificate's otherwise, and the failure's message when the last issuance failed. cert-manager tries a failed one again by itself, after a backoff. `dns` is the record to set: a `CNAME` from the host to `<ref>.site.<domain>`. A zone's apex cannot hold a CNAME, so for `example.com` itself the record is an `A` to the address that name resolves to.
 
 The host is lower-cased and a final dot dropped. Refused with 400, with a message that says why: an empty host, a wildcard, an IP address (IPv4, IPv6, or a name whose last label is all digits), a scheme, a path or a port, a single label, a label that is not 1 to 63 letters, digits and hyphens or starts or ends with a hyphen, more than 253 characters, a letter outside ASCII (an international name goes in its `xn--` form), and the platform's domain or any host under it. 409: a host that is a domain of this project or of another one, a project that has 5 domains already, and an install with no certificate issuer (one whose certificate is the operator's own: nothing can issue one for a host it does not know). A `DELETE` of a host the project does not have is 404.
 
@@ -54,7 +54,7 @@ The bodies are content-addressed: two deploys that ship the same file keep one c
 
 ## Routes
 
-Every route is behind the access token and the organization check of `spec/projects.md`: another organization's project and an unknown ref are 404. Every route also needs the project to be `healthy` and answers 409 otherwise.
+Every route is behind the access token and the organization check of `spec/projects.md`: another organization's project and an unknown ref are 404. The site does not wait for the backend: every route answers for a project in any status but `deleting` and `deleted`, which answer 409. A project with no backend, one coming up and one that failed to come up deploy, roll back and gain domains like a healthy one.
 
 | Route | Answer |
 |---|---|
@@ -124,35 +124,26 @@ The same 404 answers a ref that does not exist, a project with no live deploy an
 
 `If-None-Match` is answered with 304, and `Range` is honoured. A body is fetched 256 KiB at a time and the reader keeps that chunk for the smaller reads `io.Copy` makes, so a 25 MiB file costs one chunk of memory and about a hundred queries, not eight hundred. A client that goes away stops the queries, which carry the request's context. A 404 is always a whole 404: the deploy's own `404.html` is never a 304 and never a range of it, and the answer carries no `ETag`. Every file is revalidated on each use, so a rollback is visible on the next request. Traefik compresses.
 
-`GET` and `HEAD` only: anything else is 405 with `Allow: GET, HEAD`. Errors are logged; requests are not.
+`GET` and `HEAD` only: anything else is 405 with `Allow: GET, HEAD`. The API host of a project with no backend (below) is the one exception. Errors are logged; requests are not.
 
 ## The auth default
 
 A project whose owner set no auth URLs has its site address as `site_url`, and the site and the project URL in the allow list (`<site>/**`, `<project URL>`), so a sign-in link from the site lands back on it with nothing to set. Stored settings are untouched. The migration that adds the tables bumps the auth revision of every project that is not deleted, so the reconciler brings each existing project to the new default.
 
-## Sites of projects without a backend (planned)
+## The API host of a project with no backend
 
-Planned, not built: decision 0026 is the design, `spec/projects.md` has the project's side. Nothing in this section is true of the code yet.
+A request whose host is `<ref>.<domain>`, for a 20-letter ref, reaches `serve-sites` only through the site Ingress of a project with no backend. It answers it whatever the method and the path:
 
-### The site in every status
+- `OPTIONS` with 204, `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods` naming the method the preflight asked for and `Access-Control-Allow-Headers` the headers it asked for, so a browser lets the real request go;
+- anything else with 503, `Content-Type: application/json`, `Cache-Control: no-store`, `Access-Control-Allow-Origin: *`, and `{"code": "no_backend", "message": "project <ref> has no backend"}` (no body on `HEAD`). A project that has a backend can meet this host only for the moment its Ingress takes to change, and gets `{"code": "backend_coming_up", "message": "the backend of project <ref> is coming up"}`.
 
-The site routes (`site`, `site/deploys`, `site/rollback`, `site/domains`) answer for a project in any status but `deleting` and `deleted`, where today they need `healthy` (`siteProject` in `cmd/sibilla-api/sites.go`, and the checks under the lock in `internal/store/sites.go` and `internal/store/domains.go`). A project that has no backend, is getting one, is losing one or failed to get one deploys, rolls back and gains domains like a healthy one. Serving is unchanged: `LiveSiteFor` already serves every status but those two.
+The status is read on each request with the server's read-only session, like a site's. A ref that is not a project, or one that is deleting or gone, gets the platform's 404 with no CORS headers.
 
-### The second host of the site's Ingress
+What the clients show, checked by `e2e/test/no-backend.test.ts` against supabase-js 2.119.0:
 
-The site's own Ingress is built (above). While the project is `no_backend`, it gains a second host, `<ref>.<domain>`, in its rule and in its `tls` entry. A status change writes the Ingress at once as well, so `<ref>.<domain>` leaves the site's Ingress as soon as a backend is asked for and before the project's own Ingress claims it, and comes back as soon as the backend is gone. Two Ingresses never name the same host. The admission policy then allows that second host, exactly the ref under `.<domain>`, and nothing else.
+- REST (`from().insert()`): `error.message` is the message and `status` is 503. A `GET`, `HEAD` or `OPTIONS` through postgrest-js is retried 3 times on a 503 first, with waits of 1, 2 and 4 s (`fetchWithRetry` in postgrest-js 2.119.0), so a `select` takes about 7 s to give the same error.
+- Auth (`signInWithOtp`): an `AuthRetryableFetchError` whose `message` is the message and `status` is 503.
+- `functions.invoke` gives `FunctionsHttpError`, whose own message is the generic `Edge Function returned a non-2xx status code`; the body is in `error.context` (read in the code of functions-js 2.119.0, not run in the suite).
+- Realtime opens a WebSocket, which this answer refuses, and realtime-js retries on its own schedule.
 
-### The answer on `<ref>.<domain>`
-
-A request whose host is `<ref>.<domain>`, for a 20-letter ref, is the API's address of a project with no backend. `serve-sites` answers it whatever the method and the path:
-
-- `OPTIONS` with 204, `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` naming what the request asked for, so a browser lets the real request go;
-- anything else with 503, `Content-Type: application/json`, `Cache-Control: no-store`, `Access-Control-Allow-Origin: *`, and `{"code": "no_backend", "message": "project <ref> has no backend"}`; for a project that is `creating`, which can meet this host for the seconds before the Ingress changes, the message says the backend is coming up.
-
-The status is read on each request with the server's read-only session, like a site's. A ref that is not a project, or one that is deleting or gone, gets the platform's 404 as today. This is the only host that is not a site's that `serve-sites` answers, and the only place it takes a method other than `GET` and `HEAD`.
-
-supabase-js should turn that 503 into an error that carries the message, from REST, auth and `functions.invoke` alike: not verified here, the second task of decision 0026's plan checks each client in the e2e suite and writes down what it shows. Realtime opens a WebSocket, which this answer refuses, and retries on its own schedule.
-
-### Removed with the project, kept with the backend
-
-A deleted project's site rows go in the transaction that marks it deleted, as today. A removed backend touches none of them: the deploys, the bodies, the live pointer and the domains stay.
+A deleted project's site rows go in the transaction that marks it deleted, with no backend as with one.

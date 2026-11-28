@@ -80,6 +80,8 @@ The names in the diagram are the store's; a client sees the Management API's, ma
 ```mermaid
 stateDiagram-v2
   [*] --> Creating: POST /v1/projects
+  [*] --> NoBackend: POST /v1/projects, backend false
+  NoBackend --> Deleting: DELETE /v1/projects/{ref}
   Creating --> Healthy: the reconciler reads the engine's Ready
   Creating --> Failed: engine failed, or 15 minutes in creating
   Healthy --> Upgrading: new pinned release
@@ -98,3 +100,5 @@ stateDiagram-v2
 | `upgrading` | `UPGRADING` |
 | `deleting` | `GOING_DOWN` |
 | `deleted` | not found |
+| `no_backend` | `INACTIVE` |
+| `removing_backend` | `PAUSING` (nothing moves a project here yet) |
