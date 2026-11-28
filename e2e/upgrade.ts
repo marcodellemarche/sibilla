@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:tls'
 import { join } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -193,6 +194,17 @@ async function after(): Promise<void> {
 	assert.ok(siteBody.includes(keys.siteMarker), `the site serves ${siteBody.slice(0, 120)}`)
 	note('the site serves the deploy from before the upgrade')
 
+	// Every live project's site has an Ingress of its own (decision 0026). The
+	// box's certificate is the operator's own, so that Ingress asks for none and
+	// the operator's covers the site, as the loop's requests showed throughout.
+	const siteHost = `${keys.keys.projectRef}.site.${target.domain}`
+	const siteIngress = kubectl(['get', 'ingress', '-n', 'sibilla-system', `sibilla-site-${keys.keys.projectRef}`,
+		'-o', 'jsonpath={.spec.rules[0].host}|{.spec.tls}'])
+	assert.equal(siteIngress, `${siteHost}|`, `the site's own Ingress is ${JSON.stringify(siteIngress)}`)
+	const certificate = await sitePeerCertificate(siteHost)
+	assert.ok(certificate.authorized, `${siteHost} presented a certificate that does not verify: ${certificate.error}`)
+	note('the site has its own Ingress and a certificate that verifies for its name')
+
 	// The box's certificate is the operator's own, so nothing can issue one for a
 	// custom domain: the route is there and says why it refuses.
 	const domain = await api(`/platform/projects/${keys.keys.projectRef}/site/domains`, {
@@ -323,6 +335,26 @@ function kubectl(args: string[]): string {
 	const result = spawnSync('kubectl', args, { encoding: 'utf8', env: { ...process.env, KUBECONFIG: target.kubeconfigPath() } })
 	if (result.status !== 0) throw new Error(`kubectl ${args.join(' ')} exited ${result.status}: ${result.stderr ?? ''}`)
 	return result.stdout.trim()
+}
+
+// sitePeerCertificate opens TLS to a host on the target's HTTPS port, trusting
+// only the target's CA, and answers whether the name verified.
+function sitePeerCertificate(host: string): Promise<{ authorized: boolean; error: string }> {
+	return new Promise((resolve, reject) => {
+		const socket = connect({
+			host: '127.0.0.1',
+			port: target.httpsPort,
+			servername: host,
+			ca: readFileSync(target.caCertPath()),
+			rejectUnauthorized: false,
+		})
+		socket.setTimeout(15000, () => socket.destroy(new Error(`TLS to ${host} timed out`)))
+		socket.once('secureConnect', () => {
+			resolve({ authorized: socket.authorized, error: String(socket.authorizationError ?? '') })
+			socket.end()
+		})
+		socket.once('error', reject)
+	})
 }
 
 // platformImage is the image the first container of a platform Deployment runs.

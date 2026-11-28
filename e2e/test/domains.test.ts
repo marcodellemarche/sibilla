@@ -244,6 +244,10 @@ if (platform.name !== 'local') {
 
 	test('a second project cannot take the host, and a deleted project leaves no domain behind', async () => {
 		second = (await createProject('domains-second')).projectRef
+		const siteIngress = (ref: string): string =>
+			kubectl(['get', 'ingress', '-n', 'sibilla-system', '-l', `sibilla.dev/site-project=${ref}`, '-o', 'jsonpath={.items[*].metadata.name}']).output.trim()
+		const secondRef = second
+		assert.equal(siteIngress(secondRef), `sibilla-site-${secondRef}`, 'the new project has no site Ingress')
 		const taken = await addDomain(second, host)
 		assert.equal(taken.status, 409, `the same host on a second project answered ${taken.status}`)
 		assert.match(JSON.stringify(taken.body), /another project/)
@@ -256,6 +260,7 @@ if (platform.name !== 'local') {
 		await deleteProject(second)
 		second = null
 		await waitFor(`the Ingress of ${own} outlives its project`, 60, async () => (ingressOf(own) === '' ? true : null))
+		await waitFor(`the site Ingress of ${secondRef} outlives its project`, 60, async () => (siteIngress(secondRef) === '' ? true : null))
 		// The host is free again: the first project takes it and lets it go.
 		const again = await addDomain(projectRef, own)
 		assert.equal(again.status, 201, `the freed host answered ${again.status}: ${JSON.stringify(again.body)}`)

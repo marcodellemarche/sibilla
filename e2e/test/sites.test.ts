@@ -1,12 +1,15 @@
 // A project's static site (decision 0020): the upload, the lookup, the headers,
-// a second deploy, a rollback, the refusals, another organization, and a magic
-// link from the site with nothing set.
+// a second deploy, a rollback, the refusals, another organization, a magic link
+// from the site with nothing set, and the site's own Ingress and certificate
+// (decision 0026).
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { connect, type DetailedPeerCertificate } from 'node:tls'
 import test from 'node:test'
 import { createClient } from '@supabase/supabase-js'
 import { sleep, waitForMagicLink } from '../src/clients.ts'
@@ -353,3 +356,134 @@ test('a magic link asked for with emailRedirectTo lands on that page of the site
 	const location = followed.headers.get('location') ?? ''
 	assert.ok(location.startsWith(wanted), `the link landed on ${location}, want ${wanted}`)
 })
+
+const engineAccount = 'system:serviceaccount:sibilla-system:sibilla-api'
+
+function kubectl(args: string[], input?: string): { status: number | null; output: string } {
+	const result = spawnSync('kubectl', args, {
+		encoding: 'utf8',
+		input,
+		env: { ...process.env, KUBECONFIG: target().kubeconfigPath() },
+	})
+	return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+}
+
+// sitePeerCertificate opens TLS to the site host, trusting only the target's
+// CA, and answers whether the name verified and the certificate's fingerprint.
+function sitePeerCertificate(host: string): Promise<{ authorized: boolean; error: string; fingerprint: string; names: string }> {
+	const platform = target()
+	return new Promise((resolve, reject) => {
+		const socket = connect({
+			host: '127.0.0.1',
+			port: platform.httpsPort,
+			servername: host,
+			ca: readFileSync(platform.caCertPath()),
+			rejectUnauthorized: false,
+		})
+		socket.setTimeout(15000, () => socket.destroy(new Error(`TLS to ${host} timed out`)))
+		socket.once('secureConnect', () => {
+			const certificate = socket.getPeerCertificate() as DetailedPeerCertificate
+			resolve({
+				authorized: socket.authorized,
+				error: String(socket.authorizationError ?? ''),
+				fingerprint: certificate.fingerprint256,
+				names: certificate.subjectaltname ?? '',
+			})
+			socket.end()
+		})
+		socket.once('error', reject)
+	})
+}
+
+if (target().name === 'local') {
+	const siteName = `sibilla-site-${projectRef}`
+	const siteHost = `${projectRef}.site.${target().domain}`
+
+	test('the site answers with a valid certificate from its own Ingress, which the project’s does not share', async () => {
+		const routed = kubectl(['get', 'ingress', '-n', 'sibilla-system', siteName, '-o', 'jsonpath={.spec.rules[0].host} {.spec.tls[0].secretName}'])
+		assert.equal(routed.status, 0, `no Ingress ${siteName}:\n${routed.output}`)
+		assert.equal(routed.output.trim(), `${siteHost} ${siteName}`)
+
+		// The Secret is written a moment after the Ingress, and Traefik loads it a
+		// moment after that.
+		let served = { authorized: false, error: '', fingerprint: '', names: '' }
+		let own = ''
+		for (let attempt = 0; attempt < 60; attempt++) {
+			const secret = kubectl(['get', 'secret', '-n', 'sibilla-system', siteName, '-o', 'jsonpath={.data.tls\\.crt}'])
+			if (secret.status === 0 && secret.output.trim() !== '') {
+				own = new X509Certificate(Buffer.from(secret.output.trim(), 'base64')).fingerprint256
+				served = await sitePeerCertificate(siteHost)
+				if (served.authorized && served.fingerprint === own) break
+			}
+			await sleep(2000)
+		}
+		assert.ok(served.authorized, `${siteHost} presented a certificate that does not verify: ${served.error}, names ${served.names}`)
+		assert.equal(served.fingerprint, own, `${siteHost} is served with ${served.names}, not the certificate of ${siteName}`)
+
+		const project = kubectl(['get', 'certificate', '-n', projectRef, '-o', 'jsonpath={range .items[*]}{.spec.dnsNames}{"\\n"}{end}'])
+		assert.equal(project.status, 0, `cannot read the project's certificates:\n${project.output}`)
+		assert.ok(project.output.includes(`${projectRef}.${target().domain}`), `the project's certificates are ${project.output}`)
+		assert.ok(!project.output.includes(siteHost), `the project's own certificate still names the site: ${project.output}`)
+	})
+
+	test('the engine’s account may write only a site’s own Ingress for its own host', () => {
+		const other = 'zzzzzzzzzzzzzzzzzzzz'
+		const ingress = (
+			name: string,
+			host: string,
+			options: { service?: string; secret?: string; labels?: Record<string, string>; annotations?: Record<string, string>; tls?: boolean } = {},
+		) =>
+			JSON.stringify({
+				apiVersion: 'networking.k8s.io/v1',
+				kind: 'Ingress',
+				metadata: {
+					name,
+					namespace: 'sibilla-system',
+					labels: options.labels ?? { 'sibilla.dev/project-site': 'true', 'sibilla.dev/site-project': name.replace('sibilla-site-', '') },
+					annotations: options.annotations ?? { 'cert-manager.io/cluster-issuer': 'sibilla-local-ca' },
+				},
+				spec: {
+					ingressClassName: 'traefik',
+					rules: [{
+						host,
+						http: { paths: [{ path: '/', pathType: 'Prefix', backend: { service: { name: options.service ?? 'sibilla-sites', port: { number: 80 } } } }] },
+					}],
+					...(options.tls === false ? {} : { tls: [{ hosts: [host], secretName: options.secret ?? name }] }),
+				},
+			})
+		const create = (manifest: string) => kubectl(['create', '--dry-run=server', '--as', engineAccount, '-f', '-'], manifest)
+		const otherName = `sibilla-site-${other}`
+		const otherHost = `${other}.site.${target().domain}`
+
+		const allowed = create(ingress(otherName, otherHost))
+		assert.equal(allowed.status, 0, `the policy refused a site's own shape:\n${allowed.output}`)
+
+		const refusals: [string, string][] = [
+			['another project’s host', ingress(otherName, siteHost)],
+			['the project’s API host', ingress(otherName, `${other}.${target().domain}`)],
+			['a platform host', ingress(otherName, `console.${target().domain}`)],
+			['a host outside the platform', ingress(otherName, 'app.example.com')],
+			['a name that is not a ref', ingress('sibilla-site-short', `short.site.${target().domain}`)],
+			['another backend', ingress(otherName, otherHost, { service: 'sibilla-api' })],
+			['the platform’s certificate', ingress(otherName, otherHost, { secret: 'sibilla-tls' })],
+			['no certificate', ingress(otherName, otherHost, { tls: false })],
+			['another issuer', ingress(otherName, otherHost, { annotations: { 'cert-manager.io/cluster-issuer': 'letsencrypt' } })],
+			['an annotation of its own', ingress(otherName, otherHost, { annotations: { 'cert-manager.io/cluster-issuer': 'sibilla-local-ca', 'traefik.ingress.kubernetes.io/router.entrypoints': 'web' } })],
+			['another project’s label', ingress(otherName, otherHost, { labels: { 'sibilla.dev/project-site': 'true', 'sibilla.dev/site-project': projectRef } })],
+			['both kinds’ labels', ingress(otherName, otherHost, { labels: { 'sibilla.dev/project-site': 'true', 'sibilla.dev/site-project': other, 'sibilla.dev/custom-domain': 'true' } })],
+			['no label', ingress(otherName, otherHost, { labels: { 'sibilla.dev/site-project': other } })],
+		]
+		for (const [what, manifest] of refusals) {
+			const refused = create(manifest)
+			assert.notEqual(refused.status, 0, `the policy let through ${what}`)
+			assert.match(refused.output, /denied|forbidden/i, `${what} was refused for another reason:\n${refused.output}`)
+		}
+
+		// The platform's own wildcard for the sites cannot be turned into one.
+		const wildcard = kubectl([
+			'patch', 'ingress', '-n', 'sibilla-system', 'sibilla-sites', '--dry-run=server', '--as', engineAccount,
+			'--type', 'merge', '-p', '{"metadata":{"labels":{"sibilla.dev/project-site":"true"}}}',
+		])
+		assert.notEqual(wildcard.status, 0, 'the engine account could change the sites’ wildcard Ingress')
+	})
+}
