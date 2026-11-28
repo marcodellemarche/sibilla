@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-labelledby="mark-title">
+  <title id="mark-title">Sibilla</title>
+  <!-- Monte Sibilla's ridge: one summit, a lower shoulder, the cave's arch off
+       center at the foot. One flat color, ridge-blue, legible on a dark and on a
+       light surface. -->
+  <path fill="#4a7fb5" fill-rule="evenodd" d="M0.5 14 L6.6 2.6 L9.6 8 L11.1 6.2 L15.5 14 Z M4.9 14 L4.9 13.4 A1.1 1.1 0 0 1 7.1 13.4 L7.1 14 Z"/>
+</svg>
