@@ -4,6 +4,8 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 
 | Gap | Where it comes from |
 |---|---|
+| Static sites with no backend: a project today always runs the whole stack (Postgres, auth, Studio and the rest) even when the app is only HTML, CSS and JS. Let a project be a site only: no namespace and no Helm release, just deploys, rollback and custom domains through `sibilla-sites`, which already serves sites from the platform's own database; it could become a full project later by adding the backend. Optional: a site behind a password, with the files encrypted on the laptop and decrypted in the browser, so the server never holds them in clear | Marco, 2026-11-28 |
+| `GET /v1/organizations` answers `{"id","name"}` with no `slug`, so the official CLI's `orgs list` (and `sibilla orgs list`) fails with `SchemaError(Missing key at [0]["slug"])` | a user, 2026-11-28 |
 | The sidebar's footer (the user's address, Access tokens, Sign out) sits at the end of the menu's content and scrolls away with it: keep it pinned to the bottom of the sidebar, always visible | Marco, 2026-11-28 |
 | The Mail section makes Settings very long: move it to a page of its own (Supabase keeps it under Authentication, Emails), one mail at a time, with a preview of the template rendered with sample data in a sandboxed frame | Marco, 2026-11-28 |
 | Access tokens lists revoked tokens forever: hide revoked (and expired) ones, with a way to show them | Marco, 2026-11-28 |
