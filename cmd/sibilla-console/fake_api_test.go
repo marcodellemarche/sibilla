@@ -625,12 +625,20 @@ func (f *fakeAPI) serveRollback(w http.ResponseWriter, r *http.Request) {
 	writeFakeError(w, http.StatusNotFound, "deploy "+strconv.Itoa(body.Number)+" does not exist")
 }
 
+// fakeLockedEmail is an email the fake answers as the API answers a locked one.
+const fakeLockedEmail = "locked@example.com"
+
 func (f *fakeAPI) serveSignIn(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.Email == fakeLockedEmail {
+		w.Header().Set("Retry-After", "840")
+		writeFakeError(w, http.StatusTooManyRequests, "too many failed sign-ins for this email: try again in 14 minutes")
+		return
+	}
 	if !strings.EqualFold(body.Email, f.email) || body.Password != f.password {
 		writeFakeError(w, http.StatusUnauthorized, "the email or the password is not correct")
 		return

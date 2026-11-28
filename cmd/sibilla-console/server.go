@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"sibilla/docs/design"
+	"sibilla/internal/clientaddr"
 	platformconfig "sibilla/internal/config"
 )
 
@@ -63,6 +64,9 @@ type server struct {
 	cliDir string
 	// policy is the Content-Security-Policy on every answer.
 	policy string
+	// trustedProxies are the peers whose X-Forwarded-For names the client of a
+	// sign-in: Traefik, in the pod network.
+	trustedProxies clientaddr.Trusted
 }
 
 func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL, cliDir string) (*server, error) {
@@ -79,7 +83,7 @@ func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCo
 		api: api, sessions: sessions, logger: logger,
 		secureCookies: secureCookies, consoleURL: trimmed,
 		origin: parsed.Scheme + "://" + parsed.Host, platform: platform,
-		cliDir: cliDir,
+		cliDir: cliDir, trustedProxies: clientaddr.Trusted{clientaddr.PodNetwork},
 	}
 	srv.policy = contentSecurityPolicy(platform)
 	srv.app, srv.indexHTML = builtApplication(appFiles)

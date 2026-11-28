@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"sibilla/deploy"
+	"sibilla/internal/clientaddr"
 	"sibilla/internal/store"
 )
 
@@ -93,6 +94,10 @@ type api struct {
 	// studio keeps the Studio tickets and sessions in memory.
 	studio    *studioStore
 	envoyAuth envoyAuthCache
+	// signInLimiter refuses sign-ins past the limits, counted per email and per
+	// client address; trustedProxies are the peers that address is read through.
+	signInLimiter  *signInLimiter
+	trustedProxies clientaddr.Trusted
 }
 
 // newAPIHandler builds the routes.
@@ -111,13 +116,15 @@ func newAPIHandlerWithURL(b backend, eng engineBackend, versions deploy.Versions
 // tests that need to move its clock.
 func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u publicURL, logger *log.Logger) (*api, http.Handler) {
 	a := &api{
-		backend:       b,
-		engine:        eng,
-		versions:      versions,
-		projectDomain: u.Domain,
-		publicURL:     u,
-		studio:        newStudioStore(),
-		logger:        logger,
+		backend:        b,
+		engine:         eng,
+		versions:       versions,
+		projectDomain:  u.Domain,
+		publicURL:      u,
+		studio:         newStudioStore(),
+		logger:         logger,
+		signInLimiter:  newSignInLimiter(defaultSignInLimits),
+		trustedProxies: clientaddr.Trusted{clientaddr.PodNetwork},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)

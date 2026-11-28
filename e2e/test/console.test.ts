@@ -38,6 +38,24 @@ test('a wrong password is refused with the API message and no session', async ()
 	assert.equal((await browser.get('/_console/session')).status, 401, 'a refused sign-in left a session behind')
 })
 
+test('six wrong passwords lock an email with a 429 and Retry-After, and another email still signs in', async () => {
+	// An email nobody has locks like a real one, and leaves the suite's own alone.
+	const locked = `locked-${Date.now()}@sibilla.localhost`
+	const browser = new Browser()
+	for (let attempt = 1; attempt <= 5; attempt++) {
+		const answer = await browser.call('POST', '/_console/sign-in', { email: locked, password: 'not the password' })
+		assert.equal(answer.status, 401, `wrong password ${attempt} answered ${answer.status}:\n${answer.body}`)
+	}
+	const sixth = await browser.call('POST', '/_console/sign-in', { email: locked, password: 'not the password' })
+	assert.equal(sixth.status, 429, `the sixth answered ${sixth.status}:\n${sixth.body}`)
+	const retryAfter = Number(sixth.headers.get('retry-after'))
+	assert.ok(retryAfter > 800 && retryAfter <= 900, `Retry-After is ${sixth.headers.get('retry-after')}, want about 900`)
+	assert.match(sixth.body, /too many failed sign-ins for this email: try again in 15 minutes/)
+	assert.equal(browser.cookie('sibilla_session'), undefined, 'a locked sign-in set a session cookie')
+
+	await signIn(new Browser(), credentials.email, credentials.password)
+})
+
 test('a write without the forgery token or from another origin is refused', async () => {
 	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
