@@ -59,6 +59,9 @@ type fakeAPI struct {
 	// ticketURL is the address the ticket route answers instead of the one it
 	// builds, so a test can answer another host.
 	ticketURL string
+	// backendCalls is every add or removal of a backend, as the method and the
+	// body that arrived.
+	backendCalls []string
 	// rollbacks is every rollback the fake was asked for, in order.
 	rollbacks []fakeRollback
 	// rollbackFailures makes the next rollback answer with a status and a
@@ -303,6 +306,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			"ticket": "ticket-for-" + ref,
 			"url":    answered,
 		})
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/backend"):
+		f.serveBackend(w, r)
 	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site/rollback"):
 		f.serveRollback(w, r)
 	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site"):
@@ -553,6 +558,35 @@ func revokedAt(token *fakeToken) *time.Time {
 
 // serveRollback makes a deploy live, with the failures and the odd answers a
 // test asks for.
+// serveBackend adds a backend to a project that has none, or starts removing
+// the one it has, as the API's two routes do.
+func (f *fakeAPI) serveBackend(w http.ResponseWriter, r *http.Request) {
+	if _, ok := f.userOf(r); !ok {
+		writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+		return
+	}
+	ref := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/platform/projects/"), "/backend")
+	body, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.backendCalls = append(f.backendCalls, r.Method+" "+string(body))
+	project, ok := f.projects[ref]
+	if !ok {
+		writeFakeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	switch {
+	case r.Method == http.MethodPost && project.Status == "INACTIVE":
+		project.Status = "COMING_UP"
+	case r.Method == http.MethodDelete && project.Status != "INACTIVE" && project.Status != "PAUSING":
+		project.Status = "PAUSING"
+	default:
+		writeFakeError(w, http.StatusConflict, "project "+project.Name+" ("+ref+") is "+project.Status)
+		return
+	}
+	writeFakeJSON(w, http.StatusAccepted, project)
+}
+
 func (f *fakeAPI) serveRollback(w http.ResponseWriter, r *http.Request) {
 	if _, ok := f.userOf(r); !ok {
 		writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
@@ -911,6 +945,13 @@ func (f *fakeAPI) putSecret(name, value string) {
 		}
 	}
 	f.secrets = append(f.secrets, fakeSecret{Name: name, Value: digest, UpdatedAt: time.Now().UTC().Format(time.RFC3339)})
+}
+
+// backendCallsMade is every add or removal of a backend the fake was asked for.
+func (f *fakeAPI) backendCallsMade() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.backendCalls...)
 }
 
 // lastRequest is the last request the fake received.

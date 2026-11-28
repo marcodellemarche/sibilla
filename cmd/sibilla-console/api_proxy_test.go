@@ -156,6 +156,69 @@ func TestAllowList(t *testing.T) {
 	})
 }
 
+func TestBackendRoutes(t *testing.T) {
+	fake, _, b, ref := forwarded(t)
+	path := "/api/platform/projects/" + ref + "/backend"
+
+	t.Run("a removal is forwarded with the name and the choice to lose the data", func(t *testing.T) {
+		rec := b.json(http.MethodDelete, path, map[string]any{"name": "notes", "without_copy": true})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("DELETE = %d: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"PAUSING"`) {
+			t.Fatalf("the answer is not the project removing its backend: %s", rec.Body.String())
+		}
+		calls := fake.backendCallsMade()
+		if want := `DELETE {"name":"notes","without_copy":true}`; len(calls) != 1 || calls[0] != want {
+			t.Fatalf("the API got %q, want [%q]", calls, want)
+		}
+	})
+
+	t.Run("an add is forwarded, and the API's refusal comes back as it is", func(t *testing.T) {
+		rec := b.json(http.MethodPost, path, nil)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "is PAUSING") {
+			t.Fatalf("POST on a project losing its backend = %d: %s", rec.Code, rec.Body.String())
+		}
+		fake.mu.Lock()
+		fake.projects[ref].Status = "INACTIVE"
+		fake.mu.Unlock()
+		rec = b.json(http.MethodPost, path, nil)
+		if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"COMING_UP"`) {
+			t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("no other method and no longer path reach the API", func(t *testing.T) {
+		for _, call := range []struct{ method, path string }{
+			{http.MethodGet, path},
+			{http.MethodPut, path},
+			{http.MethodPatch, path},
+			{http.MethodPost, path + "/extra"},
+			{http.MethodDelete, "/api/platform/projects/short/backend"},
+		} {
+			before := len(fake.requests())
+			rec := b.json(call.method, call.path, nil)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("%s %s = %d, want 403", call.method, call.path, rec.Code)
+			}
+			if after := len(fake.requests()); after != before {
+				t.Fatalf("%s %s reached the API", call.method, call.path)
+			}
+		}
+	})
+
+	t.Run("a write without the forgery token is refused", func(t *testing.T) {
+		before := len(fake.requests())
+		rec := b.call(http.MethodPost, path, "", map[string]string{"Origin": testOrigin})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("POST without the token = %d, want 403", rec.Code)
+		}
+		if after := len(fake.requests()); after != before {
+			t.Fatal("the add without a token reached the API")
+		}
+	})
+}
+
 func TestEscapedPath(t *testing.T) {
 	fake, _, b, ref := forwarded(t)
 
