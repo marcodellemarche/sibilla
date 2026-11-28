@@ -10,11 +10,13 @@ import (
 )
 
 // ProjectAuthSettingsParams is what a project's owner sets: where a sign-in
-// lands by default, and which other origins may finish it, comma-separated.
-// An empty list is a real setting (only the site URL may finish a sign-in).
+// lands by default, which other origins may finish it, comma-separated, and
+// the project's own mail. An empty list is a real setting (only the site URL
+// may finish a sign-in).
 type ProjectAuthSettingsParams struct {
 	SiteURL      string
 	URIAllowList string
+	Mail         MailSettings
 }
 
 // ProjectAuthSettings is what a project has and where the cluster is with it:
@@ -81,6 +83,11 @@ func (s *Store) SetProjectAuthSettings(ctx context.Context, actor Actor, ref str
 			return describe(err)
 		}
 
+		previousMail, err := readMailSettings(ctx, tx, ref)
+		if err != nil {
+			return describe(err)
+		}
+
 		settings, err = scanAuthSettings(tx.QueryRow(ctx,
 			`update projects
 			 set auth_site_url = $2, auth_uri_allow_list = $3,
@@ -98,6 +105,12 @@ func (s *Store) SetProjectAuthSettings(ctx context.Context, actor Actor, ref str
 		}
 		if !sameOptional(previous.URIAllowList, settings.URIAllowList) {
 			changed = append(changed, "uri_allow_list")
+		}
+		if !previousMail.Equal(params.Mail) {
+			if err := writeMailSettings(ctx, tx, ref, params.Mail); err != nil {
+				return describe(err)
+			}
+			changed = append(changed, previousMail.changedFields(params.Mail)...)
 		}
 		return writeAudit(ctx, tx, auditEvent{
 			actor:        actor,
