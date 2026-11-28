@@ -4,8 +4,6 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 
 | Gap | Where it comes from |
 |---|---|
-| Releases: `make release` builds the amd64 and arm64 bundles, signs them and publishes them with their checksums as a release, so every install matches something precise that can be downloaded again; the bundle unpacks into a folder of its own | Marco, 2026-11-28 |
-| Upgrade in one command on the server (`sibilla-upgrade <version>`): download the release, check its signature, run `install.sh --upgrade` | Marco, 2026-11-28 |
 | The console shows the platform's version and whether a newer release exists, with the command to run (no upgrade from the console: it needs root on the host) | Marco, 2026-11-28 |
 | Upgrading k3s, the operator chart, cert-manager and a project's own service images (Postgres, GoTrue and the rest), tried on the box: today an upgrade refuses a bundle that moves them, so security fixes upstream cannot reach an install | Marco, 2026-11-28 |
 | A link to sign in lasts 24 hours (GoTrue's default `GOTRUE_MAILER_OTP_EXP`) and a project cannot set it; an app whose mail says one hour is wrong | moving a real app, 2026-11-28 |

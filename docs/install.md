@@ -2,15 +2,16 @@
 
 One command installs the platform on a fresh Ubuntu server, 24.04 or 20.04, on amd64 or arm64: k3s, the community operator, the platform database, the API, the console, the 5432 router and, on a test install, Mailpit. After it, a project can be created through the API and reached from another machine, and the CLI links it and pushes a migration through the router.
 
-Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). A newer bundle moves an install forward with `sudo ./install.sh --upgrade`.
+Every host answers on HTTPS, port 443; port 80 only redirects to it. The certificates come from Let's Encrypt or from the operator (decision 0018). A newer release moves an install forward with `sudo sibilla-upgrade <version>`.
 
 ## The bundle
 
-`make dist` builds `dist/sibilla-<git describe>-<arch>.tar.gz`, for this machine's architecture by default. `ARCH=amd64` and `ARCH=arm64` build the other one, and the images are cross-compiled by Go, so neither needs emulation. It holds:
+`make dist` builds `dist/sibilla-<git describe>-<arch>.tar.gz`, for this machine's architecture by default. `ARCH=amd64` and `ARCH=arm64` build the other one, and the images are cross-compiled by Go, so neither needs emulation. A release has both, built by `make release VERSION=X.Y.Z` (decision 0025). The archive unpacks into one folder named after itself, `sibilla-<version>-<arch>/`, which holds:
 
 | File | What it is |
 |---|---|
 | `install.sh` | the install, run as root on the server |
+| `sibilla-upgrade`, `release-signers` | the upgrade command and the release key it checks signatures with, which the install puts in `/usr/local/bin` and `/var/lib/sibilla` |
 | `manifests.sh` | the renderer that fills the manifest placeholders |
 | `deploy/platform.yaml`, `deploy/mailpit.yaml` | the platform and the test mail catcher, with `__PLACEHOLDERS__` |
 | `deploy/https.yaml`, `deploy/https-certificate.yaml`, `deploy/letsencrypt.yaml` | the HTTPS setup: the redirect and the default certificate, the platform certificate and the Let's Encrypt issuer |
@@ -54,16 +55,25 @@ A built folder goes to the project's site with `sibilla deploy <dist>`, which pr
 
 ## Installing
 
-Copy the bundle to the server, unpack it, run the script:
+Download a release on the server (`amd64` or `arm64`, as `uname -m` says `x86_64` or `aarch64`), check it, unpack it, run the script:
 
 ```sh
-tar -xzf sibilla-<version>-<arch>.tar.gz
+v=<version>; a=<arch>
+base=https://github.com/marcodellemarche/sibilla/releases/download/$v
+curl -fL -O $base/sibilla-$v-$a.tar.gz -O $base/SHA256SUMS -O $base/SHA256SUMS.sig
+printf '%s\n' 'release@sibilla namespaces="sibilla-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINVXwLkN2k2dMy7AC8lH8DgpIFaIn+vnRuxxJgvEhLfO' > release-signers
+ssh-keygen -Y verify -f release-signers -I release@sibilla -n sibilla-release -s SHA256SUMS.sig < SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf sibilla-$v-$a.tar.gz
+cd sibilla-$v-$a
 sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
   --smtp-host smtp.resend.com --smtp-port 587 --smtp-sender Sibilla \
   --smtp-from noreply@sibilla.example.com \
   --smtp-user resend --smtp-password-file /root/resend.key \
   --acme-email me@example.com
 ```
+
+The key is the one in `deploy/release-signers` (decision 0025); `ssh-keygen` must say `Good "sibilla-release" signature for release@sibilla`, and `sha256sum` `OK` for the tarball. While the repository is private the URLs answer 404 to anyone not signed in: `gh release download <version>` on a machine that is, then copy the files to the server. A bundle built with `make dist` is copied to the server and installed from the `tar -xzf` line on.
 
 For a test install with a mail catcher instead of a real SMTP server, pass `--with-test-mail`: Mailpit answers at `mail.<domain>` and every project's auth sends its mail there, with no credentials.
 
@@ -168,15 +178,17 @@ On an Ampere machine (arm64) in Oracle Cloud:
 
 ## Upgrading
 
-A newer bundle moves the install forward with one command, and its projects follow by themselves:
+A newer release moves the install forward with one command, and its projects follow by themselves:
 
 ```sh
-tar -xzf sibilla-<newer-version>-<arch>.tar.gz
-cd sibilla-<newer-version>-<arch>
-sudo ./install.sh --upgrade
+sudo sibilla-upgrade <version>
 ```
 
-It takes no other option but the backup ones (see [Backups](#backups)): the domain, the admin address, the mail settings, the certificate choice and where backups go are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password and the S3 keys are in Secrets. Running it from the bundle the server already runs says the server is already at that version and changes nothing, unless it is given backup options.
+Without a version it takes the latest release. It refuses a version that is not newer than the one the server runs before it downloads anything big, downloads `SHA256SUMS`, its signature and the tarball for the server's architecture into `/var/lib/sibilla/releases/<version>/`, checks the signature against `/var/lib/sibilla/release-signers` and the tarball against `SHA256SUMS`, unpacks it into `/opt/sibilla-<version>-<arch>/` and runs its `install.sh --upgrade`. A failed check deletes the download and says which check failed. Options after the version go to `install.sh --upgrade`, for example the backup ones. A server installed before `sibilla-upgrade` existed gets it with its first `install.sh --upgrade` from a release; the release also has `sibilla-upgrade` as a file of its own.
+
+Release assets copied to the server by hand are read from a folder with the same layout, `<dir>/download/<version>/`, with the same checks: `sudo SIBILLA_RELEASE_URL=file:///root/releases sibilla-upgrade <version>` (a file base has no latest release, so the version is needed). A bundle built with `make dist` upgrades by hand: unpack it and run `sudo ./install.sh --upgrade` in its folder.
+
+`install.sh --upgrade` takes no other option but the backup ones (see [Backups](#backups)): the domain, the admin address, the mail settings, the certificate choice and where backups go are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password and the S3 keys are in Secrets. Running it from the bundle the server already runs says the server is already at that version and changes nothing, unless it is given backup options.
 
 What it does, in this order, and nothing before the checks:
 

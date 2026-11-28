@@ -145,63 +145,69 @@ host_arch() {
 	esac
 }
 
-# broken_bundle <archive>: a copy of a bundle whose API image exits at start, so
-# the new platform never comes up and the upgrade has to put the old one back.
-# The copy is the whole bundle with its images and its sums replaced, so it is an
-# install script the box can run.
-broken_bundle() {
-	local archive=$1 name copy version image sum file
-	name=$(basename "$archive" .tar.gz)
-	copy="$work/$name-broken.tar.gz"
-	[ -f "$copy" ] && { printf '%s' "$copy"; return 0; }
+# bundle_root <dir>: the folder of an unpacked bundle that holds install.sh, its
+# own top folder, or <dir> itself for a bundle from before it had one.
+bundle_root() { find "$1" -maxdepth 2 -name install.sh -printf '%h\n' | head -1; }
 
-	rm -rf "$work/broken"
-	mkdir -p "$work/broken"
-	tar -xzf "$archive" -C "$work/broken" || die "cannot unpack $archive"
-	version=$(sed -n 's/^SIBILLA_BUNDLE_VERSION=//p' "$work/broken/bundle.env")
-	[ -n "$version" ] || die "cannot read the version of $archive"
-	# A version and a date of its own: the same ones would make it the bundle the
-	# server already runs, which the upgrade rightly says there is nothing to do
-	# about.
-	image="sibilla.local/sibilla-api:$version-broken"
-	sed -i "s|^SIBILLA_BUNDLE_VERSION=.*|SIBILLA_BUNDLE_VERSION=$version-broken|" "$work/broken/bundle.env"
-	sed -i "s|^SIBILLA_BUNDLE_BUILT=.*|SIBILLA_BUNDLE_BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)|" "$work/broken/bundle.env"
-	docker load -i "$work/broken/images.tar" >/dev/null || die "cannot load the images of $archive"
-	docker image inspect "sibilla.local/sibilla-api:$version" >/dev/null 2>&1 ||
-		die "$archive carries no sibilla.local/sibilla-api:$version"
+# bundle_version <archive> reads the version from the bundle's bundle.env, in
+# either layout.
+bundle_version() {
+	tar -xzOf "$1" --wildcards '*bundle.env' | sed -n 's/^SIBILLA_BUNDLE_VERSION=//p'
+}
 
-	printf '#!/bin/sh\necho "the API of this bundle exits at start, on purpose" >&2\nexit 1\n' \
-		>"$work/broken/entrypoint"
-	chmod 0755 "$work/broken/entrypoint"
-	cat >"$work/broken/Dockerfile" <<DOCKERFILE
-FROM sibilla.local/sibilla-api:$version
-COPY entrypoint /entrypoint
-ENTRYPOINT ["/entrypoint"]
-DOCKERFILE
-	docker build -q -t "$image" "$work/broken" >/dev/null || die "cannot build the broken API image"
-	rm -f "$work/broken/Dockerfile" "$work/broken/entrypoint"
-	# All four images of the bundle, under the version this bundle says it is:
-	# only the API is broken, and the install asks for every one of them.
-	docker tag "sibilla.local/sibilla-router:$version" "sibilla.local/sibilla-router:$version-broken" ||
-		die "cannot tag the router image"
-	docker tag "sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-console:$version-broken" ||
-		die "cannot tag the console image"
-	docker tag "sibilla.local/sibilla-backup:$version" "sibilla.local/sibilla-backup:$version-broken" ||
-		die "cannot tag the backup image"
-	docker save -o "$work/broken/images.tar" \
-		"$image" "sibilla.local/sibilla-router:$version-broken" "sibilla.local/sibilla-console:$version-broken" \
-		"sibilla.local/sibilla-backup:$version-broken" >/dev/null ||
-		die "cannot save the broken bundle's images"
+# repacked_bundle <archive> <version> [broken]: a copy of a bundle under another
+# version and a date of its own, as sibilla-<version>-<arch>.tar.gz with its
+# top folder. The images are the same ones retagged, so the install finds the
+# tags bundle.env names, and the archive's sums are written again. With broken,
+# the API image is one that exits at start, so the new platform never comes up
+# and the upgrade has to put the old one back.
+repacked_bundle() {
+	local archive=$1 version=$2 broken=${3:-} dir name root from copy sum file image
+	name="sibilla-$version-$(host_arch)"
+	copy="$work/$name.tar.gz"
+	dir="$work/repack"
+	rm -rf "$dir" "$copy"
+	mkdir -p "$dir/unpacked"
+	tar -xzf "$archive" -C "$dir/unpacked" || die "cannot unpack $archive"
+	root=$(bundle_root "$dir/unpacked")
+	[ -n "$root" ] || die "$archive holds no install.sh"
+	mv "$root" "$dir/$name"
+	root="$dir/$name"
+	from=$(sed -n 's/^SIBILLA_BUNDLE_VERSION=//p' "$root/bundle.env")
+	[ -n "$from" ] || die "cannot read the version of $archive"
+	# A date of its own: the same one would make it the bundle the server
+	# already runs, which the upgrade rightly says there is nothing to do about.
+	sed -i "s|^SIBILLA_BUNDLE_VERSION=.*|SIBILLA_BUNDLE_VERSION=$version|" "$root/bundle.env"
+	sed -i "s|^SIBILLA_BUNDLE_BUILT=.*|SIBILLA_BUNDLE_BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)|" "$root/bundle.env"
+	docker load -i "$root/images.tar" >/dev/null || die "cannot load the images of $archive"
+	# All four images under the new version: the install asks for every one.
+	for image in api router console backup; do
+		docker tag "sibilla.local/sibilla-$image:$from" "sibilla.local/sibilla-$image:$version" ||
+			die "$archive carries no sibilla.local/sibilla-$image:$from"
+	done
+	if [ -n "$broken" ]; then
+		mkdir -p "$dir/build"
+		printf '#!/bin/sh\necho "the API of this bundle exits at start, on purpose" >&2\nexit 1\n' >"$dir/build/entrypoint"
+		chmod 0755 "$dir/build/entrypoint"
+		printf 'FROM sibilla.local/sibilla-api:%s\nCOPY entrypoint /entrypoint\nENTRYPOINT ["/entrypoint"]\n' "$from" \
+			>"$dir/build/Dockerfile"
+		docker build -q -t "sibilla.local/sibilla-api:$version" "$dir/build" >/dev/null || die "cannot build the broken API image"
+	fi
+	docker save -o "$root/images.tar" "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-router:$version" \
+		"sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-backup:$version" ||
+		die "cannot save the images of $name"
+	docker rmi "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-router:$version" \
+		"sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-backup:$version" >/dev/null 2>&1 || true
 	# The archive's own sums have to match again, or the install refuses it for
 	# the wrong reason: both files this changed are in them.
-	local file
 	for file in images.tar bundle.env; do
-		sum=$(sha256sum "$work/broken/$file" | cut -d' ' -f1)
-		sed -i "s|^[0-9a-f]*  $file\$|$sum  $file|" "$work/broken/SHA256SUMS"
+		sum=$(sha256sum "$root/$file" | cut -d' ' -f1)
+		sed -i "s|^[0-9a-f]*  $file\$|$sum  $file|" "$root/SHA256SUMS"
 	done
-	tar -czf "$copy" -C "$work/broken" . || die "cannot write $copy"
+	tar -czf "$copy" -C "$dir" "$name" || die "cannot write $copy"
+	rm -rf "$dir"
 	# On stderr: this function's stdout is the archive's path.
-	note "the API image of $name is now one that exits at start" >&2
+	note "repacked $(basename "$archive") as $name${broken:+, with an API image that exits at start}" >&2
 	printf '%s' "$copy"
 }
 
@@ -215,13 +221,14 @@ install_bundle() {
 	in_box bash -c "set -e
 		mkdir -p /root/sibilla
 		tar -xzf /root/bundle.tar.gz -C /root/sibilla
+		install=\$(find /root/sibilla -maxdepth 2 -name install.sh | head -1)
 		if [ '$mode' = --upgrade ]; then
-			/root/sibilla/install.sh --upgrade
+			\"\$install\" --upgrade
 		elif [ '$mode' = --upgrade-with-backups ]; then
-			/root/sibilla/install.sh --upgrade --backup-s3-endpoint $dev_s3_endpoint --backup-s3-bucket $dev_s3_bucket \
+			\"\$install\" --upgrade --backup-s3-endpoint $dev_s3_endpoint --backup-s3-bucket $dev_s3_bucket \
 				--backup-s3-region garage --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc
 		else
-			/root/sibilla/install.sh --domain $THROWAWAY_DOMAIN --admin-email admin@$THROWAWAY_DOMAIN --with-test-mail \
+			\"\$install\" --domain $THROWAWAY_DOMAIN --admin-email admin@$THROWAWAY_DOMAIN --with-test-mail \
 				--tls-cert /root/tls.crt --tls-key /root/tls.key
 		fi"
 }
@@ -255,6 +262,126 @@ count_failures() {
 	awk '/ site /{ site++ } / rest /{ rest++ } END { printf "%d %d\n", site + 0, rest + 0 }' "$requests"
 }
 
+# The release step: a release of this tree under a version no real release
+# has, signed with a key made here and served from this host to the box.
+release_version=999.0.0
+releases="$work/releases"
+release_log="$work/release-server.log"
+
+# release_keys makes the throwaway release key, another key that is not it, and
+# the signers file of the first, the way deploy/release-signers names the real one.
+release_keys() {
+	rm -f "$work"/release-key "$work"/release-key.pub "$work"/other-key "$work"/other-key.pub
+	ssh-keygen -q -t ed25519 -N '' -C release@sibilla -f "$work/release-key" || die "cannot make the release key"
+	ssh-keygen -q -t ed25519 -N '' -C other -f "$work/other-key" || die "cannot make the other key"
+	printf 'release@sibilla namespaces="sibilla-release" %s\n' "$(cut -d' ' -f1,2 "$work/release-key.pub")" \
+		>"$work/release-signers"
+}
+
+# release_trees writes three releases of the same version, each under its own
+# base URL: the good one, one whose tarball differs by one byte, and one whose
+# SHA256SUMS is signed by the other key.
+release_trees() { # <tarball>
+	local tarball=$1 good="$releases/good/download/$release_version" bad
+	rm -rf "$releases"
+	SIBILLA_RELEASE_KEY="$work/release-key" SIBILLA_RELEASE_SIGNERS="$work/release-signers" \
+		"$here/scripts/release-assets.sh" "$good" "$tarball" >>"$state_log" || die "cannot make the release"
+
+	bad="$releases/tampered/download/$release_version"
+	mkdir -p "$bad"
+	cp "$good/SHA256SUMS" "$good/SHA256SUMS.sig" "$bad/"
+	cp "$good/$(basename "$tarball")" "$bad/"
+	python3 -I -c 'import sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(4096); b = f.read(1); f.seek(4096); f.write(bytes([b[0] ^ 1]))' "$bad/$(basename "$tarball")" ||
+		die "cannot change a byte of the tarball"
+
+	bad="$releases/other-key/download/$release_version"
+	mkdir -p "$bad"
+	cp "$good/SHA256SUMS" "$bad/"
+	ln "$good/$(basename "$tarball")" "$bad/"
+	ssh-keygen -q -Y sign -f "$work/other-key" -n sibilla-release "$bad/SHA256SUMS" || die "cannot sign with the other key"
+}
+
+# release_server serves $releases on the box network's gateway, which is this
+# host as the box sees it, on a free port, and answers /latest with the
+# redirect GitHub gives. Every request is logged, so a test can tell what the
+# box downloaded.
+release_server() {
+	local gateway port_file="$work/release-server.port" _
+	gateway=$(docker network inspect sibilla-box -f '{{(index .IPAM.Config 0).Gateway}}') ||
+		die "cannot read the box network's gateway"
+	rm -f "$port_file"
+	: >"$release_log"
+	cat >"$work/release-server.py" <<'PYTHON'
+import functools, http.server, sys
+
+root, host, port_file, log_file, latest = sys.argv[1:6]
+
+class Releases(http.server.SimpleHTTPRequestHandler):
+    def send_head(self):
+        path = self.path.rstrip("/")
+        if path.endswith("/latest"):
+            self.send_response(302)
+            self.send_header("Location", path[: -len("latest")] + "tag/" + latest)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        return super().send_head()
+
+    def log_message(self, format, *args):
+        with open(log_file, "a") as log:
+            log.write((format % args) + "\n")
+
+server = http.server.ThreadingHTTPServer((host, 0), functools.partial(Releases, directory=root))
+with open(port_file, "w") as f:
+    f.write(str(server.server_address[1]))
+server.serve_forever()
+PYTHON
+	setsid python3 -I "$work/release-server.py" "$releases" "$gateway" "$port_file" "$release_log" "$release_version" \
+		>"$work/release-server.out" 2>&1 &
+	background+=("$!")
+	for _ in $(seq 50); do
+		[ -s "$port_file" ] && break
+		sleep 0.2
+	done
+	[ -s "$port_file" ] || die "the release server did not start: $(cat "$work/release-server.out")"
+	release_base="http://$gateway:$(cat "$port_file")"
+}
+
+# box_upgrade <base> [argument...]: sibilla-upgrade in the box, with the
+# throwaway signers where a server keeps the release keys.
+box_upgrade() {
+	local base=$1
+	shift
+	in_box sh -c 'cat >/var/lib/sibilla/release-signers' <"$work/release-signers" ||
+		die "cannot write the release signers in the box"
+	in_box env SIBILLA_RELEASE_URL="$base" sibilla-upgrade "$@"
+}
+
+# expect_refused <what> <message> <base> [argument...]: sibilla-upgrade fails,
+# says <message>, and leaves neither the download nor an unpacked folder.
+expect_refused() {
+	local what=$1 message=$2 base=$3 out rc
+	shift 3
+	note "$what"
+	set +e
+	out=$(box_upgrade "$base" "$@" 2>&1)
+	rc=$?
+	set -e
+	printf '%s\n' "$out" | tee -a "$state_log"
+	[ "$rc" -ne 0 ] || die "$what: sibilla-upgrade was not refused"
+	printf '%s\n' "$out" | grep -q -- "$message" || die "$what: refused without saying \"$message\""
+	if [ "${keeps_install:-}" != 1 ]; then
+		in_box test ! -e "/var/lib/sibilla/releases/$release_version" ||
+			die "$what: the download was left in the box"
+		in_box test ! -e "/opt/sibilla-$release_version-$(host_arch)" || die "$what: a release was unpacked"
+	fi
+}
+
+# tarball_requests counts the requests for a tarball the release server had.
+tarball_requests() { grep -c '\.tar\.gz' "$release_log" || true; }
+
 mkdir -p "$work"
 : >"$state_log"
 
@@ -269,7 +396,7 @@ new_bundle=$(find "$here/dist" -maxdepth 1 -name "sibilla-*-$(host_arch).tar.gz"
 	sort -rn | head -1 | cut -d' ' -f2-)
 [ -n "$new_bundle" ] || die "this tree's bundle is not in dist/"
 note "from $(basename "$old_bundle"), to $(basename "$new_bundle")"
-new_version=$(tar -xzOf "$new_bundle" ./bundle.env | sed -n 's/^SIBILLA_BUNDLE_VERSION=//p')
+new_version=$(bundle_version "$new_bundle")
 [ -n "$new_version" ] || die "cannot read the version of $new_bundle"
 
 note "the box, and the install of $old_commit"
@@ -363,7 +490,7 @@ printf '%s\n' "$refused" | grep -qE 'older than|unknown argument: --upgrade' ||
 # A bundle whose API image exits at start: the platform has to come back on the
 # one it ran before.
 note "a bundle whose API image exits at start"
-broken=$(broken_bundle "$new_bundle")
+broken=$(repacked_bundle "$new_bundle" "$new_version-broken" broken)
 set +e
 failed=$(install_bundle "$broken" --upgrade 2>&1)
 rc=$?
@@ -378,6 +505,47 @@ upgrade_step healthy | tee -a "$state_log"
 # installed from.
 UPGRADE_EXPECT_VERSION=$new_version upgrade_step after | tee -a "$state_log"
 
+# sibilla-upgrade, from a release of this tree served by this host.
+note "a signed release of this tree as $release_version, served to the box"
+release_tarball=$(repacked_bundle "$new_bundle" "$release_version")
+release_keys
+release_trees "$release_tarball"
+rm -f "$release_tarball"
+release_server
+note "the releases are at $release_base"
+
+expect_refused "a tarball changed by one byte" "the checksum check failed" "$release_base/tampered" "$release_version"
+expect_refused "a SHA256SUMS signed by another key" "the signature check failed" "$release_base/other-key" "$release_version"
+# The same checks from a file:// base, which is what assets copied to the
+# server by hand use: the signature fails before any tarball is needed.
+in_box rm -rf /root/release-files
+in_box mkdir -p "/root/release-files/download/$release_version"
+for asset in SHA256SUMS SHA256SUMS.sig; do
+	docker cp "$releases/other-key/download/$release_version/$asset" \
+		"sibilla-box:/root/release-files/download/$release_version/$asset" >/dev/null ||
+		die "cannot copy $asset into the box"
+done
+expect_refused "a file:// release signed by another key" "the signature check failed" \
+	file:///root/release-files "$release_version"
+expect_refused "a file:// release without a version" "name the version" file:///root/release-files
+
+note "sudo sibilla-upgrade $release_version"
+started=$SECONDS
+box_upgrade "$release_base/good" "$release_version" 2>&1 | tee -a "$state_log" ||
+	die "sibilla-upgrade $release_version failed: see $state_log"
+note "sibilla-upgrade took $((SECONDS - started))s"
+upgrade_step healthy | tee -a "$state_log"
+UPGRADE_EXPECT_VERSION=$release_version upgrade_step after | tee -a "$state_log"
+in_box test ! -e "/var/lib/sibilla/releases/$release_version/$(basename "$release_tarball")" ||
+	die "the tarball was left in /var/lib/sibilla/releases after the upgrade"
+
+downloaded=$(tarball_requests)
+keeps_install=1
+expect_refused "the installed version again" "is not newer" "$release_base/good" "$release_version"
+expect_refused "the latest release, which is the installed one" "is not newer" "$release_base/good"
+[ "$(tarball_requests)" = "$downloaded" ] || die "a refused version still downloaded its tarball: see $release_log"
+
 printf '\nupgrade-test: all of it passed\n'
 printf '  the site and the REST API: %s requests, %s failed on the site, %s on REST\n' \
 	"$requests_seen" "$site_failures" "$rest_failures"
+printf '  sibilla-upgrade %s from a signed release, and its six refusals\n' "$release_version"

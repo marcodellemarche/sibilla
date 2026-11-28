@@ -12,6 +12,7 @@ RUN apt-get update \
 		iproute2 \
 		iptables \
 		kmod \
+		openssh-client \
 		openssl \
 		systemd \
 		systemd-sysv \

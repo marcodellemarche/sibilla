@@ -23,16 +23,18 @@ What is done and what comes next: [docs/status.md](docs/status.md) and [docs/roa
 
 You need an Ubuntu server (24.04 or 20.04, amd64 or arm64), a domain with a wildcard DNS record pointing at it, and ports 80 and 443 open.
 
-1. Build the bundle for the server's architecture. It holds the install script, the pinned k3s and Helm, our images and the manifests:
+1. On the server, download a release for its architecture (`amd64` or `arm64`) from [the releases](https://github.com/marcodellemarche/sibilla/releases), with `SHA256SUMS` and `SHA256SUMS.sig`, and check them against the release key ([docs/install.md](docs/install.md#installing) has the commands; `make dist ARCH=arm64` builds one instead):
 
    ```sh
-   make dist ARCH=arm64    # or amd64
+   ssh-keygen -Y verify -f release-signers -I release@sibilla -n sibilla-release -s SHA256SUMS.sig < SHA256SUMS
+   sha256sum -c --ignore-missing SHA256SUMS
    ```
 
-2. Copy `dist/sibilla-<version>-<arch>.tar.gz` to the server and install:
+2. Unpack and install:
 
    ```sh
    tar -xzf sibilla-<version>-<arch>.tar.gz
+   cd sibilla-<version>-<arch>
    sudo ./install.sh --domain sibilla.example.com --admin-email me@example.com \
      --acme-email me@example.com --with-test-mail
    ```
@@ -41,7 +43,7 @@ You need an Ubuntu server (24.04 or 20.04, amd64 or arm64), a domain with a wild
 
 3. Open `https://console.<domain>`, sign in, and create a project.
 
-To upgrade later, unpack a newer bundle and run `sudo ./install.sh --upgrade`: it keeps the settings, dumps the platform database first and goes back by itself if the new version does not come up.
+To upgrade later, run `sudo sibilla-upgrade <version>` (the latest release without one): it checks the release's signature, keeps the settings, dumps the platform database first and goes back by itself if the new version does not come up.
 
 Every option, mail through Resend, your own certificate, firewalls and Oracle Cloud: [docs/install.md](docs/install.md).
 

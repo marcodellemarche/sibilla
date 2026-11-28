@@ -1425,6 +1425,7 @@ run_upgrade() {
 		go_back "a Deployment did not become available within $((platform_timeout / 60)) minutes"
 	fi
 	record_upgraded
+	install_upgrade_command
 	mark_upgrade_finished
 	wait_projects_moved
 	print_upgrade_summary
@@ -1546,6 +1547,13 @@ wait_platform_available() {
 }
 
 # --- the install ----------------------------------------------------------------
+
+# install_upgrade_command puts sibilla-upgrade on the path and the release keys
+# it checks signatures with where it reads them (decision 0025).
+install_upgrade_command() {
+	install -m 0755 "$bundle/sibilla-upgrade" /usr/local/bin/sibilla-upgrade
+	install -m 0644 "$bundle/release-signers" "$state_dir/release-signers"
+}
 
 # record_install writes what a later run needs to know about this one: the
 # arguments it was installed with, and the version and the date of the bundle it
@@ -1680,6 +1688,7 @@ main() {
 	wait_platform_certificate
 	bootstrap_admin
 	record_install
+	install_upgrade_command
 	print_summary
 }
 

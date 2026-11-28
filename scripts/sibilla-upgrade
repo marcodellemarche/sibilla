@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# sudo sibilla-upgrade [VERSION] [install.sh --upgrade options...]: download a
+# release, check it, run its install.sh --upgrade (decision 0025).
+set -euo pipefail
+
+state_dir=/var/lib/sibilla
+signers="$state_dir/release-signers"
+state_file="$state_dir/install.env"
+releases_dir="$state_dir/releases"
+release_url=${SIBILLA_RELEASE_URL:-https://github.com/marcodellemarche/sibilla/releases}
+release_url=${release_url%/}
+principal=release@sibilla
+namespace=sibilla-release
+
+die() { printf 'sibilla-upgrade: %s\n' "$*" >&2; exit 1; }
+note() { printf '   > %s\n' "$*"; }
+
+usage() {
+	cat <<'EOF'
+Usage: sudo sibilla-upgrade [VERSION] [install.sh --upgrade options...]
+
+Downloads release VERSION (X.Y.Z; the latest release when left out), checks its
+signature and its checksum, and upgrades this server with its install.sh
+--upgrade. Any other option is passed on to install.sh --upgrade, for example
+the backup ones.
+
+SIBILLA_RELEASE_URL sets where releases are read from, a URL or a file:// path
+laid out as <base>/download/<VERSION>/<asset>.
+EOF
+}
+
+is_release_version() { [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
+
+# release_newer <wanted> <installed>: whether the release is newer than the
+# install. An install from a commit after a release (git describe's
+# 1.2.3-4-gabcdef, or 1.2.3-dirty) is past 1.2.3 and before 1.2.4; one named
+# after a commit alone is older than any release.
+release_newer() {
+	local wanted=$1 installed=$2 w i n
+	[[ $installed =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-.*)?$ ]] || return 0
+	read -r -a w <<<"${wanted//./ }"
+	i=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+	for n in 0 1 2; do
+		[ "$((10#${w[n]}))" -gt "$((10#${i[n]}))" ] && return 0
+		[ "$((10#${w[n]}))" -lt "$((10#${i[n]}))" ] && return 1
+	done
+	return 1
+}
+
+installed_version() { sed -n 's/^VERSION=//p' "$state_file" | tail -1; }
+
+# latest_release reads the version /releases/latest redirects to, which needs no
+# API token.
+latest_release() {
+	local location
+	case "$release_url" in
+	file://*) die "a file:// release URL has no latest release: name the version, sudo sibilla-upgrade X.Y.Z" ;;
+	esac
+	location=$(curl -fsS -o /dev/null -w '%{redirect_url}' "$release_url/latest") ||
+		die "cannot ask $release_url/latest for the latest release"
+	[ -n "$location" ] || die "$release_url/latest did not redirect to a release"
+	printf '%s' "${location##*/}"
+}
+
+host_arch() {
+	case "$(uname -m)" in
+	x86_64) printf amd64 ;;
+	aarch64) printf arm64 ;;
+	*) die "unsupported architecture $(uname -m): releases are built for amd64 and arm64 only" ;;
+	esac
+}
+
+# fetch <asset> <output>
+fetch() {
+	curl -fsSL --retry 3 -o "$2" "$release_url/download/$version/$1" ||
+		refuse "cannot download $release_url/download/$version/$1"
+}
+
+# refuse deletes what was downloaded for this release, then fails.
+refuse() {
+	rm -rf "$download"
+	die "$* (the download is deleted)"
+}
+
+version=""
+if [ $# -gt 0 ]; then
+	case "$1" in
+	-h | --help) usage; exit 0 ;;
+	-*) ;;
+	*)
+		is_release_version "$1" || die "$1 is not a release version: X.Y.Z, for example 1.2.3"
+		version=$1
+		shift
+		;;
+	esac
+fi
+
+[ "$(id -u)" -eq 0 ] || die "run it as root: sudo sibilla-upgrade $*"
+for tool in curl ssh-keygen sha256sum tar; do
+	command -v "$tool" >/dev/null || die "$tool is missing: apt-get install curl openssh-client coreutils tar"
+done
+[ -f "$state_file" ] || die "there is no Sibilla install on this machine: install from a release first (docs/install.md)"
+[ -f "$signers" ] || die "$signers is missing: it comes with the install, run install.sh --upgrade from a release once by hand"
+arch=$(host_arch)
+
+if [ -z "$version" ]; then
+	version=$(latest_release)
+	is_release_version "$version" || die "the latest release is called $version, which is not a release version"
+	note "the latest release is $version"
+fi
+installed=$(installed_version)
+release_newer "$version" "$installed" ||
+	die "this server runs $installed, and $version is not newer: an upgrade goes forward only"
+
+tarball="sibilla-$version-$arch.tar.gz"
+download="$releases_dir/$version"
+target="/opt/sibilla-$version-$arch"
+rm -rf "$download"
+mkdir -p "$download"
+chmod 700 "$releases_dir" "$download"
+
+note "downloading the checksums of $version and their signature"
+fetch SHA256SUMS "$download/SHA256SUMS"
+fetch SHA256SUMS.sig "$download/SHA256SUMS.sig"
+ssh-keygen -Y verify -f "$signers" -I "$principal" -n "$namespace" \
+	-s "$download/SHA256SUMS.sig" <"$download/SHA256SUMS" >/dev/null 2>&1 ||
+	refuse "the signature check failed: SHA256SUMS of $version is not signed by a key in $signers"
+note "SHA256SUMS is signed by a release key"
+sum_line=$(grep -E "^[0-9a-f]{64}  $tarball\$" "$download/SHA256SUMS" || true)
+[ -n "$sum_line" ] || refuse "the checksum check failed: SHA256SUMS of $version does not list $tarball"
+
+note "downloading $tarball"
+fetch "$tarball" "$download/$tarball"
+(cd "$download" && printf '%s\n' "$sum_line" | sha256sum -c --quiet - >/dev/null 2>&1) ||
+	refuse "the checksum check failed: $tarball is not the one SHA256SUMS of $version lists"
+note "$tarball matches SHA256SUMS"
+
+rm -rf "$target"
+tar -xzf "$download/$tarball" -C /opt --no-same-owner || refuse "cannot unpack $tarball into /opt"
+[ -x "$target/install.sh" ] || refuse "$tarball holds no sibilla-$version-$arch/install.sh"
+# The unpacked folder is what the upgrade runs from and is kept; the tarball is
+# not needed any more.
+rm -f "$download/$tarball"
+note "unpacked into $target"
+
+exec "$target/install.sh" --upgrade "$@"

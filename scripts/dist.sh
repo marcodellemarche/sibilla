@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds dist/sibilla-<git describe>-<arch>.tar.gz: the install script, the
 # manifests, the operator chart, pinned k3s and helm, and our four images as one
-# archive. The host's architecture by default, ARCH=amd64 or ARCH=arm64 to choose.
+# archive, all under one folder of the archive's own name. The host's architecture by default, ARCH=amd64 or ARCH=arm64 to choose.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -114,6 +114,8 @@ note "building the sibilla CLI for the four platforms"
 
 mkdir -p "$work/charts" "$work/deploy"
 install -m 0755 "$here/scripts/install.sh" "$work/install.sh"
+install -m 0755 "$here/scripts/sibilla-upgrade" "$work/sibilla-upgrade"
+install -m 0644 "$here/deploy/release-signers" "$work/release-signers"
 install -m 0644 "$here/scripts/manifests.sh" "$work/manifests.sh"
 install -m 0644 "$here/deploy/versions.env" "$work/versions.env"
 install -m 0644 "$here/deploy/platform.yaml" "$work/deploy/platform.yaml"
@@ -142,9 +144,9 @@ EOF
 
 # The archive's own checksum, so a copy that went wrong on the way is caught
 # before anything runs as root.
-(cd "$work" && sha256sum install.sh k3s helm images.tar charts/*.tgz deploy/*.yaml versions.env bundle.env cli/* >SHA256SUMS)
+(cd "$work" && sha256sum install.sh sibilla-upgrade release-signers k3s helm images.tar charts/*.tgz deploy/*.yaml versions.env bundle.env cli/* >SHA256SUMS)
 
 archive="$here/dist/$name.tar.gz"
 rm -f "$archive"
-tar -C "$work" -czf "$archive" .
+tar -C "$cache" -czf "$archive" "$name"
 printf 'wrote %s (%s)\n' "$archive" "$(du -h "$archive" | cut -f1)"

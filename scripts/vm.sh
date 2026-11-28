@@ -224,7 +224,8 @@ cmd_install() {
 	vm_ssh "set -e
 		sudo rm -rf /tmp/sibilla && mkdir -p /tmp/sibilla
 		sudo tar -xzf /tmp/bundle.tar.gz -C /tmp/sibilla
-		sudo /tmp/sibilla/install.sh --domain $domain --admin-email admin@$domain --with-test-mail \
+		install=\$(find /tmp/sibilla -maxdepth 2 -name install.sh | head -1)
+		sudo \"\$install\" --domain $domain --admin-email admin@$domain --with-test-mail \
 			--tls-cert /tmp/tls.crt --tls-key /tmp/tls.key"
 }
 
