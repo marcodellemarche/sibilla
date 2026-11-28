@@ -83,10 +83,13 @@ func (s *server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := s.api.signIn(r.Context(), email, body.Password)
+	token, err := s.api.signIn(r.Context(), email, body.Password, s.trustedProxies.From(r))
 	if err != nil {
 		var refused *apiError
 		if errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 {
+			if refused.Status == http.StatusTooManyRequests && refused.RetryAfter != "" {
+				w.Header().Set("Retry-After", refused.RetryAfter)
+			}
 			writeRefusal(w, refused.Status, refused.Message)
 			return
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 type apiError struct {
 	Status  int
 	Message string
+	// RetryAfter is the API's Retry-After, on a 429.
+	RetryAfter string
 }
 
 func (e *apiError) Error() string {
@@ -47,6 +50,11 @@ func newClient(baseURL string) *client {
 // do sends one request and decodes its JSON answer into out when out is not
 // nil. Any status outside 2xx becomes an apiError carrying the API's message.
 func (c *client) do(ctx context.Context, method, path, token string, body, out any) error {
+	return c.send(ctx, method, path, token, nil, body, out)
+}
+
+// send is do with headers of the caller's own.
+func (c *client) send(ctx context.Context, method, path, token string, header http.Header, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -58,6 +66,9 @@ func (c *client) do(ctx context.Context, method, path, token string, body, out a
 	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
 	if err != nil {
 		return err
+	}
+	for name, values := range header {
+		request.Header[name] = values
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -87,7 +98,7 @@ func (c *client) do(ctx context.Context, method, path, token string, body, out a
 		if message == "" && response.StatusCode >= 300 && response.StatusCode < 400 {
 			message = "it answered a redirect to " + response.Header.Get("Location") + ", and the console follows none"
 		}
-		return &apiError{Status: response.StatusCode, Message: message}
+		return &apiError{Status: response.StatusCode, Message: message, RetryAfter: response.Header.Get("Retry-After")}
 	}
 	if out == nil {
 		return nil
@@ -98,12 +109,19 @@ func (c *client) do(ctx context.Context, method, path, token string, body, out a
 	return nil
 }
 
-// signIn answers a console access token for an email and a password.
-func (c *client) signIn(ctx context.Context, email, password string) (string, error) {
+// signIn answers a console access token for an email and a password. The
+// client's address goes in X-Forwarded-For, which the API believes from the
+// pod network the console runs in, so its limits count the person and not the
+// console.
+func (c *client) signIn(ctx context.Context, email, password string, clientAddr netip.Addr) (string, error) {
 	var answer struct {
 		AccessToken string `json:"access_token"`
 	}
-	err := c.do(ctx, http.MethodPost, "/platform/sign-in", "",
+	header := http.Header{}
+	if clientAddr.IsValid() {
+		header.Set("X-Forwarded-For", clientAddr.String())
+	}
+	err := c.send(ctx, http.MethodPost, "/platform/sign-in", "", header,
 		map[string]string{"email": email, "password": password}, &answer)
 	if err != nil {
 		return "", err
