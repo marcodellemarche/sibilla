@@ -11,8 +11,10 @@ import { Notice } from '../components/ui.tsx'
 export function SignInPage(): ReactNode {
 	const { session, loading, error, unreachable, signIn, retry } = useSession()
 	const [params] = useSearchParams()
-	const [email, setEmail] = useState('')
-	const [password, setPassword] = useState('')
+	// The tour accepts any sign-in, so it offers one instead of making the visitor guess.
+	const tour = import.meta.env.MODE === 'demo'
+	const [email, setEmail] = useState(tour ? 'visitor@example.com' : '')
+	const [password, setPassword] = useState(tour ? 'demo' : '')
 	const [busy, setBusy] = useState(false)
 	const next = landingPath(params.get('next'))
 	useTitle('Sign in')
