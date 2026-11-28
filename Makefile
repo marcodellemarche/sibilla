@@ -143,12 +143,13 @@ console-dev:
 	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run dev
 
 # The tour: the console built against a made-up platform that lives in the page,
-# as static files in dist/demo/ that work under any path. No server is needed.
+# as static files in dist/demo/ for the path DEMO_BASE (default /sibilla/), on a
+# host that serves 404.html for an unknown address. No server is needed.
 demo:
 	@$(CONSOLE_WEB_DEPS)
 	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run build:demo
 
-# The tour in Chromium at 390 and 1440 px, served as plain files under /sibilla/.
+# The tour in Chromium at 390 and 1440 px, served as plain files under DEMO_BASE.
 # It builds the tour itself and needs no environment. Playwright reads where its
 # browsers are when it loads, so the path is set before the test starts.
 demo-test:

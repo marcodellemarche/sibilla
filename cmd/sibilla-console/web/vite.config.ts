@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { defineConfig, type Plugin } from 'vite'
@@ -36,12 +36,17 @@ const placeholder = 'This file keeps the folder in git. The application is built
 // person sees the application they are editing against a real platform.
 const consoleURL = process.env.SIBILLA_CONSOLE_URL ?? 'https://console.sibilla.localhost:18443'
 
-// tourFiles gives the tour the mark the Go console serves, at an address relative to the page.
+// tourBase is the path the tour is published under, GitHub Pages' by default.
+const tourBase = process.env.DEMO_BASE || '/sibilla/'
+
+// tourFiles gives the tour the mark the Go console serves, under the tour's base,
+// and a 404.html that is the page itself: a static host serves it for any other
+// address, and the console then reads the path.
 function tourFiles(): Plugin {
 	return {
 		name: 'sibilla-tour-files',
 		apply: 'build',
-		transformIndexHtml: (html) => html.replaceAll('"/static/mark.svg"', '"static/mark.svg"'),
+		transformIndexHtml: (html) => html.replaceAll('"/static/mark.svg"', `"${tourBase}static/mark.svg"`),
 		generateBundle() {
 			this.emitFile({
 				type: 'asset',
@@ -49,16 +54,19 @@ function tourFiles(): Plugin {
 				source: readFileSync(join(import.meta.dirname, '../../../docs/design/mark.svg')),
 			})
 		},
+		closeBundle() {
+			copyFileSync(join(tourOut, 'index.html'), join(tourOut, '404.html'))
+		},
 	}
 }
 
-// `vite build --mode demo` is the tour (make demo): static files with relative
-// addresses, the stills of Studio, and the made-up platform main.tsx loads.
+// `vite build --mode demo` is the tour (make demo): static files under the tour's
+// base, the stills of Studio, and the made-up platform main.tsx loads.
 const tourOut = resolve(import.meta.dirname, '../../../dist/demo')
 
 const tourBuild = defineConfig({
 	plugins: [react(), tourFiles()],
-	base: './',
+	base: tourBase,
 	publicDir: 'demo',
 	build: {
 		outDir: tourOut,

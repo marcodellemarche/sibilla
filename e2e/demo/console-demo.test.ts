@@ -1,5 +1,5 @@
 // The tour of the console (make demo): built, served as plain files under a
-// sub-path, and walked in Chromium at phone and desktop width. Every page renders,
+// sub-path with a 404.html for any other address, and walked in Chromium at phone and desktop width. Every page renders,
 // the writes hold until a reload, and no request leaves the page's origin.
 
 import assert from 'node:assert/strict'
@@ -20,7 +20,7 @@ const tour = join(repoRoot, 'dist', 'demo')
 const consoleDist = join(repoRoot, 'cmd', 'sibilla-console', 'web', 'dist')
 const shots = join(repoRoot, '.cache', 'console-demo')
 // GitHub Pages serves a repository's site under its name: the tour must work there.
-const base = '/sibilla/'
+const base = process.env.DEMO_BASE || '/sibilla/'
 
 const tidepool = 'tdpqlmxwvrkhzncbaysf'
 const fieldnotes = 'fldntsqzkvmwhrxpbcya'
@@ -55,7 +55,8 @@ let browser: Browser
 const outside: string[] = []
 const errors: string[] = []
 
-// A plain static server: files under the sub-path, nothing else, no fallback.
+// A plain static server, as GitHub Pages is: files under the sub-path, and its
+// 404.html, with a 404, for any other address under it.
 function serve(): Promise<void> {
 	server = createServer((request, response) => {
 		const path = new URL(request.url ?? '/', 'http://localhost').pathname
@@ -70,7 +71,8 @@ function serve(): Promise<void> {
 		}
 		if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html')
 		if (!existsSync(file)) {
-			response.writeHead(404).end()
+			response.writeHead(404, { 'Content-Type': types['.html'] })
+			response.end(readFileSync(join(tour, '404.html')))
 			return
 		}
 		response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' })
@@ -105,28 +107,53 @@ after(async () => {
 async function open(width: number): Promise<Page> {
 	const context = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: 'dark' })
 	const page = await context.newPage()
+	// A page opened at its own address is the host's 404.html, answered with a
+	// 404 that Chromium logs as an error. Any other 404 is one.
+	const pages = new Set<string>()
 	page.on('request', (request) => {
 		const url = request.url()
 		if (url.startsWith('data:') || url.startsWith('about:')) return
 		if (new URL(url).origin !== origin) outside.push(url)
+		if (request.resourceType() === 'document') pages.add(url)
 	})
 	page.on('console', (message) => {
-		if (message.type() === 'error') errors.push(message.text())
+		if (message.type() !== 'error') return
+		const at = message.location().url
+		if (pages.has(at) && message.text().includes('status of 404')) return
+		errors.push(`${message.text()} ${at}`)
 	})
 	page.on('pageerror', (error) => errors.push(error.message))
 	return page
 }
 
-async function signIn(page: Page): Promise<void> {
-	await page.goto(`${origin}${base}`)
+// address is a page of the tour as the browser shows it: under the base, no `#`.
+const address = (route: string): string => `${origin}${base}${route.replace(/^\//, '')}`
+
+function assertAt(page: Page, route: string): void {
+	assert.equal(page.url(), address(route))
+}
+
+async function fillSignIn(page: Page): Promise<void> {
 	await page.getByLabel('Email').fill('visitor@example.com')
 	await page.getByLabel('Password').fill('anything')
 	await page.getByRole('button', { name: 'Sign in' }).click()
-	await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor()
 }
 
+async function signIn(page: Page): Promise<void> {
+	await page.goto(`${origin}${base}`)
+	await fillSignIn(page)
+	await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor()
+	assertAt(page, '/projects')
+}
+
+// go moves inside the running tour, as a link does: a load of the address would
+// start the made-up platform over and sign the visitor out.
 async function go(page: Page, route: string): Promise<void> {
-	await page.goto(`${origin}${base}#${route}`)
+	await page.evaluate((url: string) => {
+		window.history.pushState(null, '', url)
+		window.dispatchEvent(new window.PopStateEvent('popstate'))
+	}, address(route))
+	assertAt(page, route)
 }
 
 async function noSidewaysScroll(page: Page, what: string): Promise<void> {
@@ -211,7 +238,7 @@ test('writes hold until a reload', async () => {
 	await page.getByRole('button', { name: 'New project' }).click()
 	await page.getByLabel('Name').fill('harbor')
 	await page.getByRole('dialog').getByRole('button', { name: /Create/ }).click()
-	await page.waitForURL(/#\/projects\/[a-z0-9]{20}$/)
+	await page.waitForURL(new RegExp(`^${address('/projects/')}[a-z0-9]{20}$`))
 	await page.getByText('coming up').first().waitFor()
 	// The menu's backend entries turn into links once the project is healthy.
 	await page.getByRole('link', { name: 'Database' }).waitFor({ timeout: 20000 })
@@ -246,6 +273,36 @@ test('writes hold until a reload', async () => {
 	await page.getByLabel('Site URL').waitFor()
 	await page.waitForFunction(() => document.querySelector('#site-url')?.value !== '')
 	assert.equal(await page.getByLabel('Site URL').inputValue(), 'https://tidepool.example.com')
+	await page.context().close()
+})
+
+test('a deep address works opened directly and after a reload', async () => {
+	const page = await open(1440)
+	const site = `/projects/${tidepool}/site`
+
+	const first = await page.goto(address(site))
+	assert.equal(first?.status(), 404, 'the deep address is not a file, so the host answers with its 404.html')
+	await page.getByRole('button', { name: 'Sign in' }).waitFor()
+	assert.equal(page.url().includes('#'), false)
+	await fillSignIn(page)
+	await page.getByRole('heading', { name: 'Site', level: 1 }).waitFor()
+	await page.getByText('tidepool.example.com').first().waitFor()
+	assertAt(page, site)
+
+	// The mark loads from the base on a deep page too.
+	const mark = page.locator('img[src$="static/mark.svg"]').first()
+	assert.ok(await mark.evaluate((image: any) => image.complete && image.naturalWidth > 0), 'the mark did not load')
+
+	await page.reload()
+	await page.getByRole('button', { name: 'Sign in' }).waitFor()
+	await fillSignIn(page)
+	await page.getByRole('heading', { name: 'Site', level: 1 }).waitFor()
+	assertAt(page, site)
+
+	// A link inside the tour keeps the base.
+	await page.getByRole('link', { name: 'Settings' }).first().click()
+	await page.getByRole('heading', { name: 'Settings', level: 1 }).waitFor()
+	assertAt(page, `/projects/${tidepool}/settings`)
 	await page.context().close()
 })
 
