@@ -62,6 +62,14 @@ func (b storeBackend) SetProjectAuthSettings(ctx context.Context, actor store.Ac
 	return b.s.SetProjectAuthSettings(ctx, actor, ref, params)
 }
 
+func (b storeBackend) ProjectMailSettings(ctx context.Context, ref string) (store.MailSettings, error) {
+	return b.s.ProjectMailSettings(ctx, ref)
+}
+
+func (b storeBackend) ProjectMailTemplate(ctx context.Context, ref, kind string) (string, error) {
+	return b.s.ProjectMailTemplate(ctx, ref, kind)
+}
+
 func (b storeBackend) ProjectsWithPendingSettings(ctx context.Context) ([]store.Project, error) {
 	return b.s.ProjectsWithPendingSettings(ctx)
 }

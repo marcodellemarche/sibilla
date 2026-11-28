@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,6 +48,9 @@ type Config struct {
 	// inside the cluster.
 	APIImage string
 	APIURL   string
+	// InternalURL is the internal listener at the same host as APIURL, empty
+	// when APIURL is.
+	InternalURL string
 	// BackupImage is the sidecar's image; BackupSettings the files of the
 	// sibilla-backup Secret, mounted at SIBILLA_BACKUP_DIR, none when off.
 	BackupImage    string
@@ -68,6 +73,11 @@ func FromEnv() (Config, error) {
 	config.ServiceAccountNamespace = strings.TrimSpace(os.Getenv("SIBILLA_SERVICE_ACCOUNT_NAMESPACE"))
 	config.APIImage = strings.TrimSpace(os.Getenv("SIBILLA_API_IMAGE"))
 	config.APIURL = strings.TrimSpace(os.Getenv("SIBILLA_API_URL"))
+	internalURL, err := internalURLOf(config.APIURL)
+	if err != nil {
+		return Config{}, err
+	}
+	config.InternalURL = internalURL
 
 	for name, value := range map[string]string{
 		"SIBILLA_DATABASE_URL":      config.DatabaseURL,
@@ -85,7 +95,6 @@ func FromEnv() (Config, error) {
 			strings.Join(missing, ", "))
 	}
 
-	var err error
 	if config.PublicURLPort, err = optionalPort("SIBILLA_PUBLIC_URL_PORT"); err != nil {
 		return Config{}, err
 	}
@@ -188,4 +197,19 @@ func requiredPort(name string) (int, error) {
 		return 0, fmt.Errorf("%s must be a port number", name)
 	}
 	return port, nil
+}
+
+// internalURLOf is the internal listener at the host of the API's in-cluster
+// URL, empty when there is none.
+func internalURLOf(apiURL string) (string, error) {
+	if apiURL == "" {
+		return "", nil
+	}
+	internal, err := url.Parse(apiURL)
+	if err != nil || internal.Hostname() == "" {
+		return "", fmt.Errorf("SIBILLA_API_URL must be a URL with a host, not %q", apiURL)
+	}
+	internal.Host = net.JoinHostPort(internal.Hostname(), strconv.Itoa(internalPort))
+	internal.Path = ""
+	return internal.String(), nil
 }

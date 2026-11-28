@@ -453,6 +453,10 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            # Only the cluster reaches this one: no Ingress names it. A
+            # project's auth fetches its mail templates from it.
+            - containerPort: 8081
+              name: internal
           readinessProbe:
             httpGet:
               path: /healthz
@@ -525,6 +529,9 @@ spec:
     - name: http
       port: 80
       targetPort: http
+    - name: internal
+      port: 8081
+      targetPort: internal
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -737,6 +744,10 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            # Only the cluster reaches this one: no Ingress names it. A
+            # project's auth fetches its mail templates from it.
+            - containerPort: 8081
+              name: internal
           readinessProbe:
             httpGet:
               path: /healthz

@@ -89,10 +89,22 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	internal := &http.Server{
+		Addr:              fmt.Sprintf("0.0.0.0:%d", internalPort),
+		Handler:           newInternalHandler(storeBackend{s}, log.Default()),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		if err := internal.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("the internal listener: %v", err)
+		}
+	}()
+
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		_ = internal.Shutdown(shutdownCtx)
 		_ = server.Shutdown(shutdownCtx)
 	}()
 
@@ -288,6 +300,7 @@ func engineConfig(config Config) engine.Config {
 		ServiceAccountNamespace: config.ServiceAccountNamespace,
 		APIImage:                config.APIImage,
 		APIURL:                  config.APIURL,
+		InternalURL:             config.InternalURL,
 		BackupImage:             config.BackupImage,
 		BackupSettings:          config.BackupSettings,
 	}
