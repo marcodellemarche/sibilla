@@ -1,6 +1,6 @@
-// The settings page in a real browser: the addresses saved and refused, the
-// secret key revealed and hidden, a function secret written, replaced and
-// removed, and the delete.
+// The settings and mail pages in a real browser: the addresses saved and
+// refused, the mail saved and previewed, the secret key revealed and hidden, a
+// function secret written, replaced and removed, and the delete.
 
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
@@ -19,6 +19,7 @@ declare const document: any
 declare const window: any
 declare const localStorage: any
 declare const sessionStorage: any
+declare const getComputedStyle: any
 
 type Element = any
 
@@ -47,6 +48,8 @@ let context: BrowserContext
 let page: Page
 let networkChanges: () => number
 const requests: string[] = []
+// previewRefusals are the browser's own words for what the preview frame refused to do.
+const previewRefusals: string[] = []
 const errors: string[] = []
 const notices: string[] = []
 // bodies is every answer the console gave the browser, so the run can prove a
@@ -83,6 +86,12 @@ before(async () => {
 		if (message.type() !== 'error') return
 		if (message.text().startsWith('Failed to load resource:')) {
 			notices.push(`${page.url()} ${message.text()}`)
+			return
+		}
+		// The mail preview's frame refusing the image and the script of the
+		// template the preview test writes: what that test asks for.
+		if (/violates the following Content Security Policy directive: "img-src data:"|Blocked script execution in '[^']*\/_console\/mail-preview'/.test(message.text())) {
+			previewRefusals.push(message.text())
 			return
 		}
 		errors.push(`${page.url()} ${message.text()}`)
@@ -128,9 +137,13 @@ async function signIn(): Promise<void> {
 async function openSettings(): Promise<void> {
 	await visit(page, `${platform.consolePublicUrl}${settingsPath}`)
 	await page.waitForSelector('h1:has-text("settings")', { timeout: 60_000 })
-	await page.waitForFunction(() => !(document.body?.innerText ?? '').includes('Reading the project'), undefined, {
-		timeout: 60_000,
-	})
+	await page.waitForFunction(() => document.querySelector('.skeleton') === null, undefined, { timeout: 60_000 })
+}
+
+// openMail opens the mail page on one mail and waits for the mail to be read.
+async function openMail(kind = 'magic_link'): Promise<void> {
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/mail?mail=${kind}`)
+	await page.waitForSelector(`section.mail-kind[data-kind="${kind}"]`, { timeout: 60_000 })
 }
 
 // readConfig is the API's own answer to the auth settings, read with the
@@ -223,7 +236,6 @@ test('the page is the mockup’s, and the menu carries it under Project', async 
 	assert.deepEqual(cards, [
 		'General',
 		'Sign-in addresses',
-		'Mail',
 		'API keys',
 		'Function secrets',
 		`Delete ${projectName}`,
@@ -354,27 +366,30 @@ for (const width of [1440, 390]) {
 	test(`the mail is saved, shown again and cleared at ${width} px`, async () => {
 		await page.setViewportSize({ width, height: 900 })
 		try {
-			await openSettings()
 			const kind = width === 1440 ? 'magic_link' : 'recovery'
+			await openMail(kind)
 			const sender = `console-${width}@example.test`
 			const subject = `Console subject ${width} ${Date.now()}`
 			const template = `<p><a href="{{ .ConfirmationURL }}">console ${width}</a></p>\n`
 			assert.equal(await page.isDisabled('button:has-text("Save mail")'), true, 'the mail save is on with nothing changed')
+			// One mail at a time: the page holds the fields of this one only.
+			assert.equal(await page.locator('#mail-subject').count(), 1)
+			assert.equal(await page.getAttribute('#mail-subject', 'name'), `mailer_subjects_${kind}`)
 
 			await page.fill('#mail-sender-email', sender)
 			await page.fill('#mail-sender-name', `Console ${width}`)
-			await page.fill(`#mail-subject-${kind}`, subject)
+			await page.fill('#mail-subject', subject)
 			// The template comes from a file, the way a person loads one from their repository.
-			await page.setInputFiles(`#mail-file-${kind}`, {
+			await page.setInputFiles('#mail-file', {
 				name: `${kind}.html`,
 				mimeType: 'text/html',
 				buffer: Buffer.from(template),
 			})
-			assert.equal(await page.inputValue(`#mail-template-${kind}`), template, 'the file did not land in the template')
+			assert.equal(await page.inputValue('#mail-template'), template, 'the file did not land in the template')
 			const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 			assert.ok(overflow <= 0, `the page scrolls sideways by ${overflow} px with the mail filled in`)
 			await page.click('button:has-text("Save mail")')
-			await page.waitForSelector('section.card:has(h2:has-text("Mail")) .notice-success', { timeout: 60_000 })
+			await page.waitForSelector('.mail-form .notice-success', { timeout: 60_000 })
 
 			const saved = await readMail()
 			assert.equal(saved.smtp_admin_email, sender)
@@ -382,18 +397,18 @@ for (const width of [1440, 390]) {
 			assert.equal(saved[`mailer_templates_${kind}_content`], template)
 
 			// A page read again shows what the API has.
-			await openSettings()
+			await openMail(kind)
 			assert.equal(await page.inputValue('#mail-sender-email'), sender)
-			assert.equal(await page.inputValue(`#mail-subject-${kind}`), subject)
-			assert.equal(await page.inputValue(`#mail-template-${kind}`), template)
+			assert.equal(await page.inputValue('#mail-subject'), subject)
+			assert.equal(await page.inputValue('#mail-template'), template)
 
 			// Emptied fields are the platform's default again: null in the API.
 			await page.fill('#mail-sender-email', '')
 			await page.fill('#mail-sender-name', '')
-			await page.fill(`#mail-subject-${kind}`, '')
-			await page.fill(`#mail-template-${kind}`, '')
+			await page.fill('#mail-subject', '')
+			await page.fill('#mail-template', '')
 			await page.click('button:has-text("Save mail")')
-			await page.waitForSelector('section.card:has(h2:has-text("Mail")) .notice-success', { timeout: 60_000 })
+			await page.waitForSelector('.mail-form .notice-success', { timeout: 60_000 })
 			const cleared = await readMail()
 			for (const name of ['smtp_admin_email', 'smtp_sender_name', `mailer_subjects_${kind}`, `mailer_templates_${kind}_content`]) {
 				assert.equal(cleared[name], null, `${name} is ${JSON.stringify(cleared[name])} after clearing it`)
@@ -404,15 +419,54 @@ for (const width of [1440, 390]) {
 	})
 }
 
-test('a template that does not parse is the API’s message in the Mail section', async () => {
-	await openSettings()
-	await page.fill('#mail-template-invite', '<a href="{{ .ConfirmationURL }">x</a>')
+test('the mail page shows one mail at a time, and what is typed in one is kept on another', async () => {
+	await openMail('magic_link')
+	await page.fill('#mail-subject', 'typed for the magic link')
+	assert.equal(await page.locator('.mail-tabs a[aria-current="page"] .unsaved-dot').count(), 1, 'the mail typed in is not marked unsaved')
+	await page.click('.mail-tabs a:has-text("Invite")')
+	await page.waitForSelector('section.mail-kind[data-kind="invite"]', { timeout: 30_000 })
+	assert.equal(await page.inputValue('#mail-subject'), '', 'the invite shows the subject typed for the magic link')
+	await page.click('.mail-tabs a:has-text("Magic link")')
+	await page.waitForSelector('section.mail-kind[data-kind="magic_link"]', { timeout: 30_000 })
+	assert.equal(await page.inputValue('#mail-subject'), 'typed for the magic link', 'the magic link lost what was typed')
+	await page.fill('#mail-subject', '')
+})
+
+test('the preview renders the template with sample data in a frame that runs and loads nothing', async () => {
+	await openMail('confirmation')
+	const tracker = 'https://tracker.example.test/pixel.png'
+	const before = requests.length
+	const history = await page.evaluate(() => window.history.length)
+	await page.fill(
+		'#mail-template',
+		`<h2 style="color: rgb(200, 0, 0)">Hello {{ .Email }}</h2><a href="{{ .ConfirmationURL }}">confirm</a><img src="${tracker}"><script>document.body.textContent = 'a script ran'</script>`,
+	)
+	const frame = page.locator('iframe.mail-preview-frame')
+	await frame.waitFor({ timeout: 10_000 })
+	assert.equal(await frame.getAttribute('sandbox'), '', 'the preview frame may do more than show')
+	const inside = page.frameLocator('iframe.mail-preview-frame')
+	await inside.locator('h2').waitFor({ timeout: 10_000 })
+	assert.equal(await inside.locator('h2').textContent(), 'Hello person@example.com', 'the sample address is not in the preview')
+	assert.match((await inside.locator('a').getAttribute('href')) ?? '', /\/auth\/v1\/verify\?token=/, 'the link is not the sample one')
+	assert.equal(await inside.locator('h2').evaluate((element: any) => getComputedStyle(element).color), 'rgb(200, 0, 0)', 'the template’s own style is not applied')
+	assert.equal(((await inside.locator('body').textContent()) ?? '').includes('a script ran'), false, 'a script of the template ran')
+	await page.waitForTimeout(1000)
+	const fetched = requests.slice(before).filter((url) => url.startsWith('https://tracker.example.test'))
+	assert.deepEqual(fetched, [], 'the preview fetched an image from outside')
+	assert.ok(previewRefusals.some((text) => text.includes(tracker)), 'the browser did not say it refused the image')
+	assert.equal(await page.evaluate(() => window.history.length), history, 'the preview added to the browser’s history')
+	await page.fill('#mail-template', '')
+})
+
+test('a template that does not parse is the API’s message on the mail page', async () => {
+	await openMail('invite')
+	await page.fill('#mail-template', '<a href="{{ .ConfirmationURL }">x</a>')
 	await page.click('button:has-text("Save mail")')
-	const notice = page.locator('section.card:has(h2:has-text("Mail")) .notice-danger')
+	const notice = page.locator('.mail-form .notice-danger')
 	await notice.waitFor({ timeout: 60_000 })
 	assert.match((await notice.textContent()) ?? '', /mailer_templates_invite_content is not a template GoTrue can parse/)
 	assert.equal((await readMail()).mailer_templates_invite_content, null, 'a refused template was saved')
-	await page.fill('#mail-template-invite', '')
+	await page.fill('#mail-template', '')
 })
 
 test('leaving with a change not saved asks first, by the router and by the browser', async () => {
@@ -642,7 +696,7 @@ test('the settings page at 390 px does not scroll sideways, and its dialogs fit'
 		await page.click('.menu-toggle')
 		await everyTargetFitsAFinger('.menu-entry')
 		await page.click('.menu-toggle')
-		await everyTargetFitsAFinger('.page-column button, .page-column input:not([type="file"]), .page-column textarea, .page-column label.button')
+		await everyTargetFitsAFinger('.project-body button, .project-body input:not([type="file"]), .project-body textarea, .project-body label.button')
 		// A dialog fits the screen it is opened on.
 		await page.click('button:has-text("Add secret")')
 		await page.waitForSelector('dialog[open]', { timeout: 30_000 })

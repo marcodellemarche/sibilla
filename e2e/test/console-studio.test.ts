@@ -1,4 +1,4 @@
-// The backend sections in a real browser: a frame of Studio on each of the seven
+// The backend sections in a real browser: a frame of Studio on each of the six
 // pages, a table opened in it, the tabs, back and forward, a project that comes up,
 // the whole Studio in a tab, sign-out, and a phone.
 
@@ -27,7 +27,7 @@ const consoleOrigin = new URL(platform.consolePublicUrl).origin
 const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|[:/])`)
 const shots = join(repoRoot, '.cache', 'console-app')
 
-// The seven pages: the console's address, the Studio path the frame has to land
+// The six pages: the console's address, the Studio path the frame has to land
 // on, what Studio's own document title of that page starts with, and a word of
 // its content.
 type Section = {
@@ -48,7 +48,6 @@ const pages: Section[] = [
 	{ page: 'database/policies', studio: '/project/default/database/policies', studioTitle: 'Policies', title: 'Policies', heading: 'Database', word: 'Automatically enable Row Level Security' },
 	{ page: 'authentication', studio: '/project/default/auth/users', studioTitle: 'Users', title: 'Authentication', heading: 'Authentication', word: 'Add user' },
 	{ page: 'storage', studio: '/project/default/storage/files', studioTitle: 'Files', title: 'Storage', heading: 'Storage', word: 'New bucket' },
-	{ page: 'functions', studio: '/project/default/functions', studioTitle: 'Edge Functions', title: 'Functions', heading: 'Functions', word: 'Run server-side logic' },
 	{ page: 'realtime', studio: '/project/default/realtime/inspector', studioTitle: 'Realtime Inspector', title: 'Realtime', heading: 'Realtime', word: 'Join a channel' },
 ]
 
@@ -147,7 +146,7 @@ async function signIn(): Promise<void> {
 // put Studio in, once Studio has reached the page asked for.
 async function openSection(one: Section): Promise<Frame> {
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
-	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 	return await frameOf(page, one.studio, one.studioTitle, networkChanges)
 }
 
@@ -261,7 +260,7 @@ test('each backend page frames its own Studio page, with none of Studio’s chro
 			`Studio's icon menu is shown on ${one.page}`,
 		)
 		// The page's own heading, and the tab that is current.
-		assert.equal((await page.textContent('.section-header h1')) ?? '', one.heading, `${one.page} has the wrong heading`)
+		assert.equal((await page.textContent('.project-header-page')) ?? '', one.heading, `${one.page} has the wrong heading`)
 		assert.equal(await page.title(), `${one.title} of ${projectName} · Sibilla`, `${one.page} has the wrong title`)
 		if (one.heading === 'Database') {
 			const current = await page.$$eval('.section-tab[aria-current="page"]', (all) => all.map((each) => each.textContent))
@@ -312,7 +311,7 @@ test('a table the migration made is listed and opened in the frame, with its row
 test('the tabs of Database are three pages of the console, and each opens a working frame', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
-	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 	assert.deepEqual(
 		await page.$$eval('.section-tab', (all) => all.map((each) => each.textContent)),
@@ -333,7 +332,7 @@ test('the tabs of Database are three pages of the console, and each opens a work
 test('back and forward go through the console’s pages, each time with a working frame', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
-	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 
 	await page.click('.menu-entry:has-text("Authentication")')
@@ -363,7 +362,7 @@ test('back and forward go through the console’s pages, each time with a workin
 test('the menu marks the section that is open, and every backend entry is a link of the application', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/storage`)
-	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 	await page.waitForSelector('.menu-entry[aria-current="page"]', { timeout: 30_000 })
 	const current = await page.$$eval('.menu-entry[aria-current="page"]', (all) => all.map((each) => each.textContent?.trim()))
 	assert.deepEqual(current, ['Storage'], `the menu marks ${JSON.stringify(current)}`)
@@ -405,7 +404,7 @@ test('a project that comes up opens its Database page by itself', async () => {
 test('Open in Studio is the whole Studio, in a tab of its own', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
-	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 	const [tab] = await Promise.all([context.waitForEvent('page'), page.click('a:has-text("Open in Studio")')])
 	try {
 		await tab.waitForURL(/\/project\/default\/editor$/, { timeout: 120_000 })
@@ -491,7 +490,7 @@ test('a frame that never answers says so, with the two ways out', async () => {
 test('signing out closes the frame', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
-	await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
 
 	await page.click('.sidebar-account button:has-text("Sign out")')
@@ -582,11 +581,11 @@ test('at 390 px a table, the users and a bucket are reached by tapping', async (
 		assert.match(storage.url(), /\/storage\/files\/buckets\//, `the bucket was not opened at 390 px: ${storage.url()}`)
 		assert.ok(bucketText.includes('Edit bucket'), `the bucket's page is not there at 390 px:\n${bucketText.slice(0, 400)}`)
 
-		// Every one of the seven pages is a page of the console that does not
+		// Every one of the six pages is a page of the console that does not
 		// scroll sideways at this width.
 		for (const one of pages) {
 			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
-			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+			await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 			await noSidewaysScroll(page, `${one.page} at 390 px`)
 			const box = await page.locator('iframe.studio-iframe').boundingBox()
 			assert.ok(box !== null && box.width > 300, `the frame of ${one.page} is ${JSON.stringify(box)} at 390 px`)
@@ -605,7 +604,7 @@ test('every page is shot at both widths, and the run reached no host but the con
 		for (const width of [1440, 390]) {
 			await page.setViewportSize({ width, height: 900 })
 			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/${one.page}`)
-			await page.waitForSelector('.section-header h1', { timeout: 60_000 })
+			await page.waitForSelector('.project-header-page', { timeout: 60_000 })
 			await frameOf(page, one.studio, one.studioTitle, networkChanges)
 			await noSidewaysScroll(page, `${one.page} at ${width} px`)
 			await page.screenshot({

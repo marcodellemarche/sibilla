@@ -127,10 +127,10 @@ async function rowsOf(one: Page): Promise<{ number: number; live: boolean; butto
 	)
 }
 
-// liveOnPage is what the header says about the deploy that is serving.
+// liveOnPage is what the page says about the deploy that is serving.
 async function liveOnPage(one: Page): Promise<string> {
 	return await one.evaluate(() => {
-		const lines = [...document.querySelectorAll('.page-header-text p')]
+		const lines = [...document.querySelectorAll('.site-facts p')]
 		const live = lines.find((line: Element) => (line.textContent ?? '').includes('deploy'))
 		return (live?.textContent ?? '').trim()
 	})
@@ -429,8 +429,24 @@ test('revoking asks by a dialog that names the token', async () => {
 	await page.waitForSelector('dialog[open]')
 	await page.click(`dialog[open] button:has-text("Revoke ${name}")`)
 	await page.waitForSelector('dialog[open]', { state: 'detached', timeout: 30_000 })
-	await page.locator('tr', { hasText: name }).first().locator('.status:has-text("revoked")').waitFor({ timeout: 30_000 })
+	await revokedAndHidden(name)
 })
+
+// revokedAndHidden waits for a revoked token to leave the list, then shows the
+// revoked and expired ones and finds it there, and hides them again.
+async function revokedAndHidden(name: string): Promise<void> {
+	const row = page.locator('tr', { hasText: name })
+	await row.first().waitFor({ state: 'detached', timeout: 30_000 })
+	const toggle = page.locator('button.retired-toggle')
+	assert.match((await toggle.textContent()) ?? '', /^Show revoked and expired \(\d+\)$/, 'there is no way to show the revoked tokens')
+	assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+	await toggle.click()
+	await row.first().locator('.status:has-text("revoked")').waitFor({ timeout: 10_000 })
+	assert.equal(await row.first().locator('button:has-text("Revoke")').count(), 0, 'a revoked token offers a revoke')
+	assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+	await toggle.click()
+	await row.first().waitFor({ state: 'detached', timeout: 10_000 })
+}
 
 test('a token made on the page signs the CLI in, and the one revoked there stops working', async () => {
 	await page.goto(`${platform.consolePublicUrl}/access-tokens`)
@@ -453,11 +469,50 @@ test('a token made on the page signs the CLI in, and the one revoked there stops
 	await page.locator('tr', { hasText: name }).first().locator('button:has-text("Revoke")').click()
 	await page.waitForSelector('dialog[open]')
 	await page.click(`dialog[open] button:has-text("Revoke ${name}")`)
-	await page.locator('tr', { hasText: name }).first().locator('.status:has-text("revoked")').waitFor({ timeout: 30_000 })
+	await revokedAndHidden(name)
 
 	const refused = sibilla(['whoami', '--json'], { signedIn: signedInFor(plaintext) })
 	assert.notEqual(refused.status, 0, `whoami still accepts the revoked token:\n${refused.output}`)
 	assert.match(refused.output, /refused the access token/, `the failure is not the platform refusing:\n${refused.output}`)
+})
+
+test('the Domains card holds a long domain and its record without scrolling sideways, at 1440 and 390 px', async () => {
+	// The list is the page's own answer, made up here: the card's layout is what is
+	// checked, with the longest host a DNS name allows a label of.
+	const host = `${'a'.repeat(63)}.${'b'.repeat(40)}.example.test`
+	const route = `**/api/platform/projects/${projectRef}/site/domains`
+	await context.route(route, (request) =>
+		request.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				domains: [
+					{ host, url: `https://${host}`, state: 'ready', reason: '', created_at: new Date().toISOString(), dns: { type: 'CNAME', name: host, value: `${projectRef}.site.${platform.domain}` } },
+					{ host: `w.${host}`, url: `https://w.${host}`, state: 'waiting', reason: '', created_at: new Date().toISOString(), dns: { type: 'CNAME', name: `w.${host}`, value: `${projectRef}.site.${platform.domain}` } },
+				],
+			}),
+		}),
+	)
+	try {
+		for (const width of [1440, 390]) {
+			await page.setViewportSize({ width, height: 900 })
+			await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/site`)
+			const card = page.locator('section.card:has(h2:has-text("Domains"))')
+			await card.locator('.domain-list li').nth(1).waitFor({ timeout: 60_000 })
+			const sizes = await card.evaluate((element: any) => {
+				const inner = [...element.querySelectorAll('*')].map((one: any) => one.scrollWidth - one.clientWidth)
+				return { card: element.scrollWidth - element.clientWidth, worst: Math.max(...inner), page: document.documentElement.scrollWidth - window.innerWidth }
+			})
+			assert.ok(sizes.card <= 0 && sizes.worst <= 0 && sizes.page <= 0, `the Domains card scrolls sideways at ${width} px: ${JSON.stringify(sizes)}`)
+			// The sign-in hint is said once, however many domains are ready, and leads to Settings.
+			assert.equal(await card.locator('a:has-text("sign-in addresses")').count(), 1)
+			assert.equal(await card.locator('.dns-value').first().textContent(), `${projectRef}.site.${platform.domain}`)
+			await page.screenshot({ path: join(shots, `site-domains-${width}.png`), fullPage: true })
+		}
+	} finally {
+		await context.unroute(route)
+		await page.setViewportSize({ width: 1440, height: 900 })
+	}
 })
 
 test('at 390 px neither page scrolls sideways, and every page is titled', async () => {
