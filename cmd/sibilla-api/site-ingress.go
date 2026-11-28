@@ -19,7 +19,7 @@ func syncSites(ctx context.Context, b backend, eng engineBackend) error {
 		}
 		sites := make([]engine.Site, 0, len(served))
 		for _, site := range served {
-			sites = append(sites, engine.Site{Ref: site.Ref, NoBackend: site.NoBackend})
+			sites = append(sites, engine.Site{Ref: site.Ref, NoBackend: site.NoBackend, BackendAdded: site.BackendAdded})
 		}
 		return sites, nil
 	})

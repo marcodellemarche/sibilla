@@ -36,6 +36,10 @@ func (e *Engine) SiteIngresses() bool {
 type Site struct {
 	Ref       string
 	NoBackend bool
+	// BackendAdded is a backend added to a project that had none: its site
+	// keeps the API host until the stack's own Ingress serves it with a
+	// certificate, so that host is never without one.
+	BackendAdded bool
 }
 
 // SiteObjectName names a project's site Ingress, its Certificate and its Secret.
@@ -44,12 +48,11 @@ func SiteObjectName(ref string) string { return siteNamePrefix + ref }
 // siteIngress is the one Ingress a project's site needs. Without an issuer the
 // operator's own certificate covers *.site.<domain> and *.<domain>, so there is
 // nothing to ask.
-func (e *Engine) siteIngress(site Site) *networkingv1.Ingress {
+func (e *Engine) siteIngress(ref string, apiHost bool) *networkingv1.Ingress {
 	namespace := e.config.ServiceAccountNamespace
-	ref := site.Ref
 	name := SiteObjectName(ref)
 	hosts := []string{e.SiteHost(ref)}
-	if site.NoBackend {
+	if apiHost {
 		hosts = append(hosts, e.Host(ref))
 	}
 	pathType := networkingv1.PathTypePrefix
@@ -109,9 +112,61 @@ func (e *Engine) SyncSites(ctx context.Context, wanted func(context.Context) ([]
 	}
 	desired := make([]*networkingv1.Ingress, 0, len(sites))
 	for _, site := range sites {
-		desired = append(desired, e.siteIngress(site))
+		apiHost := site.NoBackend || (site.BackendAdded && e.keepsAPIHost(ctx, site.Ref))
+		desired = append(desired, e.siteIngress(site.Ref, apiHost))
 	}
 	return e.syncIngresses(ctx, SiteLabel, desired)
+}
+
+// keepsAPIHost says whether the site of a project whose backend was added
+// still answers its API host: until the stack's own Ingress serves it. A site
+// that gave the host up does not take it back, and a doubt keeps it.
+func (e *Engine) keepsAPIHost(ctx context.Context, ref string) bool {
+	current, err := e.clientset.NetworkingV1().Ingresses(e.config.ServiceAccountNamespace).
+		Get(ctx, SiteObjectName(ref), metav1.GetOptions{})
+	switch {
+	case err == nil && !namesHost(current, e.Host(ref)):
+		return false
+	case err != nil && !apierrors.IsNotFound(err):
+		return true
+	}
+	serves, err := e.projectIngressServes(ctx, ref)
+	return err != nil || !serves
+}
+
+// projectIngressServes says whether the project's own Ingress names its API
+// host and, with an issuer, has its certificate. cert-manager names the
+// Certificate of an Ingress after the Secret of its tls entry.
+func (e *Engine) projectIngressServes(ctx context.Context, ref string) (bool, error) {
+	ingresses, err := e.clientset.NetworkingV1().Ingresses(ref).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, fmt.Errorf("engine: list the Ingresses of %s: %w", ref, err)
+	}
+	named := false
+	for i := range ingresses.Items {
+		named = named || namesHost(&ingresses.Items[i], e.Host(ref))
+	}
+	if !named || e.config.TLSIssuer == "" {
+		return named, nil
+	}
+	certificate, err := e.dynamic.Resource(certificateResource).Namespace(ref).
+		Get(ctx, e.IngressTLSSecretName(ref), metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("engine: read the certificate of %s: %w", ref, err)
+	}
+	return certificateState(*certificate, "").State == DomainReady, nil
+}
+
+func namesHost(ingress *networkingv1.Ingress, host string) bool {
+	for _, rule := range ingress.Spec.Rules {
+		if rule.Host == host {
+			return true
+		}
+	}
+	return false
 }
 
 // SiteCertificateReady says whether a project's site is served with a
