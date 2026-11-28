@@ -79,7 +79,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 
 ## Next
 
-1. `make e2e` and `make upgrade-test` from scratch on `main`: tasks 055 to 063 had only some of their files run, and 059 to 063 none of the slow suites.
+1. Rerun the four console e2e files on the fixes after task 062 (`console`, `console-settings`, `console-site`, `console-studio`). The first full run on `main` after tasks 055 to 064 (2026-11-28): `make e2e` 176 of 181, the five failures all from task 062 and fixed in `1.1.1`; `make upgrade-test` passed.
 2. Site-only projects, steps 2 to 6 of decision 0026's plan.
 3. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
 
