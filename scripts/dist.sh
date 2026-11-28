@@ -43,7 +43,7 @@ arm64)
 *) die "ARCH=$arch: the bundle is built for amd64 and arm64 only" ;;
 esac
 
-version=${SIBILLA_VERSION:-$(cd "$here" && git describe --tags --always --dirty)}
+version=${SIBILLA_VERSION:-$(cd "$here" && git describe --tags --exclude 'v[0-9]*' --always --dirty)}
 [ -n "$version" ] || { echo "cannot describe the tree: set SIBILLA_VERSION" >&2; exit 1; }
 name="sibilla-$version-$arch"
 work="$cache/$name"

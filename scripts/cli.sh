@@ -9,7 +9,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'cli: %s\n' "$*" >&2; exit 1; }
 
-version=${SIBILLA_VERSION:-$(cd "$here" && git describe --tags --always --dirty 2>/dev/null || echo dev)}
+version=${SIBILLA_VERSION:-$(cd "$here" && git describe --tags --exclude 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)}
 [ -n "$version" ] || version=dev
 
 # build <goos> <goarch> <output>
