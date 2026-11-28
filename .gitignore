@@ -18,3 +18,5 @@ cmd/sibilla-console/web/dist/*
 # Binaries a plain go build leaves next to their package.
 /cmd/*/sibilla*
 !/cmd/*/sibilla*.go
+# What the official CLI leaves when it runs in the root.
+supabase/.temp/
