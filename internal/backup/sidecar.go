@@ -250,6 +250,9 @@ func (s *Sidecar) backupLoop(ctx context.Context) {
 		if full {
 			args = append(args, "--full")
 		}
+		if err := s.switchWAL(ctx); err != nil {
+			s.Logger.Printf("switch the WAL segment before the base backup: %v", err)
+		}
 		s.update(func(st *Status) { st.BaseBackups.Running = true })
 		_, err = s.WALG.Run(ctx, 6*time.Hour, nil, nil, append(args, s.PGData)...)
 		s.update(func(st *Status) { st.BaseBackups.Running = false })
@@ -303,10 +306,27 @@ func (s *Sidecar) sleepUntilKeyChanges(ctx context.Context, d time.Duration, key
 	}
 }
 
+// switchWAL closes the current segment. WAL-G names a base backup after the
+// segment it starts in, so on an idle database a second backup in the same
+// segment is refused as already existing.
+func (s *Sidecar) switchWAL(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, postgresDSN)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	_, err = conn.Exec(ctx, "select pg_switch_wal()")
+	return err
+}
+
+const postgresDSN = "host=127.0.0.1 port=5432 user=supabase_admin dbname=postgres sslmode=disable"
+
 func (s *Sidecar) waitForPostgres(ctx context.Context) bool {
 	for ctx.Err() == nil {
 		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		conn, err := pgx.Connect(pingCtx, "host=127.0.0.1 port=5432 user=supabase_admin dbname=postgres sslmode=disable")
+		conn, err := pgx.Connect(pingCtx, postgresDSN)
 		if err == nil {
 			_ = conn.Close(pingCtx)
 			cancel()
