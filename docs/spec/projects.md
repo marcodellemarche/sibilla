@@ -162,6 +162,8 @@ A project can send its sign-in mail as its own app. These fields of `UpdateAuthC
 
 The mail lives in `project_mail`, one row per project, written in the transaction of the URL settings and with the same revision, so the reconciler applies it in the same Helm upgrade and the auth restarts once. A deleted project's row goes with it. A project that sets nothing has no row and renders exactly the values it rendered before this existed: the platform's sender, GoTrue's subjects and GoTrue's built-in templates.
 
+The body the pinned CLI sends for these fields is exactly what the routes take: `supabase config push` with a `[auth.email.template.magic_link]` `subject` and `content_path` sends `{"mailer_subjects_magic_link": ..., "mailer_templates_magic_link_content": <the file>}`, only the fields that differ, and a unit test replays that body. `config push` itself does not work against this platform yet: before the PATCH it asks `GET /v1/projects/{ref}/billing/addons` and `GET /v2/projects/{ref}/config`, which are not served, and after it it decodes the answer as the whole `AuthConfigResponse`, 239 keys all required, where this route answers the ones it honours (checked by running the CLI against a stub that served both reads: the PATCH went out and the CLI failed on `Missing key at ["api_max_request_duration"]`).
+
 #### How GoTrue reads a template
 
 GoTrue does not take a template's HTML from its environment: `GOTRUE_MAILER_TEMPLATES_<MAIL>` is a URL it fetches. In the pinned `supabase/auth` v2.197.0 (`internal/mailer/templatemailer/template.go`, commit `4eee58f`):
