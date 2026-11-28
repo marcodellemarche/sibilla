@@ -666,3 +666,37 @@ func TestSiteBodiesAreNeverReadAcrossProjects(t *testing.T) {
 		t.Errorf("the first project lost its own body: %v", err)
 	}
 }
+
+// Every project that is not going away has a site to route, a creating one
+// included, so its certificate is there before its backend is.
+func TestServedSiteRefsAreTheLiveProjects(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	f := newFixture(t, s, 4)
+	kept := healthyProject(t, s, f, "kept")
+	deleting := healthyProject(t, s, f, "deleting")
+	deleted := healthyProject(t, s, f, "deleted")
+	creating, err := s.CreateProject(ctx, f.actor, store.CreateProjectParams{
+		OrganizationID: f.org.ID, Name: "creating", Region: "local",
+	})
+	if err != nil {
+		t.Fatalf("create a project: %v", err)
+	}
+	if _, err := s.SetProjectStatus(ctx, f.actor, deleting.Ref, store.ProjectDeleting); err != nil {
+		t.Fatalf("move to deleting: %v", err)
+	}
+	if _, err := s.SetProjectStatus(ctx, f.actor, deleted.Ref, store.ProjectDeleting); err != nil {
+		t.Fatalf("move to deleting: %v", err)
+	}
+	if _, err := s.MarkProjectDeleted(ctx, f.actor, deleted.Ref); err != nil {
+		t.Fatalf("mark deleted: %v", err)
+	}
+
+	refs, err := s.ServedSiteRefs(ctx)
+	if err != nil {
+		t.Fatalf("list the served sites: %v", err)
+	}
+	if want := []string{kept.Ref, creating.Ref}; fmt.Sprint(refs) != fmt.Sprint(want) {
+		t.Errorf("served sites = %v, want %v", refs, want)
+	}
+}
