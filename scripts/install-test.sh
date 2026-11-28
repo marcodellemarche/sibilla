@@ -118,6 +118,7 @@ bundle() {
 	fake_versions "$dir/versions.env" "$k3s_amd64_sha" "$k3s_arm64_sha" "$helm_amd64_sha" "$helm_arm64_sha"
 	{
 		printf 'SIBILLA_BUNDLE_VERSION=%s\nSIBILLA_BUNDLE_ARCH=%s\n' "$version" "$arch"
+		printf 'SIBILLA_BUNDLE_API_CONTENT_TAG=test\nSIBILLA_BUNDLE_BACKUP_TAG=test\n'
 		[ -z "$built" ] || printf 'SIBILLA_BUNDLE_BUILT=%s\n' "$built"
 	} >"$dir/bundle.env"
 	the_install "$repo/scripts/install.sh" "$dir"

@@ -70,7 +70,11 @@ systemd_dir=/etc/systemd/system
 api_image="sibilla.local/sibilla-api:$SIBILLA_BUNDLE_VERSION"
 router_image="sibilla.local/sibilla-router:$SIBILLA_BUNDLE_VERSION"
 console_image="sibilla.local/sibilla-console:$SIBILLA_BUNDLE_VERSION"
-backup_image="sibilla.local/sibilla-backup:$SIBILLA_BUNDLE_VERSION"
+# What a project's pods run is tagged by its content, so an upgrade that did
+# not change it does not restart them.
+# shellcheck disable=SC2154 # both tags come from bundle.env
+functions_sync_image="sibilla.local/sibilla-api:$SIBILLA_BUNDLE_API_CONTENT_TAG"
+backup_image="sibilla.local/sibilla-backup:$SIBILLA_BUNDLE_BACKUP_TAG"
 # The commit's own date, from bundle.env. A bundle or an install record without
 # one is from before the date was kept, and either side without one takes the
 # other.
@@ -832,7 +836,7 @@ import_images() {
 	# Read whole first: grep -q closes the pipe at its match, and with pipefail
 	# the list it cuts short counts as a failure.
 	present=$(k3s ctr images ls -q) || die "cannot list the images of the cluster"
-	for image in "$api_image" "$router_image" "$console_image" "$backup_image"; do
+	for image in "$api_image" "$functions_sync_image" "$router_image" "$console_image" "$backup_image"; do
 		grep -qx "$image" <<<"$present" || die "$image is not in the cluster after the import"
 	done
 	note "api, console, router and backup imported"
@@ -1017,6 +1021,7 @@ install_platform() {
 		"IMAGE_PULL_POLICY=IfNotPresent" \
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
 		"API_IMAGE=$api_image" \
+		"FUNCTIONS_SYNC_IMAGE=$functions_sync_image" \
 		"ROUTER_IMAGE=$router_image" \
 		"CONSOLE_IMAGE=$console_image" \
 		"BACKUP_IMAGE=$backup_image" \
@@ -1506,6 +1511,7 @@ apply_platform_manifests() {
 		"IMAGE_PULL_POLICY=IfNotPresent" \
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
 		"API_IMAGE=$api_image" \
+		"FUNCTIONS_SYNC_IMAGE=$functions_sync_image" \
 		"ROUTER_IMAGE=$router_image" \
 		"CONSOLE_IMAGE=$console_image" \
 		"BACKUP_IMAGE=$backup_image" \

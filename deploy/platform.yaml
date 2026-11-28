@@ -27,9 +27,9 @@ data:
   # each project namespace is written for.
   SIBILLA_SERVICE_ACCOUNT_NAME: sibilla-api
   SIBILLA_SERVICE_ACCOUNT_NAMESPACE: sibilla-system
-  # The image the functions-sync sidecar runs (this API's own) and where a
-  # project pod reaches this API from inside the cluster.
-  SIBILLA_API_IMAGE: __API_IMAGE__
+  # The image the functions-sync sidecar runs (this API's own, under the tag of
+  # its content) and where a project pod reaches this API from inside the cluster.
+  SIBILLA_API_IMAGE: __FUNCTIONS_SYNC_IMAGE__
   SIBILLA_API_URL: __API_URL__
   # The backup sidecar's image, and where the backup Secret is mounted: no
   # Secret there means backups are off (decision 0024).

@@ -158,11 +158,13 @@ bundle_version() {
 # repacked_bundle <archive> <version> [broken]: a copy of a bundle under another
 # version and a date of its own, as sibilla-<version>-<arch>.tar.gz with its
 # top folder. The images are the same ones retagged, so the install finds the
-# tags bundle.env names, and the archive's sums are written again. With broken,
+# tags bundle.env names, and the archive's sums are written again. The two that
+# are tagged by their content keep their tags, as a real build of the same
+# files does. With broken,
 # the API image is one that exits at start, so the new platform never comes up
 # and the upgrade has to put the old one back.
 repacked_bundle() {
-	local archive=$1 version=$2 broken=${3:-} dir name root from copy sum file image
+	local archive=$1 version=$2 broken=${3:-} dir name root from copy sum file image api_content backup
 	name="sibilla-$version-$(host_arch)"
 	copy="$work/$name.tar.gz"
 	dir="$work/repack"
@@ -175,13 +177,17 @@ repacked_bundle() {
 	root="$dir/$name"
 	from=$(sed -n 's/^SIBILLA_BUNDLE_VERSION=//p' "$root/bundle.env")
 	[ -n "$from" ] || die "cannot read the version of $archive"
+	api_content=$(sed -n 's/^SIBILLA_BUNDLE_API_CONTENT_TAG=//p' "$root/bundle.env")
+	backup=$(sed -n 's/^SIBILLA_BUNDLE_BACKUP_TAG=//p' "$root/bundle.env")
+	[ -n "$api_content" ] && [ -n "$backup" ] || die "$archive names no content tags in its bundle.env"
 	# A date of its own: the same one would make it the bundle the server
 	# already runs, which the upgrade rightly says there is nothing to do about.
 	sed -i "s|^SIBILLA_BUNDLE_VERSION=.*|SIBILLA_BUNDLE_VERSION=$version|" "$root/bundle.env"
 	sed -i "s|^SIBILLA_BUNDLE_BUILT=.*|SIBILLA_BUNDLE_BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)|" "$root/bundle.env"
 	docker load -i "$root/images.tar" >/dev/null || die "cannot load the images of $archive"
-	# All four images under the new version: the install asks for every one.
-	for image in api router console backup; do
+	# The three images tagged by version under the new one: the install asks for
+	# every one.
+	for image in api router console; do
 		docker tag "sibilla.local/sibilla-$image:$from" "sibilla.local/sibilla-$image:$version" ||
 			die "$archive carries no sibilla.local/sibilla-$image:$from"
 	done
@@ -193,11 +199,12 @@ repacked_bundle() {
 			>"$dir/build/Dockerfile"
 		docker build -q -t "sibilla.local/sibilla-api:$version" "$dir/build" >/dev/null || die "cannot build the broken API image"
 	fi
-	docker save -o "$root/images.tar" "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-router:$version" \
-		"sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-backup:$version" ||
+	docker save -o "$root/images.tar" "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-api:$api_content" \
+		"sibilla.local/sibilla-router:$version" "sibilla.local/sibilla-console:$version" \
+		"sibilla.local/sibilla-backup:$backup" ||
 		die "cannot save the images of $name"
 	docker rmi "sibilla.local/sibilla-api:$version" "sibilla.local/sibilla-router:$version" \
-		"sibilla.local/sibilla-console:$version" "sibilla.local/sibilla-backup:$version" >/dev/null 2>&1 || true
+		"sibilla.local/sibilla-console:$version" >/dev/null 2>&1 || true
 	# The archive's own sums have to match again, or the install refuses it for
 	# the wrong reason: both files this changed are in them.
 	for file in images.tar bundle.env; do
@@ -387,6 +394,8 @@ mkdir -p "$work"
 
 the_box_is_not_up
 require_room "the upgrade test"
+note "the content tags of the images a project's pods run"
+"$here/scripts/image-tag-test.sh" | tee -a "$state_log" || die "the content tags do not follow the binaries"
 note "the bundle of $old_commit and the bundle of this tree"
 old_bundle=$(bundle_of "$old_commit" "$old_tree")
 require_room "this tree's bundle"

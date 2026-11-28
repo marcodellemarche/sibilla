@@ -12,10 +12,15 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOARCH=$TARGETARCH go build -C cmd/sibilla-api -trimpath -o /out/sibilla-api .
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOARCH=$TARGETARCH go build -C cmd/sibilla-api -trimpath -buildvcs=false -ldflags=-buildid= -o /out/sibilla-api .
+
+# What the image adds to its base: scripts/image-tag.sh digests it into the tag
+# a project's functions-sync sidecar runs.
+FROM scratch AS content
+COPY --from=build /out/sibilla-api /sibilla-api
 
 FROM ${SIBILLA_API_RUNTIME_IMAGE}
-COPY --from=build --chown=65532:65532 /out/sibilla-api /sibilla-api
+COPY --from=content --chown=65532:65532 /sibilla-api /sibilla-api
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/sibilla-api"]

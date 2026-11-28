@@ -679,6 +679,7 @@ install_platform() {
 		"IMAGE_PULL_POLICY=Always" \
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
 		"API_IMAGE=$(cluster_api_image)" \
+		"FUNCTIONS_SYNC_IMAGE=$(cluster_api_image)" \
 		"ROUTER_IMAGE=$(cluster_router_image)" \
 		"CONSOLE_IMAGE=$(cluster_console_image)" \
 		"BACKUP_IMAGE=$(cluster_backup_image)" \
