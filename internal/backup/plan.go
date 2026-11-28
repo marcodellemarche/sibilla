@@ -44,6 +44,9 @@ type Plan struct {
 	// Backup is the base backup the restore starts from.
 	Backup           string    `json:"backup,omitempty"`
 	BackupFinishedAt time.Time `json:"backup_finished_at"`
+	// BackupKey is the fingerprint of the key the base backup is encrypted
+	// with, empty when it was made before the sidecar recorded it.
+	BackupKey string `json:"backup_key,omitempty"`
 	// Through is the last segment the restore needs, checked continuous from
 	// the backup with wal-verify.
 	Through   string    `json:"through,omitempty"`
@@ -166,6 +169,7 @@ func MakePlan(ctx context.Context, walg WALG, target Target) (Plan, error) {
 	plan := Plan{
 		Backup:           backup.Name,
 		BackupFinishedAt: backup.FinishTime.UTC(),
+		BackupKey:        backup.Key(),
 		Through:          through.Name(),
 		ArchiveTo:        segments[through].Modified,
 	}

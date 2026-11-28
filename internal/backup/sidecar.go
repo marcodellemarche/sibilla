@@ -23,11 +23,13 @@ const StatusPort = 9187
 // Sidecar runs next to a project's Postgres: it pushes the spool, takes the
 // base backups, keeps the retention, uploads the keys and checks the archive.
 type Sidecar struct {
-	WALG       WALG
-	Ref        string
-	Spool      string
-	PGData     string
-	CustomDir  string
+	WALG      WALG
+	Ref       string
+	Spool     string
+	PGData    string
+	CustomDir string
+	// KeyFile is the mounted public key WAL-G encrypts with.
+	KeyFile    string
 	SecretDirs map[string]string
 	Logger     *log.Logger
 
@@ -217,6 +219,8 @@ func (s *Sidecar) pushFailed(message string) {
 }
 
 // backupLoop takes a base backup when one is due, then applies the retention.
+// A new key is a full base backup at once, so a restore with the new private
+// key never needs an object encrypted with the old one.
 func (s *Sidecar) backupLoop(ctx context.Context) {
 	if !s.waitForPostgres(ctx) {
 		return
@@ -229,15 +233,25 @@ func (s *Sidecar) backupLoop(ctx context.Context) {
 			continue
 		}
 		s.recordBackups(backups)
-		next := NextBackup(backups, s.now())
+		key, err := s.currentKey()
+		if err != nil {
+			s.backupFailed(err)
+			sleep(ctx, keyCheck)
+			continue
+		}
+		next, full := NextBackup(backups, key, s.now())
 		s.update(func(st *Status) { st.BaseBackups.NextAt = &next })
 		if wait := next.Sub(s.now()); wait > 0 {
-			sleep(ctx, min(wait, 10*time.Minute))
+			s.sleepUntilKeyChanges(ctx, min(wait, 10*time.Minute), key)
 			continue
 		}
 
+		args := []string{"backup-push", "--add-user-data", UserData(key)}
+		if full {
+			args = append(args, "--full")
+		}
 		s.update(func(st *Status) { st.BaseBackups.Running = true })
-		_, err = s.WALG.Run(ctx, 6*time.Hour, nil, nil, "backup-push", s.PGData)
+		_, err = s.WALG.Run(ctx, 6*time.Hour, nil, nil, append(args, s.PGData)...)
 		s.update(func(st *Status) { st.BaseBackups.Running = false })
 		if err != nil {
 			s.backupFailed(err)
@@ -245,11 +259,46 @@ func (s *Sidecar) backupLoop(ctx context.Context) {
 			continue
 		}
 		s.update(func(st *Status) { st.BaseBackups.LastError = "" })
-		s.Logger.Printf("base backup done")
+		s.Logger.Printf("base backup done with the key %s", ShortKey(key))
 		s.applyRetention(ctx)
 		select {
 		case s.verified <- struct{}{}:
 		default:
+		}
+	}
+}
+
+// keyCheck is how often the sidecar looks at the mounted public key: the
+// kubelet updates the file in place when the Secret changes.
+const keyCheck = time.Minute
+
+// currentKey is the fingerprint of the mounted public key, recorded in the
+// status with the moment it first appeared.
+func (s *Sidecar) currentKey() (string, error) {
+	key, err := FileFingerprint(s.KeyFile)
+	if err != nil {
+		return "", fmt.Errorf("read the public key: %w", err)
+	}
+	now := s.now().UTC()
+	s.update(func(st *Status) {
+		if st.Key != key {
+			st.Key, st.KeySince = key, &now
+		}
+	})
+	return key, nil
+}
+
+// sleepUntilKeyChanges sleeps for d, or less when the mounted key stops being key.
+func (s *Sidecar) sleepUntilKeyChanges(ctx context.Context, d time.Duration, key string) {
+	deadline := s.now().Add(d)
+	for ctx.Err() == nil {
+		left := deadline.Sub(s.now())
+		if left <= 0 {
+			return
+		}
+		sleep(ctx, min(left, keyCheck))
+		if current, err := s.currentKey(); err == nil && current != key {
+			return
 		}
 	}
 }
@@ -278,22 +327,26 @@ func (s *Sidecar) recordBackups(backups []BaseBackup) {
 	s.update(func(st *Status) {
 		st.BaseBackups.Count = len(backups)
 		st.BaseBackups.Newest, st.BaseBackups.NewestAt, st.BaseBackups.OldestAt = "", nil, nil
+		st.BaseBackups.NewestKey = ""
 		if len(backups) == 0 {
 			return
 		}
 		oldest, newest := backups[0].FinishTime.UTC(), backups[len(backups)-1].FinishTime.UTC()
 		st.BaseBackups.Newest = backups[len(backups)-1].Name
+		st.BaseBackups.NewestKey = backups[len(backups)-1].Key()
 		st.BaseBackups.NewestAt, st.BaseBackups.OldestAt = &newest, &oldest
 	})
 }
 
-// NextBackup is when the next base backup is due: now when there is none, a
-// day after the newest otherwise.
-func NextBackup(backups []BaseBackup, now time.Time) time.Time {
-	if len(backups) == 0 {
-		return now.UTC()
+// NextBackup is when the next base backup is due and whether it must be full:
+// now and full when there is none or the newest is not encrypted with key (one
+// made before the key was recorded counts as another key), a day after the
+// newest otherwise.
+func NextBackup(backups []BaseBackup, key string, now time.Time) (time.Time, bool) {
+	if len(backups) == 0 || backups[len(backups)-1].Key() != key {
+		return now.UTC(), true
 	}
-	return backups[len(backups)-1].FinishTime.Add(BackupInterval).UTC()
+	return backups[len(backups)-1].FinishTime.Add(BackupInterval).UTC(), false
 }
 
 // RetentionCutoff is the oldest second a restore must still reach.
@@ -318,11 +371,12 @@ func (s *Sidecar) applyRetention(ctx context.Context) {
 	}
 }
 
-// bundleLoop uploads the keys whenever they change, checking once a minute.
+// bundleLoop uploads the keys whenever they or the public key change, checking
+// once a minute.
 func (s *Sidecar) bundleLoop(ctx context.Context) {
-	uploaded := ""
+	var uploaded uploadedBundle
 	for ctx.Err() == nil {
-		digest, err := s.uploadBundle(ctx, uploaded)
+		current, err := s.uploadBundle(ctx, uploaded)
 		now := s.now().UTC()
 		s.update(func(st *Status) {
 			if err != nil {
@@ -330,32 +384,42 @@ func (s *Sidecar) bundleLoop(ctx context.Context) {
 				return
 			}
 			st.Bundle.Problem, st.Bundle.CheckedAt = "", &now
+			st.Bundle.Uploaded, st.Bundle.Key = current.name, current.key
 		})
 		if err == nil {
-			uploaded = digest
+			uploaded = current
 		}
 		sleep(ctx, time.Minute)
 	}
 }
 
-func (s *Sidecar) uploadBundle(ctx context.Context, uploaded string) (string, error) {
+// uploadedBundle is the last copy of the keys the sidecar uploaded.
+type uploadedBundle struct {
+	name, digest, key string
+}
+
+func (s *Sidecar) uploadBundle(ctx context.Context, uploaded uploadedBundle) (uploadedBundle, error) {
+	key, err := s.currentKey()
+	if err != nil {
+		return uploadedBundle{}, err
+	}
 	bundle, err := CollectBundle(s.Ref, s.SecretDirs, s.CustomDir)
 	if err != nil {
-		return "", err
+		return uploadedBundle{}, err
 	}
 	data, digest, err := bundle.Encode()
 	if err != nil {
-		return "", err
+		return uploadedBundle{}, err
 	}
-	if digest == uploaded {
-		return digest, nil
+	if digest == uploaded.digest && key == uploaded.key {
+		return uploaded, nil
 	}
 	name := BundleName(s.now(), digest)
 	if _, err := s.WALG.Run(ctx, 5*time.Minute, bytes.NewReader(data), nil, "st", "put", "--no-compress", "--read-stdin", BundleFolder+name); err != nil {
-		return "", err
+		return uploadedBundle{}, err
 	}
-	s.Logger.Printf("keys uploaded as %s", name)
-	return digest, nil
+	s.Logger.Printf("keys uploaded as %s with the key %s", name, ShortKey(key))
+	return uploadedBundle{name: name, digest: digest, key: key}, nil
 }
 
 // verifyLoop checks once an hour, and after every base backup, that the archive
