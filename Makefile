@@ -142,6 +142,20 @@ console-dev:
 	@$(CONSOLE_WEB_DEPS)
 	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run dev
 
+# The tour: the console built against a made-up platform that lives in the page,
+# as static files in dist/demo/ that work under any path. No server is needed.
+demo:
+	@$(CONSOLE_WEB_DEPS)
+	@cd "$(CONSOLE_WEB_DIR)" && $(NPM) run build:demo
+
+# The tour in Chromium at 390 and 1440 px, served as plain files under /sibilla/.
+# It builds the tour itself and needs no environment. Playwright reads where its
+# browsers are when it loads, so the path is set before the test starts.
+demo-test:
+	@$(E2E_DEPS)
+	@$(CONSOLE_WEB_DEPS)
+	@cd "$(E2E_DIR)" && PLAYWRIGHT_BROWSERS_PATH="$(CACHE)/ms-playwright" node --test --test-reporter=spec demo/console-demo.test.ts
+
 env-up:
 	@scripts/env.sh up
 
