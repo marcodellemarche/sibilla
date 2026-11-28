@@ -133,7 +133,6 @@ export type Domain = {
 	dns: { type: string; name: string; value: string }
 }
 
-/** authConfig is the answer of GET and PATCH /v1/projects/{ref}/config/auth. */
 /** Backups is GET /platform/projects/{ref}/backups: the sidecar's report. */
 export type Backups = {
 	enabled: boolean
@@ -149,7 +148,19 @@ export type Backups = {
 	}
 }
 
-export type AuthConfig = { site_url: string; uri_allow_list: string }
+/** MailKind names one of the auth mails a project may word as its own. */
+export type MailKind = 'magic_link' | 'confirmation' | 'recovery' | 'invite' | 'email_change'
+
+/** AuthConfig is the part of the answer the console reads; a mail field is null when the project uses the platform's default. */
+export type AuthConfig = {
+	site_url: string
+	uri_allow_list: string
+	smtp_admin_email?: string | null
+	smtp_sender_name?: string | null
+} & { [K in MailKind as `mailer_subjects_${K}` | `mailer_templates_${K}_content`]?: string | null }
+
+/** AuthConfigChange is a PATCH body: the fields to write, an empty string clearing a mail field. */
+export type AuthConfigChange = Partial<Record<keyof AuthConfig, string>>
 
 /** secret is one element of GET /v1/projects/{ref}/secrets: the digest, never the value. */
 export type Secret = { name: string; value: string; updated_at?: string }
@@ -187,7 +198,7 @@ export const secretKey = (ref: string): Promise<string> =>
 export const authConfig = (ref: string): Promise<AuthConfig> => request('GET', `/api/v1/projects/${ref}/config/auth`)
 
 /** patchAuthConfig writes the fields it is given and answers what GET would. */
-export const patchAuthConfig = (ref: string, body: { site_url?: string; uri_allow_list?: string }): Promise<AuthConfig> =>
+export const patchAuthConfig = (ref: string, body: AuthConfigChange): Promise<AuthConfig> =>
 	request('PATCH', `/api/v1/projects/${ref}/config/auth`, body)
 
 export const secrets = (ref: string): Promise<Secret[]> => request('GET', `/api/v1/projects/${ref}/secrets`)

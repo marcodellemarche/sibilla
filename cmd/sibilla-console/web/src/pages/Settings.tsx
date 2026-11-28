@@ -1,7 +1,7 @@
-// A project's settings: the name and the ref, the sign-in addresses, the keys,
-// the function secrets and the delete.
+// A project's settings: the name and the ref, the sign-in addresses, the mail,
+// the keys, the function secrets and the delete.
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { useBlocker, useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -15,6 +15,9 @@ import {
 	secretKey,
 	secrets as readSecrets,
 	setSecret,
+	type AuthConfig,
+	type AuthConfigChange,
+	type MailKind,
 	type Secret,
 } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
@@ -23,9 +26,12 @@ import { isARef } from '../ref.ts'
 import {
 	applying,
 	changedFields,
+	changedMailFields,
 	fieldsOf,
-	hasChanges,
+	mailFieldsOf,
+	mailKinds,
 	type AuthFields,
+	type MailFields,
 } from '../settings.ts'
 import { healthy } from '../status.ts'
 import { useTitle } from '../useTitle.ts'
@@ -43,8 +49,17 @@ export function SettingsPage(): ReactNode {
 	return <Settings key={ref} ref={ref} />
 }
 
+// MarkUnsaved is how a card tells the page whether it holds a change nobody saved.
+type MarkUnsaved = (card: string, unsaved: boolean) => void
+
 function Settings({ ref }: { ref: string }): ReactNode {
 	const shown = useProject(ref)
+	const [unsavedCards, setUnsavedCards] = useState<Record<string, boolean>>({})
+	const markUnsaved = useCallback<MarkUnsaved>(
+		(card, unsaved) => setUnsavedCards((now) => (now[card] === unsaved ? now : { ...now, [card]: unsaved })),
+		[],
+	)
+	const leaving = useUnsavedGuard(Object.values(unsavedCards).some(Boolean))
 	useTitle(shown.data === undefined ? 'Settings' : `${shown.data.name} settings`)
 
 	if (shown.isPending) {
@@ -94,22 +109,109 @@ function Settings({ ref }: { ref: string }): ReactNode {
 				<General name={project.name} ref={project.ref} />
 				{usable ? (
 					<>
-						<SignInAddresses ref={project.ref} />
+						<SignInAddresses ref={project.ref} markUnsaved={markUnsaved} />
+						<Mail ref={project.ref} markUnsaved={markUnsaved} />
 						<APIKeys ref={project.ref} />
 						<FunctionSecrets ref={project.ref} />
 					</>
 				) : (
 					<section className="card">
 						<p className="muted">
-							The sign-in addresses, the keys and the secrets are here once the project is healthy: it is{' '}
+							The sign-in addresses, the mail, the keys and the secrets are here once the project is healthy: it is{' '}
 							<Status status={project.status} />.
 						</p>
 					</section>
 				)}
 				<DeleteProject name={project.name} ref={project.ref} />
 			</div>
+			{leaving}
 		</Shell>
 	)
+}
+
+// useUnsavedGuard asks before a page with an unsaved change is left: the router
+// owns the pages, and the browser owns a reload or a closed tab. A router has
+// one blocker, so the page holds it for every card. It answers the dialog.
+function useUnsavedGuard(unsaved: boolean): ReactNode {
+	const blocker = useBlocker(
+		({ currentLocation, nextLocation }) =>
+			unsaved && currentLocation.pathname !== nextLocation.pathname && nextLocation.state !== projectDeleted,
+	)
+	useEffect(() => {
+		if (!unsaved) return
+		const warn = (event: BeforeUnloadEvent): void => event.preventDefault()
+		window.addEventListener('beforeunload', warn)
+		return () => window.removeEventListener('beforeunload', warn)
+	}, [unsaved])
+
+	if (blocker.state !== 'blocked') return null
+	return (
+		<Dialog title="Leave without saving?" onClose={() => blocker.reset?.()}>
+			<p>The settings you changed were not saved. Leaving loses them.</p>
+			<div className="dialog-actions">
+				<button type="button" className="button button-secondary" onClick={() => blocker.reset?.()}>
+					Stay
+				</button>
+				<button type="button" className="button button-danger" onClick={() => blocker.proceed?.()}>
+					Leave
+				</button>
+			</div>
+		</Dialog>
+	)
+}
+
+// useSettingsForm is what the sign-in addresses and the mail share: the fields
+// are the API's answer until a person types, a save sends only what changed,
+// and the answer of the save is the new saved state.
+function useSettingsForm<Fields extends object>(
+	ref: string,
+	card: string,
+	markUnsaved: MarkUnsaved,
+	read: (config: AuthConfig) => Fields,
+	changes: (saved: AuthConfig, typed: Fields) => AuthConfigChange,
+	refused: string,
+) {
+	const client = useQueryClient()
+	const config = useQuery({ queryKey: ['auth-config', ref], queryFn: () => authConfig(ref), retry: false })
+	const [typed, setTyped] = useState<Partial<Fields>>({})
+	const [error, setError] = useState<string | null>(null)
+	const [saved, setSaved] = useState(false)
+	const [busy, setBusy] = useState(false)
+
+	const savedFields = config.data === undefined ? null : read(config.data)
+	const fields = savedFields === null ? null : { ...savedFields, ...typed }
+	const dirty = config.data !== undefined && fields !== null && Object.keys(changes(config.data, fields)).length > 0
+	useEffect(() => markUnsaved(card, dirty), [markUnsaved, card, dirty])
+	useEffect(() => () => markUnsaved(card, false), [markUnsaved, card])
+
+	function edit(change: Partial<Fields>): void {
+		setTyped((now) => ({ ...now, ...change }))
+		setSaved(false)
+	}
+
+	async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
+		event.preventDefault()
+		if (config.data === undefined || fields === null || busy) return
+		const body = changes(config.data, fields)
+		if (Object.keys(body).length === 0) return
+		setBusy(true)
+		setError(null)
+		setSaved(false)
+		try {
+			const answer = await patchAuthConfig(ref, body)
+			client.setQueryData(['auth-config', ref], answer)
+			// What was typed while the save was on its way is not saved yet.
+			setTyped((now) => (now === typed ? {} : now))
+			setSaved(true)
+		} catch (failure) {
+			// The refusal is the API's own, and what was typed stays where it is.
+			setError(failure instanceof ApiError ? failure.message : refused)
+		} finally {
+			setBusy(false)
+		}
+	}
+
+	return { config, fields, dirty, error, saved, busy, edit, save }
 }
 
 function General({ name, ref }: { name: string; ref: string }): ReactNode {
@@ -132,58 +234,15 @@ function General({ name, ref }: { name: string; ref: string }): ReactNode {
 	)
 }
 
-function SignInAddresses({ ref }: { ref: string }): ReactNode {
-	const client = useQueryClient()
-	const config = useQuery({ queryKey: ['auth-config', ref], queryFn: () => authConfig(ref), retry: false })
-	const [typed, setTyped] = useState<Partial<AuthFields>>({})
-	const [error, setError] = useState<string | null>(null)
-	const [saved, setSaved] = useState(false)
-	const [busy, setBusy] = useState(false)
-
-	// The fields a person sees are what the API answered, until they type.
-	const savedFields = config.data === undefined ? null : fieldsOf(config.data)
-	const fields = savedFields === null ? null : { ...savedFields, ...typed }
-	const dirty = config.data !== undefined && fields !== null && hasChanges(config.data, fields)
-
-	// Leaving with a change that was never saved asks first: the router owns the
-	// pages, and the browser owns a reload or a closed tab.
-	const blocker = useBlocker(
-		({ currentLocation, nextLocation }) =>
-			dirty && currentLocation.pathname !== nextLocation.pathname && nextLocation.state !== projectDeleted,
+function SignInAddresses({ ref, markUnsaved }: { ref: string; markUnsaved: MarkUnsaved }): ReactNode {
+	const { config, fields, dirty, error, saved, busy, edit, save } = useSettingsForm<AuthFields>(
+		ref,
+		'sign-in addresses',
+		markUnsaved,
+		fieldsOf,
+		changedFields,
+		'the sign-in addresses were not saved',
 	)
-	useEffect(() => {
-		if (!dirty) return
-		const warn = (event: BeforeUnloadEvent): void => event.preventDefault()
-		window.addEventListener('beforeunload', warn)
-		return () => window.removeEventListener('beforeunload', warn)
-	}, [dirty])
-
-	function edit(change: Partial<AuthFields>): void {
-		setTyped((now) => ({ ...now, ...change }))
-		setSaved(false)
-	}
-
-	async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
-		event.preventDefault()
-		if (config.data === undefined || fields === null || busy) return
-		const body = changedFields(config.data, fields)
-		if (Object.keys(body).length === 0) return
-		setBusy(true)
-		setError(null)
-		setSaved(false)
-		try {
-			const answer = await patchAuthConfig(ref, body)
-			client.setQueryData(['auth-config', ref], answer)
-			// What was typed while the save was on its way is not saved yet.
-			setTyped((now) => (now === typed ? {} : now))
-			setSaved(true)
-		} catch (failure) {
-			// The refusal is the API's own, and what was typed stays where it is.
-			setError(failure instanceof ApiError ? failure.message : 'the sign-in addresses were not saved')
-		} finally {
-			setBusy(false)
-		}
-	}
 
 	return (
 		<section className="card">
@@ -226,18 +285,125 @@ function SignInAddresses({ ref }: { ref: string }): ReactNode {
 					</button>
 				</form>
 			)}
-			{blocker.state === 'blocked' && (
-				<Dialog title="Leave without saving?" onClose={() => blocker.reset?.()}>
-					<p>The sign-in addresses you changed were not saved. Leaving loses them.</p>
-					<div className="dialog-actions">
-						<button type="button" className="button button-secondary" onClick={() => blocker.reset?.()}>
-							Stay
-						</button>
-						<button type="button" className="button button-danger" onClick={() => blocker.proceed?.()}>
-							Leave
-						</button>
+		</section>
+	)
+}
+
+function Mail({ ref, markUnsaved }: { ref: string; markUnsaved: MarkUnsaved }): ReactNode {
+	const { config, fields, dirty, error, saved, busy, edit, save } = useSettingsForm<MailFields>(
+		ref,
+		'mail',
+		markUnsaved,
+		mailFieldsOf,
+		changedMailFields,
+		'the mail was not saved',
+	)
+	const [unreadable, setUnreadable] = useState<string | null>(null)
+
+	function editKind(part: 'subjects' | 'templates', kind: MailKind, value: string): void {
+		if (fields === null) return
+		edit({ [part]: { ...fields[part], [kind]: value } })
+	}
+
+	async function load(kind: MailKind, event: ChangeEvent<HTMLInputElement>): Promise<void> {
+		const file = event.target.files?.[0]
+		event.target.value = ''
+		if (file === undefined) return
+		try {
+			setUnreadable(null)
+			editKind('templates', kind, await file.text())
+		} catch {
+			setUnreadable(`${file.name} could not be read`)
+		}
+	}
+
+	return (
+		<section className="card">
+			<h2>Mail</h2>
+			{config.isError && (
+				<Notice kind="danger">
+					{config.error instanceof ApiError ? config.error.message : 'the mail could not be read'}{' '}
+					<button type="button" className="button button-plain" onClick={() => void config.refetch()}>
+						Try again
+					</button>
+				</Notice>
+			)}
+			{fields !== null && config.data !== undefined && (
+				<form className="mail-form" onSubmit={(event) => void save(event)}>
+					{error !== null && <Notice kind="danger">{error}</Notice>}
+					{unreadable !== null && <Notice kind="danger">{unreadable}</Notice>}
+					{saved && <Notice kind="success">{applying}</Notice>}
+					<div className="field">
+						<label htmlFor="mail-sender-email">Sender address</label>
+						<input
+							id="mail-sender-email"
+							name="smtp_admin_email"
+							type="email"
+							autoComplete="off"
+							placeholder="Platform default"
+							value={fields.senderEmail}
+							onChange={(event) => edit({ senderEmail: event.target.value })}
+						/>
 					</div>
-				</Dialog>
+					<p className="muted">A sender the mail server does not accept for its domain makes every mail fail.</p>
+					<div className="field">
+						<label htmlFor="mail-sender-name">Sender name</label>
+						<input
+							id="mail-sender-name"
+							name="smtp_sender_name"
+							type="text"
+							autoComplete="off"
+							placeholder="Platform default"
+							value={fields.senderName}
+							onChange={(event) => edit({ senderName: event.target.value })}
+						/>
+					</div>
+					{mailKinds.map(({ kind, label }) => (
+						<fieldset key={kind} className="mail-kind" data-kind={kind}>
+							<legend>{label}</legend>
+							<div className="field">
+								<label htmlFor={`mail-subject-${kind}`}>Subject</label>
+								<input
+									id={`mail-subject-${kind}`}
+									name={`mailer_subjects_${kind}`}
+									type="text"
+									autoComplete="off"
+									placeholder="Platform default"
+									value={fields.subjects[kind]}
+									onChange={(event) => editKind('subjects', kind, event.target.value)}
+								/>
+							</div>
+							<div className="field">
+								<label htmlFor={`mail-template-${kind}`}>Template</label>
+								<textarea
+									id={`mail-template-${kind}`}
+									name={`mailer_templates_${kind}_content`}
+									className="mono"
+									rows={6}
+									placeholder="Platform default"
+									spellCheck={false}
+									value={fields.templates[kind]}
+									onChange={(event) => editKind('templates', kind, event.target.value)}
+								/>
+							</div>
+							<div className="mail-file">
+								<input
+									id={`mail-file-${kind}`}
+									className="visually-hidden"
+									type="file"
+									accept=".html,.htm,text/html"
+									onChange={(event) => void load(kind, event)}
+								/>
+								<label htmlFor={`mail-file-${kind}`} className="button button-secondary">
+									Load from file
+								</label>
+							</div>
+						</fieldset>
+					))}
+					<button type="submit" className="button button-primary" disabled={!dirty || busy}>
+						{busy ? 'Saving' : 'Save mail'}
+					</button>
+				</form>
 			)}
 		</section>
 	)

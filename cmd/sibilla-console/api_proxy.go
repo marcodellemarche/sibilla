@@ -60,10 +60,11 @@ var allowedRoutes = []route{
 	routeOf(`/platform/access-tokens/`+tokenIDPattern, http.MethodDelete),
 }
 
-// maxAPIRequest and maxAPIAnswer bound the two bodies: a write of ours is a name
-// or a handful of fields, and an answer is a list of projects or keys.
+// maxAPIRequest and maxAPIAnswer bound the two bodies: the largest write of ours
+// is a project's mail templates, which the API takes up to 1 MiB of, and an
+// answer is a list of projects or keys.
 const (
-	maxAPIRequest = 64 << 10
+	maxAPIRequest = 1 << 20
 	maxAPIAnswer  = 4 << 20
 )
 
