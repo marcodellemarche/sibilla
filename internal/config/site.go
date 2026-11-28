@@ -110,6 +110,9 @@ type apiCall struct {
 	// mayHaveHappened is what a failure after the request went out says, because
 	// a deploy and a rollback both change something.
 	mayHaveHappened string
+	// check is how a person finds out whether it did: "open the project's site
+	// to check" unless the call says otherwise.
+	check string
 	// missing is what a platform that answers a bare 404 has not got yet:
 	// "site deploys" unless the call says otherwise.
 	missing string
@@ -190,7 +193,7 @@ func (c *Client) call(call apiCall, decode func([]byte) error) error {
 		if watch != nil {
 			return watch.uploadError(err, c)
 		}
-		return c.writeError(err, wrote.Load(), call.mayHaveHappened)
+		return c.writeError(err, wrote.Load(), call)
 	}
 	sent := watch == nil || watch.sentBody()
 	answer, err := c.readSiteAnswer(response, sent, call)
@@ -208,24 +211,28 @@ func (c *Client) call(call apiCall, decode func([]byte) error) error {
 		}
 		return &Error{
 			Message: fmt.Sprintf("%s answered %s without %s in it", c.BaseURL, response.Status, expected),
-			Hint:    mayHaveHappenedHint(call.mayHaveHappened),
+			Hint:    mayHaveHappenedHint(call),
 		}
 	}
 	return nil
 }
 
 // mayHaveHappenedHint is the second line of a failure whose write may have landed.
-func mayHaveHappenedHint(what string) string {
-	if what == "" {
+func mayHaveHappenedHint(call apiCall) string {
+	if call.mayHaveHappened == "" {
 		return "try again in a minute, or ask whoever runs the platform"
 	}
-	return what + ": open the project's site to check"
+	check := call.check
+	if check == "" {
+		check = "open the project's site to check"
+	}
+	return call.mayHaveHappened + ": " + check
 }
 
 // writeError is the failure of a request that is not an upload. Once the request
 // was sent nothing tells whether it arrived, so a write says it may have happened.
-func (c *Client) writeError(err error, sent bool, mayHaveHappened string) error {
-	if !sent || mayHaveHappened == "" {
+func (c *Client) writeError(err error, sent bool, call apiCall) error {
+	if !sent || call.mayHaveHappened == "" {
 		return c.transportError(err)
 	}
 	message := fmt.Sprintf("the connection to %s broke before it answered", c.BaseURL)
@@ -233,13 +240,12 @@ func (c *Client) writeError(err error, sent bool, mayHaveHappened string) error 
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		message = fmt.Sprintf("%s did not answer in time", c.BaseURL)
 	}
-	return &Error{Message: message, Hint: mayHaveHappenedHint(mayHaveHappened)}
+	return &Error{Message: message, Hint: mayHaveHappenedHint(call)}
 }
 
 // readSiteAnswer reads one of the site routes' answers and turns everything that
 // is not a success into an error.
 func (c *Client) readSiteAnswer(response *http.Response, sent bool, call apiCall) ([]byte, error) {
-	mayHaveHappened := call.mayHaveHappened
 	defer response.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
 	if err != nil {
@@ -261,7 +267,7 @@ func (c *Client) readSiteAnswer(response *http.Response, sent bool, call apiCall
 	case sent:
 		return nil, &Error{
 			Message: fmt.Sprintf("%s answered %s", c.BaseURL, response.Status),
-			Hint:    mayHaveHappenedHint(mayHaveHappened),
+			Hint:    mayHaveHappenedHint(call),
 			Status:  response.StatusCode,
 		}
 	default:

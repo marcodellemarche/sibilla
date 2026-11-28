@@ -178,6 +178,9 @@ func (a Address) AccessTokens() string { return a.Console() + "/access-tokens" }
 // Project is where one project answers.
 func (a Address) Project(ref string) string { return a.subdomain(ref) }
 
+// Site is where one project's site answers.
+func (a Address) Site(ref string) string { return a.subdomain(ref + ".site") }
+
 func (a Address) subdomain(name string) string {
 	return a.scheme + "://" + hostWithPort(name+"."+a.host, a.port)
 }
