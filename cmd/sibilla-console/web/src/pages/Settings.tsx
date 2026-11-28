@@ -18,10 +18,11 @@ import {
 	type AuthConfig,
 	type AuthConfigChange,
 	type MailKind,
+	type Project,
 	type Secret,
 } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
-import { gone, useProject } from '../queries.ts'
+import { missing, useProject } from '../queries.ts'
 import { isARef } from '../ref.ts'
 import {
 	applying,
@@ -72,7 +73,7 @@ function Settings({ ref }: { ref: string }): ReactNode {
 			</Shell>
 		)
 	}
-	if (gone(shown.error)) return <UnknownProjectPage />
+	if (missing(shown)) return <UnknownProjectPage />
 	if (shown.data === undefined) {
 		return (
 			<Shell ref={ref}>
@@ -721,6 +722,9 @@ function DeleteDialog({ project, ref, onClose }: { project: string; ref: string;
 			await deleteProject(ref)
 			await client.invalidateQueries({ queryKey: ['projects'] })
 			navigate('/projects', { state: projectDeleted })
+			// What the API answers now, so going back to the project finds it gone
+			// without waiting for a read.
+			client.setQueryData<Project>(['project', ref], (was) => was && { ...was, status: 'GOING_DOWN' })
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : 'the project could not be deleted')
 			setBusy(false)

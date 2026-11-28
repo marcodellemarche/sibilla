@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError } from './api.ts'
 import { MOVING_INTERVAL, RESTING_INTERVAL } from './poll.ts'
-import { pollUntil } from './queries.ts'
+import { missing, pollUntil, present } from './queries.ts'
 
 test('a project that is not there is asked about no more', () => {
 	assert.equal(pollUntil({ state: { error: new ApiError(404, 'project not found') } }), false)
@@ -24,7 +24,7 @@ test('a first failure that is not a 404 keeps asking, at the moving interval', (
 
 test('a project on its way is asked about every 3 seconds, a resting one every 30', () => {
 	assert.equal(pollUntil({ state: { data: { status: 'COMING_UP' } } }), MOVING_INTERVAL)
-	assert.equal(pollUntil({ state: { data: { status: 'GOING_DOWN' } } }), MOVING_INTERVAL)
+	assert.equal(pollUntil({ state: { data: { status: 'UPGRADING' } } }), MOVING_INTERVAL)
 	assert.equal(pollUntil({ state: { data: { status: 'ACTIVE_HEALTHY' } } }), RESTING_INTERVAL)
 	assert.equal(pollUntil({ state: { data: { status: 'INIT_FAILED' } } }), RESTING_INTERVAL)
 })
@@ -34,4 +34,35 @@ test('a poll that failed keeps its project and the resting interval', () => {
 		pollUntil({ state: { data: { status: 'ACTIVE_HEALTHY' }, error: new ApiError(502, 'no answer') } }),
 		RESTING_INTERVAL,
 	)
+})
+
+test('a deleted project is asked about no more', () => {
+	assert.equal(pollUntil({ state: { data: { status: 'GOING_DOWN' } } }), false)
+	assert.equal(pollUntil({ state: { data: { status: 'REMOVED' } } }), false)
+})
+
+test('a page has no project when it is not there or deleted', () => {
+	assert.equal(missing({ error: new ApiError(404, 'project not found') }), true)
+	assert.equal(missing({ data: { status: 'GOING_DOWN' } }), true)
+	assert.equal(missing({ data: { status: 'REMOVED' } }), true)
+	// A poll that failed keeps the project it had.
+	assert.equal(missing({ data: { status: 'ACTIVE_HEALTHY' }, error: new ApiError(502, 'no answer') }), false)
+	assert.equal(missing({ error: new ApiError(502, 'no answer') }), false)
+	assert.equal(missing({ data: { status: 'COMING_UP' } }), false)
+})
+
+test('the list leaves out the projects that are deleted', () => {
+	const one = (ref: string, status: string) => ({ ref, name: ref, status, organization_slug: 'org' })
+	const listed = [
+		one('healthy', 'ACTIVE_HEALTHY'),
+		one('going', 'GOING_DOWN'),
+		one('coming', 'COMING_UP'),
+		one('removed', 'REMOVED'),
+		one('failed', 'INIT_FAILED'),
+	]
+	assert.deepEqual(
+		present(listed).map((project) => project.ref),
+		['healthy', 'coming', 'failed'],
+	)
+	assert.deepEqual(present([]), [])
 })
