@@ -15,7 +15,7 @@ Decision 0024 is the design, and `spikes/backup/FINDINGS.md` (task 049) is what 
 - Projects are created and moved by the engine and the reconciler (`docs/spec/projects.md`, decision 0022): existing projects get backups at the upgrade that brings this, one at a time, each restarting its Postgres once.
 - The install takes its settings as options and keeps them in `/var/lib/sibilla/install.env` (`docs/install.md`); `--upgrade` takes none today. A running install must be able to turn backups on: decide how (an option `--upgrade` accepts, or a command of its own) and say why.
 - The platform database (`sibilla-system`) holds the site deploys and the functions' code. Back it up too, the simple way: a `pg_dump` on a schedule, encrypted with the same key, with the last few kept.
-- The real target is the S3 provider (`s3.example.com`): multipart, ranges and listing work, conditional writes are ignored, each request takes 0.3 to 1 s. Every test here uses a local S3 server in a container (the spike used Garage behind a counting proxy). No real account.
+- The real target is an S3-compatible store: multipart, ranges and listing work, conditional writes are ignored, each request takes 0.3 to 1 s. Every test here uses a local S3 server in a container (the spike used Garage behind a counting proxy). No real account.
 - The first real app to go on Sibilla uses no Storage, so Storage files are not part of this task.
 
 ## Scope
