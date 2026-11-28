@@ -30,17 +30,46 @@ func (e *Engine) SiteIngresses() bool {
 	return e.config.ServiceAccountNamespace != ""
 }
 
+// Site is a project whose site needs its Ingress. With no backend the same
+// Ingress also takes the project's API host, so a client calling the API gets
+// the sites server's answer and not the platform's certificate.
+type Site struct {
+	Ref       string
+	NoBackend bool
+}
+
 // SiteObjectName names a project's site Ingress, its Certificate and its Secret.
 func SiteObjectName(ref string) string { return siteNamePrefix + ref }
 
 // siteIngress is the one Ingress a project's site needs. Without an issuer the
-// operator's own certificate covers *.site.<domain>, so there is nothing to ask.
-func (e *Engine) siteIngress(ref string) *networkingv1.Ingress {
+// operator's own certificate covers *.site.<domain> and *.<domain>, so there is
+// nothing to ask.
+func (e *Engine) siteIngress(site Site) *networkingv1.Ingress {
 	namespace := e.config.ServiceAccountNamespace
+	ref := site.Ref
 	name := SiteObjectName(ref)
-	host := e.SiteHost(ref)
+	hosts := []string{e.SiteHost(ref)}
+	if site.NoBackend {
+		hosts = append(hosts, e.Host(ref))
+	}
 	pathType := networkingv1.PathTypePrefix
 	className := e.config.IngressClass
+	rules := make([]networkingv1.IngressRule, 0, len(hosts))
+	for _, host := range hosts {
+		rules = append(rules, networkingv1.IngressRule{
+			Host: host,
+			IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{
+				Paths: []networkingv1.HTTPIngressPath{{
+					Path:     "/",
+					PathType: &pathType,
+					Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{
+						Name: "sibilla-sites",
+						Port: networkingv1.ServiceBackendPort{Number: 80},
+					}},
+				}},
+			}},
+		})
+	}
 	ingress := &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
@@ -55,44 +84,32 @@ func (e *Engine) siteIngress(ref string) *networkingv1.Ingress {
 		},
 		Spec: networkingv1.IngressSpec{
 			IngressClassName: &className,
-			Rules: []networkingv1.IngressRule{{
-				Host: host,
-				IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{
-					Paths: []networkingv1.HTTPIngressPath{{
-						Path:     "/",
-						PathType: &pathType,
-						Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{
-							Name: "sibilla-sites",
-							Port: networkingv1.ServiceBackendPort{Number: 80},
-						}},
-					}},
-				}},
-			}},
+			Rules:            rules,
 		},
 	}
 	if e.config.TLSIssuer != "" {
 		ingress.Annotations["cert-manager.io/cluster-issuer"] = e.config.TLSIssuer
-		ingress.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{host}, SecretName: name}}
+		ingress.Spec.TLS = []networkingv1.IngressTLS{{Hosts: hosts, SecretName: name}}
 	}
 	return ingress
 }
 
-// SyncSites makes the site Ingresses exactly one for each ref wanted answers.
+// SyncSites makes the site Ingresses exactly one for each site wanted answers.
 // wanted is read under a lock, so two syncs never undo each other's newest
 // project. It tries every site and answers the first error.
-func (e *Engine) SyncSites(ctx context.Context, wanted func(context.Context) ([]string, error)) error {
+func (e *Engine) SyncSites(ctx context.Context, wanted func(context.Context) ([]Site, error)) error {
 	if !e.SiteIngresses() {
 		return nil
 	}
 	e.sitesMu.Lock()
 	defer e.sitesMu.Unlock()
-	refs, err := wanted(ctx)
+	sites, err := wanted(ctx)
 	if err != nil {
 		return err
 	}
-	desired := make([]*networkingv1.Ingress, 0, len(refs))
-	for _, ref := range refs {
-		desired = append(desired, e.siteIngress(ref))
+	desired := make([]*networkingv1.Ingress, 0, len(sites))
+	for _, site := range sites {
+		desired = append(desired, e.siteIngress(site))
 	}
 	return e.syncIngresses(ctx, SiteLabel, desired)
 }

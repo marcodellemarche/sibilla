@@ -403,27 +403,29 @@ spec:
         object.metadata.annotations['traefik.ingress.kubernetes.io/router.middlewares'] == 'sibilla-system-sibilla-sites-compress@kubernetescrd'))
       message: "a domain Ingress carries only the install's issuer and the sites' compression as annotations"
       reason: Forbidden
-    # Without an issuer the operator's own certificate covers every site, so a
-    # site Ingress names no Secret at all.
+    # A site Ingress names its project's site host and, while the project has
+    # no backend, its API host after it, so a client of that API gets the
+    # sites server's answer. Without an issuer the operator's own certificate
+    # covers both, so a site Ingress names no Secret at all.
     - expression: >-
         !variables.site || request.operation == 'DELETE' || (
         'sibilla.dev/site-project' in object.metadata.labels &&
         object.metadata.labels['sibilla.dev/site-project'] == variables.siteRef &&
         has(object.spec.ingressClassName) && object.spec.ingressClassName == 'traefik' &&
         !has(object.spec.defaultBackend) &&
-        has(object.spec.rules) && size(object.spec.rules) == 1 &&
-        has(object.spec.rules[0].host) &&
-        object.spec.rules[0].host == variables.siteRef + '.site.__DOMAIN__' &&
-        has(object.spec.rules[0].http) &&
-        object.spec.rules[0].http.paths.all(p,
-          has(p.backend.service) && p.backend.service.name == 'sibilla-sites' &&
-          has(p.backend.service.port.number) && p.backend.service.port.number == 80) &&
+        has(object.spec.rules) &&
+        object.spec.rules.all(r, has(r.host) && has(r.http) &&
+          r.http.paths.all(p,
+            has(p.backend.service) && p.backend.service.name == 'sibilla-sites' &&
+            has(p.backend.service.port.number) && p.backend.service.port.number == 80)) &&
+        (object.spec.rules.map(r, r.host) == [variables.siteRef + '.site.__DOMAIN__'] ||
+          object.spec.rules.map(r, r.host) == [variables.siteRef + '.site.__DOMAIN__', variables.siteRef + '.__DOMAIN__']) &&
         ('__TLS_ISSUER__' == ''
           ? (!has(object.spec.tls) || size(object.spec.tls) == 0)
           : (has(object.spec.tls) && size(object.spec.tls) == 1 &&
             object.spec.tls[0].secretName == object.metadata.name &&
-            object.spec.tls[0].hosts == [object.spec.rules[0].host])))
-      message: "a site Ingress has its own project's site host alone, sibilla-sites as its only backend, and its certificate in a Secret of its own name"
+            object.spec.tls[0].hosts == object.spec.rules.map(r, r.host))))
+      message: "a site Ingress has its own project's site host, then at most its own project's API host, sibilla-sites as its only backend, and its certificate in a Secret of its own name"
       reason: Forbidden
     - expression: >-
         !variables.site || request.operation == 'DELETE' || (
