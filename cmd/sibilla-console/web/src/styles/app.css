@@ -861,23 +861,54 @@ dialog.dialog::backdrop {
 
 /* --- sign in ------------------------------------------------------------------ */
 
-.sign-in {
+/* The header's line, the card where the pages' content starts, and the ridge
+   along the bottom: a row of its own, so it never runs under the form. */
+.door {
+	min-height: 100vh;
+	min-height: 100dvh;
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	background: var(--sib-bg);
+}
+
+.door .brand {
+	margin: 0;
+}
+
+.door-main {
+	display: grid;
+	align-content: center;
+	padding: var(--sib-space-12) max(var(--sib-space-6), calc((100% - 67.5rem) / 2 + var(--sib-space-6)));
+}
+
+.door-card {
+	width: 100%;
 	max-width: 24rem;
-	margin: 0 auto;
-	padding: var(--sib-space-12) var(--sib-space-6);
+	padding: var(--sib-space-6);
 }
 
-.sign-in .brand {
-	margin-bottom: var(--sib-space-6);
+.door-card > .notice {
+	align-self: stretch;
+	margin: 0;
 }
 
-.sign-in form {
+.door-card form {
 	display: flex;
 	flex-direction: column;
 }
 
-.sign-in .button {
-	align-self: flex-start;
+.door-card form .button {
+	margin-top: var(--sib-space-2);
+}
+
+.door-ridge {
+	display: block;
+	width: 100%;
+	height: calc(5 * var(--sib-space-12));
+}
+
+.door-cave {
+	fill: var(--sib-bg);
 }
 
 /* --- a page that has nothing to show ----------------------------------------- */
@@ -965,8 +996,18 @@ dialog.dialog::backdrop {
 		margin-top: var(--sib-space-2);
 	}
 
-	.sign-in {
-		padding: var(--sib-space-6) var(--sib-space-4);
+	.door-main {
+		align-content: start;
+		padding: var(--sib-space-8) var(--sib-space-4);
+	}
+
+	.door-card {
+		max-width: none;
+		padding: var(--sib-space-5);
+	}
+
+	.door-ridge {
+		height: calc(3 * var(--sib-space-12));
 	}
 }
 

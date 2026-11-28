@@ -79,7 +79,7 @@ The files are in the console's image at `/cli`, built by `deploy/console/Dockerf
 
 | Page | Path | What it does |
 |---|---|---|
-| Sign in | `/sign-in` | Email and password; a refusal is the API's own message, the password is emptied and the email kept; signing in lands on the page the person was going to, when it is a page of this console |
+| Sign in | `/sign-in` | Email and password; a refusal is the API's own message, the password is emptied and the email kept; signing in lands on the page the person was going to, when it is a page of this console; the page holds only the brand, the heading, the labels, the button and a refusal |
 | Projects | `/projects` | One table per organization when there is more than one: name, ref, status, site address and last deploy. "New project" opens a dialog with the name (and the organization, when there is more than one) and lands on the project's overview. The `sibilla login` command is at the bottom |
 | Overview | `/projects/{ref}` | The name, the status and the ref over the ridge, "Visit site" when a deploy is live, the site (address, live deploy, who and when, how big), and "Connect your app" (project URL and publishable key side by side, the three `sibilla` commands in a row, each with a Copy that says it copied) |
 | Settings | `/projects/{ref}/settings` | General (the name and the ref, read-only, the ref with Copy), the sign-in addresses, the mail, the API keys, the function secrets and the delete |

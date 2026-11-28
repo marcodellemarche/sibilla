@@ -123,6 +123,16 @@ async function noSidewaysScroll(one: Page, where: string): Promise<void> {
 	assert.ok(overflow <= 0, `${where} scrolls sideways by ${overflow} px`)
 }
 
+// shownText is every line of text the page shows, in order: a paragraph the page
+// should not need would be one more line.
+async function shownText(one: Page): Promise<string[]> {
+	const text: string = await one.evaluate(() => document.body.innerText)
+	return text
+		.split('\n')
+		.map((line) => line.trim())
+		.filter((line) => line !== '')
+}
+
 // aHealthyProject is the suite's own project, which lives for the whole run: the
 // one this file made is deleted before the shots.
 async function aHealthyProject(): Promise<string> {
@@ -194,6 +204,19 @@ test('a wrong password is the API’s message, the email kept and the password e
 	assert.match((await page.textContent('.notice-danger')) ?? '', /the email or the password is not correct/)
 	assert.equal(await page.inputValue('#email'), email, 'the email is not kept')
 	assert.equal(await page.inputValue('#password'), '', 'the password is not emptied')
+})
+
+test('the sign-in page holds labels and data only, with or without a refusal', async () => {
+	const { email } = consoleCredentials()
+	await page.goto(`${platform.consolePublicUrl}/sign-in`)
+	await page.waitForSelector('h1:has-text("Sign in")')
+	assert.deepEqual(await shownText(page), ['Sibilla', 'Sign in', 'Email', 'Password', 'Sign in'])
+	await page.fill('#email', email)
+	await page.fill('#password', 'definitely not the password')
+	await page.click('button[type="submit"]')
+	await page.waitForSelector('.notice-danger')
+	const refusal = ((await page.textContent('.notice-danger')) ?? '').trim()
+	assert.deepEqual(await shownText(page), ['Sibilla', 'Sign in', refusal, 'Email', 'Password', 'Sign in'])
 })
 
 test('a locked email is refused on the form with the minutes left', async () => {
