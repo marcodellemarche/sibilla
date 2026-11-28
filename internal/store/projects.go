@@ -357,6 +357,9 @@ func (s *Store) MarkProjectDeleted(ctx context.Context, actor Actor, ref string)
 				return fmt.Errorf("remove the site of %s: %w", ref, err)
 			}
 		}
+		if _, err := tx.Exec(ctx, "delete from project_mail where project_ref = $1", ref); err != nil {
+			return fmt.Errorf("remove the mail settings of %s: %w", ref, err)
+		}
 
 		return writeAudit(ctx, tx, auditEvent{
 			actor:        actor,

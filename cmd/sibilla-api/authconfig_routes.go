@@ -11,14 +11,20 @@ import (
 	"sibilla/internal/store"
 )
 
-// authSettingsOf reads a project's settings, the site's address for both when
-// its owner never set any.
+// authSettingsOf reads a project's settings, the site's address for both URL
+// settings when its owner never set any.
 func (a *api) authSettingsOf(ctx context.Context, project store.Project) (authSettings, error) {
 	stored, err := a.backend.ProjectAuthSettings(ctx, project.Ref)
 	if err != nil {
 		return authSettings{}, err
 	}
-	return defaultAuthSettings(stored, a.engine.PublicURL(project.Ref), a.siteURL(project.Ref)), nil
+	mail, err := a.backend.ProjectMailSettings(ctx, project.Ref)
+	if err != nil {
+		return authSettings{}, err
+	}
+	settings := defaultAuthSettings(stored, a.engine.PublicURL(project.Ref), a.siteURL(project.Ref))
+	settings.Mail = mail
+	return settings, nil
 }
 
 // authConfigOf builds the answer both routes give: the settings, then the ones
@@ -30,6 +36,7 @@ func authConfigOf(settings authSettings) (authConfigResponse, error) {
 	}
 	response.SiteURL = settings.SiteURL
 	response.URIAllowList = settings.URIAllowList
+	response.setMail(settings.Mail)
 	return response, nil
 }
 
@@ -97,7 +104,7 @@ func (a *api) handleAuthConfigUpdate(w http.ResponseWriter, r *http.Request, use
 	}
 	if len(unsupported) > 0 {
 		writeError(w, http.StatusBadRequest, "this platform does not support these auth settings: "+
-			strings.Join(unsupported, ", ")+"; it sets site_url and uri_allow_list only")
+			strings.Join(unsupported, ", ")+"; it sets site_url, uri_allow_list and the mail's sender, subjects and templates only")
 		return
 	}
 
@@ -127,16 +134,20 @@ func (a *api) handleAuthConfigUpdate(w http.ResponseWriter, r *http.Request, use
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if wanted.Mail, err = readMailFields(body, settings.Mail); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Nothing to write: the answer is what GET would give, and no revision
 	// moves, so the auth Deployment is not rolled for a no-op.
-	if wanted == settings {
+	if wanted.same(settings) {
 		writeJSON(w, http.StatusOK, current)
 		return
 	}
 
 	updated, err := a.backend.SetProjectAuthSettings(r.Context(), store.Actor{UserID: user.ID}, project.Ref,
-		store.ProjectAuthSettingsParams{SiteURL: wanted.SiteURL, URIAllowList: wanted.URIAllowList})
+		store.ProjectAuthSettingsParams{SiteURL: wanted.SiteURL, URIAllowList: wanted.URIAllowList, Mail: wanted.Mail})
 	switch {
 	case errors.Is(err, store.ErrNotMember):
 		writeError(w, http.StatusNotFound, "project not found")
@@ -168,7 +179,40 @@ func (r *reconciler) engineAuthSettings(ctx context.Context, ref string) (engine
 	if err != nil {
 		return engine.AuthSettings{}, err
 	}
-	return engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(ref), r.engine.SiteURL(ref))), nil
+	return r.engineAuthFrom(ctx, ref, stored)
+}
+
+// engineAuthFrom adds the project's mail to the URL settings read in stored.
+// The mail is read after them, so it is at least as new as their revision.
+func (r *reconciler) engineAuthFrom(ctx context.Context, ref string, stored store.ProjectAuthSettings) (engine.AuthSettings, error) {
+	mail, err := r.backend.ProjectMailSettings(ctx, ref)
+	if err != nil {
+		return engine.AuthSettings{}, err
+	}
+	settings := defaultAuthSettings(stored, r.engine.PublicURL(ref), r.engine.SiteURL(ref))
+	settings.Mail = mail
+	return engineAuth(settings), nil
+}
+
+// engineAuth is what the engine renders from the settings: each template by
+// the digest of its HTML, which the internal listener serves.
+func engineAuth(settings authSettings) engine.AuthSettings {
+	digests := make(map[string]string, len(settings.Mail.Templates))
+	for kind, template := range settings.Mail.Templates {
+		if template != "" {
+			digests[kind] = mailTemplateDigest(template)
+		}
+	}
+	return engine.AuthSettings{
+		SiteURL:      settings.SiteURL,
+		URIAllowList: settings.URIAllowList,
+		Mail: engine.MailSettings{
+			SenderEmail:     settings.Mail.SenderEmail,
+			SenderName:      settings.Mail.SenderName,
+			Subjects:        copyTexts(settings.Mail.Subjects),
+			TemplateDigests: digests,
+		},
+	}
 }
 
 // defaultAuthSettings fills in what a project never had: a sign-in from its site
@@ -224,7 +268,11 @@ func (r *reconciler) applySettings(ctx context.Context, project store.Project) b
 
 	// The values and the revisions come from one read each, so a change that
 	// lands meanwhile stays pending instead of being marked applied.
-	auth := engine.AuthSettings(defaultAuthSettings(stored, r.engine.PublicURL(project.Ref), r.engine.SiteURL(project.Ref)))
+	auth, err := r.engineAuthFrom(ctx, project.Ref, stored)
+	if err != nil {
+		r.logger.Printf("reconciler: mail settings of %s: %v", project.Ref, err)
+		return false
+	}
 	if err := r.engine.ApplySettings(ctx, project.Ref, auth); err != nil {
 		r.logger.Printf("reconciler: apply the settings of %s: %v", project.Ref, err)
 		return false

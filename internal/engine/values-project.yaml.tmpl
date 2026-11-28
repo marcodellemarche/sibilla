@@ -286,6 +286,10 @@ auth:
 {{- end}}
     - name: GOTRUE_SMTP_MAX_FREQUENCY
       value: "1s"
+{{- range .MailEnv}}
+    - name: {{.Name}}
+      value: {{yamlString .Value}}
+{{- end}}
     - name: GOTRUE_MAILER_URLPATHS_INVITE
       value: "/auth/v1/verify"
     - name: GOTRUE_MAILER_URLPATHS_CONFIRMATION

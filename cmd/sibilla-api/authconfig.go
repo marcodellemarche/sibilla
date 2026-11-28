@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gobwas/glob"
+
+	"sibilla/internal/store"
 )
 
 // Our limits on a project's auth URL settings: GoTrue takes any length and any
@@ -22,10 +24,17 @@ const (
 	authAllowListMaxSize = 100
 )
 
-// authSettings is the pair the platform keeps and hands to the engine.
+// authSettings is what the platform keeps and hands to the engine: the two
+// URL settings and the project's own mail.
 type authSettings struct {
 	SiteURL      string
 	URIAllowList string
+	Mail         store.MailSettings
+}
+
+// same says whether two settings are the same, so a write would change nothing.
+func (s authSettings) same(other authSettings) bool {
+	return s.SiteURL == other.SiteURL && s.URIAllowList == other.URIAllowList && s.Mail.Equal(other.Mail)
 }
 
 // authAllowListEntries splits a comma-separated list into its entries, trimmed,
@@ -112,17 +121,63 @@ func validateAllowList(entries []string) error {
 }
 
 // authConfigResponse is the part of AuthConfigResponse this platform answers:
-// the two settings an owner controls and the ones the platform fixes. Every
-// other field is left out rather than answered as a value nothing honours.
+// the settings an owner controls and the ones the platform fixes. Every other
+// field is left out rather than answered as a value nothing honours. A mail
+// field is null when the project uses the platform's default.
 type authConfigResponse struct {
-	SiteURL                       string `json:"site_url"`
-	URIAllowList                  string `json:"uri_allow_list"`
-	DisableSignup                 bool   `json:"disable_signup"`
-	ExternalEmailEnabled          bool   `json:"external_email_enabled"`
-	ExternalAnonymousUsersEnabled bool   `json:"external_anonymous_users_enabled"`
-	MailerAutoconfirm             bool   `json:"mailer_autoconfirm"`
-	ExternalPhoneEnabled          bool   `json:"external_phone_enabled"`
-	SMTPMaxFrequency              int    `json:"smtp_max_frequency"`
+	SiteURL                            string  `json:"site_url"`
+	URIAllowList                       string  `json:"uri_allow_list"`
+	SMTPAdminEmail                     *string `json:"smtp_admin_email"`
+	SMTPSenderName                     *string `json:"smtp_sender_name"`
+	MailerSubjectsMagicLink            *string `json:"mailer_subjects_magic_link"`
+	MailerSubjectsConfirmation         *string `json:"mailer_subjects_confirmation"`
+	MailerSubjectsRecovery             *string `json:"mailer_subjects_recovery"`
+	MailerSubjectsInvite               *string `json:"mailer_subjects_invite"`
+	MailerSubjectsEmailChange          *string `json:"mailer_subjects_email_change"`
+	MailerTemplatesMagicLinkContent    *string `json:"mailer_templates_magic_link_content"`
+	MailerTemplatesConfirmationContent *string `json:"mailer_templates_confirmation_content"`
+	MailerTemplatesRecoveryContent     *string `json:"mailer_templates_recovery_content"`
+	MailerTemplatesInviteContent       *string `json:"mailer_templates_invite_content"`
+	MailerTemplatesEmailChangeContent  *string `json:"mailer_templates_email_change_content"`
+
+	DisableSignup                 bool `json:"disable_signup"`
+	ExternalEmailEnabled          bool `json:"external_email_enabled"`
+	ExternalAnonymousUsersEnabled bool `json:"external_anonymous_users_enabled"`
+	MailerAutoconfirm             bool `json:"mailer_autoconfirm"`
+	ExternalPhoneEnabled          bool `json:"external_phone_enabled"`
+	SMTPMaxFrequency              int  `json:"smtp_max_frequency"`
+}
+
+// setMail fills in the mail fields, null for every one the project left to
+// the platform.
+func (r *authConfigResponse) setMail(mail store.MailSettings) {
+	r.SMTPAdminEmail = optionalText(mail.SenderEmail)
+	r.SMTPSenderName = optionalText(mail.SenderName)
+	subjects := map[string]**string{
+		"magic_link":   &r.MailerSubjectsMagicLink,
+		"confirmation": &r.MailerSubjectsConfirmation,
+		"recovery":     &r.MailerSubjectsRecovery,
+		"invite":       &r.MailerSubjectsInvite,
+		"email_change": &r.MailerSubjectsEmailChange,
+	}
+	templates := map[string]**string{
+		"magic_link":   &r.MailerTemplatesMagicLinkContent,
+		"confirmation": &r.MailerTemplatesConfirmationContent,
+		"recovery":     &r.MailerTemplatesRecoveryContent,
+		"invite":       &r.MailerTemplatesInviteContent,
+		"email_change": &r.MailerTemplatesEmailChangeContent,
+	}
+	for _, kind := range store.MailKinds {
+		*subjects[kind] = optionalText(mail.Subjects[kind])
+		*templates[kind] = optionalText(mail.Templates[kind])
+	}
+}
+
+func optionalText(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 // fixedAuthValues are the auth settings the values template gives every
@@ -176,9 +231,13 @@ func unsupportedAuthFields(body map[string]json.RawMessage, current authConfigRe
 		return nil, err
 	}
 
+	settable := map[string]bool{"site_url": true, "uri_allow_list": true}
+	for _, name := range mailFieldNames() {
+		settable[name] = true
+	}
 	var unsupported []string
 	for name, raw := range body {
-		if name == "site_url" || name == "uri_allow_list" || isNull(raw) {
+		if settable[name] || isNull(raw) {
 			continue
 		}
 		if reported, ok := known[name]; ok && sameJSON(raw, reported) {

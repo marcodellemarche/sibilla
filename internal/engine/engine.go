@@ -96,6 +96,9 @@ type Config struct {
 	// cluster.
 	APIImage string
 	APIURL   string
+	// InternalURL is the API's internal listener, which only the cluster
+	// reaches: a project's auth fetches its mail templates from there.
+	InternalURL string
 
 	// BackupImage is the image of the backup sidecar, and BackupSettings the
 	// files of the install's backup Secret; none means backups are off.

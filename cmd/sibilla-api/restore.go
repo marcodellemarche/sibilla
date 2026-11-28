@@ -187,7 +187,7 @@ func (r *restorer) run(ctx context.Context, options restoreOptions) error {
 		r.abandon(ref)
 		return err
 	}
-	auth := engine.AuthSettings(defaultAuthSettings(store.ProjectAuthSettings{}, r.engine.PublicURL(ref), r.engine.SiteURL(ref)))
+	auth := engineAuth(defaultAuthSettings(store.ProjectAuthSettings{}, r.engine.PublicURL(ref), r.engine.SiteURL(ref)))
 	createCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	if err := r.engine.Create(createCtx, ref, engine.CreateParams{SyncToken: token, Auth: auth, Restored: true}); err != nil {

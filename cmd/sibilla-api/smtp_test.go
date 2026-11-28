@@ -383,6 +383,32 @@ func TestAdminTestMailPrintsTheServersAnswer(t *testing.T) {
 	}
 }
 
+func TestAdminTestMailSendsFromAProjectsSender(t *testing.T) {
+	host, port, caPEM := startFakeSMTP(t, "resend", "re_test_password")
+	dir := credentialsDir(t, map[string]string{
+		"user": "resend", "password": "re_test_password", "ca.crt": caPEM, "generation": "generation-1",
+	})
+	t.Setenv("SIBILLA_SMTP_CREDENTIALS_DIR", dir)
+	t.Setenv("SIBILLA_SMTP_HOST", host)
+	t.Setenv("SIBILLA_SMTP_PORT", fmt.Sprint(port))
+	t.Setenv("SIBILLA_SMTP_SENDER", "Sibilla")
+	t.Setenv("SIBILLA_PROJECT_DOMAIN", "example.test")
+
+	var stdout, stderr bytes.Buffer
+	if code := runTestMail([]string{"--to", "someone@example.test", "--from", "notes@app.example.test"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("admin test-mail --from exited %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "for someone@example.test, from notes@app.example.test") {
+		t.Errorf("stdout = %q, want the sender it used", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runTestMail([]string{"--to", "someone@example.test", "--from", "Notes <notes@app.example.test>"}, &stdout, &stderr); code != 2 {
+		t.Errorf("a --from that is not a plain address exited %d", code)
+	}
+}
+
 func TestAdminTestMailRefusesNoRecipient(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := runTestMail(nil, &stdout, &stderr); code == 0 {

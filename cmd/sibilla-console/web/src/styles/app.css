@@ -1227,3 +1227,40 @@ dialog.dialog::backdrop {
 	border-radius: var(--sib-radius-sm);
 	resize: vertical;
 }
+
+/* --- the mail of a project ------------------------------------------------------ */
+
+.mail-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-2);
+}
+
+.mail-form > .button {
+	align-self: flex-start;
+}
+
+.mail-kind {
+	margin: 0;
+	padding: var(--sib-space-3) var(--sib-space-4);
+	border: 1px solid var(--sib-border);
+	border-radius: var(--sib-radius);
+	min-width: 0;
+}
+
+.mail-kind legend {
+	padding: 0 var(--sib-space-1);
+	font-size: var(--sib-text-sm);
+	font-weight: var(--sib-weight-bold);
+}
+
+.field textarea.mono {
+	font-family: var(--sib-font-mono);
+}
+
+/* The file input is hidden behind its label, which looks like a button and
+   shows the focus the input has. */
+.mail-file input:focus-visible + label {
+	outline: var(--sib-focus-width) solid var(--sib-link);
+	outline-offset: var(--sib-focus-offset);
+}
