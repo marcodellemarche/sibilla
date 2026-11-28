@@ -1,11 +1,23 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/design/readme/banner-dark.svg">
-    <img src="docs/design/readme/banner-light.svg" alt="Sibilla" width="230">
-  </picture>
+  <img src="docs/sheet.svg" alt="Sibilla, technical sheet" width="360">
 </p>
 
-<p align="center">Many Supabase-compatible projects on a server you own, each one a whole app: backend and frontend.</p>
+<h1 align="center">Sibilla</h1>
+
+<p align="center"><b>Your own Supabase, one command.</b></p>
+
+<p align="center"><sub>for myself · Go / Postgres · part of <a href="https://marcodellemarche.com">marcodellemarche.com</a></sub></p>
+
+## On the sheet
+
+1. One command to install it on a server
+2. Each project is isolated, with its own Postgres
+3. Auth, API, realtime, storage, functions and Studio from the official images
+4. The supabase CLI works against it unchanged
+5. Signed releases, and a failed upgrade rolls itself back
+6. Continuous encrypted backups
+
+## About
 
 Sibilla is a self-hosted platform. You run one command on a server, open a console, and create projects. Each project is an isolated backend with its own Postgres, auth, REST API, realtime, storage, functions and Studio, and it can serve the app's web frontend too.
 
