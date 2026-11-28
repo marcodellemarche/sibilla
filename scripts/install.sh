@@ -347,8 +347,9 @@ rekey_backups() {
 	backup_key_change=${new: -16}
 	job="sibilla-platform-dump-key-$(date -u +%Y%m%d%H%M%S)"
 	k3s kubectl create job -n "$namespace" "$job" --from=cronjob/sibilla-platform-dump >/dev/null || job=""
-	api_admin backup-key wait --key "$new" --timeout "$((rekey_timeout / 60))m" ||
+	if ! wait_rekeyed "$new"; then
 		backup_key_failed="some projects are not on the new key yet (above)"
+	fi
 	if [ -z "$job" ]; then
 		printf '  platform database: the dump did not start\n'
 		backup_key_failed="${backup_key_failed:+$backup_key_failed; }the platform dump did not start"
@@ -359,6 +360,19 @@ rekey_backups() {
 		printf '  platform database: the dump did not finish: k3s kubectl logs -n %s job/%s -c upload\n' "$namespace" "$job"
 		backup_key_failed="${backup_key_failed:+$backup_key_failed; }the platform dump did not finish"
 	fi
+}
+
+# wait_rekeyed runs the API's wait for every project to be on the key. Exit 3 is
+# a pod of the API from before the change, which is on its way out.
+wait_rekeyed() {
+	local attempt rc
+	for attempt in 1 2 3 4 5 6; do
+		rc=0
+		api_admin backup-key wait --key "$1" --timeout "$((rekey_timeout / 60))m" || rc=$?
+		[ "$rc" -eq 3 ] || return "$rc"
+		[ "$attempt" -eq 6 ] || sleep 10
+	done
+	return 1
 }
 
 # backups_installed says whether the cluster has backup settings, which is what

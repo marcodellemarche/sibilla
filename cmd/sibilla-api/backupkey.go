@@ -51,6 +51,10 @@ func runBackupKey(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	return 2
 }
 
+// exitOtherKey is the wait's exit when the API pod it ran in has another key:
+// the caller tries again once the old pod is gone.
+const exitOtherKey = 3
+
 func runBackupKeyWait(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sibilla-api admin backup-key wait", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -78,7 +82,7 @@ func runBackupKeyWait(ctx context.Context, args []string, stdout, stderr io.Writ
 	// every project would look done to it.
 	if *expected != "" && *expected != key {
 		fmt.Fprintf(stderr, "admin backup-key wait: this API runs with the key %s, not %s\n", backup.ShortKey(key), backup.ShortKey(*expected))
-		return 1
+		return exitOtherKey
 	}
 	s, err := store.Open(ctx, config.DatabaseURL)
 	if err != nil {
