@@ -496,7 +496,7 @@ func TestHeaders(t *testing.T) {
 			policy := header.Get("Content-Security-Policy")
 			for _, directive := range []string{
 				"default-src 'self'",
-				"frame-src 'self' https://*.studio.sibilla.localhost:18443",
+				"frame-src https://*.studio.sibilla.localhost:18443 https://console.sibilla.localhost:18443/_console/mail-preview;",
 				"frame-ancestors 'none'",
 				"base-uri 'none'",
 				"form-action 'self'",
@@ -614,7 +614,7 @@ func TestConsoleURLDecidesThePolicy(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	policy := rec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(policy, "frame-src 'self' https://*.studio.sibilla.example.com;") {
+	if !strings.Contains(policy, "frame-src https://*.studio.sibilla.example.com https://console.sibilla.example.com/_console/mail-preview;") {
 		t.Fatalf("a platform without a port gets the policy %q", policy)
 	}
 }

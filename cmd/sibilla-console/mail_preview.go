@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// mailPreviewPath is the preview's address, the one path of the console a page may frame.
+const mailPreviewPath = "/_console/mail-preview"
+
 // maxMailPreview bounds a preview's form: a template is at most 100 KiB, and
 // the sample data and the form's own encoding fit in the rest.
 const maxMailPreview = 512 << 10
@@ -24,7 +27,7 @@ func (s *server) handleMailPreview(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, http.StatusUnauthorized, "this console has no session: sign in again")
 		return
 	}
-	if !s.ownOrigin(r) {
+	if !s.ownOrigin(r) && !sameOriginForm(r) {
 		s.logger.Printf("POST %s refused: the origin is not the console's", r.URL.Path)
 		writeRefusal(w, http.StatusForbidden, "this request does not come from the console's own page")
 		return
@@ -46,4 +49,12 @@ func (s *server) handleMailPreview(w http.ResponseWriter, r *http.Request) {
 	header.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(strings.TrimSpace(r.PostForm.Get("html"))))
+}
+
+// sameOriginForm says a form of the console's own page sent the request. The
+// console's Referrer-Policy is no-referrer, under which a browser sends a form's
+// post with "Origin: null", so the browser's own Sec-Fetch-Site, which a page
+// cannot set, says where it came from.
+func sameOriginForm(r *http.Request) bool {
+	return r.Header.Get("Origin") == "null" && r.Header.Get("Sec-Fetch-Site") == "same-origin"
 }
