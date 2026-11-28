@@ -19,6 +19,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	servingPoll = time.Millisecond
 	// The store-backed tests need a Postgres container.
 	os.Exit(pgtest.Main(m))
 }

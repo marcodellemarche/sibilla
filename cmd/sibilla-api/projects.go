@@ -31,6 +31,7 @@ type engineBackend interface {
 	DomainStates(ctx context.Context, hosts []string) (map[string]engine.DomainState, error)
 	SyncToken(ctx context.Context, ref string) (string, error)
 	Status(ctx context.Context, ref string) (engine.Status, error)
+	Serving(ctx context.Context, ref string) (bool, string, error)
 	Keys(ctx context.Context, ref string) (engine.Keys, error)
 	Delete(ctx context.Context, ref string) error
 	CreateLoginRole(ctx context.Context, ref string, ttl time.Duration) (engine.LoginRole, error)

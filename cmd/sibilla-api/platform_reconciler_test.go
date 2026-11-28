@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -285,4 +286,63 @@ func (f *fakeEngine) callOrder() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.calls...)
+}
+
+// A move ends when the project serves again, not when Helm is done: the next
+// project's upgrade starts only after the one before it answers.
+func TestTheNextProjectMovesOnceTheOneBeforeServes(t *testing.T) {
+	ctx, s, fake, refs := platformAPI(t, "one", "two", "three")
+	setPlatform(t, s, "generation-1")
+	for _, ref := range refs {
+		fake.setNotServingFor(ref, 4)
+	}
+
+	r := newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+	for range refs {
+		r.reconcile(ctx)
+	}
+
+	moves := fake.moveLog()
+	if len(moves) != 2*len(refs) {
+		t.Fatalf("the moves were %v, want an upgrade and a serving answer per project", moves)
+	}
+	for i := 0; i < len(moves); i += 2 {
+		ref := moves[i][len("apply "):]
+		if moves[i] != "apply "+ref || moves[i+1] != "serves "+ref {
+			t.Fatalf("the moves were %v: %s did not serve before the next upgrade", moves, ref)
+		}
+	}
+	for _, ref := range refs {
+		if revision, applied, err := s.PlatformRevision(ctx, ref); err != nil || applied != revision {
+			t.Errorf("%s is at revision %d applied %d (%v), want it moved", ref, revision, applied, err)
+		}
+	}
+}
+
+// A project that does not come back is logged and counted as moved, so the
+// next one is not held up and the next upgrade is not refused for it.
+func TestAProjectThatDoesNotServeIsLoggedAndTheNextGoesOn(t *testing.T) {
+	ctx, s, fake, refs := platformAPI(t, "one", "two")
+	setPlatform(t, s, "generation-1")
+	fake.setNotServingFor(refs[0], -1)
+	fake.setNotServingFor(refs[1], -1)
+
+	logs := &syncBuffer{}
+	r := newReconciler(storeBackend{s}, fake, log.New(logs, "", 0))
+	r.servingTimeout = 20 * time.Millisecond
+	for range refs {
+		r.reconcile(ctx)
+	}
+
+	for _, ref := range refs {
+		if revision, applied, err := s.PlatformRevision(ctx, ref); err != nil || applied != revision {
+			t.Errorf("%s is at revision %d applied %d (%v), want it counted as moved", ref, revision, applied, err)
+		}
+		if !strings.Contains(logs.String(), ref+" does not serve") {
+			t.Errorf("the log does not name %s: %s", ref, logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "postgres-0 is not ready") {
+		t.Errorf("the log does not say why: %s", logs.String())
+	}
 }

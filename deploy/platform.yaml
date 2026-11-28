@@ -132,8 +132,8 @@ rules:
     resourceNames: [sibilla-project]
     verbs: [bind]
 ---
-# One project namespace: the Helm release records (secrets), readiness (pods
-# and jobs), the project's Ingress and the operator's custom resources the
+# One project namespace: the Helm release records (secrets), readiness (pods,
+# jobs and workloads), the project's Ingress and the operator's custom resources the
 # project chart creates. Never bound here; the engine binds it per namespace.
 kind: ClusterRole
 apiVersion: rbac.authorization.k8s.io/v1
@@ -160,6 +160,10 @@ rules:
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get, list, watch]
+  # Read only: a platform move waits for the operator's rollout to finish.
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [create, get, list, watch, update, patch, delete]
