@@ -4,6 +4,7 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 
 | Gap | Where it comes from |
 |---|---|
+| A project cannot have its own auth mail: sender address and name, subjects, templates (GoTrue's `GOTRUE_MAILER_TEMPLATES_*` and `SUBJECTS_*`). Notes had branded magic-link mails from `notes@example.com` on Supabase Cloud, and on Sibilla gets the platform's default ones | Notes's move, 2026-11-28 |
 | The sign-in page does not follow the rest of the console's look, and its "There is no sign-up..." line is prose the page should not need: redo it in the console's style, with labels only | Marco, 2026-11-28 |
 | Back and forward in the console can stay inside Studio: Studio adds history entries of its own from inside the frame (its editor opens the last table), so `console-studio.test.ts` "back and forward go through the console's pages" fails now and then. The spec promises the back button walks the console's pages | task 048, Marco 2026-11-27 |
 | `supabase config push` stops at `GET /v1/projects/{ref}/billing/addons` and needs `GET /v2/projects/{ref}/config` | task 034 |
