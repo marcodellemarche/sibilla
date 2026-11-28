@@ -244,6 +244,27 @@ async function after(): Promise<void> {
 async function backups(): Promise<void> {
 	const { keys } = kept()
 	const deadline = Date.now() + 10 * 60 * 1000
+	// A move is done once Helm is, and the operator restarts Postgres after it:
+	// the new pod has to be there before anything is asked of the project.
+	const before = readFileSync(join(repoRoot, '.cache', 'upgrade-test', 'postgres-uid'), 'utf8').trim()
+	while (Date.now() < deadline && postgresUid(keys.projectRef) === before) {
+		await new Promise((resolve) => setTimeout(resolve, 5000))
+	}
+	await waitForHealthy(keys.projectRef, Math.max(deadline - Date.now(), 1000))
+	// Auth's pool holds connections to the Postgres that went away; how long it
+	// takes to answer again is part of what turning backups on costs.
+	const restarted = Date.now()
+	const { email, password } = kept()
+	for (;;) {
+		const failure = await signedInWithPassword(keys, email, password).then(
+			() => null,
+			(error: unknown) => error as Error,
+		)
+		if (failure === null) break
+		if (Date.now() > deadline) throw new Error(`auth did not answer after Postgres restarted: ${failure.message}`)
+		await new Promise((resolve) => setTimeout(resolve, 5000))
+	}
+	note(`auth answers ${Math.round((Date.now() - restarted) / 1000)}s after the new Postgres pod appeared`)
 	let last = ''
 	while (Date.now() < deadline) {
 		const response = await fetch(`${target.apiUrl}/platform/projects/${keys.projectRef}/backups`, {
