@@ -112,6 +112,15 @@ sudo k3s kubectl exec -n sibilla-system deploy/sibilla-api -- \
 
 It prints every line the server answered and the queue id it gave the message, or the exact refusal: `535 5.7.8 authentication failed` for a wrong key, `550 5.1.1 ... Recipient address rejected` for an address the domain does not have. The password is in none of those lines. The same command is what a project's auth does, so a message it sends is one a project can send.
 
+A project can send its sign-in mail from its own address (the console's Settings page, Mail, or `smtp_admin_email` in the auth config). It goes through the same server with the same key, so its domain has to be verified on the same Resend account too, or Resend refuses every one of its mails. The platform cannot check that ahead: a refused sender shows up as a mail that failed, the client that asked for it gets a 500, and the reason is in the project's auth log. Try a sender before saving it:
+
+```sh
+sudo k3s kubectl exec -n sibilla-system deploy/sibilla-api -- \
+  /sibilla-api admin test-mail --to you@example.com --from notes@example.com
+```
+
+A sender Resend does not accept prints the server's refusal, as for a wrong key, and nothing is sent.
+
 To rotate the key, write the new one to the file and run the same install command with the new file: it replaces the Secret, restarts the API, and the reconciler restarts every project's auth with the new credentials within a minute. Running it again with the same file changes nothing.
 
 The install has no flag for a mail server whose certificate no public authority signs: every provider you reach from the internet has a publicly signed one, and the engine's own `SMTPCAPEM` is what the local environment uses for its test catcher.
@@ -318,7 +327,7 @@ Run it a second time with the same arguments and it says the install is already 
 | What the install recorded | `/var/lib/sibilla/install.env`, with the version and the date of the bundle |
 | What the last upgrade dumped | `/var/lib/sibilla/backups/`, root only, the last five |
 | The manifests the last upgrade replaced | `/var/lib/sibilla/manifests.previous` |
-| One test message, through the platform's own mail settings | `k3s kubectl exec -n sibilla-system deploy/sibilla-api -- /sibilla-api admin test-mail --to <address>` |
+| One test message, through the platform's own mail settings | `k3s kubectl exec -n sibilla-system deploy/sibilla-api -- /sibilla-api admin test-mail --to <address>`, with `--from <address>` to try a project's own sender |
 
 The console signs in with the first user's address and that password. An access token for the CLI comes from the console's access-token page, or from `sibilla-api admin bootstrap` in the API pod.
 

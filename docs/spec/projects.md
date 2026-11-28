@@ -32,7 +32,7 @@ Every route is behind the access token and checks that the token's user belongs 
 | `GET /v1/projects/{ref}/config/auth/signing-keys` | the SigningKeys, ES256 in use and HS256 previously used |
 | `GET /v1/projects/{ref}/config/auth/signing-keys/{id}` | one SigningKey by its id; `legacy` names the HS256 one |
 | `GET /v1/projects/{ref}/config/auth/signing-keys/legacy` | the HS256 SigningKey, previously used |
-| `GET /v1/projects/{ref}/config/auth` | the project's auth URL settings and the ones the platform fixes |
+| `GET /v1/projects/{ref}/config/auth` | the project's auth URL settings, its own mail and the settings the platform fixes |
 | `PATCH /v1/projects/{ref}/config/auth` | 200 with the same body, the settings written for the reconciler to apply |
 | `GET /v1/projects/{ref}/config/storage` | the constant storage config |
 | `GET /v1/projects/{ref}/config/database/pooler` | an empty list: the stack runs no Supavisor |
@@ -117,7 +117,7 @@ The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the
 
 ### Auth URL settings
 
-`GET` and `PATCH /v1/projects/{ref}/config/auth` are the two settings a project's owner controls, plus the ones the platform fixes for every project. Both answer the same body, so a PATCH answers what a GET would answer after it.
+`GET` and `PATCH /v1/projects/{ref}/config/auth` are the two URL settings and the mail (next section) a project's owner controls, plus the ones the platform fixes for every project. Both answer the same body, so a PATCH answers what a GET would answer after it.
 
 | Field | Where it comes from |
 |---|---|
@@ -136,11 +136,46 @@ Those six are the `auth.config` entries of `internal/engine/values-project.yaml.
 
 Any other field is absent or `null` (leave it alone) or equal to what `GET` answers (the CLI sends the whole config, and refusing a no-op would refuse a legitimate push). Anything else is 400 with a message naming every such field as not supported by this platform. A body that changes nothing moves no revision and rolls nothing.
 
-A change is stored with a revision that grows on every write, and its audit row names the fields (`site_url`, `uri_allow_list`) and the revision, never their values. The reconciler applies the new revision, usually within a minute (the e2e suite allows two): it picks the project up on its next five-second pass, runs a Helm upgrade of the project's chart with the values rendered again, and records the revision it applied. The operator turns the `Auth` resource's `config` into the GoTrue Deployment's environment and the Deployment is rolled, so **GoTrue restarts on every change**, once per change. The upgrade renders every value again, so it also brings any change to the values template since the project's last install or upgrade.
+A change is stored with a revision that grows on every write, and its audit row (`project.auth_settings_changed`) names the fields that changed (`site_url`, `uri_allow_list`, the mail fields) and the revision, never their values. A PATCH that changes URL settings and mail together is one revision and one rollout. The reconciler applies the new revision, usually within a minute (the e2e suite allows two): it picks the project up on its next five-second pass, runs a Helm upgrade of the project's chart with the values rendered again, and records the revision it applied. The operator turns the `Auth` resource's `config` into the GoTrue Deployment's environment and the Deployment is rolled, so **GoTrue restarts on every change**, once per change. The upgrade renders every value again, so it also brings any change to the values template since the project's last install or upgrade.
 
 The same project rules as the other routes: another organization's project and an unknown ref are 404, a project that is not healthy is 409.
 
 Limits: one change at a time per project (the reconciler's per-project claim is the same one create and delete take), a change that fails to apply is logged and retried on the next pass while the project stays `healthy`, and a second PATCH that lands while the first is being applied is applied by the pass after it. Two PATCHes at the same moment that each set a different field are last writer wins on the pair: each request reads the current settings and writes both, so the later one can put back the field the earlier one changed.
+
+### A project's own mail
+
+A project can send its sign-in mail as its own app. These fields of `UpdateAuthConfigBody` and `AuthConfigResponse` are the Management API's own names, checked against the OpenAPI document the pinned CLI 3.2.0 generates its client from (`packages/api/src/generated/openapi.json` at tag `v3.2.0` of `github.com/supabase/cli`, the Management API's `https://api.supabase.com/api/v1-json`), where all of them are nullable strings:
+
+| Field | GoTrue variable |
+|---|---|
+| `smtp_admin_email` | `GOTRUE_SMTP_ADMIN_EMAIL`, the sender address |
+| `smtp_sender_name` | `GOTRUE_SMTP_SENDER_NAME` |
+| `mailer_subjects_<mail>` | `GOTRUE_MAILER_SUBJECTS_<MAIL>` |
+| `mailer_templates_<mail>_content` | `GOTRUE_MAILER_TEMPLATES_<MAIL>`, a URL the platform serves the HTML at |
+
+`<mail>` is `magic_link`, `confirmation`, `recovery`, `invite` or `email_change`. `GET` answers `null` for every field the project leaves to the platform. In a `PATCH`, an absent or `null` field is left alone and an empty string clears it back to the platform's default. A value is checked before anything is stored, and a refusal is 400 that names the field and changes nothing:
+
+- the sender is one plain address (no name in it), on a domain with a dot, at most 254 bytes;
+- the sender name and a subject are one line with no control character, at most 200 and 1000 bytes;
+- a subject and a template must parse with Go's `html/template` and run on the data GoTrue hands them without an escaping error, because GoTrue parses and runs them exactly so on every mail, and a mail whose template fails is a mail that is not sent; the parse error is in the message (`mailer_templates_magic_link_content is not a template GoTrue can parse: template: ...: unexpected "}" in operand`);
+- a template is at most 100 KiB.
+
+The mail lives in `project_mail`, one row per project, written in the transaction of the URL settings and with the same revision, so the reconciler applies it in the same Helm upgrade and the auth restarts once. A deleted project's row goes with it. A project that sets nothing has no row and renders exactly the values it rendered before this existed: the platform's sender, GoTrue's subjects and GoTrue's built-in templates.
+
+#### How GoTrue reads a template
+
+GoTrue does not take a template's HTML from its environment: `GOTRUE_MAILER_TEMPLATES_<MAIL>` is a URL it fetches. In the pinned `supabase/auth` v2.197.0 (`internal/mailer/templatemailer/template.go`, commit `4eee58f`):
+
+- It fetches a mail's template the first time it sends that mail, not at start: `Cache.get` loads on a miss (lines 300-329), with a plain `GET` through `http.DefaultClient`, no header and a 10 second timeout, and only a 200 counts (`fetch`, lines 473-500). It reads at most `GOTRUE_MAILER_TEMPLATE_MAX_SIZE` bytes, 1 MB by default (`internal/conf/configuration.go`, line 677).
+- It keeps what it fetched for `GOTRUE_MAILER_TEMPLATE_MAX_AGE`, 10 minutes by default (line 680), and fetches again on the first mail after that. Background reloading (`GOTRUE_MAILER_TEMPLATE_RELOADING_ENABLED`) is off by default, so nothing is fetched while no mail is sent.
+- A fetch that fails keeps the copy it has and tries again after `GOTRUE_MAILER_TEMPLATE_RETRY_INTERVAL`, 10 seconds (lines 349-365). With no copy yet, it sends its own built-in template instead, and keeps that for the same 10 minutes (lines 367-371, 405-419): the mail goes out, just not as the project wrote it.
+- The subject is the environment variable itself, parsed as a template on the same load (lines 421-440).
+
+So the platform serves each template on the API's **internal listener**, port 8081, at `http://sibilla-api.<system namespace>.svc:8081/mail-templates/<ref>/<mail>/<sha256 of the HTML>`. Only the cluster reaches it: the API's Service names the port, and no Ingress does (a test in `deploy/` keeps it that way). GoTrue sends no credential, so the digest in the path is what keeps one project's URL from being guessed by another, and it answers the template only while it is the one stored: a changed template is a new URL, so a new value, so a rollout, and the new pod fetches the new HTML on its first mail. The old URL answers 404, on which a pod still running keeps the copy it had. Because the auth restarts on every change, no pod ever serves a template older than its settings for more than the rollout.
+
+#### The sender
+
+The sender has to be one the platform's mail server accepts. With Resend, its domain has to be verified on the same Resend account as the platform's key (`docs/install.md`, "Mail through Resend"). The platform cannot check that ahead: a refused sender shows up as a mail that failed, with GoTrue's error in the auth pod's log and a 500 `Error sending magic link email` (or its sign-up, recovery, invite twin) to the client that asked for it (`internal/api/mail.go`, line 509, for the magic link). `sibilla-api admin test-mail --to <address> --from <sender>` sends one message from that sender with the platform's own server and credentials, which is the way to try one before saving it.
 
 ### Secrets
 
