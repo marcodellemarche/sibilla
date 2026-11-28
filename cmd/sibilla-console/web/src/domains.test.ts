@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Domain } from './api.ts'
-import { dnsRecord, hostProblem, normalHost, signInAddress, stateLine } from './domains.ts'
+import { hostProblem, normalHost, reasonOf } from './domains.ts'
 
 function aDomain(state: Domain['state'], reason = ''): Domain {
 	return {
@@ -27,17 +27,9 @@ test('a pasted address is caught before it is sent, and the rest is the API’s 
 	assert.equal(hostProblem(''), null)
 })
 
-test('the record reads the way a DNS form asks for it', () => {
-	assert.equal(dnsRecord(aDomain('waiting')), 'app.example.com CNAME kxwqnbrmtzvphlgdacfe.site.sibilla.example')
-})
-
-test('a ready domain signs in from its whole address', () => {
-	assert.equal(signInAddress(aDomain('ready')), 'https://app.example.com/**')
-})
-
-test('the state line is cert-manager’s reason, and nothing once ready', () => {
-	assert.equal(stateLine(aDomain('ready', 'ignored')), null)
-	assert.equal(stateLine(aDomain('waiting', 'no such host')), 'no such host')
-	assert.equal(stateLine(aDomain('waiting')), 'waiting for the DNS record and the certificate')
-	assert.equal(stateLine(aDomain('failed')), 'the certificate could not be issued')
+test('the reason is cert-manager’s, and nothing once ready or when it gave none', () => {
+	assert.equal(reasonOf(aDomain('ready', 'ignored')), null)
+	assert.equal(reasonOf(aDomain('waiting', 'no such host')), 'no such host')
+	assert.equal(reasonOf(aDomain('waiting')), null)
+	assert.equal(reasonOf(aDomain('failed', 'rate limited')), 'rate limited')
 })
