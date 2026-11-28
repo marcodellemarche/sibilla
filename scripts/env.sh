@@ -684,6 +684,11 @@ install_platform() {
 		"BACKUP_IMAGE=$(cluster_backup_image)" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" ||
 		die "cannot render the platform manifest"
+	# The suite signs in from one address many times a minute; a server keeps
+	# the API's default of 20.
+	sed -i 's|^  SIBILLA_INGRESS_CLASS: traefik$|&\n  SIBILLA_SIGN_IN_ATTEMPTS_PER_MINUTE: "1000"|' "$manifest"
+	grep -q '^  SIBILLA_SIGN_IN_ATTEMPTS_PER_MINUTE: "1000"$' "$manifest" ||
+		die "cannot loosen the sign-in limit in the platform manifest"
 	render_manifest "$here/deploy/backup.yaml" "$cache/backup.yaml" \
 		"PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" "BACKUP_IMAGE=$(cluster_backup_image)" "IMAGE_PULL_POLICY=Always" ||
 		die "cannot render the backup manifest"

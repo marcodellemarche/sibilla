@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { ensureChromium } from '../src/browser.ts'
-import { consoleCredentials } from '../src/console.ts'
+import { Browser as ConsoleClient, consoleCredentials } from '../src/console.ts'
 import { repoRoot, suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
@@ -194,6 +194,21 @@ test('a wrong password is the API’s message, the email kept and the password e
 	assert.match((await page.textContent('.notice-danger')) ?? '', /the email or the password is not correct/)
 	assert.equal(await page.inputValue('#email'), email, 'the email is not kept')
 	assert.equal(await page.inputValue('#password'), '', 'the password is not emptied')
+})
+
+test('a locked email is refused on the form with the minutes left', async () => {
+	const locked = `form-locked-${Date.now()}@sibilla.localhost`
+	const client = new ConsoleClient()
+	for (let attempt = 1; attempt <= 5; attempt++) {
+		await client.call('POST', '/_console/sign-in', { email: locked, password: 'not the password' })
+	}
+	await page.goto(`${platform.consolePublicUrl}/sign-in`)
+	await page.waitForSelector('h1:has-text("Sign in")')
+	await page.fill('#email', locked)
+	await page.fill('#password', 'not the password')
+	await page.click('button[type="submit"]')
+	await page.waitForSelector('.notice-danger:has-text("try again in")')
+	assert.match((await page.textContent('.notice-danger')) ?? '', /too many failed sign-ins for this email: try again in 15 minutes/)
 })
 
 test('the application creates a project and watches it become healthy', async () => {
@@ -550,10 +565,10 @@ test('the run reached no host but the console’s and the project’s Studio, an
 	}
 	// The browser writes a notice of its own for every answer outside 2xx, and
 	// they are the answers this run asked for: the session route's 401 to a page
-	// nobody signed in to, the 404 of a project that is not there, and the three
-	// failures the last tests break on purpose.
+	// nobody signed in to, the 404 of a project that is not there, the 429 of a
+	// locked email, and the three failures the last tests break on purpose.
 	assert.ok(refusedSessions > 0, 'no page asked for a session it did not have, so the notices were never checked')
-	const unexpected = notices.filter((notice) => !/status of (401|404|502)/.test(notice))
+	const unexpected = notices.filter((notice) => !/status of (401|404|429|502)/.test(notice))
 	assert.deepEqual(unexpected, [], `the browser complained about something else:\n${unexpected.join('\n')}`)
 	const refused = notices.filter((notice) => /status of 502/.test(notice))
 	assert.ok(refused.length >= 3, `only ${refused.length} of the ${broken} answers this run broke were noticed`)
