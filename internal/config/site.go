@@ -50,7 +50,7 @@ func sitePath(ref, suffix string) string {
 // is not valid and a platform without site deploys are all refused here.
 func (c *Client) Site(ref string) (Site, error) {
 	var site Site
-	err := c.callSite(ref, siteCall{method: http.MethodGet}, func(answer []byte) error {
+	err := c.callSite(ref, apiCall{method: http.MethodGet}, func(answer []byte) error {
 		return json.Unmarshal(answer, &site)
 	})
 	if err != nil {
@@ -65,7 +65,7 @@ func (c *Client) DeploySite(ref string, archive *os.File, size int64) (SiteDeplo
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return SiteDeploy{}, fmt.Errorf("read the archive again: %w", err)
 	}
-	return c.deployAnswer(ref, siteCall{
+	return c.deployAnswer(ref, apiCall{
 		method:          http.MethodPost,
 		suffix:          "/deploys",
 		body:            archive,
@@ -84,7 +84,7 @@ func (c *Client) RollbackSite(ref string, number int) (SiteDeploy, error) {
 	if number > 0 {
 		body = []byte(fmt.Sprintf(`{"number":%d}`, number))
 	}
-	return c.deployAnswer(ref, siteCall{
+	return c.deployAnswer(ref, apiCall{
 		method:          http.MethodPost,
 		suffix:          "/rollback",
 		body:            bytes.NewReader(body),
@@ -94,11 +94,13 @@ func (c *Client) RollbackSite(ref string, number int) (SiteDeploy, error) {
 	})
 }
 
-// siteCall is one request to the site routes: what it sends, and what a failure
-// after it was sent says.
-type siteCall struct {
-	method        string
-	suffix        string
+// apiCall is one request to the site or backend routes: what it sends, and what
+// a failure after it was sent says.
+type apiCall struct {
+	method string
+	suffix string
+	// path is the whole route, for a call that is not to the site routes.
+	path          string
 	body          io.Reader
 	contentLength int64
 	contentType   string
@@ -108,10 +110,16 @@ type siteCall struct {
 	// mayHaveHappened is what a failure after the request went out says, because
 	// a deploy and a rollback both change something.
 	mayHaveHappened string
+	// missing is what a platform that answers a bare 404 has not got yet:
+	// "site deploys" unless the call says otherwise.
+	missing string
+	// expected is what the answer of a write should hold: "a deploy" unless the
+	// call says otherwise.
+	expected string
 }
 
 // deployAnswer runs one of the two write routes and reads the deploy it answers.
-func (c *Client) deployAnswer(ref string, call siteCall) (SiteDeploy, error) {
+func (c *Client) deployAnswer(ref string, call apiCall) (SiteDeploy, error) {
 	var deploy SiteDeploy
 	err := c.callSite(ref, call, func(answer []byte) error {
 		if err := json.Unmarshal(answer, &deploy); err != nil {
@@ -136,16 +144,22 @@ var errNotADeploy = errors.New("the answer is not a deploy")
 // errNotADomain is a 2xx that is not the domain the route promises.
 var errNotADomain = errors.New("the answer is not a domain")
 
-// callSite builds, sends and decodes one request to the site routes, and turns
+// callSite is one request to the site routes of a project.
+func (c *Client) callSite(ref string, call apiCall, decode func([]byte) error) error {
+	call.path = sitePath(ref, call.suffix)
+	return c.call(call, decode)
+}
+
+// call builds, sends and decodes one request to the platform, and turns
 // everything that is not a success into an error with the right words for it.
-func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) error {
+func (c *Client) call(call apiCall, decode func([]byte) error) error {
 	var (
 		request *http.Request
 		err     error
 		client  = c.requestClient()
 		watch   *uploadWatchdog
 	)
-	url := c.BaseURL + sitePath(ref, call.suffix)
+	url := c.BaseURL + call.path
 
 	if call.upload {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -179,7 +193,7 @@ func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) 
 		return c.writeError(err, wrote.Load(), call.mayHaveHappened)
 	}
 	sent := watch == nil || watch.sentBody()
-	answer, err := c.readSiteAnswer(response, sent, call.mayHaveHappened)
+	answer, err := c.readSiteAnswer(response, sent, call)
 	if err != nil {
 		return err
 	}
@@ -188,8 +202,12 @@ func (c *Client) callSite(ref string, call siteCall, decode func([]byte) error) 
 		if call.mayHaveHappened == "" {
 			return c.notAPlatform("its answer is not JSON: " + firstLine(answer))
 		}
+		expected := call.expected
+		if expected == "" {
+			expected = "a deploy"
+		}
 		return &Error{
-			Message: fmt.Sprintf("%s answered %s without a deploy in it", c.BaseURL, response.Status),
+			Message: fmt.Sprintf("%s answered %s without %s in it", c.BaseURL, response.Status, expected),
 			Hint:    mayHaveHappenedHint(call.mayHaveHappened),
 		}
 	}
@@ -220,7 +238,8 @@ func (c *Client) writeError(err error, sent bool, mayHaveHappened string) error 
 
 // readSiteAnswer reads one of the site routes' answers and turns everything that
 // is not a success into an error.
-func (c *Client) readSiteAnswer(response *http.Response, sent bool, mayHaveHappened string) ([]byte, error) {
+func (c *Client) readSiteAnswer(response *http.Response, sent bool, call apiCall) ([]byte, error) {
+	mayHaveHappened := call.mayHaveHappened
 	defer response.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
 	if err != nil {
@@ -238,7 +257,7 @@ func (c *Client) readSiteAnswer(response *http.Response, sent bool, mayHaveHappe
 	case response.StatusCode >= 300 && response.StatusCode < 400:
 		return nil, c.notAPlatform(fmt.Sprintf("it answered the redirect %s", response.Status))
 	case response.StatusCode >= 400 && response.StatusCode < 500:
-		return nil, c.platformRefusal(response.StatusCode, answer)
+		return nil, c.platformRefusal(response.StatusCode, answer, call.missing)
 	case sent:
 		return nil, &Error{
 			Message: fmt.Sprintf("%s answered %s", c.BaseURL, response.Status),
@@ -256,25 +275,28 @@ func (c *Client) readSiteAnswer(response *http.Response, sent bool, mayHaveHappe
 
 // platformRefusal is the platform's own message for a request it refused, which
 // is what a person can act on. A 404 with no message of ours is a platform older
-// than site deploys; another one is a server that is not this API.
-func (c *Client) platformRefusal(status int, answer []byte) error {
+// than the routes asked; another one is a server that is not this API.
+func (c *Client) platformRefusal(status int, answer []byte, missing string) error {
 	var refusal struct {
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(answer, &refusal); err != nil || refusal.Message == "" {
 		if status == http.StatusNotFound {
-			return c.noSiteDeploys()
+			return c.olderPlatform(missing)
 		}
 		return c.notAPlatform(fmt.Sprintf("it answered %s", http.StatusText(status)))
 	}
 	return &Error{Message: refusal.Message, Status: status}
 }
 
-// noSiteDeploys is a platform whose API answered, but which has no site routes:
-// it is older than site deploys.
-func (c *Client) noSiteDeploys() error {
+// olderPlatform is a platform whose API answered, but which has not got the
+// routes asked: it is older than them.
+func (c *Client) olderPlatform(missing string) error {
+	if missing == "" {
+		missing = "site deploys"
+	}
 	return &Error{
-		Message: fmt.Sprintf("%s has no site deploys", c.address.APIHost()),
+		Message: fmt.Sprintf("%s has no %s", c.address.APIHost(), missing),
 		Hint:    "ask whoever runs it to upgrade the platform, then try again",
 		Status:  http.StatusNotFound,
 	}
