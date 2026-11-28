@@ -9,7 +9,7 @@ import (
 // handleBackups answers whether the project's backups work, when the newest WAL
 // and base backup reached S3, and the window a restore can reach.
 func (a *api) handleBackups(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}

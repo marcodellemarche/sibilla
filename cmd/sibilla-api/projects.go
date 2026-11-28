@@ -28,7 +28,7 @@ type engineBackend interface {
 	HostURL(host string) string
 	CustomDomains() bool
 	SyncDomains(ctx context.Context, wanted func(context.Context) ([]engine.Domain, error)) error
-	SyncSites(ctx context.Context, wanted func(context.Context) ([]string, error)) error
+	SyncSites(ctx context.Context, wanted func(context.Context) ([]engine.Site, error)) error
 	SiteCertificateReady(ctx context.Context, ref string) (bool, string, error)
 	DomainStates(ctx context.Context, hosts []string) (map[string]engine.DomainState, error)
 	SyncToken(ctx context.Context, ref string) (string, error)
@@ -66,6 +66,10 @@ func managementStatus(status store.ProjectStatus) string {
 		return "GOING_DOWN"
 	case store.ProjectDeleted:
 		return "REMOVED"
+	case store.ProjectNoBackend:
+		return "INACTIVE"
+	case store.ProjectRemovingBackend:
+		return "PAUSING"
 	default:
 		return "UNKNOWN"
 	}
@@ -178,19 +182,38 @@ func (a *api) handleProjectsList(w http.ResponseWriter, r *http.Request, user st
 
 // createProjectBody is the part of V1CreateProjectBody we act on. The CLI sends
 // more (instance size, release channel, ...), and a field we do not act on is
-// ignored rather than refused.
+// ignored rather than refused. Backend is ours, not the official schema's: the
+// official CLI never sends it, and false makes a project that is only a site.
 type createProjectBody struct {
-	Name             string  `json:"name"`
-	OrganizationSlug string  `json:"organization_slug"`
-	OrganizationID   string  `json:"organization_id"`
-	Region           string  `json:"region"`
-	DBPass           *string `json:"db_pass"`
+	Name             string          `json:"name"`
+	OrganizationSlug string          `json:"organization_slug"`
+	OrganizationID   string          `json:"organization_id"`
+	Region           string          `json:"region"`
+	DBPass           *string         `json:"db_pass"`
+	Backend          json.RawMessage `json:"backend"`
+}
+
+// wantsBackend reads the backend field: absent or null is today's create.
+func (body createProjectBody) wantsBackend() (bool, error) {
+	if len(body.Backend) == 0 || string(body.Backend) == "null" {
+		return true, nil
+	}
+	var backend bool
+	if err := json.Unmarshal(body.Backend, &backend); err != nil {
+		return false, errors.New("backend must be true or false")
+	}
+	return backend, nil
 }
 
 func (a *api) handleProjectCreate(w http.ResponseWriter, r *http.Request, user store.User) {
 	var body createProjectBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "the request body is not valid JSON")
+		return
+	}
+	backend, err := body.wantsBackend()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if body.DBPass != nil && *body.DBPass != "" {
@@ -239,10 +262,11 @@ func (a *api) handleProjectCreate(w http.ResponseWriter, r *http.Request, user s
 		OrganizationID: org.ID,
 		Name:           body.Name,
 		Region:         region,
+		NoBackend:      !backend,
 	})
 	switch {
 	case errors.Is(err, store.ErrQuotaExceeded):
-		writeError(w, http.StatusForbidden, "organization "+org.Slug+" has reached its project quota")
+		writeError(w, http.StatusForbidden, "organization "+org.Slug+" has reached its project quota; a project without a backend does not count")
 		return
 	case errors.Is(err, store.ErrNotMember):
 		writeError(w, http.StatusForbidden, "you are not a member of organization "+org.Slug)
@@ -341,7 +365,7 @@ func (a *api) apiKeysOf(ctx context.Context, project store.Project, reveal bool)
 // member of another organization and an unknown ref get 404, a project that
 // is not healthy gets 409.
 func (a *api) healthyKeysProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return store.Project{}, false
 	}
@@ -489,7 +513,7 @@ func (a *api) handleSigningKey(w http.ResponseWriter, r *http.Request, user stor
 // handleStorageConfig is the constant answer `link` reads. Every feature listed
 // is off: the project chart enables none of them.
 func (a *api) handleStorageConfig(w http.ResponseWriter, r *http.Request, user store.User) {
-	if _, ok := a.projectForUser(w, r, user); !ok {
+	if _, ok := a.backendProject(w, r, user); !ok {
 		return
 	}
 	enabled := func(on bool) map[string]any { return map[string]any{"enabled": on} }
@@ -518,10 +542,31 @@ func (a *api) handleStorageConfig(w http.ResponseWriter, r *http.Request, user s
 // without Supavisor, so there is no pooler configuration to report and `link`
 // writes no pooler URL.
 func (a *api) handlePoolerConfig(w http.ResponseWriter, r *http.Request, user store.User) {
-	if _, ok := a.projectForUser(w, r, user); !ok {
+	if _, ok := a.backendProject(w, r, user); !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, []any{})
+}
+
+// backendProject is projectForUser for a route that needs the project's stack.
+// A project with no backend, or losing it, answers the one 409 every such
+// route shares; any other status goes on to the route's own checks.
+func (a *api) backendProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
+	project, ok := a.projectForUser(w, r, user)
+	if !ok {
+		return store.Project{}, false
+	}
+	if !project.Status.HasBackend() {
+		writeError(w, http.StatusConflict, noBackendMessage(project))
+		return store.Project{}, false
+	}
+	return project, true
+}
+
+// noBackendMessage is what every backend route answers for a project that has
+// no backend.
+func noBackendMessage(project store.Project) string {
+	return "project " + project.Name + " (" + project.Ref + ") has no backend: add one from the console or with sibilla backend add"
 }
 
 // projectForUser reads the project a route names and checks the user may see

@@ -218,8 +218,8 @@ func (a *api) handleDomainAdd(w http.ResponseWriter, r *http.Request, user store
 	case errors.As(err, &refusal):
 		writeError(w, http.StatusConflict, refusal.Message)
 		return
-	case errors.Is(err, store.ErrProjectNotHealthy):
-		writeError(w, http.StatusConflict, "the project is not ready any more, so the domain was not added")
+	case errors.Is(err, store.ErrProjectGoingAway):
+		writeError(w, http.StatusConflict, "the project is being deleted, so the domain was not added")
 		return
 	case err != nil:
 		a.logger.Printf("add the domain %s to %s: %v", host, project.Ref, err)

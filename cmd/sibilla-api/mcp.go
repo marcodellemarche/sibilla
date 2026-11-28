@@ -156,7 +156,7 @@ func (a *api) handleMigrationsApply(w http.ResponseWriter, r *http.Request, user
 // tools read this to mark the anon key in their answers. The platform serves
 // the legacy JWTs, so this is the constant yes.
 func (a *api) handleLegacyAPIKeys(w http.ResponseWriter, r *http.Request, user store.User) {
-	if _, ok := a.projectForUser(w, r, user); !ok {
+	if _, ok := a.backendProject(w, r, user); !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, legacyAPIKeysResponse{Enabled: true})
@@ -168,7 +168,7 @@ func (a *api) handleLegacyAPIKeys(w http.ResponseWriter, r *http.Request, user s
 // sources, and the platform does not extract files out of an eszip: the answer
 // is an empty multipart body, the function's metadata is what the tool has.
 func (a *api) handleFunctionBody(w http.ResponseWriter, r *http.Request, user store.User) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return
 	}
@@ -257,7 +257,7 @@ func (a *api) handleProfile(w http.ResponseWriter, r *http.Request, user store.U
 // healthyProject is projectForUser with the healthy check the SQL routes
 // need: a database that is still coming up is not a database yet.
 func (a *api) healthyProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return store.Project{}, false
 	}

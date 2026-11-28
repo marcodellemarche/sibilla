@@ -44,7 +44,7 @@ func authConfigOf(settings authSettings) (authConfigResponse, error) {
 // another organization's project and an unknown ref are 404, a project that is
 // not healthy is 409.
 func (a *api) healthyAuthProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return store.Project{}, false
 	}

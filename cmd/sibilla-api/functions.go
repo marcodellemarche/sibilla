@@ -89,7 +89,7 @@ func renderFunctions(functions []store.Function) []functionResponse {
 // functionsProject reads the project a functions route names and checks it is
 // healthy: a function of a stack that is still coming up has nowhere to go.
 func (a *api) functionsProject(w http.ResponseWriter, r *http.Request, user store.User) (store.Project, bool) {
-	project, ok := a.projectForUser(w, r, user)
+	project, ok := a.backendProject(w, r, user)
 	if !ok {
 		return store.Project{}, false
 	}

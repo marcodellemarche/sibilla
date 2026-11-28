@@ -427,14 +427,23 @@ func TestSiteRoutesRefuseAnotherOrganization(t *testing.T) {
 	}
 }
 
-func TestSiteRoutesRefuseAProjectThatIsNotHealthy(t *testing.T) {
+// The site does not wait for the backend: a project coming up answers, and
+// only one that is being deleted is refused.
+func TestSiteRoutesRefuseOnlyAProjectThatIsGoingAway(t *testing.T) {
 	handler, s, _ := newProjectAPI(t)
 	_, token, org := userWithOrg(t, s, "one@example.com", "one")
 	created := createProject(t, handler, token, org.Slug, "first")
 
 	rec := do(t, handler, http.MethodGet, "/platform/projects/"+created.Ref+"/site", token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a project still coming up answered %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(t, handler, http.MethodDelete, "/v1/projects/"+created.Ref, token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = do(t, handler, http.MethodGet, "/platform/projects/"+created.Ref+"/site", token, "")
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("a project still coming up answered %d, want 409: %s", rec.Code, rec.Body.String())
+		t.Fatalf("a project being deleted answered %d, want 409: %s", rec.Code, rec.Body.String())
 	}
 }
 
