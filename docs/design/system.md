@@ -60,6 +60,10 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 
 **Page header.** `text`, `muted`, `border`, `--sib-text-xl`, `--sib-space-6`. The title on the left, the page's own actions on the right, one `border` line under both. One `<h1>` per page, and the organization or project the page is about is in it.
 
+**Project header.** The header of every page of a project, the same on each: the project's name in `muted` at `--sib-text-sm` over the page's name at `--sib-text-xl`, both in the `<h1>`, the project's status beside them, then the page's tabs and actions on the right, one `border` line under all of it, edge to edge over the page. While the project is read the name and the status are blanks of their size in `raised`, never the ref. The overview draws the ridge behind it. The rule: the header never moves when the project or the page changes.
+
+**Menu.** A button that opens a list over the page: `surface`, a `control` border, `--sib-radius`, items at `--sib-text-sm` with `raised` under the hovered or focused one, the checked one in `--sib-weight-bold` with a `primary` mark on its left. It opens in 120 ms and not at all with reduced motion. The rule: it is the browser's menu-button pattern, so the keyboard does everything the mouse does.
+
 **Button.** Three kinds. Primary: `primary` background, `on-primary` text, no border, and one per page. Secondary: `surface` background, `control` border, `text` label. Danger: `surface` background, `danger` border and label, and it is the only thing a destructive form may submit. All three are `--sib-control-height` tall, `--sib-radius-sm`, `--sib-text-sm`, `--sib-space-3` of horizontal padding. The rule: a button says what happens ("Create project", "Delete project"), never "OK", and a destructive one names the thing it destroys.
 
 **Input.** `surface` background, `control` border, `text` value, `muted` placeholder, `--sib-radius-sm`, `--sib-control-height` tall, the label above it in `--sib-text-sm`. The rule: every input has a visible label, and an error is a `notice` above the form, never red text under the field.
