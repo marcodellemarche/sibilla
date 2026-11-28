@@ -7,10 +7,10 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiError, studioAddress } from '../api.ts'
 import { isARef } from '../ref.ts'
 import { healthy } from '../status.ts'
-import { missing, useProject } from '../queries.ts'
+import { useProject } from '../queries.ts'
 import { studioHandOff, tabsOf, viewOf, type StudioView } from '../studio.ts'
 import { useTitle } from '../useTitle.ts'
-import { Shell } from '../components/Shell.tsx'
+import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
 import { Notice, Status } from '../components/ui.tsx'
 
@@ -46,45 +46,50 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 	})
 	useTitle(shown.data === undefined ? view.title : `${view.title} of ${shown.data.name}`)
 
-	if (shown.isPending) {
-		return (
-			<Shell ref={ref}>
-				<div className="section-page">
-					<SectionHeader ref={ref} view={view} name={ref} usable={false} onReload={() => setAsked((was) => was + 1)} />
-					<p className="muted">Reading the project…</p>
-				</div>
-			</Shell>
-		)
-	}
-	if (missing(shown)) return <UnknownProjectPage />
-	if (shown.data === undefined) {
-		return (
-			<Shell ref={ref}>
-				<div className="section-page">
-					<SectionHeader ref={ref} view={view} name={view.label} usable={false} onReload={() => setAsked((was) => was + 1)} />
-					<Notice kind="danger">
-						{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
-					</Notice>
-					<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
-						Try again
-					</button>
-				</div>
-			</Shell>
-		)
-	}
+	const reload = (): void => setAsked((was) => was + 1)
+	const tabs = tabsOf(view)
 
-	const project = shown.data
 	return (
-		<Shell ref={ref}>
-			<div className="section-page">
-				<SectionHeader
-					ref={ref}
-					view={view}
-					name={project.name}
-					usable={usable}
-					onReload={() => setAsked((was) => was + 1)}
-				/>
-				{!usable ? (
+		<ProjectPage
+			ref={ref}
+			shown={shown}
+			page={view.label}
+			layout="section"
+			tabs={
+				tabs.length > 1 ? (
+					<nav className="section-tabs" aria-label={`${view.label} pages`}>
+						{tabs.map((tab) => (
+							<Link
+								key={tab.path}
+								className="section-tab"
+								to={`/projects/${ref}/${tab.path}`}
+								aria-current={tab.section === view.section ? 'page' : undefined}
+							>
+								{tab.title}
+							</Link>
+						))}
+					</nav>
+				) : undefined
+			}
+			actions={
+				<>
+					<button type="button" className="button button-secondary" onClick={reload} disabled={!usable}>
+						Reload
+					</button>
+					{usable ? (
+						<a className="button button-secondary" href={studioHandOff(ref, view)} target="_blank" rel="noreferrer">
+							Open in Studio<span className="visually-hidden">, in a new tab</span>
+						</a>
+					) : (
+						<span className="button button-secondary" aria-disabled="true">
+							Open in Studio
+						</span>
+					)}
+				</>
+			}
+		>
+			{(project) =>
+				!healthy(project.status) ? (
 					<Notice kind="info">
 						The backend opens once the project is healthy: it is <Status status={project.status} />. This page opens by
 						itself when it is.
@@ -95,7 +100,7 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 							{address.error instanceof ApiError ? address.error.message : 'the Studio address could not be read'}
 						</Notice>
 						<div className="section-actions">
-							<button type="button" className="button button-secondary" onClick={() => setAsked((was) => was + 1)}>
+							<button type="button" className="button button-secondary" onClick={reload}>
 								Try again
 							</button>
 							<a className="button button-secondary" href={studioHandOff(ref, view)}>
@@ -104,72 +109,16 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 						</div>
 					</>
 				) : address.data === undefined ? (
-					<p className="muted">Asking Studio for an address…</p>
+					<div className="studio-frame">
+						<p className="studio-opening" role="status">
+							Studio is opening…
+						</p>
+					</div>
 				) : (
-					<StudioFrame
-						key={`${address.data}-${asked}`}
-						ref={ref}
-						view={view}
-						url={address.data}
-						onReload={() => setAsked((was) => was + 1)}
-					/>
-				)}
-			</div>
-		</Shell>
-	)
-}
-
-// SectionHeader is the thin header of a section: the project, the section, its
-// tabs, and the two ways out.
-function SectionHeader({
-	ref,
-	view,
-	name,
-	usable,
-	onReload,
-}: {
-	ref: string
-	view: StudioView
-	name: string
-	usable: boolean
-	onReload: () => void
-}): ReactNode {
-	const tabs = tabsOf(view)
-	return (
-		<header className="section-header">
-			<div className="section-title">
-				<h1>{view.label}</h1>
-				<p className="muted">{name}</p>
-			</div>
-			{tabs.length > 1 && (
-				<nav className="section-tabs" aria-label={`${view.label} pages`}>
-					{tabs.map((tab) => (
-						<Link
-							key={tab.path}
-							className="section-tab"
-							to={`/projects/${ref}/${tab.path}`}
-							aria-current={tab.section === view.section ? 'page' : undefined}
-						>
-							{tab.title}
-						</Link>
-					))}
-				</nav>
-			)}
-			<div className="section-actions">
-				<button type="button" className="button button-secondary" onClick={onReload} disabled={!usable}>
-					Reload
-				</button>
-				{usable ? (
-					<a className="button button-secondary" href={studioHandOff(ref, view)} target="_blank" rel="noreferrer">
-						Open in Studio<span className="visually-hidden">, in a new tab</span>
-					</a>
-				) : (
-					<span className="button button-secondary" aria-disabled="true">
-						Open in Studio
-					</span>
-				)}
-			</div>
-		</header>
+					<StudioFrame key={`${address.data}-${asked}`} ref={ref} view={view} url={address.data} onReload={reload} />
+				)
+			}
+		</ProjectPage>
 	)
 }
 

@@ -13,6 +13,11 @@ export function tokenState(token: AccessToken, now: Date): TokenState {
 	return 'valid'
 }
 
+/** retired is the tokens that work no more, which the page hides until asked. */
+export function retired(tokens: AccessToken[], now: Date): AccessToken[] {
+	return tokens.filter((token) => tokenState(token, now) !== 'valid')
+}
+
 /** Expiry is one choice of the create dialog. */
 export type Expiry = { label: string; hours: number }
 

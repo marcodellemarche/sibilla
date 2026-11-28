@@ -3,8 +3,8 @@
 
 import { Fragment, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
-import { ApiError, projectBackups, projectKeys, projectSite, publishableKey } from '../api.ts'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { ApiError, projectBackups, projectKeys, projectSite, publishableKey, type Backups, type Project, type Site } from '../api.ts'
 import { backupSummary } from '../backups.ts'
 import { formatSize, relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
@@ -12,12 +12,12 @@ import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
 import { healthy } from '../status.ts'
 import { useSession } from '../session.tsx'
-import { missing, useProject } from '../queries.ts'
+import { useProject } from '../queries.ts'
 import { serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
-import { Shell } from '../components/Shell.tsx'
+import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
-import { CopyButton, Notice, PageHeader, Status } from '../components/ui.tsx'
+import { CopyButton, Notice } from '../components/ui.tsx'
 
 export function OverviewPage(): ReactNode {
 	const { ref = '' } = useParams()
@@ -43,58 +43,52 @@ function Overview({ ref }: { ref: string }): ReactNode {
 	})
 	useTitle(shown.data?.name ?? 'Project')
 
-	if (shown.isPending) {
-		return (
-			<Shell ref={ref}>
-				<PageHeader title={ref} />
-				<p className="muted">Reading the project…</p>
-			</Shell>
-		)
-	}
-	// A 404 is a project that is not there, or another organization's, and a
-	// deleted one is gone too while its stack goes: a page of its own, not an
-	// error nobody can act on.
-	if (missing(shown)) return <UnknownProjectPage />
-	if (shown.data === undefined) {
-		return (
-			<Shell ref={ref}>
-				<PageHeader title="Something did not work" />
-				<Notice kind="danger">
-					{shown.error instanceof ApiError ? shown.error.message : 'the project could not be read'}
-				</Notice>
-				<button type="button" className="button button-secondary" onClick={() => void shown.refetch()}>
-					Try again
-				</button>
-			</Shell>
-		)
-	}
+	const visit = site.data !== undefined && serving(site.data) ? site.data.url : null
+	return (
+		<ProjectPage
+			ref={ref}
+			shown={shown}
+			page="Overview"
+			ridge
+			actions={
+				visit === null ? undefined : (
+					<a className="button button-primary" href={visit} target="_blank" rel="noreferrer">
+						Visit site
+					</a>
+				)
+			}
+		>
+			{(project) => (
+				<OverviewBody
+					project={project}
+					keys={keys}
+					site={site}
+					backups={backups}
+					url={projectURL(session?.platform ?? '', project.ref)}
+				/>
+			)}
+		</ProjectPage>
+	)
+}
 
-	const project = shown.data
+function OverviewBody({
+	project,
+	keys,
+	site,
+	backups,
+	url,
+}: {
+	project: Project
+	keys: UseQueryResult<Awaited<ReturnType<typeof projectKeys>>>
+	site: UseQueryResult<Site>
+	backups: UseQueryResult<Backups>
+	url: string
+}): ReactNode {
 	const key = keys.data === undefined ? null : publishableKey(keys.data)
-	const address = session?.platform ?? ''
-	const url = projectURL(address, project.ref)
 	const live = site.data?.deploys.find((deploy) => deploy.live)
 
 	return (
-		<Shell ref={ref}>
-			<RidgeHeader
-				name={project.name}
-				status={project.status}
-				ref={project.ref}
-				visit={site.data !== undefined && serving(site.data) ? site.data.url : null}
-			/>
-
-			{/* A poll that fails keeps the page it has: the facts are still the last
-			    ones read, and the person is told the refresh did not happen. */}
-			{shown.error !== null && (
-				<Notice kind="warning">
-					The refresh did not happen: {shown.error instanceof ApiError ? shown.error.message : 'the console is not reachable'}.{' '}
-					<button type="button" className="button button-plain" onClick={() => void shown.refetch()}>
-						Try again
-					</button>
-				</Notice>
-			)}
-
+		<>
 			<section className="card">
 				<div className="card-header">
 					<h2>Site</h2>
@@ -189,7 +183,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 				{healthy(project.status) && backups.isError && <p className="muted">The backups could not be read.</p>}
 				{healthy(project.status) && backups.data !== undefined && <BackupFacts summary={backupSummary(backups.data, new Date())} />}
 			</section>
-		</Shell>
+		</>
 	)
 }
 
@@ -215,41 +209,5 @@ function BackupFacts({ summary }: { summary: ReturnType<typeof backupSummary> })
 				</dl>
 			)}
 		</>
-	)
-}
-
-// RidgeHeader is the page's header: the name, the status and the ref, the way to
-// the site, and the Sibillini ridge behind them. The ridge is decorative, so it
-// never carries a word's contrast.
-function RidgeHeader({
-	name,
-	status,
-	ref,
-	visit,
-}: {
-	name: string
-	status: string
-	ref: string
-	visit: string | null
-}): ReactNode {
-	return (
-		<header className="ridge-header">
-			<svg className="ridge" aria-hidden="true" viewBox="0 0 1040 168" preserveAspectRatio="xMidYMax slice">
-				<path className="ridge-back" d="M0 168 L0 120 L120 84 L210 110 L360 42 L470 96 L560 70 L700 128 L820 88 L930 118 L1040 92 L1040 168 Z" />
-				<path className="ridge-front" d="M420 168 L560 132 L700 60 L760 30 L838 98 L872 78 L980 136 L1040 120 L1040 168 Z" />
-			</svg>
-			<div className="ridge-text">
-				<h1>{name}</h1>
-				<p className="ridge-facts">
-					<Status status={status} />
-					<span className="mono muted">{ref}</span>
-				</p>
-			</div>
-			{visit !== null && (
-				<a className="button button-primary" href={visit} target="_blank" rel="noreferrer">
-					Visit site
-				</a>
-			)}
-		</header>
 	)
 }

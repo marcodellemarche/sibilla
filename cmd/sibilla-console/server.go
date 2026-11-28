@@ -67,6 +67,8 @@ type server struct {
 	// trustedProxies are the peers whose X-Forwarded-For names the client of a
 	// sign-in: Traefik, in the pod network.
 	trustedProxies clientaddr.Trusted
+	// releases knows the newest release; nil asks nothing.
+	releases *releases
 }
 
 func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL, cliDir string) (*server, error) {
@@ -113,7 +115,7 @@ func contentSecurityPolicy(platform platformconfig.Address) string {
 	if platform.Port() != "" {
 		studio += ":" + platform.Port()
 	}
-	return "default-src 'self'; frame-src " + studio + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+	return "default-src 'self'; frame-src 'self' " + studio + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 }
 
 func (s *server) routes() http.Handler {
@@ -129,6 +131,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /projects/{ref}", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}/site", s.handleApp)
 	mux.HandleFunc("GET /projects/{ref}/settings", s.handleApp)
+	mux.HandleFunc("GET /projects/{ref}/mail", s.handleApp)
+	mux.HandleFunc("GET /projects/{ref}/functions", s.handleApp)
 	// A backend section is a page of the application too: the router owns its
 	// address, so a reload and a link both land on it.
 	mux.HandleFunc("GET /projects/{ref}/{section}", s.handleSection)
@@ -136,6 +140,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /_console/session", s.handleSession)
 	mux.HandleFunc("POST /_console/sign-in", s.handleSignIn)
 	mux.HandleFunc("POST /_console/sign-out", s.handleSignOut)
+	mux.HandleFunc("GET /_console/version", s.handleVersion)
+	mux.HandleFunc("POST /_console/mail-preview", s.handleMailPreview)
 	// The address a section's frame loads, as JSON: the application asks for it
 	// and shows a refusal as it is.
 	mux.HandleFunc("POST /_console/projects/{ref}/studio", s.handleStudioSection)

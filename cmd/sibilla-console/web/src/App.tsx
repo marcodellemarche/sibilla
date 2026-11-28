@@ -10,6 +10,8 @@ import { OverviewPage } from './pages/Overview.tsx'
 import { SitePage } from './pages/Site.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
 import { StudioPage } from './pages/Studio.tsx'
+import { MailPage } from './pages/Mail.tsx'
+import { FunctionsPage } from './pages/Functions.tsx'
 import { studioViews } from './studio.ts'
 import { AccessTokensPage } from './pages/AccessTokens.tsx'
 import { NotFoundPage } from './pages/NotFound.tsx'
@@ -40,6 +42,8 @@ export const routes: RouteObject[] = [
 	{ path: '/projects/:ref', element: guarded(<OverviewPage />) },
 	{ path: '/projects/:ref/site', element: guarded(<SitePage />) },
 	{ path: '/projects/:ref/settings', element: guarded(<SettingsPage />) },
+	{ path: '/projects/:ref/mail', element: guarded(<MailPage />) },
+	{ path: '/projects/:ref/functions', element: guarded(<FunctionsPage />) },
 	// The backend sections: each is its own page, so the browser's back and
 	// forward go through the console and never through a spent ticket.
 	...studioViews.map((view) => ({

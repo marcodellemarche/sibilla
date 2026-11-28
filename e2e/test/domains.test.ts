@@ -148,7 +148,7 @@ if (platform.name !== 'local') {
 		assert.ok(document.domains.some((one) => one.host === host && one.state === 'ready'), listed.stdout)
 	})
 
-	test('the console’s Site page shows the domain ready, with the record and the way to sign in from it', async () => {
+	test('the console’s Site page shows the domain ready, with the record to copy and a link to the sign-in addresses', async () => {
 		ensureChromium()
 		const browser = await chromium.launch({ args: platform.browserArgs })
 		try {
@@ -166,13 +166,13 @@ if (platform.name !== 'local') {
 				await projects.waitFor()
 			}
 			await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/site`)
-			const row = page.locator('tr', { hasText: host })
+			const row = page.locator('.domain-list li', { hasText: host })
 			await row.waitFor({ timeout: 60000 })
 			const text = await row.innerText()
 			assert.match(text, /ready/)
-			assert.match(text, new RegExp(`${host.replaceAll('.', '\\.')} CNAME ${projectRef}\\.site\\.`))
-			assert.match(text, /To sign in from it/)
-			const settings = row.locator('a', { hasText: 'Settings' })
+			assert.equal(await row.locator('.dns-type').innerText(), 'CNAME')
+			assert.match(await row.locator('.dns-value').innerText(), new RegExp(`^${projectRef}\\.site\\.`))
+			const settings = page.locator('.card:has(h2:has-text("Domains")) a', { hasText: 'sign-in addresses' })
 			assert.equal(await settings.getAttribute('href'), `/projects/${projectRef}/settings`)
 		} finally {
 			await browser.close()

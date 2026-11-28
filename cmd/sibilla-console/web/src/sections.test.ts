@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { menu, pagePath } from './sections.ts'
+import { menu, pagePath, switchedPath } from './sections.ts'
 import { studioViews } from './studio.ts'
 
 const everySection = () => menu.flatMap((group) => group.sections)
@@ -21,7 +21,7 @@ test('the menu is the mockups: App, Backend and Project, in that order', () => {
 	)
 	assert.deepEqual(
 		menu[1]?.sections.map((section) => section.label),
-		['Database', 'Authentication', 'Storage', 'Functions', 'Realtime'],
+		['Database', 'Authentication', 'Mail', 'Storage', 'Functions', 'Realtime'],
 	)
 	assert.deepEqual(
 		menu[2]?.sections.map((section) => section.label),
@@ -36,7 +36,16 @@ test('Settings is a page of the application, and the only entry of its group', (
 	assert.equal(pagePath(ref, settings), `/projects/${ref}/settings`)
 })
 
-test('every backend entry is a page of the application', () => {
+test('Mail and Functions are pages of our own, not Studio', () => {
+	for (const label of ['Mail', 'Functions']) {
+		const section = everySection().find((one) => one.label === label)
+		assert.ok(section !== undefined)
+		assert.equal(section.kind, 'page', `${label} is a Studio frame`)
+		assert.equal(pagePath(ref, section), `/projects/${ref}/${label.toLowerCase()}`)
+	}
+})
+
+test('every Studio entry is a page of the application', () => {
 	const paths = new Set(studioViews.map((view) => view.path))
 	for (const section of everySection()) {
 		if (section.kind !== 'studio') continue
@@ -65,4 +74,12 @@ test('an entry of the application is a route of the router', () => {
 	assert.equal(pagePath(ref, site), `/projects/${ref}/site`)
 	assert.equal(database.kind, 'studio')
 	assert.equal(pagePath(ref, database), `/projects/${ref}/database`)
+})
+
+test('switching project keeps the page, and only the ref changes', () => {
+	const other = 'pmvbcrkztlqshdawgxfe'
+	assert.equal(switchedPath(`/projects/${ref}`, ref, other), `/projects/${other}`)
+	assert.equal(switchedPath(`/projects/${ref}/settings`, ref, other), `/projects/${other}/settings`)
+	assert.equal(switchedPath(`/projects/${ref}/database/sql`, ref, other), `/projects/${other}/database/sql`)
+	assert.equal(switchedPath('/access-tokens', ref, other), `/projects/${other}`)
 })

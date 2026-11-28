@@ -261,7 +261,7 @@ func TestReplacedPages(t *testing.T) {
 
 	t.Run("every page of the application answers its entry point", func(t *testing.T) {
 		ref := strings.Repeat("a", 20)
-		for _, path := range []string{"/", "/sign-in", "/projects", "/projects/" + ref, "/projects/" + ref + "/site", "/access-tokens"} {
+		for _, path := range []string{"/", "/sign-in", "/projects", "/projects/" + ref, "/projects/" + ref + "/site", "/projects/" + ref + "/settings", "/projects/" + ref + "/mail", "/projects/" + ref + "/functions", "/access-tokens"} {
 			rec := b.get(path)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())

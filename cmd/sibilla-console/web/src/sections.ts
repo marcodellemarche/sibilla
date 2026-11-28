@@ -1,6 +1,5 @@
 // The project's menu: what each entry is called and which page of the console it
-// is. The backend entries are pages of the application, each with Studio in a
-// frame; a section's name is the server's, because a ticket is asked for by name.
+// is. A Studio entry's name is the server's, because a ticket is asked for by name.
 
 export type SectionKind = 'page' | 'studio'
 
@@ -27,8 +26,9 @@ export const menu: MenuGroup[] = [
 		sections: [
 			{ label: 'Database', slug: 'database', kind: 'studio' },
 			{ label: 'Authentication', slug: 'authentication', kind: 'studio' },
+			{ label: 'Mail', slug: 'mail', kind: 'page' },
 			{ label: 'Storage', slug: 'storage', kind: 'studio' },
-			{ label: 'Functions', slug: 'functions', kind: 'studio' },
+			{ label: 'Functions', slug: 'functions', kind: 'page' },
 			{ label: 'Realtime', slug: 'realtime', kind: 'studio' },
 		],
 	},
@@ -41,4 +41,11 @@ export const menu: MenuGroup[] = [
 /** pagePath is the address of a section of one project. */
 export function pagePath(ref: string, section: Section): string {
 	return section.slug === '' ? `/projects/${ref}` : `/projects/${ref}/${section.slug}`
+}
+
+/** switchedPath is the same page of another project, so switching keeps the section. */
+export function switchedPath(pathname: string, from: string, to: string): string {
+	const prefix = `/projects/${from}`
+	if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return `/projects/${to}`
+	return `/projects/${to}${pathname.slice(prefix.length)}`
 }

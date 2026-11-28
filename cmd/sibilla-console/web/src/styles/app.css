@@ -146,6 +146,10 @@ input.mono {
 /* --- the project's sidebar ---------------------------------------------------- */
 
 .sidebar {
+	position: sticky;
+	top: 0;
+	height: 100vh;
+	height: 100dvh;
 	background: var(--sib-surface);
 	border-right: 1px solid var(--sib-border);
 	padding: var(--sib-space-4) var(--sib-space-3);
@@ -155,11 +159,20 @@ input.mono {
 	gap: var(--sib-space-4);
 }
 
+/* The menu scrolls on its own, so the account under it stays where it is. */
 .sidebar-body {
 	display: flex;
 	flex: 1;
 	flex-direction: column;
 	gap: var(--sib-space-5);
+	min-height: 0;
+	overflow-y: auto;
+	margin: 0 calc(-1 * var(--sib-space-1));
+	padding: var(--sib-space-1);
+}
+
+.sidebar-body > * {
+	flex-shrink: 0;
 }
 
 .sidebar-top {
@@ -173,18 +186,8 @@ input.mono {
 	display: none;
 }
 
-/* The switcher is a native select with a face of its own over it, so the
-   keyboard works the way a select's does. */
 .switcher {
 	position: relative;
-}
-
-.switcher select {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	opacity: 0;
-	cursor: pointer;
 }
 
 .switcher-face {
@@ -192,12 +195,22 @@ input.mono {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--sib-space-2);
-	min-height: var(--sib-space-12);
-	padding: var(--sib-space-2);
+	width: 100%;
+	min-height: var(--sib-space-10);
+	padding: 0 var(--sib-space-2) 0 var(--sib-space-3);
 	background: var(--sib-raised);
 	border: 1px solid var(--sib-border);
 	border-radius: var(--sib-radius);
 	color: var(--sib-text);
+	font: inherit;
+	font-size: var(--sib-text-sm);
+	text-align: left;
+	cursor: pointer;
+}
+
+.switcher-face:hover,
+.switcher-face[aria-expanded='true'] {
+	border-color: var(--sib-control);
 }
 
 .switcher-face svg {
@@ -205,31 +218,94 @@ input.mono {
 	color: var(--sib-muted);
 }
 
-.switcher-text {
-	display: flex;
-	flex-direction: column;
-	gap: var(--sib-space-1);
-	min-width: 0;
-}
-
 .switcher-name {
+	min-width: 0;
 	font-weight: var(--sib-weight-bold);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.switcher-hint {
-	display: block;
-	font-size: var(--sib-text-xs);
-	color: var(--sib-muted);
-	font-weight: var(--sib-weight-normal);
+.switcher-name .skeleton {
+	width: 6rem;
+}
+
+.switcher-menu {
+	position: absolute;
+	z-index: 10;
+	top: calc(100% + var(--sib-space-1));
+	left: 0;
+	right: 0;
+	display: flex;
+	flex-direction: column;
+	max-height: min(24rem, 60vh);
+	overflow-y: auto;
+	padding: var(--sib-space-1);
+	background: var(--sib-surface);
+	border: 1px solid var(--sib-control);
+	border-radius: var(--sib-radius);
+	box-shadow: 0 var(--sib-space-2) var(--sib-space-6) color-mix(in oklab, var(--sib-bg) 60%, transparent);
+	transform-origin: top;
+	animation: switcher-open 120ms ease-out;
+}
+
+@keyframes switcher-open {
+	from {
+		opacity: 0;
+		transform: translateY(calc(-1 * var(--sib-space-1))) scaleY(0.96);
+	}
+}
+
+.switcher-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sib-space-2);
+	min-height: var(--sib-space-8);
+	padding: 0 var(--sib-space-2);
+	background: none;
+	border: 0;
+	border-radius: var(--sib-radius-sm);
+	color: var(--sib-text);
+	font: inherit;
+	font-size: var(--sib-text-sm);
+	text-align: left;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.switcher-item:hover,
+.switcher-item:focus-visible {
+	background: var(--sib-raised);
+	color: var(--sib-text);
+}
+
+.switcher-item:focus-visible {
+	outline-offset: calc(-1 * var(--sib-focus-width));
+}
+
+.switcher-item[aria-checked='true'] {
+	font-weight: var(--sib-weight-bold);
+	box-shadow: inset var(--sib-space-1) 0 0 -1px var(--sib-primary);
+}
+
+.switcher-item-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.switcher select:focus-visible + .switcher-face {
-	outline: var(--sib-focus-width) solid var(--sib-link);
-	outline-offset: var(--sib-focus-offset);
+.switcher-item .status {
+	font-weight: var(--sib-weight-normal);
+	color: var(--sib-muted);
+	font-size: var(--sib-text-xs);
+}
+
+.switcher-rule {
+	height: 1px;
+	margin: var(--sib-space-1) 0;
+	background: var(--sib-border);
 }
 
 .menu-group {
@@ -276,13 +352,6 @@ input.mono {
 	cursor: not-allowed;
 }
 
-.menu-entry .new-tab {
-	margin-left: auto;
-	color: var(--sib-muted);
-	font-size: var(--sib-text-xs);
-	font-weight: var(--sib-weight-normal);
-}
-
 .menu-why {
 	margin: 0;
 	padding: 0 var(--sib-space-2);
@@ -292,19 +361,105 @@ input.mono {
 
 .sidebar-account {
 	display: flex;
+	flex: none;
 	flex-direction: column;
 	align-items: flex-start;
 	gap: var(--sib-space-2);
-	margin-top: auto;
-	padding-top: var(--sib-space-4);
+	padding-top: var(--sib-space-3);
 	border-top: 1px solid var(--sib-border);
 	font-size: var(--sib-text-sm);
 }
 
 .sidebar-account .email {
+	max-width: 100%;
 	color: var(--sib-muted);
 	font-size: var(--sib-text-xs);
 	overflow-wrap: anywhere;
+}
+
+.sidebar-account-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sib-space-2);
+	width: 100%;
+}
+
+/* --- the platform's version ---------------------------------------------------- */
+
+.version,
+.version .mono {
+	font-size: var(--sib-text-xs);
+	color: var(--sib-muted);
+}
+
+.version-newer {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sib-space-2);
+	padding: 0;
+	background: none;
+	border: 0;
+	font-family: inherit;
+	cursor: pointer;
+}
+
+.version-newer i {
+	width: var(--sib-dot);
+	height: var(--sib-dot);
+	border-radius: var(--sib-radius-pill);
+	background: var(--sib-warning);
+}
+
+.version-newer span:last-child {
+	color: var(--sib-link);
+	text-decoration: underline;
+}
+
+.dialog .code-block {
+	margin-top: var(--sib-space-4);
+}
+
+/* --- placeholders while a project is read ------------------------------------ */
+
+.skeleton {
+	display: inline-block;
+	vertical-align: middle;
+	height: 1em;
+	border-radius: var(--sib-radius-sm);
+	background: var(--sib-raised);
+	animation: skeleton-breath 1.6s ease-in-out infinite;
+}
+
+.skeleton-status {
+	width: 5rem;
+	height: var(--sib-text-sm);
+}
+
+.skeleton-card {
+	display: block;
+	height: calc(4 * var(--sib-space-12));
+	border-radius: var(--sib-radius);
+}
+
+.skeleton-frame {
+	display: block;
+	flex: 1;
+	border-radius: 0;
+}
+
+@keyframes skeleton-breath {
+	50% {
+		opacity: 0.55;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.skeleton,
+	.switcher-menu {
+		animation: none;
+	}
 }
 
 /* --- page header -------------------------------------------------------------- */
@@ -358,25 +513,64 @@ input.mono {
 	gap: var(--sib-space-3);
 }
 
-/* --- the overview's header, with the ridge ------------------------------------ */
+/* --- a project's page: one header, then the body ------------------------------ */
 
-.ridge-header {
+.shell[data-sidebar='true'] .shell-main {
+	padding: 0;
+}
+
+.project-header {
 	position: relative;
 	overflow: hidden;
-	min-height: 10.5rem;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: flex-end;
-	justify-content: space-between;
-	gap: var(--sib-space-4);
-	/* The ridge runs from edge to edge of the page; its text starts where the
-	   cards under it do. */
-	margin: calc(-1 * var(--sib-space-8)) calc(-1 * var(--sib-space-6)) var(--sib-space-6);
-	padding-block: var(--sib-space-8) var(--sib-space-6);
-	padding-inline: max(var(--sib-space-6), calc((100% - 67.5rem) / 2 + var(--sib-space-6)));
+	gap: var(--sib-space-3) var(--sib-space-6);
+	min-height: calc(2 * var(--sib-space-10));
+	padding: var(--sib-space-4) var(--sib-space-6);
 	border-bottom: 1px solid var(--sib-border);
 }
 
+.project-header-heading {
+	position: relative;
+	display: flex;
+	flex: 1 1 auto;
+	flex-wrap: wrap;
+	align-items: last baseline;
+	gap: var(--sib-space-1) var(--sib-space-4);
+	min-width: 0;
+}
+
+.project-header h1 {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	margin: 0;
+	font-size: var(--sib-text-xl);
+}
+
+.project-header-project {
+	font-size: var(--sib-text-sm);
+	font-weight: var(--sib-weight-normal);
+	color: var(--sib-muted);
+	overflow-wrap: anywhere;
+}
+
+.project-header-project.skeleton {
+	width: 7rem;
+	height: var(--sib-text-sm);
+	margin: calc(var(--sib-space-1) / 2) 0;
+}
+
+.project-header-actions {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sib-space-2);
+}
+
+/* The overview's header carries the Sibillini ridge behind it, decorative, so it
+   never carries a word's contrast. */
 .ridge {
 	position: absolute;
 	inset: 0;
@@ -384,9 +578,6 @@ input.mono {
 	height: 100%;
 }
 
-/* The two ridges are the mockups' paths, each a step away from the page in the
-   direction the border already goes: darker than the page in the light scheme
-   and lighter in the dark one, so both read. */
 .ridge-back {
 	fill: color-mix(in oklab, var(--sib-border) 45%, var(--sib-bg));
 }
@@ -395,25 +586,17 @@ input.mono {
 	fill: color-mix(in oklab, var(--sib-border) 80%, var(--sib-bg));
 }
 
-.ridge-text {
-	position: relative;
+.project-body {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sib-space-2);
-	min-width: 0;
+	gap: var(--sib-space-6);
+	max-width: calc(67.5rem + 2 * var(--sib-space-6));
+	padding: var(--sib-space-6);
 }
 
-.ridge-facts {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--sib-space-2) var(--sib-space-4);
-	margin: 0;
-	font-size: var(--sib-text-sm);
-}
-
-.ridge-header .button {
-	position: relative;
+.project-body > .notice,
+.project-body > .button {
+	align-self: flex-start;
 }
 
 /* --- button ------------------------------------------------------------------- */
@@ -970,21 +1153,39 @@ dialog.dialog::backdrop {
 		cursor: pointer;
 	}
 
-	.sidebar[data-open='false'] .sidebar-body {
+	.sidebar {
+		position: static;
+		height: auto;
+	}
+
+	.sidebar-account-row a {
+		display: inline-flex;
+		align-items: center;
+	}
+
+	.sidebar[data-open='false'] .sidebar-body,
+	.sidebar[data-open='false'] .sidebar-account {
 		display: none;
 	}
 
 	.menu-entry,
 	.switcher-face,
+	.switcher-item,
+	.version-newer,
+	.sidebar-account-row a,
 	.button,
 	.field input,
 	.field select {
 		min-height: var(--sib-space-12);
 	}
 
-	.ridge-header {
-		margin: calc(-1 * var(--sib-space-4)) calc(-1 * var(--sib-space-4)) var(--sib-space-4);
-		padding: var(--sib-space-6) var(--sib-space-4);
+	.project-header {
+		padding: var(--sib-space-3) var(--sib-space-4);
+	}
+
+	.project-body {
+		padding: var(--sib-space-4);
+		gap: var(--sib-space-4);
 	}
 
 	.facts {
@@ -1036,33 +1237,6 @@ dialog.dialog::backdrop {
 	min-height: 0;
 }
 
-.section-header {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--sib-space-2) var(--sib-space-6);
-	padding: var(--sib-space-3) var(--sib-space-6);
-	border-bottom: 1px solid var(--sib-border);
-}
-
-.section-title {
-	display: flex;
-	flex: 1;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: var(--sib-space-1) var(--sib-space-3);
-	min-width: 0;
-}
-
-.section-title h1 {
-	margin: 0;
-	font-size: var(--sib-text-lg);
-}
-
-.section-title .muted {
-	margin: 0;
-}
-
 /* The tabs of a section: a row of links, the current one marked by its weight
    too, never by its color alone. */
 .section-tabs {
@@ -1099,11 +1273,19 @@ dialog.dialog::backdrop {
 	gap: var(--sib-space-2);
 }
 
+.section-body {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
 /* What a section says instead of its frame. */
-.section-page > .notice,
-.section-page > p,
-.section-page > .button,
-.section-page > .section-actions {
+.section-body > .notice,
+.section-body > p,
+.section-body > .button,
+.section-body > .section-actions {
 	align-self: flex-start;
 	margin: var(--sib-space-4) var(--sib-space-6) 0;
 }
@@ -1142,16 +1324,7 @@ dialog.dialog::backdrop {
 }
 
 @media (max-width: 48rem) {
-	.section-header {
-		padding: var(--sib-space-2) var(--sib-space-4);
-	}
-
-	.section-title {
-		flex-direction: column;
-		gap: 0;
-	}
-
-	.section-tabs {
+	.project-header .section-tabs {
 		order: 1;
 		width: 100%;
 	}
@@ -1274,25 +1447,161 @@ dialog.dialog::backdrop {
 .mail-form {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sib-space-2);
+	gap: var(--sib-space-4);
 }
 
-.mail-form > .button {
-	align-self: flex-start;
+.field-row {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+	gap: 0 var(--sib-space-4);
 }
 
+.field-row .field {
+	margin-bottom: 0;
+}
+
+.unsaved-dot {
+	display: inline-block;
+	width: var(--sib-dot);
+	height: var(--sib-dot);
+	margin-left: var(--sib-space-2);
+	border-radius: var(--sib-radius-pill);
+	background: var(--sib-warning);
+}
+
+/* The editor and its preview side by side, one above the other on a phone. */
 .mail-kind {
-	margin: 0;
-	padding: var(--sib-space-3) var(--sib-space-4);
-	border: 1px solid var(--sib-border);
-	border-radius: var(--sib-radius);
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+	gap: var(--sib-space-5);
+}
+
+.mail-editor {
+	display: flex;
+	flex-direction: column;
 	min-width: 0;
 }
 
-.mail-kind legend {
-	padding: 0 var(--sib-space-1);
+.mail-editor textarea {
+	min-height: calc(6 * var(--sib-space-12));
+}
+
+.mail-preview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-2);
+	min-width: 0;
+	margin: 0;
+}
+
+.mail-preview figcaption {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sib-space-1);
 	font-size: var(--sib-text-sm);
+}
+
+.mail-preview-subject {
 	font-weight: var(--sib-weight-bold);
+	overflow-wrap: anywhere;
+}
+
+.mail-preview-frame,
+.mail-preview-default {
+	flex: 1;
+	width: 100%;
+	min-height: calc(6 * var(--sib-space-12));
+	margin: 0;
+	border: 1px solid var(--sib-border);
+	border-radius: var(--sib-radius-sm);
+}
+
+.mail-preview-default {
+	display: grid;
+	place-items: center;
+	background: var(--sib-raised);
+}
+
+/* --- a list of things, each a row of facts ----------------------------------- */
+
+.item-list {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.item-list > li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sib-space-2) var(--sib-space-4);
+	padding: var(--sib-space-3) 0;
+	border-top: 1px solid var(--sib-border);
+	min-width: 0;
+}
+
+.item-list > li:first-child {
+	border-top: 0;
+	padding-top: 0;
+}
+
+.item-name {
+	flex: 1 1 12rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.item-facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sib-space-1) var(--sib-space-4);
+	font-size: var(--sib-text-sm);
+}
+
+.domain-list > li {
+	flex-direction: column;
+	align-items: stretch;
+}
+
+.item-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sib-space-2) var(--sib-space-4);
+}
+
+.item-reason {
+	margin: 0;
+}
+
+/* The record to set: its type, the target to copy, and the copy. */
+.dns-record {
+	display: flex;
+	align-items: center;
+	gap: var(--sib-space-3);
+	min-width: 0;
+	padding: var(--sib-space-2) var(--sib-space-2) var(--sib-space-2) var(--sib-space-3);
+	background: var(--sib-raised);
+	border-radius: var(--sib-radius-sm);
+}
+
+.dns-type {
+	flex: none;
+	font-size: var(--sib-text-xs);
+	font-weight: var(--sib-weight-bold);
+	color: var(--sib-muted);
+}
+
+.dns-value {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.retired-toggle {
+	align-self: flex-start;
 }
 
 .field textarea.mono {

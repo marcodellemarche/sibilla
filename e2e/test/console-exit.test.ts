@@ -212,7 +212,7 @@ async function newProjectDeletedWhileItComesUp(): Promise<void> {
 			['General', `Delete ${name}`],
 			'the settings of a project that comes up are not General and the delete',
 		)
-		assert.match((await page.textContent('.page-column')) ?? '', /once the project is healthy: it is\s*coming up/, 'the page does not say why the rest is not there')
+		assert.match((await page.textContent('.project-body')) ?? '', /once the project is healthy: it is\s*coming up/, 'the page does not say why the rest is not there')
 		await page.click(`button:has-text("Delete ${name}")`)
 		await page.fill('dialog[open] #confirm-name', name)
 		await page.click('dialog[open] button[type="submit"]')
@@ -373,14 +373,15 @@ test('a secret key revealed and an address typed for one project are not on the 
 	const settingsOf = (ref: string): string => `/projects/${ref}/settings`
 	const ownKey = '.key-row:has(h3:text-is("Secret")) p.mono'
 
-	// Both pages are opened through the router, so going back two pages keeps the
+	// Both pages are opened through the router, so going back a page keeps the
 	// same document and finds the other project in the cache.
 	await visit(page, `${platform.consolePublicUrl}${settingsOf(other.projectRef)}`)
 	await page.waitForSelector('#site-url', { timeout: 60_000 })
 	const otherSite = await page.inputValue('#site-url')
-	await page.selectOption('#project-switcher', projectRef)
-	await page.waitForURL(new RegExp(`/projects/${projectRef}$`), { timeout: 60_000 })
-	await page.click('a.menu-entry:has-text("Settings")')
+	// The switcher keeps the page: the settings of one project lead to the settings of the other.
+	await page.click('.switcher-face')
+	await page.click(`[role="menuitemradio"]:has-text("${projectName}")`)
+	await page.waitForURL(new RegExp(`${settingsOf(projectRef)}$`), { timeout: 60_000 })
 	await page.waitForSelector('#site-url', { timeout: 60_000 })
 
 	await page.click('button:has-text("Reveal")')
@@ -388,7 +389,7 @@ test('a secret key revealed and an address typed for one project are not on the 
 	const revealed = (await page.textContent(ownKey)) ?? ''
 	await page.fill('#site-url', 'https://typed-for-the-first.example.test')
 
-	await page.evaluate(() => window.history.go(-2))
+	await page.evaluate(() => window.history.go(-1))
 	await page.waitForSelector('dialog[open]:has-text("Leave without saving?")', { timeout: 30_000 })
 	await page.click('dialog[open] button:has-text("Leave")')
 	await page.waitForURL(new RegExp(`${settingsOf(other.projectRef)}$`), { timeout: 60_000 })

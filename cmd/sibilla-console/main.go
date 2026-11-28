@@ -75,6 +75,8 @@ func main() {
 		log.Fatalf("build the pages: %v", err)
 	}
 
+	srv.releases = newReleases(releaseURL)
+
 	server := &http.Server{
 		Addr:              c.ListenAddr,
 		Handler:           srv.routes(),
@@ -83,6 +85,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go srv.releases.watch(ctx, version)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

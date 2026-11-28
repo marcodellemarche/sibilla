@@ -43,6 +43,7 @@ func TestAllowList(t *testing.T) {
 			{http.MethodGet, "/api/v1/projects/" + ref + "/secrets", nil},
 			{http.MethodPost, "/api/v1/projects/" + ref + "/secrets", []map[string]string{{"name": "A_NAME", "value": "a value"}}},
 			{http.MethodDelete, "/api/v1/projects/" + ref + "/secrets", []string{"A_NAME"}},
+			{http.MethodGet, "/api/v1/projects/" + ref + "/functions", nil},
 		} {
 			rec := b.json(call.method, call.path, call.body)
 			if rec.Code < 200 || rec.Code >= 300 {
@@ -65,6 +66,8 @@ func TestAllowList(t *testing.T) {
 			"/api/v1/organizations/personal",
 			"/api/v1/projects/" + ref + "/config/auth/signing-keys",
 			"/api/v1/projects/" + ref + "/database/query",
+			"/api/v1/projects/" + ref + "/functions/hello",
+			"/api/v1/projects/" + ref + "/functions/hello/body",
 			"/api/platform/projects/" + ref + "/studio-ticket",
 			"/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000",
 			"/api/platform/access-tokens/not-a-uuid",
@@ -92,6 +95,8 @@ func TestAllowList(t *testing.T) {
 			{http.MethodPost, "/api/v1/projects/" + ref + "/api-keys"},
 			{http.MethodDelete, "/api/v1/projects/" + ref + "/config/auth"},
 			{http.MethodPut, "/api/v1/projects/" + ref + "/secrets"},
+			{http.MethodPost, "/api/v1/projects/" + ref + "/functions"},
+			{http.MethodPut, "/api/v1/projects/" + ref + "/functions"},
 			{http.MethodDelete, "/api/platform/projects/" + ref + "/site"},
 			{http.MethodGet, "/api/platform/projects/" + ref + "/site/rollback"},
 			{http.MethodDelete, "/api/platform/projects/" + ref + "/site/domains"},
@@ -491,7 +496,7 @@ func TestHeaders(t *testing.T) {
 			policy := header.Get("Content-Security-Policy")
 			for _, directive := range []string{
 				"default-src 'self'",
-				"frame-src https://*.studio.sibilla.localhost:18443",
+				"frame-src 'self' https://*.studio.sibilla.localhost:18443",
 				"frame-ancestors 'none'",
 				"base-uri 'none'",
 				"form-action 'self'",
@@ -609,7 +614,7 @@ func TestConsoleURLDecidesThePolicy(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	policy := rec.Header().Get("Content-Security-Policy")
-	if !strings.Contains(policy, "frame-src https://*.studio.sibilla.example.com;") {
+	if !strings.Contains(policy, "frame-src 'self' https://*.studio.sibilla.example.com;") {
 		t.Fatalf("a platform without a port gets the policy %q", policy)
 	}
 }

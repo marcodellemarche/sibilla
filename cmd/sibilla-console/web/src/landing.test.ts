@@ -11,7 +11,7 @@ test('a page of the application is where the person was going', () => {
 	assert.equal(landingPath(`/projects/${ref}`), `/projects/${ref}`)
 	assert.equal(landingPath(`/projects/${ref}/site`), `/projects/${ref}/site`)
 	assert.equal(landingPath(`/projects/${ref}/settings`), `/projects/${ref}/settings`)
-	for (const page of ['database', 'database/sql', 'database/policies', 'authentication', 'storage', 'functions', 'realtime']) {
+	for (const page of ['database', 'database/sql', 'database/policies', 'authentication', 'mail', 'storage', 'functions', 'realtime']) {
 		assert.equal(landingPath(`/projects/${ref}/${page}`), `/projects/${ref}/${page}`)
 	}
 })

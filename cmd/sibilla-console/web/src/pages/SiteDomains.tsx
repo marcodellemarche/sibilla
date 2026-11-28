@@ -5,7 +5,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { addSiteDomain, ApiError, removeSiteDomain, siteDomains, type Domain } from '../api.ts'
-import { dnsRecord, domainLimit, hostProblem, normalHost, signInAddress, stateLine } from '../domains.ts'
+import { domainLimit, hostProblem, normalHost, reasonOf } from '../domains.ts'
 import { CopyButton, Dialog, Notice, Status } from '../components/ui.tsx'
 
 export function SiteDomains({ ref }: { ref: string }): ReactNode {
@@ -41,9 +41,6 @@ export function SiteDomains({ ref }: { ref: string }): ReactNode {
 					</button>
 				)}
 			</div>
-			<p className="muted">
-				The site answers on a domain of yours too, with its own certificate, once a DNS record points the domain here.
-			</p>
 			{done !== null && <Notice kind="success">{done}</Notice>}
 			{domains.isError && (
 				<Notice kind="danger">
@@ -54,29 +51,19 @@ export function SiteDomains({ ref }: { ref: string }): ReactNode {
 				</Notice>
 			)}
 			{domains.data !== undefined && list.length === 0 && (
-				<div className="empty">
-					<p>No domain yet.</p>
-					<p className="muted">A domain added here shows the DNS record to set for it.</p>
-				</div>
+				<p className="muted">No domain yet.</p>
 			)}
 			{list.length > 0 && (
-				<div className="table-scroll">
-					<table>
-						<thead>
-							<tr>
-								<th scope="col">Domain</th>
-								<th scope="col">State</th>
-								<th scope="col">DNS record</th>
-								<th scope="col">Action</th>
-							</tr>
-						</thead>
-						<tbody>
-							{list.map((domain) => (
-								<DomainRow key={domain.host} ref={ref} domain={domain} onRemove={() => setRemoving(domain)} />
-							))}
-						</tbody>
-					</table>
-				</div>
+				<ul className="item-list domain-list">
+					{list.map((domain) => (
+						<DomainRow key={domain.host} domain={domain} onRemove={() => setRemoving(domain)} />
+					))}
+				</ul>
+			)}
+			{list.some((domain) => domain.state === 'ready') && (
+				<p className="muted">
+					To sign in from a domain, add it to the <Link to={`/projects/${ref}/settings`}>sign-in addresses</Link>.
+				</p>
 			)}
 			{list.length >= domainLimit && <p className="muted">A project has at most {domainLimit} domains.</p>}
 			{adding && (
@@ -104,40 +91,31 @@ export function SiteDomains({ ref }: { ref: string }): ReactNode {
 	)
 }
 
-function DomainRow({ ref, domain, onRemove }: { ref: string; domain: Domain; onRemove: () => void }): ReactNode {
-	const line = stateLine(domain)
+function DomainRow({ domain, onRemove }: { domain: Domain; onRemove: () => void }): ReactNode {
 	return (
-		<tr>
-			<td className="mono">
-				{domain.state === 'ready' ? (
-					<a href={domain.url} target="_blank" rel="noreferrer">
-						{domain.host}
-					</a>
-				) : (
-					domain.host
-				)}
-			</td>
-			<td className="when">
+		<li>
+			<div className="item-head">
+				<span className="mono item-name">
+					{domain.state === 'ready' ? (
+						<a href={domain.url} target="_blank" rel="noreferrer">
+							{domain.host}
+						</a>
+					) : (
+						domain.host
+					)}
+				</span>
 				<Status status={domain.state} />
-				{line !== null && <div className="muted">{line}</div>}
-				{domain.state === 'ready' && (
-					<div className="muted">
-						To sign in from it, add <span className="mono">{signInAddress(domain)}</span> to the sign-in addresses in{' '}
-						<Link to={`/projects/${ref}/settings`}>Settings</Link>.
-					</div>
-				)}
-			</td>
-			<td className="when">
-				<span className="mono">{dnsRecord(domain)}</span>
-				<div className="muted">For the apex of a zone, an A record to the address of {domain.dns.value}.</div>
-				<CopyButton value={domain.dns.value} label="Copy target" />
-			</td>
-			<td>
 				<button type="button" className="button button-secondary" onClick={onRemove}>
-					Remove
+					Remove<span className="visually-hidden"> {domain.host}</span>
 				</button>
-			</td>
-		</tr>
+			</div>
+			{reasonOf(domain) !== null && <p className="item-reason muted">{reasonOf(domain)}</p>}
+			<div className="dns-record">
+				<span className="dns-type">{domain.dns.type}</span>
+				<span className="mono dns-value">{domain.dns.value}</span>
+				<CopyButton value={domain.dns.value} label="Copy" />
+			</div>
+		</li>
 	)
 }
 
@@ -193,9 +171,6 @@ function AddDomainDialog({
 						onChange={(event) => setHost(event.target.value)}
 					/>
 				</div>
-				<p className="muted">
-					One host of a domain you control. Its certificate is asked for once the name resolves here.
-				</p>
 				<div className="dialog-actions">
 					<button type="button" className="button button-secondary" onClick={onClose}>
 						Cancel

@@ -12,7 +12,7 @@ import {
 	type CreatedToken,
 } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
-import { expiries, tokenState } from '../tokens.ts'
+import { expiries, retired, tokenState } from '../tokens.ts'
 import { useTitle } from '../useTitle.ts'
 import { Shell } from '../components/Shell.tsx'
 import { CopyButton, Dialog, Notice, PageHeader } from '../components/ui.tsx'
@@ -24,7 +24,11 @@ export function AccessTokensPage(): ReactNode {
 	const [created, setCreated] = useState<CreatedToken | null>(null)
 	const [creating, setCreating] = useState(false)
 	const [revoking, setRevoking] = useState<AccessToken | null>(null)
+	const [showRetired, setShowRetired] = useState(false)
 	useTitle('Access tokens')
+	const all = listed.data ?? []
+	const hidden = retired(all, new Date())
+	const shownTokens = showRetired ? all : all.filter((token) => !hidden.includes(token))
 
 	return (
 		<Shell>
@@ -46,13 +50,12 @@ export function AccessTokensPage(): ReactNode {
 						</button>
 					</Notice>
 				)}
-				{listed.data !== undefined && listed.data.length === 0 && (
+				{listed.data !== undefined && shownTokens.length === 0 && (
 					<div className="empty">
-						<p>You have no access tokens.</p>
-						<p className="muted">A token signs the CLI in on a machine: create one for each machine.</p>
+						<p>No access tokens.</p>
 					</div>
 				)}
-				{listed.data !== undefined && listed.data.length > 0 && (
+				{shownTokens.length > 0 && (
 					<div className="table-scroll">
 						<table>
 							<thead>
@@ -66,18 +69,22 @@ export function AccessTokensPage(): ReactNode {
 								</tr>
 							</thead>
 							<tbody>
-								{listed.data.map((token) => (
-									<TokenRow
-										key={token.id}
-										token={token}
-										onRevoke={() => {
-											setRevoking(token)
-										}}
-									/>
+								{shownTokens.map((token) => (
+									<TokenRow key={token.id} token={token} onRevoke={() => setRevoking(token)} />
 								))}
 							</tbody>
 						</table>
 					</div>
+				)}
+				{hidden.length > 0 && (
+					<button
+						type="button"
+						className="button button-plain retired-toggle"
+						aria-pressed={showRetired}
+						onClick={() => setShowRetired((was) => !was)}
+					>
+						{showRetired ? 'Hide revoked and expired' : `Show revoked and expired (${hidden.length})`}
+					</button>
 				)}
 			</div>
 			{creating && (

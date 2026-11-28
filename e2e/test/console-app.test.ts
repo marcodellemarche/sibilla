@@ -17,6 +17,7 @@ import { target } from '../src/target.ts'
 // without the DOM library, and adding it would change every other file's fetch.
 declare const document: any
 declare const window: any
+declare const MutationObserver: any
 
 const platform = target()
 // A browser follows the addresses the platform prints, which on a server carry
@@ -37,6 +38,7 @@ const projectName = `app-${Date.now()}`
 const backendEntries: { label: string; page: string }[] = [
 	{ label: 'Database', page: 'database' },
 	{ label: 'Authentication', page: 'authentication' },
+	{ label: 'Mail', page: 'mail' },
 	{ label: 'Storage', page: 'storage' },
 	{ label: 'Functions', page: 'functions' },
 	{ label: 'Realtime', page: 'realtime' },
@@ -146,10 +148,10 @@ async function aHealthyProject(): Promise<string> {
 	return healthy.ref
 }
 
-// settled waits until a page has read what it shows: the overview says it is
-// reading until the project arrives, and a shot of that is a shot of nothing.
+// settled waits until a page has read what it shows: a page holds blanks in
+// place of what it is still reading, and a shot of that is a shot of nothing.
 async function settled(one: Page): Promise<void> {
-	await one.waitForFunction(() => !(document.body?.innerText ?? '').includes('Reading the project'), undefined, { timeout: 30_000 })
+	await one.waitForFunction(() => document.querySelector('.skeleton') === null, undefined, { timeout: 30_000 })
 	await one.waitForTimeout(250)
 }
 
@@ -289,15 +291,15 @@ test('every backend entry of the menu opens its own page of the console', async 
 		// read right then can still be the last page's.
 		await page
 			.waitForFunction(
-				(label) => document.querySelector('.section-header h1')?.textContent === label,
+				(label) => document.querySelector('.project-header-page')?.textContent === label,
 				entry.label,
 				{ timeout: 60_000 },
 			)
 			.catch(() => undefined)
 		assert.equal(
-			(await page.textContent('.section-header h1')) ?? '',
+			(await page.textContent('.project-header-page')) ?? '',
 			entry.label,
-			`the ${entry.label} entry landed on a page called ${await page.textContent('.section-header h1')}`,
+			`the ${entry.label} entry landed on a page called ${await page.textContent('.project-header-page')}`,
 		)
 		assert.equal(await sameDocument(page, 'the menu'), true, `the ${entry.label} entry was a full navigation`)
 	}
@@ -333,6 +335,68 @@ test('every page of the console is a route, so a link reaches it without a reloa
 	await page.waitForSelector('h2:has-text("Deploys")', { timeout: 30_000 })
 	await page.goBack()
 	await page.waitForSelector(`h1:has-text("${projectName}")`)
+})
+
+test('the switcher is a menu of ours, driven by the keyboard, and switching never shows a ref as the title', async () => {
+	const other = await aHealthyProject()
+	const answer = await fetch(`${platform.apiUrl}/v1/projects/${other}`, {
+		headers: { Authorization: `Bearer ${platform.platformToken()}` },
+		signal: AbortSignal.timeout(30000),
+	})
+	const otherName = ((await answer.json()) as { name: string }).name
+	await page.click('.menu-entry:has-text("Settings")')
+	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 30_000 })
+	assert.equal(await page.locator('.sidebar select').count(), 0, 'the switcher is still the browser’s select')
+	const before = await page.locator('.project-header').boundingBox()
+
+	// Everything the header and the switcher say from here on, at every change.
+	await page.evaluate(() => {
+		window.__said = []
+		const note = (): void => {
+			window.__said.push(document.querySelector('h1')?.textContent ?? '', document.querySelector('.switcher-name')?.textContent ?? '')
+		}
+		window.__watch = new MutationObserver(note)
+		window.__watch.observe(document.body, { subtree: true, childList: true, characterData: true })
+	})
+
+	// The keyboard alone: open with the down arrow on the current project, walk
+	// to the other one, take it with Enter.
+	await page.focus('.switcher-face')
+	await page.keyboard.press('ArrowDown')
+	await page.waitForSelector('[role="menu"][aria-label="Projects"]')
+	assert.equal(await page.getAttribute('.switcher-face', 'aria-expanded'), 'true')
+	assert.equal(
+		await page.evaluate(() => document.activeElement?.getAttribute('aria-checked') ?? ''),
+		'true',
+		'the menu opened without the focus on the current project',
+	)
+	await page.keyboard.press('Escape')
+	await page.waitForSelector('[role="menu"]', { state: 'detached' })
+	assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('switcher-face') ?? false), true, 'Escape did not give the focus back')
+	await page.keyboard.press('ArrowDown')
+	for (let step = 0; step < 50; step++) {
+		const focused = await page.evaluate(() => document.activeElement?.textContent ?? '')
+		if (focused.includes(otherName)) break
+		await page.keyboard.press('ArrowDown')
+	}
+	await page.keyboard.press('Enter')
+	await page.waitForURL(new RegExp(`/projects/${other}/settings$`), { timeout: 30_000 })
+	await page.waitForSelector(`h1:has-text("${otherName}")`, { timeout: 30_000 })
+	await page.waitForTimeout(1000)
+
+	const said = (await page.evaluate(() => {
+		window.__watch.disconnect()
+		return window.__said
+	})) as string[]
+	const refShown = said.filter((text) => /[a-z0-9]{20}/.test(text) && !text.includes(otherName) && !text.includes(projectName))
+	assert.deepEqual(refShown, [], 'a ref was the title or the switcher while switching')
+	assert.equal(said.some((text) => /Reading the project/.test(text)), false, 'the page said it was reading instead of keeping its frame')
+	const after = await page.locator('.project-header').boundingBox()
+	assert.ok(before !== null && after !== null)
+	assert.ok(Math.abs(before.y - after.y) < 1 && Math.abs(before.x - after.x) < 1, `the header moved from ${JSON.stringify(before)} to ${JSON.stringify(after)}`)
+
+	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
+	await page.waitForSelector(`h1:has-text("${projectName}")`, { timeout: 30_000 })
 })
 
 test('the delete dialog keeps the focus it was given while the page polls', async () => {
@@ -381,9 +445,11 @@ test('deleting asks for the name, and a wrong one does nothing', async () => {
 	await page.waitForSelector('h1:has-text("No such project")', { timeout: 30_000 })
 	const other = await aHealthyProject()
 	await page.goto(`${platform.consolePublicUrl}/projects/${other}`)
-	await page.waitForSelector('#project-switcher', { timeout: 30_000 })
-	const offered = await page.$$eval('#project-switcher option', (all: any[]) => all.map((each) => each.getAttribute('value')))
-	assert.equal(offered.includes(projectRef), false, `the switcher offers the deleted project, which the API answers ${going}`)
+	await page.click('.switcher-face', { timeout: 30_000 })
+	await page.waitForSelector('[role="menu"][aria-label="Projects"]')
+	const offered = await page.$$eval('[role="menuitemradio"]', (all: any[]) => all.map((each) => each.textContent ?? ''))
+	assert.equal(offered.some((text: string) => text.includes(projectName)), false, `the switcher offers the deleted project, which the API answers ${going}`)
+	await page.keyboard.press('Escape')
 	if (going !== 'GOING_DOWN') console.log(`# the API answered the deleted project ${going}, not GOING_DOWN: the check ran after it was gone`)
 })
 
@@ -443,9 +509,8 @@ test('a sign-in lands on the access tokens page when that is where the person wa
 test('a poll that fails keeps the page and says the refresh did not happen', async () => {
 	const one = await aHealthyProject()
 	await page.goto(`${platform.consolePublicUrl}/projects/${one}`)
-	// The overview names the ref while it reads the project, so the name it is
-	// given is the one once it is no longer the ref.
-	await page.waitForFunction((ref: string) => (document.querySelector('h1')?.textContent ?? '') !== ref, one, { timeout: 30_000 })
+	// The header holds a blank until it knows the project's name.
+	await page.waitForSelector('h1 .project-header-project:not(.skeleton)', { timeout: 30_000 })
 	const name = (await page.textContent('h1')) ?? ''
 
 	// The next polls of this project fail: the page keeps what it read and says
@@ -510,7 +575,7 @@ test('at 390 px no page scrolls sideways and the menu opens and closes', async (
 	await signIn(page, email, password)
 
 	const one = await aHealthyProject()
-	for (const path of ['/projects', `/projects/${one}`, `/projects/${one}/site`, '/access-tokens']) {
+	for (const path of ['/projects', `/projects/${one}`, `/projects/${one}/site`, `/projects/${one}/settings`, `/projects/${one}/mail`, `/projects/${one}/functions`, '/access-tokens']) {
 		await page.goto(`${platform.consolePublicUrl}${path}`)
 		await page.waitForSelector('h1')
 		await noSidewaysScroll(page, `${path} at 390 px`)
@@ -542,6 +607,9 @@ test('every page is shot at both widths and both schemes, and no page is wider t
 		{ path: '/projects', file: 'projects', title: 'Projects · Sibilla' },
 		{ path: `/projects/${sample}`, file: 'overview', title: null },
 		{ path: `/projects/${sample}/site`, file: 'site', title: null },
+		{ path: `/projects/${sample}/settings`, file: 'settings', title: null },
+		{ path: `/projects/${sample}/mail`, file: 'mail', title: null },
+		{ path: `/projects/${sample}/functions`, file: 'functions', title: null },
 		{ path: '/access-tokens', file: 'access-tokens', title: null },
 		{ path: '/projects/aaaaaaaaaaaaaaaaaaaa', file: 'unknown-project', title: 'No such project · Sibilla' },
 		{ path: '/nowhere', file: 'not-found', title: 'Not found · Sibilla' },
