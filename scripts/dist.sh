@@ -73,6 +73,7 @@ build_image() {
 	shift 2
 	note "building $tag"
 	image_build_args "$arch"
+	# shellcheck disable=SC2154 # image_build_args sets the array
 	docker build -q -f "$dockerfile" "${image_build_args[@]}" \
 		"$@" -t "$tag" "$here" >/dev/null || die "cannot build $tag"
 }
