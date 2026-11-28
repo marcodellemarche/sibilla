@@ -129,7 +129,7 @@ build_pgbackrest_image() {
 
 # --- S3: Garage behind an nginx that logs every request -------------------------
 # Endpoint, bucket and keys come from SIBILLA_BACKUP_S3_* so the same scripts
-# run against the S3 provider; without them a local Garage is started.
+# run against a real S3-compatible store; without them a local Garage is started.
 
 s3_region="garage"
 s3_bucket="${SIBILLA_BACKUP_S3_BUCKET:-sibilla-backup}"

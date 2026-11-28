@@ -21,7 +21,7 @@ Which run each number comes from, since they are not all from the same one:
 - A, the backups, the writes and the failure cases: a short run at 19:00 CET (`IDLE=30 AWAY=30 ROUNDS=1`, `approach-walg.log`), with the same seed and code as B. That run added the delta after ten rows and a `vacuum analyze` after the seed (see below), which changes A's small numbers: one updated row was 152 KB before the vacuum and 17 KB after.
 - A, the idle hour, the 15 minute S3 outage, the 10 data loss rounds, the idle CPU, the restore to a second and the retention (all of which depend on how much WAL an idle hour left): the earlier full run with the settings above. The same script printed them, but its logs were overwritten by a later short rerun, so they are not in `.cache` any more. Rerunning `run.sh walg` with those settings would bring them back.
 
-S3 is a local Garage (`dxflrs/garage:v2.6.0`) behind an nginx that logs every request with its bytes both ways: every "requests", "up" and "down" number comes from that log. With `SIBILLA_BACKUP_S3_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY` (and optionally `_BUCKET`, `_REGION`) the same scripts run against the S3 provider, without the counts.
+S3 is a local Garage (`dxflrs/garage:v2.6.0`) behind an nginx that logs every request with its bytes both ways: every "requests", "up" and "down" number comes from that log. With `SIBILLA_BACKUP_S3_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY` (and optionally `_BUCKET`, `_REGION`) the same scripts run against a real S3-compatible store, without the counts.
 
 The database is the stock `supabase/postgres:17.6.1.136`, started the way the operator starts it, plus only what the pod overlay can add: `-c` arguments, our own `hba_file`, and volumes (data, `/etc/postgresql-custom`, a spool). The app has 20 000 users with password hashes, 90 000 notes with a btree and a GIN index, a role with a password, a pg_cron job every minute and a Vault secret: 89 MB by `pg_database_size`. After loading it we run `vacuum analyze`, as autovacuum would on a running app: without it the first backup after the load also carries every heap page rewritten for hint bits, and the "ten rows" incremental of B was 6.5 MB instead of 1 MB.
 
@@ -144,7 +144,7 @@ Read, not measured: that WAL-G supports OpenPGP public-key encryption, what `WAL
 
 ## What we would not trust yet
 
-- Request and byte counts on the S3 provider: these are from a local Garage. Latency there (0.3 to 1 s per request) costs B more than A, since B makes three requests per segment and many more per backup.
+- Request and byte counts on a real S3-compatible store: these are from a local Garage. Latency there (0.3 to 1 s per request) costs B more than A, since B makes three requests per segment and many more per backup.
 - A's idle, outage, data loss and retention numbers come from a run whose logs are gone (see the top); B's from one run.
 - Compressed segment sizes on an old cluster with recycled segments: our clusters were young.
 - The catch-up times after S3 returned: measured once each.

@@ -1,14 +1,14 @@
-# Product experiments: where should Notes live?
+# Product experiments: where should a real app live?
 
-Three ways to self-host the same app, Notes, tried by hand on local VMs. The point is to learn which one Marco would actually use for his apps, before deciding what Sibilla becomes. Each experiment ends with a filled scorecard; the scorecards decide, not opinions.
+Three ways to self-host the same real app, tried by hand on local VMs. The point is to learn which one Marco would actually use for his apps, before deciding what Sibilla becomes. Each experiment ends with a filled scorecard; the scorecards decide, not opinions.
 
 | | Frontend | Backend | Guide |
 |---|---|---|---|
 | A | Coolify | Coolify's Supabase template | `a-coolify.md` |
 | B | Coolify | Sibilla | `b-sibilla.md` |
-| C | Appwrite Sites | Appwrite (Notes ported on branch `exp/appwrite`) | `c-appwrite.md` |
+| C | Appwrite Sites | Appwrite (the app ported on branch `exp/appwrite`) | `c-appwrite.md` |
 
-Notes today runs on Vercel plus Supabase Cloud. It is a good test because it uses most of what a real app needs: a static PWA build with `VITE_*` variables, magic link sign-in, 21 migrations with row-level security and pgTAP tests, three Edge Functions, and push notifications through `pg_cron`, `pg_net` and Vault.
+The app today runs on Vercel plus Supabase Cloud. It is a good test because it uses most of what a real app needs: a static PWA build with `VITE_*` variables, magic link sign-in, 21 migrations with row-level security and pgTAP tests, three Edge Functions, and push notifications through `pg_cron`, `pg_net` and Vault.
 
 ## Rules
 
@@ -45,7 +45,7 @@ A step that cannot be done at all is a valid result: write why.
 | c | 32080 | 20080 | Appwrite install wizard |
 | c | 38025 | 8025 | Mailpit UI |
 
-Names under `.localhost` resolve to this machine with no DNS setup, so `http://notes.exp-a.localhost:28080` reaches VM a's proxy. A real server would add DNS records and Let's Encrypt; note on the card anything that only a local setup makes easy or hard.
+Names under `.localhost` resolve to this machine with no DNS setup, so `http://app.exp-a.localhost:28080` reaches VM a's proxy. A real server would add DNS records and Let's Encrypt; note on the card anything that only a local setup makes easy or hard.
 
 ## Scorecard
 

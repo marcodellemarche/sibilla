@@ -346,7 +346,7 @@ supabase --profile sibilla link \
             <td><a href="#console-project-list">Delete</a></td>
           </tr>
           <tr>
-            <td><a href="#console-project-list">notes</a></td>
+            <td><a href="#console-project-list">tasks</a></td>
             <td class="ref">pmvbcrkztlqshdawgxfe</td>
             <td><span class="status status-coming-up"><i></i>coming up</span></td>
             <td class="url"><a href="#console-project-list">https://pmvbcrkztlqshdawgxfe.sibilla.example</a></td>
@@ -385,7 +385,7 @@ supabase --profile sibilla link \
             <td><a href="#console-project-list">Delete</a></td>
           </tr>
           <tr>
-            <td><a href="#console-project-list">notes</a></td>
+            <td><a href="#console-project-list">tasks</a></td>
             <td class="ref">pmvbcrkztlqshdawgxfe</td>
             <td><span class="status status-coming-up"><i></i>coming up</span></td>
             <td class="url"><a href="#console-project-list">https://pmvbcrkztlqshdawgxfe.sibilla.example</a></td>
@@ -519,12 +519,12 @@ access token
   <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla projects
 <span class="t-bold">NAME   REF                   STATUS     URL</span>
 notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">healthy</span>    https://kxwqnbrmtzvphlgdacfe.sibilla.example
-notes  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://pmvbcrkztlqshdawgxfe.sibilla.example
+tasks  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://pmvbcrkztlqshdawgxfe.sibilla.example
 atlas  rtbqwnkzmvlsxhdaepfc  <span class="t-cyan">upgrading</span>  https://rtbqwnkzmvlsxhdaepfc.sibilla.example</pre>
   <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla projects
 <span class="t-bold">NAME   REF                   STATUS     URL</span>
 notes  kxwqnbrmtzvphlgdacfe  <span class="t-green">healthy</span>    https://kxwqnbrmtzvphlgdacfe.sibilla.example
-notes  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://pmvbcrkztlqshdawgxfe.sibilla.example
+tasks  pmvbcrkztlqshdawgxfe  <span class="t-cyan">coming up</span>  https://pmvbcrkztlqshdawgxfe.sibilla.example
 atlas  rtbqwnkzmvlsxhdaepfc  <span class="t-cyan">upgrading</span>  https://rtbqwnkzmvlsxhdaepfc.sibilla.example</pre>
 </div>
 
@@ -556,20 +556,20 @@ notes (deploy 4) is live at https://kxwqnbrmtzvphlgdacfe.site.sibilla.example</p
 <h3>An error</h3>
 <div class="grid2">
   <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla deploy .
-<span class="t-red">error:</span> the project notes (pmvbcrkztlqshdawgxfe) is not ready yet
+<span class="t-red">error:</span> the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet
        <span class="t-dim">run sibilla projects to watch it</span></pre>
   <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla deploy .
-<span class="t-red">error:</span> the project notes (pmvbcrkztlqshdawgxfe) is not ready yet
+<span class="t-red">error:</span> the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet
        <span class="t-dim">run sibilla projects to watch it</span></pre>
 </div>
 
 <h3>The same error under --json</h3>
 <div class="grid2">
   <pre class="terminal terminal-dark"><span class="t-dim">$</span> sibilla deploy . --json
-{"error":{"message":"the project notes (pmvbcrkztlqshdawgxfe)
+{"error":{"message":"the project tasks (pmvbcrkztlqshdawgxfe)
 is not ready yet","hint":"run sibilla projects to watch it"}}</pre>
   <pre class="terminal terminal-light"><span class="t-dim">$</span> sibilla deploy . --json
-{"error":{"message":"the project notes (pmvbcrkztlqshdawgxfe)
+{"error":{"message":"the project tasks (pmvbcrkztlqshdawgxfe)
 is not ready yet","hint":"run sibilla projects to watch it"}}</pre>
 </div>
 

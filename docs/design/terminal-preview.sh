@@ -89,13 +89,13 @@ symbols() {
 table() {
 	printf '%s%s%s\n' "$BOLD" 'NAME   REF                   STATUS     URL' "$RESET"
 	printf 'notes  kxwqnbrmtzvphlgdacfe  %shealthy%s    https://kxwqnbrmtzvphlgdacfe.sibilla.example\n' "$GREEN" "$RESET"
-	printf 'notes  pmvbcrkztlqshdawgxfe  %scoming up%s  https://pmvbcrkztlqshdawgxfe.sibilla.example\n' "$CYAN" "$RESET"
+	printf 'tasks  pmvbcrkztlqshdawgxfe  %scoming up%s  https://pmvbcrkztlqshdawgxfe.sibilla.example\n' "$CYAN" "$RESET"
 	printf 'atlas  rtbqwnkzmvlsxhdaepfc  %supgrading%s  https://rtbqwnkzmvlsxhdaepfc.sibilla.example\n' "$CYAN" "$RESET"
 }
 
 # An error is two lines: what failed, then what to do next.
 failure() {
-	printf '%serror:%s %s\n' "$RED" "$RESET" 'the project notes (pmvbcrkztlqshdawgxfe) is not ready yet'
+	printf '%serror:%s %s\n' "$RED" "$RESET" 'the project tasks (pmvbcrkztlqshdawgxfe) is not ready yet'
 	printf '       %srun sibilla projects to watch it, or wait a minute and try again%s\n' "$DIM" "$RESET"
 }
 

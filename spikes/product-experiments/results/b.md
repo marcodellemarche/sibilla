@@ -1,13 +1,13 @@
 # Scorecard: experiment B (Sibilla for the backend)
 
-Date: 2026-11-22 and 23. Sibilla `main` at `739a2e1` (milestone 2 and HTTPS), installed with `make dist`, `make vm-up`, `make vm-install` on a local VM (`--tls-cert` with a test CA, Mailpit). Supabase CLI 3.2.0 with a profile, run from a separate worktree of Notes so the production link stays untouched.
+Date: 2026-11-22 and 23. Sibilla `main` at `739a2e1` (milestone 2 and HTTPS), installed with `make dist`, `make vm-up`, `make vm-install` on a local VM (`--tls-cert` with a test CA, Mailpit). Supabase CLI 3.2.0 with a profile, run from a separate worktree of the app so the production link stays untouched.
 
 Scope: the backend platform only, like A. The frontend part was skipped: it would be the same Coolify steps as A with another URL and key. Minutes were not timed. Redeploy, rollback, backups and updates were not tried.
 
 ## What worked
 
-- Notes's own workflow, unchanged, only with `--profile` in front: `projects list`, `link`, `db push --remote --yes` (21 migrations on Postgres 17, no tunnel, no database password: the CLI minted a login role), `functions deploy --use-api` (three functions `ACTIVE`), `secrets set` and `secrets list` (shown as SHA-256 digests).
-- Per-function `verify_jwt` read from Notes's `config.toml` (A had one switch for all functions).
+- The app's own workflow, unchanged, only with `--profile` in front: `projects list`, `link`, `db push --remote --yes` (21 migrations on Postgres 17, no tunnel, no database password: the CLI minted a login role), `functions deploy --use-api` (three functions `ACTIVE`), `secrets set` and `secrets list` (shown as SHA-256 digests).
+- Per-function `verify_jwt` read from the app's `config.toml` (A had one switch for all functions).
 - `pg_cron`, `pg_net` and Vault are there; the push cron reached `send-push` through the project's gateway and got 200.
 - Marco opened Studio from the console (after snag 7) and set the Vault secrets. Magic link sign-in was not tried here; the end-to-end suite covers it.
 - `database/query` on the Management API runs SQL, which the MCP server uses too.

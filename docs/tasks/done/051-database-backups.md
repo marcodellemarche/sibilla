@@ -15,7 +15,7 @@ Decision 0024 is the design, and `spikes/backup/FINDINGS.md` (task 049) is what 
 - Projects are created and moved by the engine and the reconciler (`docs/spec/projects.md`, decision 0022): existing projects get backups at the upgrade that brings this, one at a time, each restarting its Postgres once.
 - The install takes its settings as options and keeps them in `/var/lib/sibilla/install.env` (`docs/install.md`); `--upgrade` takes none today. A running install must be able to turn backups on: decide how (an option `--upgrade` accepts, or a command of its own) and say why.
 - The platform database (`sibilla-system`) holds the site deploys and the functions' code. Back it up too, the simple way: a `pg_dump` on a schedule, encrypted with the same key, with the last few kept.
-- The real target is the S3 provider (`s3.example.com`): multipart, ranges and listing work, conditional writes are ignored, each request takes 0.3 to 1 s. Every test here uses a local S3 server in a container (the spike used Garage behind a counting proxy). No real account.
+- The real target is an S3-compatible store: multipart, ranges and listing work, conditional writes are ignored, each request takes 0.3 to 1 s. Every test here uses a local S3 server in a container (the spike used Garage behind a counting proxy). No real account.
 - The first real app to go on Sibilla uses no Storage, so Storage files are not part of this task.
 
 ## Scope
@@ -50,7 +50,7 @@ make e2e
 make upgrade-test
 ```
 
-All from scratch (`make env-down` first). The local environment and the box are one each on this machine and another agent may need them: run every command that starts either inside `flock /home/dev/sibilla/.cache/env.lock <command>`, and nothing that starts them outside that lock. Run anything that starts Chromium with `env -u LD_LIBRARY_PATH`. Before every build `df -BG /` must show at least 30 GB free; below 15 GB stop and say so. Containers and networks not made by your scripts are not yours (`kind-control-plane`, `cele-*`, `sibilla-backup-net`); never prune Docker.
+All from scratch (`make env-down` first). The local environment and the box are one each on this machine and another agent may need them: run every command that starts either inside `flock <repo>/.cache/env.lock <command>`, and nothing that starts them outside that lock. Run anything that starts Chromium with `env -u LD_LIBRARY_PATH`. Before every build `df -BG /` must show at least 30 GB free; below 15 GB stop and say so. Containers and networks not made by your scripts are not yours (`kind-control-plane`, `cele-*`, `sibilla-backup-net`); never prune Docker.
 
 ## Report
 

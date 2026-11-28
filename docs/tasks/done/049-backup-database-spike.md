@@ -14,7 +14,7 @@ Verified in that image (2026-11-25): `wal_level = logical`, `max_wal_senders = 1
 
 Current releases: WAL-G v3.0.10 (binaries for amd64 and aarch64), pgBackRest 2.60.1, restic v0.20.0. Read each tool's own documentation and say where each claim comes from.
 
-The target is S3-compatible (the S3 provider). Found there on 2026-11-25: multipart, ranges and listing work, `If-None-Match` is accepted and ignored, so no design may lean on conditional writes; each request takes 0.3 to 1 s. The credentials are not yours: use a local S3 server in a container, pinned, and take endpoint, bucket and keys from the environment so the planner reruns the same scripts on the S3 provider.
+The target is a real S3-compatible store. Found there on 2026-11-25: multipart, ranges and listing work, `If-None-Match` is accepted and ignored, so no design may lean on conditional writes; each request takes 0.3 to 1 s. The credentials are not yours: use a local S3 server in a container, pinned, and take endpoint, bucket and keys from the environment so the planner reruns the same scripts on the real store.
 
 ## Scope
 

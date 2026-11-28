@@ -113,7 +113,7 @@ func (s Settings) Env(path string) []string {
 		"AWS_REGION=" + s.Region,
 		"AWS_ACCESS_KEY_ID=" + s.AccessKeyID,
 		"AWS_SECRET_ACCESS_KEY=" + s.SecretAccessKey,
-		// the S3 provider and Garage both take path-style addresses, and a bucket name
+		// Garage and other S3-compatible stores take path-style addresses, and a bucket name
 		// with a dot breaks a virtual-hosted one under TLS.
 		"AWS_S3_FORCE_PATH_STYLE=true",
 		"WALG_COMPRESSION_METHOD=zstd",

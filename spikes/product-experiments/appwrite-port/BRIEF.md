@@ -1,12 +1,12 @@
-# Brief: port Notes to self-hosted Appwrite (experiment C)
+# Brief: port the app to self-hosted Appwrite (experiment C)
 
-You work in `/home/dev/notes-appwrite`, a git worktree of the Notes repository on the branch `exp/appwrite`. This brief overrides the repository's own `CLAUDE.md` where they disagree: here you never work on `main`, never push anything, and never deploy anything to production.
+You work in `~/app-appwrite`, a git worktree of the app's repository on the branch `exp/appwrite`. This brief overrides the repository's own `CLAUDE.md` where they disagree: here you never work on `main`, never push anything, and never deploy anything to production.
 
 ## Why
 
-Marco is comparing three ways to host his apps on his own server: Coolify with its Supabase template, Sibilla (our multi-project Supabase), and Appwrite. Notes is the test app for all three. Coolify and Sibilla run Notes unchanged; Appwrite has no Postgres with SQL, row-level security, `pg_cron` or `pg_net`, so Notes must be ported first. Two things come out of this task and both matter equally:
+Marco is comparing three ways to host his apps on his own server: Coolify with its Supabase template, Sibilla (our multi-project Supabase), and Appwrite. The app is the test for all three. Coolify and Sibilla run it unchanged; Appwrite has no Postgres with SQL, row-level security, `pg_cron` or `pg_net`, so it must be ported first. Two things come out of this task and both matter equally:
 
-1. A Notes build that runs against Appwrite 2.7.4, so Marco can deploy it on Appwrite Sites and use it.
+1. A build of the app that runs against Appwrite 2.7.4, so Marco can deploy it on Appwrite Sites and use it.
 2. An honest record of what porting cost and what got lost. "This part cannot be done on Appwrite" is a valid, useful result when you show why.
 
 ## The app
@@ -15,11 +15,11 @@ Read `CLAUDE.md`, `docs/coach/PLAN.md` (sync and coach invariants), `docs/notifi
 
 ## The local Appwrite
 
-- Run Appwrite 2.7.4 (`appwrite/appwrite:2.7.4`, pinned, never `latest`) with Docker on this machine, in `/home/dev/notes-appwrite/.appwrite-dev/` (add that path to `.git/info/exclude`, not to `.gitignore`). Installer: `https://appwrite.io/docs/advanced/self-hosting/installation`; it can also be set up from the compose file and `.env` by hand. Use HTTP port 8580 and HTTPS port 8543, `_APP_DOMAIN=localhost`, and turn off the forced HTTPS redirect (`_APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled`) if plain HTTP is simpler. Pick PostgreSQL if the installer offers it.
+- Run Appwrite 2.7.4 (`appwrite/appwrite:2.7.4`, pinned, never `latest`) with Docker on this machine, in `~/app-appwrite/.appwrite-dev/` (add that path to `.git/info/exclude`, not to `.gitignore`). Installer: `https://appwrite.io/docs/advanced/self-hosting/installation`; it can also be set up from the compose file and `.env` by hand. Use HTTP port 8580 and HTTPS port 8543, `_APP_DOMAIN=localhost`, and turn off the forced HTTPS redirect (`_APP_OPTIONS_ROUTER_FORCE_HTTPS=disabled`) if plain HTTP is simpler. Pick PostgreSQL if the installer offers it.
 - For mail (magic URL sign-in), run a Mailpit container on SMTP 11025 and web 18025, pinned by tag, and point `_APP_SMTP_*` at it (`_APP_ALLOWED_INTERNAL_ADDRESSES` may be needed).
 - Pin the Appwrite CLI version you use (`npx appwrite-cli@<version>` or a local devDependency).
 - Ports you must not use, other work runs on them: 80, 443, 2222, 5432, 6443, 18000, 18080, 54320 to 54329.
-- Docker hygiene: name everything you create with the prefix `notes-aw-` or keep it inside the compose project in `.appwrite-dev/`. Never run `docker system prune`, `docker builder prune`, `docker volume prune` or any global cleanup, and never touch containers, images or volumes you did not create. At the end leave your Appwrite stack stopped (`docker compose stop`), not removed, so it can be inspected. Check `df -h /` before pulling images and stop if less than 40 GB is free.
+- Docker hygiene: name everything you create with the prefix `app-aw-` or keep it inside the compose project in `.appwrite-dev/`. Never run `docker system prune`, `docker builder prune`, `docker volume prune` or any global cleanup, and never touch containers, images or volumes you did not create. At the end leave your Appwrite stack stopped (`docker compose stop`), not removed, so it can be inspected. Check `df -h /` before pulling images and stop if less than 40 GB is free.
 
 ## What to do, in priority order
 
@@ -54,6 +54,6 @@ When you finish or stop, write `PORT.md` at the repository root of the worktree 
 - What does not, or works with weaker guarantees, and why (link the Appwrite doc page you read).
 - A table: Supabase piece (migration, policy, RPC, trigger, function, cron) to what it became in Appwrite, with the effort it took.
 - Hours spent per step, and the size of the diff (`git diff --stat origin/main`).
-- Your honest opinion: for an app like Notes, how much does leaving Postgres hurt?
+- Your honest opinion: for an app like this one, how much does leaving Postgres hurt?
 
 Never ask questions: if you are blocked on something only Marco can decide, write it in `PORT.md` and stop.
