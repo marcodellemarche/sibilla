@@ -68,16 +68,19 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Task 050: custom domains for sites | done: a site answers on hosts its owner brings, up to 5 per project, with a Let's Encrypt certificate each (decision 0023): one Ingress per domain in `sibilla-system`, which the API may write only in that one shape (a Role and a second admission policy), kept in line by the reconciler; `serve-sites` reads custom hosts from the database; console Domains card on the Site page with state and DNS record, `sibilla domains`. Not proven: a domain carried across a real upgrade (the box's old bundle has no issuer), and a removed domain leaves its certificate Secret (backlog) |
 | Task 051: database backups | done: WAL-G in a sidecar of every project's Postgres, OpenPGP with the public key on the server, a base backup a day and a full a week, 14 days kept, the project's keys uploaded when they change, an hourly `wal-verify`; `GET /platform/projects/{ref}/backups` and a Backups card; `sibilla-api admin restore` into a new project with the same keys, refusing a hole in the WAL before it creates anything; the platform database dumped nightly, encrypted. Turned on through `install.sh --upgrade` with the backup options |
 | Task 052: deploy from GitHub Actions | done: the console serves the CLI of its own version on `/cli/`, and `actions/deploy` (tag `v1`) downloads it, checks it, signs in from stdin and deploys; `docs/github-actions.md`, with the setting a private repository needs |
+| Task 053: a project's own auth mail | done: a project's sender, subjects and templates in its auth config, rendered into GoTrue's values and served inside the cluster; the Mail section of Settings |
+| Task 054: a repository ready to be public | done: Apache-2.0 `LICENSE` and `NOTICE`, `CONTRIBUTING.md`, `SECURITY.md`, a README for strangers, neutral test data, nothing about a private install in the tree; the history rewritten with the same rules (Marco, 2026-11-28) |
+| Task 055: sign-in limits | done: 5 failed sign-ins in 15 minutes lock an email for 15 minutes, 20 sign-ins a minute per client address, both answered 429 with `Retry-After` before any password is hashed; the client address read through Traefik with `externalTrafficPolicy: Local` (not yet measured on a real server) |
+| Task 056: releases | done: `make release VERSION=X.Y.Z` builds and signs both bundles with an OpenSSH key kept off the repository (decision 0025), a bundle unpacks into `sibilla-<version>-<arch>/`, `sudo sibilla-upgrade [VERSION]` checks the signature and the checksum and upgrades; `make upgrade-test` covers it but has not run yet |
+| Task 057: the sign-in page | done: the console's header, a card, the ridge of Monte Sibilla under it, labels only |
 
 ## Next
 
-The tasks of milestone 4 are done, its exit passes on the local environment, and task 047 gives a fresh server on any machine: `make box-e2e` installs the bundle in a container and runs the whole suite against it.
+Tasks 054 to 057 are merged. What is left before `1.0.0`:
 
-1. A repository ready to be public: the docs cleaned of anything private (already out of the files, still in the git history: decide between a fresh repository and a rewritten history), secrets checked in the whole history, a license, a README and contribution notes for strangers, the test data's names neutral.
-2. Sign-in rate limiting and lockout on the console.
-3. Releases: `make release` with signed bundles for amd64 and arm64 published with their checksums, a bundle that unpacks into its own folder, and an upgrade in one command on the server (`backlog.md`).
-4. The sign-in page in the console's style, with labels only: shipped as the first change that goes out through a release and the one-command upgrade, to prove both.
-5. Tag `1.0.0` (not `v1`, which is the deploy action's tag), then make the repository public.
+1. The slow suites on `main`, never run on tasks 055, 056 and 057: `make e2e` from scratch and `make upgrade-test` (its release step is new). `make box-e2e` keeps the bundle's sign-in limit of 20 a minute, which the suite may hit: loosen it for the box as `env.sh` does for the local environment.
+2. A first release, `0.9.0`, through `make release`, and a real server upgraded from it by hand (the server has no `sibilla-upgrade` before it), then `1.0.0` through `sudo sibilla-upgrade 1.0.0` on the same server, to prove the flow.
+3. Tag `1.0.0` (not `v1`, which is the deploy action's tag), then make the repository public (Marco says when).
 
 GitHub Actions does not start on the repository's account (billing) since 2026-11-28: there is no CI. Until it is back, merge on the implementer's green `make check` and the planner's review, and run `make e2e` and `make upgrade-test` after the merge, in the background.
 
