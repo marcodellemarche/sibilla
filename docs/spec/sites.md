@@ -4,11 +4,21 @@ A project's static site: the upload, the routes, the lookup and the headers. Dec
 
 ## Where a site answers
 
-`https://<ref>.site.<domain>`, next to the project's API on `<ref>.<domain>` and its Studio on `<ref>.studio.<domain>`. One wildcard Ingress for `*.site.<domain>` sends every site to `sibilla-sites`, a Deployment of its own that runs the API's image with `serve-sites`. It has no Kubernetes account, no mounted service account token, a read-only root file system and a read-only database session with a pool of ten connections.
+`https://<ref>.site.<domain>`, next to the project's API on `<ref>.<domain>` and its Studio on `<ref>.studio.<domain>`. One wildcard Ingress for `*.site.<domain>` and one Ingress per project (below) send every site to `sibilla-sites`, a Deployment of its own that runs the API's image with `serve-sites`. It has no Kubernetes account, no mounted service account token, a read-only root file system and a read-only database session with a pool of ten connections.
 
 A custom domain (below) reaches the same server. A host that is neither a site's nor under the platform's domain is looked up among the custom domains on each request, so a domain works as soon as its Ingress does, with no restart; everything else in this file holds for it as it does for `<ref>.site.<domain>`. An IP address is never looked up, which keeps the probe off the database.
 
 The server is `sibilla-api serve-sites`, which takes `SIBILLA_DATABASE_URL`, `SIBILLA_LISTEN_ADDR` and `SIBILLA_PROJECT_DOMAIN` and nothing else. Its readiness probe is `GET /healthz`: that path, on a host that is not a site's, answers `ok` once the sites tables can be read and 503 before, so the pod is not ready before the API has migrated. Every other path on such a host is the platform's 404, so a stray record or a wildcard certificate cannot make the server look like it serves something there. There is no liveness probe: a database outage restarts nothing.
+
+## The site's own Ingress
+
+Every project that is not `deleting` or `deleted`, one in `creating` included, has one Ingress in `sibilla-system`, `sibilla-site-<ref>`, labelled `sibilla.dev/project-site=true` and `sibilla.dev/site-project=<ref>`, with `sibilla-sites` on port 80 as its backend and `<ref>.site.<domain>` as its one host. With an issuer it carries the `cert-manager.io/cluster-issuer` annotation and one `tls` entry for that host with the Secret of the Ingress's own name, so the site's certificate is its own and does not go with the project's namespace. With the operator's own certificate (a wildcard for `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`) it carries neither. The sites' compression is its only other annotation.
+
+The create route writes it at once and the delete route removes it at once; the reconciler keeps the set in line with the database on every pass (every 5 s), creating the missing ones, putting back the ones that differ and deleting the ones of a project that is going away. A deleted project leaves its certificate's Secret behind, like a custom domain does.
+
+The project's own Ingress (`internal/engine/values-project.yaml.tmpl`) names `<ref>.<domain>` and `<ref>.studio.<domain>` only. A project that had the site host on its certificate loses it on its next Helm upgrade, which is its platform move after the upgrade that brought this, and the reconciler runs no Helm upgrade on an installed project (no move, no setting) until the Certificate `sibilla-site-<ref>` is ready: the site keeps the project's certificate until its own is there. A project whose site cannot get one waits, and the reconciler logs why.
+
+The API's account may write exactly this shape: decision 0012, the policy `sibilla-engine-domains-only` in `deploy/platform.yaml`.
 
 ## Custom domains
 
@@ -118,7 +128,7 @@ The same 404 answers a ref that does not exist, a project with no live deploy an
 
 ## The auth default
 
-A project whose owner set no auth URLs has its site address as `site_url`, and the site and the project URL in the allow list (`<site>/**`, `<project URL>`), so a sign-in link from the site lands back on it with nothing to set. Stored settings are untouched. The migration that adds the tables bumps the auth revision of every project that is not deleted, so the reconciler brings each existing project to the new default, and the same upgrade gives its Ingress the site host.
+A project whose owner set no auth URLs has its site address as `site_url`, and the site and the project URL in the allow list (`<site>/**`, `<project URL>`), so a sign-in link from the site lands back on it with nothing to set. Stored settings are untouched. The migration that adds the tables bumps the auth revision of every project that is not deleted, so the reconciler brings each existing project to the new default.
 
 ## Sites of projects without a backend (planned)
 
@@ -128,19 +138,9 @@ Planned, not built: decision 0026 is the design, `spec/projects.md` has the proj
 
 The site routes (`site`, `site/deploys`, `site/rollback`, `site/domains`) answer for a project in any status but `deleting` and `deleted`, where today they need `healthy` (`siteProject` in `cmd/sibilla-api/sites.go`, and the checks under the lock in `internal/store/sites.go` and `internal/store/domains.go`). A project that has no backend, is getting one, is losing one or failed to get one deploys, rolls back and gains domains like a healthy one. Serving is unchanged: `LiveSiteFor` already serves every status but those two.
 
-### The site's own Ingress
+### The second host of the site's Ingress
 
-Every live project has one Ingress in `sibilla-system`, `sibilla-site-<ref>`, labelled `sibilla.dev/project-site=true` and `sibilla.dev/site-project=<ref>`, with `sibilla-sites` on port 80 as its backend:
-
-- its first host is `<ref>.site.<domain>`, always;
-- while the project is `no_backend`, a second host, `<ref>.<domain>`;
-- with an issuer, the `cert-manager.io/cluster-issuer` annotation and one `tls` entry with both hosts and the Secret of the Ingress's own name; with the operator's own certificate (a wildcard for `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`), neither.
-
-The reconciler keeps these in line with the database on every pass, in the same list as the domain Ingresses: it creates the missing ones, puts back the ones that differ, and deletes the ones of a project that is deleting or gone. A status change writes the Ingress at once as well, so `<ref>.<domain>` leaves the site's Ingress as soon as a backend is asked for and before the project's own Ingress claims it, and comes back as soon as the backend is gone. Two Ingresses never name the same host.
-
-The project's own Ingress (`internal/engine/values-project.yaml.tmpl`) stops naming the site host in its `tls` list, so a backend's certificate covers `<ref>.<domain>` and `<ref>.studio.<domain>` only. Projects that exist get that through the platform move after the upgrade; the site's own certificate is asked for on the first pass after the upgrade, before any of them moves, so a site never goes without one.
-
-A second validation of the admission policy in `sibilla-system` lets the API's account write exactly that shape: the name `sibilla-site-` followed by 20 lower case letters, hosts that are exactly that ref under `.site.<domain>` and, optionally, under `.<domain>`, the backend `sibilla-sites` on port 80, a `tls` Secret named after the Ingress, and the install's issuer as the only annotation besides the sites' compression.
+The site's own Ingress is built (above). While the project is `no_backend`, it gains a second host, `<ref>.<domain>`, in its rule and in its `tls` entry. A status change writes the Ingress at once as well, so `<ref>.<domain>` leaves the site's Ingress as soon as a backend is asked for and before the project's own Ingress claims it, and comes back as soon as the backend is gone. Two Ingresses never name the same host. The admission policy then allows that second host, exactly the ref under `.<domain>`, and nothing else.
 
 ### The answer on `<ref>.<domain>`
 

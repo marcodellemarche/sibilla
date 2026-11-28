@@ -299,11 +299,11 @@ A dump runs every day at 03:30, in the time zone of the server's Kubernetes; `su
 
 Pass exactly one of the two.
 
-**Let's Encrypt** (`--acme-email`). The install adds cert-manager and an issuer for the Let's Encrypt production directory with the HTTP-01 challenge. One certificate covers `api.<domain>` and `console.<domain>` (and `mail.<domain>` on a test install); every project gets its own for `<ref>.<domain>`, `<ref>.studio.<domain>` and `<ref>.site.<domain>` when it is created, and loses it when it is deleted. cert-manager renews them. What it needs:
+**Let's Encrypt** (`--acme-email`). The install adds cert-manager and an issuer for the Let's Encrypt production directory with the HTTP-01 challenge. One certificate covers `api.<domain>` and `console.<domain>` (and `mail.<domain>` on a test install); every project gets two when it is created, one for `<ref>.<domain>` and `<ref>.studio.<domain>` and one for its site, `<ref>.site.<domain>`, and loses them when it is deleted. cert-manager renews them. What it needs:
 
 - the DNS records above, public, pointing at the server;
 - ports 80 and 443 reachable from the internet: Let's Encrypt fetches the challenge on 80, follows the redirect to 443 and reads it there;
-- at most 50 new certificates a week for one registered domain (Let's Encrypt's limit): one per project plus one for the platform. Create more projects than that in a week and bring a wildcard instead.
+- at most 50 new certificates a week for one registered domain (Let's Encrypt's limit): two per project plus one for the platform. Create more than 24 projects in a week and bring a wildcard instead. The upgrade that gave every site its own certificate asks for two per existing project too, the site's and the project's without the site's name, so an install with more than 24 projects reaches the limit that week; a project whose site has no certificate yet is not moved, and its site keeps the one it had.
 
 A project answers with a valid certificate a few seconds to a minute after it is created; until then the server presents its fallback certificate. When the platform certificate is not issued within five minutes the install still finishes, with a warning; `k3s kubectl describe certificate -n sibilla-system sibilla-platform` says why (usually DNS or a closed port 80).
 
@@ -312,7 +312,7 @@ A project answers with a valid certificate a few seconds to a minute after it is
 - a DNS record for the host, set by whoever controls its domain: a `CNAME` from `app.example.com` to the project's `<ref>.site.<domain>`, or, for a zone's apex such as `example.com` itself, an `A` record (and an `AAAA` if the server has IPv6) to the server's public address. The platform does not check DNS itself: the certificate's state does, and `sibilla domains` shows `waiting` with Let's Encrypt's reason (`no such host` while the record is missing) until it is `ready`;
 - the same 50 certificates a week, counted against the custom domain's own registered domain (`example.com` for `app.example.com`), not the platform's. A removed domain leaves its certificate's Secret behind (decision 0023), so adding it again should not cost a new certificate; that was not tried against Let's Encrypt.
 
-`k3s kubectl get certificate -n sibilla-system` lists them, named `sibilla-domain-<digest>`. An install with its own certificate cannot issue one for a host it does not know, so it refuses a custom domain and says why.
+`k3s kubectl get certificate -n sibilla-system` lists them, named `sibilla-domain-<digest>`, next to the sites' own, named `sibilla-site-<ref>`. A deleted project leaves its site's Secret behind in the same way. An install with its own certificate cannot issue one for a host it does not know, so it refuses a custom domain and says why.
 
 **Your own certificate** (`--tls-cert`, `--tls-key`). A certificate wildcard covers one label, so it must carry three names, `*.<domain>`, `*.studio.<domain>` and `*.site.<domain>`: the install checks every name it needs and that the key belongs to the certificate, and refuses otherwise. It becomes the server's default certificate, so every project is covered with nothing issued per project. A wildcard from Let's Encrypt needs the DNS-01 challenge and your DNS provider's credentials: get it with your own tooling (certbot with your provider's plugin, for instance) and bring it. To renew, run the install again with the same arguments and the new files: it replaces the certificate and changes nothing else.
 
