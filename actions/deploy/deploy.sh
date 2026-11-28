@@ -50,6 +50,9 @@ case $rest in
 	platform_port=${rest##*:}
 	;;
 esac
+# The CLI lowercases the host itself; the console's URL is built here, so it is
+# lowercased here too.
+platform_host=$(printf '%s' "$platform_host" | tr '[:upper:]' '[:lower:]')
 case $platform_host in
 "" | *[!a-z0-9.-]*) fail "the address names the host $platform_host, and a platform's host is a domain name in lower case" ;;
 *..* | .* | *.) fail "the address names the host $platform_host, which is not a domain name" ;;
