@@ -433,6 +433,9 @@ make -C "$here" --no-print-directory box-install BOX_BUNDLE="$old_bundle" >>"$wo
 
 note "a project with everything a project has"
 make -C "$here" --no-print-directory e2e-deps >/dev/null || die "cannot install the suite's dependencies"
+# The driver links the project with this tree's sibilla CLI, which a fresh
+# clone has not built yet.
+make -C "$here" --no-print-directory cli >/dev/null || die "cannot build the sibilla CLI"
 upgrade_step before | tee -a "$state_log"
 upgrade_step uidBefore | tee -a "$state_log"
 note "a local S3 server in the box, for the backups the upgrade turns on"
