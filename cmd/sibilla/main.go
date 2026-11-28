@@ -116,6 +116,21 @@ func (c *cli) route(args []string) int {
 			return exitOK
 		}
 		return c.domains(rest)
+	case "create", "backend":
+		// Ours outright: the pinned official CLI has neither. Its projects
+		// create stays passed through.
+		if asksForHelp(rest) {
+			if command == "create" {
+				fmt.Fprint(c.t.Out.Writer(), createHelp)
+			} else {
+				fmt.Fprint(c.t.Out.Writer(), backendHelp)
+			}
+			return exitOK
+		}
+		if command == "create" {
+			return c.create(rest)
+		}
+		return c.backend(rest)
 	case "projects":
 		// Ours only when it is exactly ours: projects list, projects --help and
 		// projects -o=json are the official CLI's.
