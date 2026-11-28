@@ -2,7 +2,7 @@
 
 ## Goal
 
-The bundle and `install.sh` work on arm64 Ubuntu servers too, 20.04 included, with every pin checked as on amd64. The first server is an arm64 test machine.
+The bundle and `install.sh` work on arm64 Ubuntu servers too, 20.04 included, with every pin checked as on amd64. The first server is an Oracle Cloud Ampere machine.
 
 ## Context
 
@@ -24,7 +24,7 @@ Facts checked by the planner on 2026-11-24:
 5. `docs/install.md`: both architectures, the Oracle section (the security list of the cloud console has to open 80, 443 and, if the databases are to be reached from outside, 5432), what is known not to work.
 6. The checks: `shellcheck`, the new function's tests in `make check`, and everything else that runs without root.
 
-The test server's chains, as they are today, for the test (Tailscale and Docker are there too):
+The chains of an Oracle Cloud Ubuntu image with Tailscale and Docker on it, for the test:
 
 ```
 -P INPUT ACCEPT

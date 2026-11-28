@@ -13,10 +13,10 @@ Decision 0024 is the design, and `spikes/backup/FINDINGS.md` (task 049) is what 
 - A project's database is the unmodified `supabase/postgres` image run by the operator, changed only through the pod overlay in `internal/engine/values-project.yaml.tmpl` (arguments, sidecars, init containers, volumes). The spool must be on persistent storage, not an `emptyDir`.
 - What makes an app keep working after a restore besides its rows: the project's secrets (`<fullname>-jwt` with the JWT secret and the keys, the Vault root key, the function secrets the platform stores). Back them up with the database, encrypted with the same public key, and restore them into the new project, so the restored project answers with the same keys.
 - Projects are created and moved by the engine and the reconciler (`docs/spec/projects.md`, decision 0022): existing projects get backups at the upgrade that brings this, one at a time, each restarting its Postgres once.
-- The install takes its settings as options and keeps them in `/var/lib/sibilla/install.env` (`docs/install.md`); `--upgrade` takes none today. A running install (a test server) must be able to turn backups on: decide how (an option `--upgrade` accepts, or a command of its own) and say why.
+- The install takes its settings as options and keeps them in `/var/lib/sibilla/install.env` (`docs/install.md`); `--upgrade` takes none today. A running install must be able to turn backups on: decide how (an option `--upgrade` accepts, or a command of its own) and say why.
 - The platform database (`sibilla-system`) holds the site deploys and the functions' code. Back it up too, the simple way: a `pg_dump` on a schedule, encrypted with the same key, with the last few kept.
 - The real target is the S3 provider (`s3.example.com`): multipart, ranges and listing work, conditional writes are ignored, each request takes 0.3 to 1 s. Every test here uses a local S3 server in a container (the spike used Garage behind a counting proxy). No real account.
-- Notes, the first real app to go on Sibilla, uses no Storage, so Storage files are not part of this task.
+- The first real app to go on Sibilla uses no Storage, so Storage files are not part of this task.
 
 ## Scope
 

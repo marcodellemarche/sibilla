@@ -6,7 +6,7 @@ A project's site answers on a domain its owner brings, such as `app.example.com`
 
 ## Context
 
-The owner wants to move an app whose frontend lives at `notes.example.com` onto a Sibilla install whose domain is `sibilla.example.com`. Today a site answers only on `<ref>.site.<domain>`, so the app would change address.
+The owner wants to move an app whose frontend lives at `app.example.com` onto a Sibilla install whose domain is `sibilla.example.com`. Today a site answers only on `<ref>.site.<domain>`, so the app would change address.
 
 - Sites: `docs/spec/sites.md` and decision 0020. `sibilla-sites` (a Deployment in `sibilla-system` running the API image with `serve-sites`) finds the project from the host `<ref>.site.<domain>`. One wildcard Ingress `*.site.<domain>` in `sibilla-system` routes to it (`deploy/platform.yaml`).
 - HTTPS: decision 0018. With Let's Encrypt the engine knows an issuer (`SIBILLA_TLS_ISSUER`) and each project's Ingress asks it for a certificate through the `cert-manager.io/cluster-issuer` annotation; HTTP-01 through Traefik. The decision already says a custom domain is "one more Ingress with the annotation". The local environment uses a `CA` ClusterIssuer that signs any name, so the same path runs there. An install with a certificate the operator brought has no issuer.
