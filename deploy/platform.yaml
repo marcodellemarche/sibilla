@@ -269,8 +269,9 @@ spec:
         !(has(object.spec.hostPID) && object.spec.hostPID) &&
         !(has(object.spec.hostIPC) && object.spec.hostIPC) &&
         (!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))) &&
-        variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)
-      message: "a pod the engine account makes stays off the host: no host namespaces, no hostPath, not privileged"
+        variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+        variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0)
+      message: "a pod the engine account makes stays off the host: no host namespaces, no hostPath, not privileged, no added capabilities"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
