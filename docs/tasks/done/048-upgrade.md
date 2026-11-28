@@ -2,7 +2,7 @@
 
 ## Goal
 
-`sudo ./install.sh --upgrade` from a newer bundle moves a running install to it, and its projects follow, with their data, their site, their functions and their keys. Tried on the throwaway server (task 047) from the bundle the first real install runs (commit `9a657a1`).
+`sudo ./install.sh --upgrade` from a newer bundle moves a running install to it, and its projects follow, with their data, their site, their functions and their keys. Tried on the throwaway server (task 047) from the bundle the first real install runs (commit `6b87484`).
 
 ## Context
 
@@ -13,7 +13,7 @@ Facts:
 - The install record of the first real install has `DOMAIN`, `ADMIN_EMAIL`, `SMTP_*`, `TEST_MAIL`, `TLS` and no version. Its rendered manifests are in `/var/lib/sibilla/manifests`.
 - `kubectl apply` from `RollingUpdate` to `Recreate` is refused when the live object has a defaulted `rollingUpdate`: the manifest must set it to `null`.
 - An older API ignores migrations it does not know, so it starts on a newer schema.
-- The real server is not exactly `9a657a1` any more: on 2026-11-26 its `sibilla-api` and `sibilla-console` Deployments were moved by hand (`kubectl set image`) to the images of `c07d0ad`, while its record and `/var/lib/sibilla/manifests` still say `9a657a1`. An upgrade must not care which image a Deployment runs before it: the manifests it applies decide.
+- The real server is not exactly `6b87484` any more: on 2026-11-26 its `sibilla-api` and `sibilla-console` Deployments were moved by hand (`kubectl set image`) to the images of `bea6a65`, while its record and `/var/lib/sibilla/manifests` still say `6b87484`. An upgrade must not care which image a Deployment runs before it: the manifests it applies decide.
 - The functions main service is a ConfigMap mounted by `subPath`: a pod does not see a change until it restarts, and only `Create` writes it today.
 
 ## Scope
@@ -25,7 +25,7 @@ Facts:
 5. **The dump**: `pg_dump` inside the `sibilla-db` pod, gzipped, mode 0600 in a 0700 directory, checked to be whole before going on; the last five are kept.
 6. **Going back** when a Deployment does not become available: the kept manifests, then a failure that says what was put back, where the dump is and how to see why.
 7. **The summary**: the two versions, the projects moved, the ones left with what to look at. A project left is a warning, not a failure.
-8. **Tests.** `install-test.sh`: every refusal, the record before and after, the half-way rerun, the old record without a version. Go: the generation (same one is a no-op, a new one moves every live project, a deleted one not), one at a time, the retry that does not hold up the others, the digest changing with each of its four inputs, the ConfigMap written before the upgrade. **`make upgrade-test`** (`scripts/upgrade-test.sh`): the bundle of `9a657a1` built from a detached worktree under `.cache/`, the box, that bundle's own `install.sh`; a project with a migration, rows, a signed-up user, a file in Storage, a function with a secret, a deployed site; then this tree's bundle with `--upgrade`. After it, all of it is still there and works: the rows, the user signs in with the same password, the file's bytes, the function's answer with its secret, the site, the same keys, the console's new version, and a new project can be created. A loop asks the site and the project's REST API every second all along and the script reports how many requests failed: none for the site, none for REST. The Postgres pod of the project has the same UID before and after. Then the upgrade again (nothing to do), the old bundle again (refused), and one bundle made to fail (an API image that exits at start), which must leave the previous platform answering.
+8. **Tests.** `install-test.sh`: every refusal, the record before and after, the half-way rerun, the old record without a version. Go: the generation (same one is a no-op, a new one moves every live project, a deleted one not), one at a time, the retry that does not hold up the others, the digest changing with each of its four inputs, the ConfigMap written before the upgrade. **`make upgrade-test`** (`scripts/upgrade-test.sh`): the bundle of `6b87484` built from a detached worktree under `.cache/`, the box, that bundle's own `install.sh`; a project with a migration, rows, a signed-up user, a file in Storage, a function with a secret, a deployed site; then this tree's bundle with `--upgrade`. After it, all of it is still there and works: the rows, the user signs in with the same password, the file's bytes, the function's answer with its secret, the site, the same keys, the console's new version, and a new project can be created. A loop asks the site and the project's REST API every second all along and the script reports how many requests failed: none for the site, none for REST. The Postgres pod of the project has the same UID before and after. Then the upgrade again (nothing to do), the old bundle again (refused), and one bundle made to fail (an API image that exits at start), which must leave the previous platform answering.
 9. **Docs**: `docs/install.md` (a section, and the two sentences saying it is not possible), `docs/spec/projects.md` if the reconciler's part changes, `docs/architecture/overview.md`, `docs/testing.md`.
 
 ## Out of scope

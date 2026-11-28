@@ -38,7 +38,7 @@ Storage files. Rebuilding a whole server in one command. Restoring over an exist
 - [ ] The same restore with a WAL segment removed from the bucket is refused before anything is created, saying which segment is missing. With one object corrupted it fails within the timeout, naming the object.
 - [ ] The server's own configuration cannot decrypt a backup (a test reads one object with what the sidecar holds and fails).
 - [ ] S3 away for some minutes: the project keeps writing, the status shows the backlog, and it catches up alone.
-- [ ] `make upgrade-test` turns backups on during an upgrade and the projects keep working; the upgrade still passes from the bundle of `9a657a1`.
+- [ ] `make upgrade-test` turns backups on during an upgrade and the projects keep working; the upgrade still passes from the bundle of `6b87484`.
 - [ ] The platform database dump runs, is encrypted, and is restorable by the documented steps (a test does it).
 - [ ] Unit tests for what is ours (the restore's refusals, the status, the schedule).
 

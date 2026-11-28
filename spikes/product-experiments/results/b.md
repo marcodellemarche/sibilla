@@ -1,6 +1,6 @@
 # Scorecard: experiment B (Sibilla for the backend)
 
-Date: 2026-11-22 and 23. Sibilla `main` at `739a2e1` (milestone 2 and HTTPS), installed with `make dist`, `make vm-up`, `make vm-install` on a local VM (`--tls-cert` with a test CA, Mailpit). Supabase CLI 3.2.0 with a profile, run from a separate worktree of the app so the production link stays untouched.
+Date: 2026-11-22 and 23. Sibilla `main` at `8b76d8e` (milestone 2 and HTTPS), installed with `make dist`, `make vm-up`, `make vm-install` on a local VM (`--tls-cert` with a test CA, Mailpit). Supabase CLI 3.2.0 with a profile, run from a separate worktree of the app so the production link stays untouched.
 
 Scope: the backend platform only, like A. The frontend part was skipped: it would be the same Coolify steps as A with another URL and key. Minutes were not timed. Redeploy, rollback, backups and updates were not tried.
 
@@ -14,8 +14,8 @@ Scope: the backend platform only, like A. The frontend part was skipped: it woul
 
 ## Snags, in order
 
-1. A host power loss killed the VM; `make vm-up` then failed because the old VM's SSH host key stayed behind. Fixed on `main` (`6c70c33`).
-2. `install.sh` died at random with "Traefik's TLSStore CRD did not appear": `kubectl wait` fails at once on a CRD with no status yet. A real user could hit it. Fixed on `main` (`739a2e1`).
+1. A host power loss killed the VM; `make vm-up` then failed because the old VM's SSH host key stayed behind. Fixed on `main` (`603bf59`).
+2. `install.sh` died at random with "Traefik's TLSStore CRD did not appear": `kubectl wait` fails at once on a CRD with no status yet. A real user could hit it. Fixed on `main` (`8b76d8e`).
 3. `make vm-up` always makes a new disk, so after the power loss the project and the token were gone. That is the test tooling; backups and restore do not exist yet.
 4. The CLI profile is a file the user writes by hand. Marco once got `Unknown subcommand "list"`; the cause was not found (with the profile missing, the planner got a clear `ProfileLoadError`).
 5. In zsh, a `--profile` flag kept in a variable is passed as one argument. A shell function works.

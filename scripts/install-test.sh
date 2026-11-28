@@ -843,12 +843,12 @@ run_bundle_check() { # <dir> <snippet>
 upgrade_bundle "$work/up-newer" "newer" "2026-11-26T10:00:00+01:00"
 upgrade_bundle "$work/up-older" "older" "2026-11-24T21:45:56+01:00"
 
-write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+write_record "$work/up-newer" "6b87484" "2026-11-24T21:45:56+01:00"
 expect_passes "a newer bundle is taken by an install that is older" \
 	run_bundle_check "$work/up-newer" refuse_other_bundle
-write_record "$work/up-older" "c07d0ad" "2026-11-26T10:00:00+01:00"
+write_record "$work/up-older" "bea6a65" "2026-11-26T10:00:00+01:00"
 expect_fails "an older bundle is refused, naming both" \
-	"older than the c07d0ad this server runs" \
+	"older than the bea6a65 this server runs" \
 	run_bundle_check "$work/up-older" refuse_other_bundle
 
 # The same bundle again is the same version, which run_upgrade says is nothing
@@ -868,7 +868,7 @@ expect_passes "an install record with no version takes any bundle" \
 	run_bundle_check "$work/up-older" refuse_other_bundle
 
 # A record with a version but no date is the same: an older bundle is taken.
-write_record "$work/up-older" "9a657a1" ""
+write_record "$work/up-older" "6b87484" ""
 expect_passes "an install record with a version and no date takes any bundle" \
 	run_bundle_check "$work/up-older" refuse_other_bundle
 
@@ -887,7 +887,7 @@ else
 fi
 
 # An upgrade rewrites the two lines and leaves every other one as it was.
-write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+write_record "$work/up-newer" "6b87484" "2026-11-24T21:45:56+01:00"
 # shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
 record_after=$(run_bundle_check "$work/up-newer" 'record_upgraded && cat $state_dir/install.env')
 if printf '%s\n' "$record_after" | grep -qx 'VERSION=newer' &&
@@ -904,7 +904,7 @@ fi
 # The upgrade renders the platform from the record: an install whose
 # certificates come from Let's Encrypt keeps asking for them, for the platform
 # and for every project's Ingress.
-write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+write_record "$work/up-newer" "6b87484" "2026-11-24T21:45:56+01:00"
 # shellcheck disable=SC2016 # the snippet runs inside run_bundle_check's subshell
 from_record=$(run_bundle_check "$work/up-newer" 'read_install_record && printf "%s %s" "$domain" "$acme_email"')
 if [ "$from_record" = "example.test me@example.test" ]; then
@@ -1158,11 +1158,11 @@ expect_fails "--upgrade with no install is refused" \
 expect_fails "--upgrade refuses a k3s this install did not make" \
 	"was not made by this install" \
 	run_bundle_check "$work/up-newer" \
-	'require_root() { :; }; write_record "'"$work/up-newer"'" 9a657a1 2026-11-24T21:45:56+01:00; rm -f $state_dir/owned-by-sibilla-install; run_upgrade'
+	'require_root() { :; }; write_record "'"$work/up-newer"'" 6b87484 2026-11-24T21:45:56+01:00; rm -f $state_dir/owned-by-sibilla-install; run_upgrade'
 
 # A plain run from another bundle says the command to upgrade instead of
 # "nothing else to do".
-write_record "$work/up-newer" "9a657a1" "2026-11-24T21:45:56+01:00"
+write_record "$work/up-newer" "6b87484" "2026-11-24T21:45:56+01:00"
 plain=$(run_bundle_check "$work/up-newer" 'domain=example.test; say_upgrade')
 if printf '%s\n' "$plain" | grep -qF 'sudo ./install.sh --upgrade'; then
 	report pass "a plain run from another bundle says the command to upgrade"
@@ -1194,7 +1194,7 @@ fi
 
 # A version check that refuses nothing: an older bundle is accepted.
 broken=$(broken_install no-version-check 's|^refuse_other_bundle() {$|refuse_other_bundle() { return 0;|')
-write_record "$work/up-older" "9a657a1" "2026-11-24T21:45:56+01:00"
+write_record "$work/up-older" "6b87484" "2026-11-24T21:45:56+01:00"
 broken_rc=0
 # shellcheck disable=SC1091 # the copy of the install is made by this script
 (cd "$work/up-older" && (set +e; . "$broken/install-functions.sh"; refuse_other_bundle) >/dev/null 2>&1) || broken_rc=$?

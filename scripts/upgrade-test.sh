@@ -20,7 +20,7 @@ source "$here/scripts/manifests.sh"
 source "$here/scripts/dev-s3.sh"
 
 # The commit whose bundle the first real install runs (docs/handoff.md).
-old_commit=${UPGRADE_FROM:-9a657a1}
+old_commit=${UPGRADE_FROM:-6b87484}
 work="$here/.cache/upgrade-test"
 state_log="$work/upgrade.log"
 requests="$work/requests.log"
