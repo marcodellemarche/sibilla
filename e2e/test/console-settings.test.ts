@@ -223,6 +223,7 @@ test('the page is the mockup’s, and the menu carries it under Project', async 
 	assert.deepEqual(cards, [
 		'General',
 		'Sign-in addresses',
+		'Mail',
 		'API keys',
 		'Function secrets',
 		`Delete ${projectName}`,
@@ -438,6 +439,10 @@ test('leaving with a change not saved asks first, by the router and by the brows
 	// ask for and never answer.
 	await openSettings()
 	await page.fill('#site-url', 'https://never-saved-either.example.test')
+	// The browser asks only once the page has rendered the change and holds its
+	// listener, and only after a real gesture on the page.
+	await page.waitForSelector('button:has-text("Save sign-in addresses"):not([disabled])', { timeout: 10_000 })
+	await page.click('#site-url')
 	let asked = ''
 	const onDialog = (dialog: any): void => {
 		asked = dialog.type()
