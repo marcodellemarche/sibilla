@@ -58,11 +58,14 @@ type server struct {
 	origin string
 	// platform is where the platform answers, derived from consoleURL.
 	platform platformconfig.Address
+	// cliDir holds the CLI binaries /cli/ serves, from SIBILLA_CLI_DIR; empty
+	// when the image carries none.
+	cliDir string
 	// policy is the Content-Security-Policy on every answer.
 	policy string
 }
 
-func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL string) (*server, error) {
+func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCookies *bool, consoleURL, cliDir string) (*server, error) {
 	platform, err := parseConsoleURL(consoleURL)
 	if err != nil {
 		return nil, err
@@ -76,6 +79,7 @@ func newServer(api *client, sessions *sessionStore, logger *log.Logger, secureCo
 		api: api, sessions: sessions, logger: logger,
 		secureCookies: secureCookies, consoleURL: trimmed,
 		origin: parsed.Scheme + "://" + parsed.Host, platform: platform,
+		cliDir: cliDir,
 	}
 	srv.policy = contentSecurityPolicy(platform)
 	srv.app, srv.indexHTML = builtApplication(appFiles)
@@ -139,6 +143,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /assets/{file...}", s.handleAsset)
 	mux.HandleFunc("GET /static/{name}", s.handleStatic)
 
+	// The CLI binaries, for a runner that deploys a site: no session, no token.
+	mux.HandleFunc("GET /cli/{name}", s.handleCLI)
+
 	// The Studio hand-off: a redirect to the project's own Studio host, which
 	// the router cannot own.
 	mux.HandleFunc("GET /projects/{ref}/studio", s.withSession(s.handleStudio))
@@ -164,9 +171,9 @@ func (s *server) dispatch(mux *http.ServeMux) http.Handler {
 			s.handleAPI(w, r)
 			return
 		}
-		// A path under /assets/ that climbs or escapes is not a file, and the
-		// mux would answer it with a redirect to a cleaned path: it is a 404.
-		if strings.HasPrefix(escaped, "/assets/") && suspiciousPath(escaped) != "" {
+		// A path under /assets/ or /cli/ that climbs or escapes is not a file, and
+		// the mux would answer it with a redirect to a cleaned path: it is a 404.
+		if (strings.HasPrefix(escaped, "/assets/") || strings.HasPrefix(escaped, "/cli/")) && suspiciousPath(escaped) != "" {
 			http.NotFound(w, r)
 			return
 		}
@@ -188,6 +195,9 @@ func (s *server) withHeaders(next http.Handler) http.Handler {
 		header.Set("X-Frame-Options", "DENY")
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("Referrer-Policy", "no-referrer")
+		// The version the image was built from, which is what its CLI binaries
+		// say they are: a runner checks the two agree before it runs one.
+		header.Set("X-Sibilla-Version", version)
 		next.ServeHTTP(w, r)
 	})
 }

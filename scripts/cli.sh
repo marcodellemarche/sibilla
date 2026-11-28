@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the sibilla CLI: the host's own into .cache/bin/sibilla, or, with
-# --bundle <dir>, the four platforms into <dir>/cli/sibilla-<os>-<arch>. The
-# version is written at link time and is dev otherwise.
+# Builds the sibilla CLI: the host's own into .cache/bin/sibilla, the four
+# platforms into a folder with --dir <dir>, or into a bundle's cli/ with
+# --bundle <dir>. The version is written at link time and is dev otherwise.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -20,9 +20,31 @@ build() {
 		-o "$3" ./cmd/sibilla || die "cannot build $3"
 }
 
+# four_platforms <dir>: the four binaries into <dir>, then the checksums a
+# client checks them with. The first line of SHA256SUMS names the version they
+# were built from, so a download says what it is before it runs.
+four_platforms() {
+	local dir=$1
+	mkdir -p "$dir"
+	for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+		goos=${platform%/*}
+		goarch=${platform#*/}
+		build "$goos" "$goarch" "$dir/sibilla-$goos-$goarch"
+	done
+	{
+		printf '# sibilla %s\n' "$version"
+		(cd "$dir" && sha256sum sibilla-*)
+	} >"$dir/SHA256SUMS"
+}
+
+dir=""
 bundle=""
 while [ $# -gt 0 ]; do
 	case $1 in
+	--dir)
+		dir=$2
+		shift 2
+		;;
 	--bundle)
 		bundle=$2
 		shift 2
@@ -32,8 +54,14 @@ while [ $# -gt 0 ]; do
 		;;
 	esac
 done
+[ -z "$dir" ] || [ -z "$bundle" ] || die "--dir and --bundle answer the same question"
 
 cd "$here"
+
+if [ -n "$dir" ]; then
+	four_platforms "$dir"
+	exit 0
+fi
 
 if [ -z "$bundle" ]; then
 	mkdir -p "$here/.cache/bin"
@@ -41,9 +69,4 @@ if [ -z "$bundle" ]; then
 	exit 0
 fi
 
-mkdir -p "$bundle/cli"
-for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-	goos=${platform%/*}
-	goarch=${platform#*/}
-	build "$goos" "$goarch" "$bundle/cli/sibilla-$goos-$goarch"
-done
+four_platforms "$bundle/cli"

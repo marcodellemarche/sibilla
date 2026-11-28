@@ -73,6 +73,10 @@ node_name="k3d-$cluster-server-0"
 note() { printf '   > %s\n' "$*"; }
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+# sibilla_version is what the console's CLI binaries say they are, the tree's own
+# description, which is what scripts/cli.sh writes at link time.
+sibilla_version() { git -C "$here" describe --tags --always --dirty 2>/dev/null || echo dev; }
+
 require_tools() {
 	for tool in docker kubectl helm curl awk openssl; do
 		command -v "$tool" >/dev/null || die "missing tool: $tool"
@@ -323,9 +327,10 @@ drop_host_search_domains() {
 		die "CoreDNS did not come back"
 }
 
-build_image() { # dockerfile tag name
-	local started=$SECONDS
-	docker build -q -f "$1" \
+build_image() { # dockerfile tag name [extra build argument...]
+	local started=$SECONDS dockerfile=$1 tag=$2 name=$3
+	shift 3
+	docker build -q -f "$dockerfile" \
 		--build-arg SIBILLA_API_BUILD_IMAGE="$SIBILLA_API_BUILD_IMAGE" \
 		--build-arg SIBILLA_API_RUNTIME_IMAGE="$SIBILLA_API_RUNTIME_IMAGE" \
 		--build-arg SIBILLA_CONSOLE_NODE_IMAGE="$SIBILLA_CONSOLE_NODE_IMAGE" \
@@ -334,10 +339,10 @@ build_image() { # dockerfile tag name
 		--build-arg WALG_SHA256_AMD64="$WALG_SHA256_AMD64" \
 		--build-arg WALG_SHA256_ARM64="$WALG_SHA256_ARM64" \
 		--build-arg TARGETARCH="$host_arch" \
-		-t "$2" . >/dev/null ||
-		die "cannot build the $3 image"
-	docker push -q "$2" >/dev/null || die "cannot push $2"
-	note "$3 image built and pushed in $((SECONDS - started))s"
+		"$@" -t "$tag" . >/dev/null ||
+		die "cannot build the $name image"
+	docker push -q "$tag" >/dev/null || die "cannot push $tag"
+	note "$name image built and pushed in $((SECONDS - started))s"
 }
 
 build_api_image() {
@@ -371,7 +376,9 @@ dev_s3_healthy() {
 
 build_console_image() {
 	note "building the sibilla-console image"
-	build_image deploy/console/Dockerfile "$console_image" sibilla-console
+	# The version its CLI binaries carry: the console serves them on /cli/.
+	build_image deploy/console/Dockerfile "$console_image" sibilla-console \
+		--build-arg SIBILLA_VERSION="$(sibilla_version)"
 }
 
 install_operator() {

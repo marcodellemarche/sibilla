@@ -727,6 +727,10 @@ spec:
               value: http://sibilla-api.sibilla-system.svc
             - name: SIBILLA_CONSOLE_URL
               value: __CONSOLE_URL__
+            # The CLI binaries the console serves on /cli/, which the console's
+            # image carries.
+            - name: SIBILLA_CLI_DIR
+              value: /cli
             # Traefik terminates TLS: the console itself only sees HTTP.
             - name: SIBILLA_CONSOLE_SECURE_COOKIES
               value: "true"

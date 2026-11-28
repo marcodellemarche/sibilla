@@ -1,0 +1,51 @@
+name: Sibilla deploy
+description: Deploy a built folder to a Sibilla project's site.
+author: Sibilla
+
+# A composite action: no JavaScript build, no container. The platform serves its
+# own CLI on /cli/, so the binary always matches the server it deploys to.
+
+branding:
+  icon: upload-cloud
+  color: purple
+
+inputs:
+  address:
+    description: The platform's address, https://sibilla.example.com.
+    required: true
+  token:
+    description: An access token from the console's access-token page. Keep it in a secret.
+    required: true
+  project:
+    description: The project, by name or by ref.
+    required: true
+  dir:
+    description: The built folder to deploy, the one that holds index.html.
+    required: true
+  ca:
+    description: The certificate authority that signs the platform's certificate, in PEM, when the runner does not trust it.
+    required: false
+    default: ""
+
+outputs:
+  url:
+    description: The address the deploy is live at.
+    value: ${{ steps.deploy.outputs.url }}
+  number:
+    description: The deploy's number, which `sibilla rollback` takes.
+    value: ${{ steps.deploy.outputs.number }}
+
+runs:
+  using: composite
+  steps:
+    - id: deploy
+      shell: bash
+      # The inputs reach the script as the environment, so the token is never on
+      # a command line: a command line is in the runner's log.
+      env:
+        SIBILLA_DEPLOY_ADDRESS: ${{ inputs.address }}
+        SIBILLA_DEPLOY_TOKEN: ${{ inputs.token }}
+        SIBILLA_DEPLOY_PROJECT: ${{ inputs.project }}
+        SIBILLA_DEPLOY_DIR: ${{ inputs.dir }}
+        SIBILLA_DEPLOY_CA: ${{ inputs.ca }}
+      run: bash "${{ github.action_path }}/deploy.sh"

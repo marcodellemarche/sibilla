@@ -664,7 +664,7 @@ func consoleFor(t *testing.T, fake *fakeAPI) (http.Handler, *sessionStore, *sync
 	t.Helper()
 	logs := &syncBuffer{}
 	sessions := newSessionStore(time.Hour)
-	srv, err := newServer(newClient(fake.server.URL), sessions, log.New(logs, "", 0), nil, testConsoleURL)
+	srv, err := newServer(newClient(fake.server.URL), sessions, log.New(logs, "", 0), nil, testConsoleURL, "")
 	if err != nil {
 		t.Fatalf("build the console: %v", err)
 	}
