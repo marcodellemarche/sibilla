@@ -14,6 +14,7 @@ Every command that starts the local environment or the box runs inside `flock <r
 
 ## Things to know
 
+- The console tour lives at `https://marcodellemarche.github.io/sibilla/`, from the `gh-pages` branch (GitHub Pages builds it without Actions). To publish a new one: `make demo`, then commit the contents of `dist/demo/` plus an empty `.nojekyll` as the only commit of a fresh `gh-pages` branch and force-push it.
 - Talk to Marco in Italian. The repository is in English.
 - Marco wants the loop driven without stopping, except for big problems or decisions that are his (license, remote, go or stop).
 - Implementation goes to an implementer on its own worktree and branch, through pi (decision 0007) or another agent the planner picks.
