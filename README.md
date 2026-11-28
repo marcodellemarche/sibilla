@@ -15,7 +15,7 @@ We build only the control plane (the API, the console, the CLI, the deploys). Ev
 
 ## Where it is
 
-Early, but it runs. Projects, the database workflow, functions, keys, site deploys with rollback and one console with Studio inside all work, and the end-to-end suite covers them on a fresh server. Upgrades and backups are what we are working on now. It is meant for one developer and a handful of apps per server, not for hundreds of untrusted tenants (yet).
+Early, but it runs. Projects, the database workflow, functions, keys, site deploys with rollback and custom domains, each project's own auth mail, upgrades, continuous encrypted backups with restore to a second, and one console with Studio inside all work, and the end-to-end suite covers them on a fresh server. It is meant for one developer and a handful of apps per server, not for hundreds of untrusted tenants (yet).
 
 What is done and what comes next: [docs/status.md](docs/status.md) and [docs/roadmap.md](docs/roadmap.md). Why it exists: [docs/vision.md](docs/vision.md).
 
@@ -73,7 +73,7 @@ make env-down
 make box-e2e    # the whole suite against the real install, in a throwaway server
 ```
 
-[docs/testing.md](docs/testing.md) explains how to verify anything, and [AGENTS.md](AGENTS.md) how we work.
+[docs/testing.md](docs/testing.md) explains how to verify anything, [CONTRIBUTING.md](CONTRIBUTING.md) how a change is shaped, and [AGENTS.md](AGENTS.md) how we work.
 
 ## Docs
 
@@ -87,3 +87,7 @@ make box-e2e    # the whole suite against the real install, in a throwaway serve
 | Known gaps | [docs/backlog.md](docs/backlog.md) |
 
 The look comes from the Sibillini mountains: limestone and cave dark for the surfaces, the blue of the far mountains for the main action, the pasture green for what worked. The mark is the ridge of Monte Sibilla, with the Sibyl's cave at its foot.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Security issues: [SECURITY.md](SECURITY.md).
