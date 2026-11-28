@@ -1337,26 +1337,49 @@ go_back() {
 }
 
 # wait_projects_moved waits for the projects to reach the platform the upgrade
-# applied, and records the ones still behind for the summary.
+# applied, and records the ones still behind for the summary. The platform moves
+# one at a time and each waits for the one before it to serve, so the wait runs
+# for as long as the list keeps getting shorter.
 wait_projects_moved() {
-	local left waited=0 total
-	total=$(k3s kubectl exec -n "$namespace" "$(db_pod)" -- \
-		psql -U sibilla -d sibilla -tAc "select count(*) from projects where status = 'healthy'" 2>/dev/null || printf 0)
-	note "waiting for $total project(s) to move to this platform, one at a time"
+	local left count last waited=0 total
+	left=$(moving_projects 2>/dev/null || true)
+	total=$(printf '%s\n' "$left" | grep -c . || true)
+	last=$total
+	[ "$total" -eq 0 ] || note "waiting for $total project(s) to move to this platform, one at a time"
 	while :; do
-		left=$(moving_projects 2>/dev/null || true)
 		if [ -z "$left" ]; then
 			projects_moved=$total
-			return 0
+			break
+		fi
+		count=$(printf '%s\n' "$left" | grep -c .)
+		if [ "$count" -lt "$last" ]; then
+			last=$count
+			waited=0
 		fi
 		if [ "$waited" -ge "$platform_timeout" ]; then
 			# shellcheck disable=SC2086 # the refs are split on purpose
 			projects_left=$(printf '%s ' $left)
-			projects_moved=$((total - $(printf '%s\n' "$left" | grep -c .)))
-			return 0
+			projects_moved=$((total - count))
+			break
 		fi
 		sleep 10
 		waited=$((waited + 10))
+		left=$(moving_projects 2>/dev/null || true)
+	done
+	projects_not_serving=$(not_serving_projects)
+}
+
+# not_serving_projects prints the refs of the healthy projects with a Deployment
+# or a StatefulSet whose pods are not all ready.
+not_serving_projects() {
+	local ref refs counts
+	refs=$(k3s kubectl exec -n "$namespace" "$(db_pod)" -- psql -U sibilla -d sibilla -tAc \
+		"select ref from projects where status = 'healthy' order by ref" 2>/dev/null) || return 0
+	for ref in $refs; do
+		counts=$(k3s kubectl get deployments,statefulsets -n "$ref" \
+			-o jsonpath='{range .items[*]}{.spec.replicas} {.status.readyReplicas}{"\n"}{end}' 2>/dev/null) ||
+			{ printf '%s ' "$ref"; continue; }
+		awk '$1 != ($2 == "" ? 0 : $2) { bad = 1 } END { exit bad }' <<<"$counts" || printf '%s ' "$ref"
 	done
 }
 
@@ -1364,7 +1387,7 @@ print_upgrade_summary() {
 	printf '\nSibilla is upgraded.\n'
 	printf '  from:     %s\n' "$installed_version"
 	printf '  to:       %s\n' "$SIBILLA_BUNDLE_VERSION"
-	if [ -n "${projects_moved:-}" ]; then
+	if [ "${projects_moved:-0}" -gt 0 ]; then
 		printf '  projects moved: %s\n' "$projects_moved"
 	else
 		printf '  projects moved: none\n'
@@ -1372,6 +1395,10 @@ print_upgrade_summary() {
 	if [ -n "${projects_left:-}" ]; then
 		printf '  still to move: %s (the platform tries them again every five minutes)\n' "$projects_left"
 		printf '  why one is behind: k3s kubectl logs -n %s deploy/sibilla-api | grep <ref>\n' "$namespace"
+	fi
+	if [ -n "${projects_not_serving:-}" ]; then
+		printf '  not serving: %s\n' "$projects_not_serving"
+		printf '  why one is not: k3s kubectl get pods -n <ref>\n'
 	fi
 	printf '  the dump from before this upgrade: %s\n' "${dump_file:-none, the upgrade had nothing to do}"
 	printf '  console: %s\n' "$console_url"

@@ -1096,6 +1096,26 @@ else
 	report fail "the projects a Helm run is on are read from the database (got '$moved')"
 fi
 
+# A project whose Postgres is not ready is named after the moves, and one whose
+# workloads are all ready is not.
+mkdir -p "$work/db-serving"
+cat >"$work/db-serving/k3s" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+*"app=sibilla-db"*) printf 'sibilla-db-0' ;;
+*"select ref from projects"*) printf 'aaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbb\n' ;;
+*"-n aaaaaaaaaaaaaaaaaaaa"*) printf '1 1\n1 1\n' ;;
+*"-n bbbbbbbbbbbbbbbbbbbb"*) printf '1 1\n1 \n' ;;
+esac
+EOF
+chmod 0755 "$work/db-serving/k3s"
+not_serving=$(run_bundle_check "$work/up-newer" "PATH=$work/db-serving:\$PATH && not_serving_projects")
+if [ "$not_serving" = "bbbbbbbbbbbbbbbbbbbb " ]; then
+	report pass "a project whose Postgres is not ready is named after the moves"
+else
+	report fail "a project whose Postgres is not ready is named after the moves (got '$not_serving')"
+fi
+
 # --- the room the images need ---------------------------------------------------
 
 # check_upgrade_space asks for three times images.tar, which the test bundle
