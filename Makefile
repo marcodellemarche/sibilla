@@ -46,12 +46,12 @@ CONSOLE_WEB_DEPS = (cd "$(CONSOLE_WEB_DIR)" && { { [ -x node_modules/.bin/tsc ] 
 # .worktrees/ are throwaway and have their own modules.
 PRUNE := \( -name .git -o -name .cache -o -name node_modules -o -name spikes -o -name .worktrees \) -prune
 GO_SOURCES := find . $(PRUNE) -o -name '*.go' -print | sort
-SHELL_SOURCES := find . $(PRUNE) -o -name '*.sh' -print | sort
+SHELL_SOURCES := { find . $(PRUNE) -o -name '*.sh' -print; echo ./scripts/sibilla-upgrade; } | sort
 
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest install-test upgrade-test console-web console-dev env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
+.PHONY: check check-selftest install-test upgrade-test release console-web console-dev env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -205,6 +205,11 @@ cli:
 # VM's 5432 is the local environment's port too, so never run both.
 dist:
 	@scripts/dist.sh
+
+# Builds both bundles of the HEAD tagged VERSION, signs their checksums and
+# publishes them as a GitHub release; RELEASE_DRY_RUN=1 stops before publishing.
+release:
+	@scripts/release.sh "$(VERSION)"
 
 vm-up:
 	@scripts/vm.sh up
