@@ -265,6 +265,16 @@ async function backups(): Promise<void> {
 		await new Promise((resolve) => setTimeout(resolve, 5000))
 	}
 	note(`auth answers ${Math.round((Date.now() - restarted) / 1000)}s after the new Postgres pod appeared`)
+	for (;;) {
+		const rest = await fetch(`${keys.projectUrl}/rest/v1/notes?select=id&limit=1`, {
+			headers: { apikey: keys.publishableKey, Authorization: `Bearer ${keys.publishableKey}` },
+			signal: AbortSignal.timeout(15000),
+		}).catch((error: unknown) => error as Error)
+		if (!(rest instanceof Error) && rest.status === 200) break
+		if (Date.now() > deadline) throw new Error('REST did not answer after Postgres restarted')
+		await new Promise((resolve) => setTimeout(resolve, 2000))
+	}
+	note(`REST answers ${Math.round((Date.now() - restarted) / 1000)}s after the new Postgres pod appeared`)
 	let last = ''
 	while (Date.now() < deadline) {
 		const response = await fetch(`${target.apiUrl}/platform/projects/${keys.projectRef}/backups`, {
