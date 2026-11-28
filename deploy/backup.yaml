@@ -8,7 +8,6 @@ metadata:
   namespace: sibilla-system
 spec:
   schedule: "30 3 * * *"
-  timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3

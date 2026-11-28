@@ -264,7 +264,7 @@ sudo k3s kubectl exec -n sibilla-system sibilla-db-0 -- pg_restore --clean --if-
 sudo k3s kubectl scale -n sibilla-system deployment/sibilla-api --replicas=1
 ```
 
-A dump runs every day at 03:30 UTC; `sudo k3s kubectl create job -n sibilla-system dump-now --from=cronjob/sibilla-platform-dump` takes one now.
+A dump runs every day at 03:30, in the time zone of the server's Kubernetes; `sudo k3s kubectl create job -n sibilla-system dump-now --from=cronjob/sibilla-platform-dump` takes one now.
 
 ## Certificates
 
