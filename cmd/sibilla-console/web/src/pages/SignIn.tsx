@@ -30,19 +30,13 @@ export function SignInPage(): ReactNode {
 	// so is the difference between "sign in again" and "the platform is down".
 	if (unreachable !== null) {
 		return (
-			<div className="sign-in">
-				<p className="brand">
-					<img src="/static/mark.svg" alt="" width="20" height="20" />
-					Sibilla
-				</p>
-				<div className="page-header">
-					<h1>The console is not reachable</h1>
-				</div>
+			<Door>
+				<h1>The console is not reachable</h1>
 				<Notice kind="danger">{unreachable}</Notice>
 				<button type="button" className="button button-secondary" onClick={retry}>
 					Try again
 				</button>
-			</div>
+			</Door>
 		)
 	}
 
@@ -55,14 +49,8 @@ export function SignInPage(): ReactNode {
 	}
 
 	return (
-		<div className="sign-in">
-			<p className="brand">
-				<img src="/static/mark.svg" alt="" width="20" height="20" />
-				Sibilla
-			</p>
-			<div className="page-header">
-				<h1>Sign in</h1>
-			</div>
+		<Door>
+			<h1>Sign in</h1>
 			{error !== null && <Notice kind="danger">{error}</Notice>}
 			<form method="post" onSubmit={(event) => void submit(event)}>
 				<div className="field">
@@ -93,7 +81,34 @@ export function SignInPage(): ReactNode {
 					{busy ? 'Signing in' : 'Sign in'}
 				</button>
 			</form>
-			<p className="muted">There is no sign-up: an administrator creates accounts.</p>
+		</Door>
+	)
+}
+
+// Door is the frame of the page nobody signed in sees: the brand on the header's
+// line, the card, and along the bottom the mark drawn large: Monte Sibilla, with
+// the cave at its foot. The ridge is decorative, so it never carries a word's
+// contrast.
+function Door({ children }: { children: ReactNode }): ReactNode {
+	return (
+		<div className="door">
+			<header className="site-header">
+				<p className="brand">
+					<img src="/static/mark.svg" alt="" width="20" height="20" />
+					Sibilla
+				</p>
+			</header>
+			<main className="door-main">
+				<section className="card door-card">{children}</section>
+			</main>
+			<svg className="door-ridge" aria-hidden="true" viewBox="0 0 1440 240" preserveAspectRatio="xMaxYMax slice">
+				<path
+					className="ridge-back"
+					d="M0 240 L0 190 L140 160 L260 182 L420 120 L560 172 L680 146 L820 186 L960 132 L1060 164 L1250 140 L1360 118 L1440 150 L1440 240 Z"
+				/>
+				<path className="ridge-front" d="M1000 240 L1122 58 L1182 144 L1212 115 L1300 240 Z" />
+				<path className="door-cave" d="M1088 240 L1088 230 A22 18 0 0 1 1132 230 L1132 240 Z" />
+			</svg>
 		</div>
 	)
 }
