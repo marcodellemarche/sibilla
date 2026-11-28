@@ -17,7 +17,7 @@ We build only the control plane (the API, the console, the CLI, the deploys). Ev
 
 Early, but it runs. Projects, the database workflow, functions, keys, site deploys with rollback and custom domains, each project's own auth mail, upgrades, continuous encrypted backups with restore to a second, and one console with Studio inside all work, and the end-to-end suite covers them on a fresh server. It is meant for one developer and a handful of apps per server, not for hundreds of untrusted tenants (yet).
 
-See it: [a tour of the console](ADDRESS), in your browser with made-up data.
+See it: [a tour of the console](https://marcodellemarche.github.io/sibilla/), in your browser with made-up data.
 
 What is done and what comes next: [docs/status.md](docs/status.md) and [docs/roadmap.md](docs/roadmap.md). Why it exists: [docs/vision.md](docs/vision.md).
 
