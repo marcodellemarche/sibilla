@@ -208,7 +208,7 @@ func runPlatformDump(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	name, err := backup.UploadPlatformDump(ctx, backup.NewWALG(settings, backup.PlatformPath(settings.Prefix)), *file, time.Now())
+	name, err := backup.UploadPlatformDump(ctx, backup.NewWALG(settings, backup.PlatformPath(settings.Prefix)), settings.KeyPath, *file, time.Now())
 	if err != nil {
 		return err
 	}

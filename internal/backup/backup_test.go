@@ -1,9 +1,16 @@
 package backup
 
 import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 )
 
 func at(value string) time.Time {
@@ -230,5 +237,49 @@ func TestParseTarget(t *testing.T) {
 	}
 	if _, err := ParseTarget("yesterday"); err == nil {
 		t.Fatal("yesterday is not a time")
+	}
+}
+
+func TestDumpEncryptionGivesBackTheSameBytes(t *testing.T) {
+	entity, err := openpgp.NewEntity("test", "", "test@example.test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	var public, private bytes.Buffer
+	writer, _ := armor.Encode(&public, openpgp.PublicKeyType, nil)
+	if err := entity.Serialize(writer); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	writer, _ = armor.Encode(&private, openpgp.PrivateKeyType, nil)
+	if err := entity.SerializePrivate(writer, nil); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	path := filepath.Join(dir, "public.asc")
+	if err := os.WriteFile(path, public.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Bytes a text-mode message would rewrite.
+	data := []byte("PGDMP\r\n\x00\x01binary\r\nrest")
+	encrypted, err := encryptBinary(path, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := openpgp.ReadArmoredKeyRing(bytes.NewReader(private.Bytes()))
+	message, err := openpgp.ReadMessage(bytes.NewReader(encrypted), keys, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(message.UnverifiedBody)
+	if !bytes.Equal(got, data) || !message.LiteralData.IsBinary {
+		t.Fatalf("got %q, binary %v", got, message.LiteralData.IsBinary)
+	}
+	if err := CheckPrivateKey(private.Bytes()); err != nil {
+		t.Fatalf("a private key without a passphrase: %v", err)
+	}
+	if err := CheckPrivateKey(public.Bytes()); err == nil {
+		t.Fatal("a public key passed as a private one")
 	}
 }

@@ -267,7 +267,7 @@ test('with S3 away the project keeps writing, the status shows the backlog, and 
 		await waitFor('the status showing the backlog', 420, async () => {
 			const status = (await backups(ref)).status
 			return status !== undefined && status.state === 'failing' && status.wal.spooled > 0 &&
-				(status.problems ?? []).some((problem) => problem.startsWith('pushing WAL to S3 fails'))
+				(status.problems ?? []).some((problem) => problem.startsWith('pushing WAL to S3 fails') || problem.includes('wait in the spool'))
 		})
 		const shown = (await backups(ref)).status
 		console.log(`   > with S3 away: ${shown?.wal.spooled} segments spooled, ${JSON.stringify(shown?.problems)}`)

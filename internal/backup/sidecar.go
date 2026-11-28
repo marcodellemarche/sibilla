@@ -167,8 +167,9 @@ func (s *Sidecar) pushSpool(ctx context.Context) bool {
 	s.recordSpool(files)
 	for i, file := range files {
 		// One upload at a time: WAL-G's parallel mode looks for an
-		// archive_status folder the spool does not have.
-		_, err := s.WALG.Run(ctx, 5*time.Minute, nil, []string{"WALG_UPLOAD_CONCURRENCY=1"}, "wal-push", filepath.Join(s.Spool, file.name))
+		// archive_status folder the spool does not have. This loop retries, so
+		// WAL-G's own fifteen retries would only hide that S3 is away.
+		_, err := s.WALG.Run(ctx, 2*time.Minute, nil, []string{"WALG_UPLOAD_CONCURRENCY=1", "S3_MAX_RETRIES=2"}, "wal-push", filepath.Join(s.Spool, file.name))
 		if err != nil {
 			s.pushFailed(err.Error())
 			s.recordSpool(files[i:])
