@@ -13,6 +13,7 @@ import {
 	seed,
 	siteHost,
 	siteURL,
+	startingBackups,
 	version,
 	type DemoProject,
 	type DemoState,
@@ -21,7 +22,7 @@ import {
 /** Answer is what the platform says to one request. */
 export type Answer = { status: number; body?: unknown }
 
-// How long a new project takes to come up, and a deleted one to go.
+// How long a new project or backend takes to come up, and a deleted one to go.
 const comingUpFor = 8000
 const goingDownFor = 4000
 // How long a new custom domain waits for its certificate.
@@ -114,6 +115,8 @@ export class DemoPlatform {
 			if (method === 'GET') return ok(found.project)
 			if (method === 'DELETE') return this.deleteProject(found)
 		}
+		const backendRoute = what === 'api-keys' || what === 'config/auth' || what === 'secrets' || what === 'functions'
+		if (backendRoute && !hasBackend(found.project)) return noBackend(found.project)
 		if (what === 'api-keys' && method === 'GET') {
 			if (!usable(found.project)) return ok([])
 			return ok([{ name: 'default', type: 'publishable', api_key: found.publishableKey }])
@@ -140,10 +143,15 @@ export class DemoPlatform {
 		if (parts[0] !== 'projects') return fail(404, 'no such route')
 		const found = this.find(parts[1] ?? '')
 		if (found === undefined) return fail(404, 'project not found')
-		if (!usable(found.project)) return fail(409, `the project ${found.project.name} (${found.project.ref}) is not ready yet`)
 		const what = parts.slice(2)
 
-		if (what[0] === 'backups' && what.length === 1 && method === 'GET') return ok(found.backups)
+		if (what[0] === 'backend' && what.length === 1) {
+			if (method === 'POST') return this.addBackend(found)
+			if (method === 'DELETE') return this.removeBackend(found, body)
+		}
+		if (what[0] === 'backups' && what.length === 1 && method === 'GET') {
+			return hasBackend(found.project) ? ok(found.backups) : noBackend(found.project)
+		}
 		if (what[0] !== 'site') return fail(404, 'no such route')
 		if (what.length === 1 && method === 'GET') return ok(siteOf(found))
 		if (what[1] === 'rollback' && what.length === 2 && method === 'POST') return this.rollback(found, body)
@@ -162,7 +170,11 @@ export class DemoPlatform {
 	}
 
 	private createProject(body: unknown): Answer {
-		const { name = '', organization_slug: slug = '' } = (body ?? {}) as { name?: string; organization_slug?: string }
+		const { name = '', organization_slug: slug = '', backend = true } = (body ?? {}) as {
+			name?: string
+			organization_slug?: string
+			backend?: boolean
+		}
 		const trimmed = name.trim()
 		if (trimmed === '') return fail(400, 'name is required')
 		if (!this.state.organizations.some((one) => one.id === slug)) return fail(404, `organization ${slug} does not exist`)
@@ -170,8 +182,8 @@ export class DemoPlatform {
 		const ref = scramble(`${trimmed}-${this.made}`, 20).toLowerCase()
 		const keys = keysOf(ref)
 		const created: DemoProject = {
-			project: { ref, name: trimmed, status: 'COMING_UP', organization_slug: slug },
-			settlesAt: this.now() + comingUpFor,
+			project: { ref, name: trimmed, status: backend ? 'COMING_UP' : 'INACTIVE', organization_slug: slug },
+			settlesAt: backend ? this.now() + comingUpFor : null,
 			publishableKey: keys.publishable,
 			secretKey: keys.secret,
 			deploys: [],
@@ -179,14 +191,40 @@ export class DemoPlatform {
 			functions: [],
 			secrets: [],
 			auth: defaultAuth(ref),
-			backups: {
-				enabled: true,
-				reachable: true,
-				status: { state: 'starting', problems: null, window_from: null, window_to: null, wal: { closed_at: null, spooled: 0 }, base_backups: { newest_at: null } },
-			},
+			backups: { enabled: true, reachable: true, status: startingBackups() },
 		}
 		this.state.projects.push(created)
 		return { status: 201, body: created.project }
+	}
+
+	// addBackend brings a stack up on the same ref, with keys of its own.
+	private addBackend(found: DemoProject): Answer {
+		if (found.project.status !== 'INACTIVE') {
+			return fail(409, `project ${found.project.name} (${found.project.ref}) is ${found.project.status}: only a project with no backend can get one`)
+		}
+		this.made++
+		const keys = keysOf(`${found.project.ref}-${this.made}`)
+		found.publishableKey = keys.publishable
+		found.secretKey = keys.secret
+		found.backups = { enabled: true, reachable: true, status: startingBackups() }
+		found.project = { ...found.project, status: 'COMING_UP' }
+		found.settlesAt = this.now() + comingUpFor
+		return { status: 202, body: found.project }
+	}
+
+	// removeBackend takes the stack down and keeps the site, its domains and its deploys.
+	private removeBackend(found: DemoProject, body: unknown): Answer {
+		const { name, without_copy: withoutCopy } = (body ?? {}) as { name?: string; without_copy?: boolean }
+		if (name !== found.project.name) return fail(400, `name must be the project's name, ${found.project.name}`)
+		if (!['ACTIVE_HEALTHY', 'COMING_UP', 'INIT_FAILED'].includes(found.project.status)) {
+			return fail(409, `project ${found.project.name} (${found.project.ref}) is ${found.project.status}: its backend cannot be removed`)
+		}
+		if (!found.backups.enabled && withoutCopy !== true) {
+			return fail(409, 'this platform has no backups: removing the backend needs without_copy')
+		}
+		found.project = { ...found.project, status: 'PAUSING' }
+		found.settlesAt = this.now() + goingDownFor
+		return { status: 202, body: found.project }
 	}
 
 	private deleteProject(found: DemoProject): Answer {
@@ -287,8 +325,13 @@ export class DemoPlatform {
 		for (const one of this.state.projects) {
 			if (one.settlesAt !== null && now >= one.settlesAt) {
 				one.settlesAt = null
-				const status = one.project.status === 'GOING_DOWN' ? 'REMOVED' : 'ACTIVE_HEALTHY'
+				const status = { GOING_DOWN: 'REMOVED', PAUSING: 'INACTIVE' }[one.project.status] ?? 'ACTIVE_HEALTHY'
 				one.project = { ...one.project, status }
+				// What lived in the stack goes with it: the functions and their secrets.
+				if (status === 'INACTIVE') {
+					one.functions = []
+					one.secrets = []
+				}
 			}
 			for (const domain of one.domains) {
 				const certified = this.certificates.get(domain.host)
@@ -304,6 +347,14 @@ export class DemoPlatform {
 
 function usable(project: Project): boolean {
 	return project.status === 'ACTIVE_HEALTHY'
+}
+
+function hasBackend(project: Project): boolean {
+	return project.status !== 'INACTIVE' && project.status !== 'PAUSING'
+}
+
+function noBackend(project: Project): Answer {
+	return fail(409, `project ${project.name} (${project.ref}) has no backend: add one from the console or with sibilla backend add`)
 }
 
 function siteOf(found: DemoProject): { url: string; live: number | null; deploys: Deploy[] } {

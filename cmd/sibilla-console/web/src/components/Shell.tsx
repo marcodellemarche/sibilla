@@ -4,8 +4,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router'
-import { healthy } from '../status.ts'
-import { menu, pagePath, switchedPath, type Section } from '../sections.ts'
+import { backendGoing, healthy, siteOnly } from '../status.ts'
+import { menuFor, pagePath, switchedPath, type Section } from '../sections.ts'
 import { useProjects, useProject } from '../queries.ts'
 import { useSession } from '../session.tsx'
 import { Status } from './ui.tsx'
@@ -111,7 +111,7 @@ function ProjectMenu({
 					projects={listed}
 					onPick={(ref) => navigate(switchedPath(pathname, projectRef, ref))}
 				/>
-				{menu.map((group) => (
+				{menuFor(status).map((group) => (
 					<div className="menu-group" key={group.label}>
 						<p>{group.label}</p>
 						{group.sections.map((section) => (
@@ -119,7 +119,12 @@ function ProjectMenu({
 						))}
 					</div>
 				))}
-				{!usable && status !== '' && (
+				{backendGoing(status) && (
+					<p className="menu-why">
+						<Status status={status} />
+					</p>
+				)}
+				{!usable && status !== '' && !siteOnly(status) && !backendGoing(status) && (
 					<p className="menu-why">
 						The backend opens once the project is healthy: it is <Status status={status} />.
 					</p>

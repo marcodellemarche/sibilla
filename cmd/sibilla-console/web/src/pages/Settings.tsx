@@ -1,5 +1,5 @@
 // A project's settings: the name and the ref, the sign-in addresses, the keys,
-// the function secrets and the delete.
+// the function secrets, the backend and the delete.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
@@ -20,8 +20,9 @@ import { relativeTime, utcTime } from '../format.ts'
 import { useProject } from '../queries.ts'
 import { isARef } from '../ref.ts'
 import { applying, changedFields, fieldsOf, type AuthFields } from '../settings.ts'
-import { healthy } from '../status.ts'
+import { backendGoing, healthy, siteOnly } from '../status.ts'
 import { useTitle } from '../useTitle.ts'
+import { BackendCard } from '../components/Backend.tsx'
 import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
 import { projectDeleted, useSettingsForm, useUnsavedGuard, type MarkUnsaved } from './forms.tsx'
@@ -55,7 +56,7 @@ function Settings({ ref }: { ref: string }): ReactNode {
 							<APIKeys ref={project.ref} />
 							<FunctionSecrets ref={project.ref} />
 						</>
-					) : (
+					) : siteOnly(project.status) || backendGoing(project.status) ? null : (
 						<section className="card">
 							<p className="muted">
 								The sign-in addresses, the keys and the secrets are here once the project is healthy: it is{' '}
@@ -63,7 +64,8 @@ function Settings({ ref }: { ref: string }): ReactNode {
 							</p>
 						</section>
 					)}
-					<DeleteProject name={project.name} ref={project.ref} />
+					<BackendCard project={project} remove />
+					<DeleteProject name={project.name} ref={project.ref} siteOnly={siteOnly(project.status)} />
 					{leaving}
 				</>
 			)}
@@ -425,25 +427,43 @@ function RemoveSecretDialog({
 	)
 }
 
-function DeleteProject({ name, ref }: { name: string; ref: string }): ReactNode {
+// What a delete takes with it: everything, or the site alone when there is no backend.
+const goesWithAll = 'the database, the files, the functions and the site'
+const goesWithASite = 'the site and its domains'
+
+function DeleteProject({ name, ref, siteOnly }: { name: string; ref: string; siteOnly: boolean }): ReactNode {
 	const [deleting, setDeleting] = useState(false)
 	return (
 		<section className="card card-danger">
 			<div className="key-row">
 				<div className="key-text">
 					<h2>Delete {name}</h2>
-					<p className="muted">The database, the files, the functions and the site go with it.</p>
+					<p className="muted">{`${capitalized(siteOnly ? goesWithASite : goesWithAll)} go with it.`}</p>
 				</div>
 				<button type="button" className="button button-danger" onClick={() => setDeleting(true)}>
 					Delete {name}
 				</button>
 			</div>
-			{deleting && <DeleteDialog project={name} ref={ref} onClose={() => setDeleting(false)} />}
+			{deleting && <DeleteDialog project={name} ref={ref} goes={siteOnly ? goesWithASite : goesWithAll} onClose={() => setDeleting(false)} />}
 		</section>
 	)
 }
 
-function DeleteDialog({ project, ref, onClose }: { project: string; ref: string; onClose: () => void }): ReactNode {
+function capitalized(words: string): string {
+	return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function DeleteDialog({
+	project,
+	ref,
+	goes,
+	onClose,
+}: {
+	project: string
+	ref: string
+	goes: string
+	onClose: () => void
+}): ReactNode {
 	const navigate = useNavigate()
 	const client = useQueryClient()
 	const [typed, setTyped] = useState('')
@@ -472,8 +492,8 @@ function DeleteDialog({ project, ref, onClose }: { project: string; ref: string;
 			{error !== null && <Notice kind="danger">{error}</Notice>}
 			<form onSubmit={(event) => void submit(event)}>
 				<p>
-					The project <span className="mono">{ref}</span> and everything in it is removed: the database, the
-					files, the functions and the site. This cannot be undone.
+					The project <span className="mono">{ref}</span> and everything in it is removed: {goes}. This cannot be
+					undone.
 				</p>
 				<div className="field">
 					<label htmlFor="confirm-name">Type {project} to confirm</label>

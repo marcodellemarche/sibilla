@@ -78,11 +78,13 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 |---|---|---|
 | `healthy` | `success` | serving |
 | `live` | `success` | a deploy that is serving |
+| `site only` | `success` | a project with no backend, serving its site |
 | `ready` | `success` | a site's custom domain with its certificate, serving |
 | `waiting` | `info` | a custom domain waiting for its DNS record or its certificate |
 | `coming up` | `info` | being installed, doing what it should |
 | `upgrading` | `info` | being changed, doing what it should |
 | `going down` | `info` | being deleted, doing what it should |
+| `removing backend` | `info` | its backend being taken down, the project and its site staying |
 | `failed` | `danger` | something went wrong and someone has to look |
 | `removed` | `muted` | gone |
 

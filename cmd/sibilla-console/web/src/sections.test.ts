@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { menu, pagePath, switchedPath } from './sections.ts'
+import { menu, menuFor, pagePath, switchedPath } from './sections.ts'
 import { studioViews } from './studio.ts'
 
 const everySection = () => menu.flatMap((group) => group.sections)
@@ -27,6 +27,16 @@ test('the menu is the mockups: App, Backend and Project, in that order', () => {
 		menu[2]?.sections.map((section) => section.label),
 		['Settings'],
 	)
+})
+
+test('a project with no backend has App and Project only, and one losing it keeps the Backend group', () => {
+	assert.deepEqual(
+		menuFor('INACTIVE').flatMap((group) => group.sections.map((section) => section.label)),
+		['Overview', 'Site', 'Settings'],
+	)
+	for (const status of ['ACTIVE_HEALTHY', 'COMING_UP', 'PAUSING', '']) {
+		assert.deepEqual(menuFor(status), menu, `${status} lost the Backend group`)
+	}
 })
 
 test('Settings is a page of the application, and the only entry of its group', () => {

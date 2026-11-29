@@ -34,7 +34,7 @@ function Functions({ ref }: { ref: string }): ReactNode {
 	useTitle(shown.data === undefined ? 'Functions' : `Functions of ${shown.data.name}`)
 
 	return (
-		<ProjectPage ref={ref} shown={shown} page="Functions">
+		<ProjectPage ref={ref} shown={shown} page="Functions" backend>
 			{(project) =>
 				!healthy(project.status) ? (
 					<Notice kind="info">

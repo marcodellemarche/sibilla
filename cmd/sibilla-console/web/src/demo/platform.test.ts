@@ -3,6 +3,9 @@ import test from 'node:test'
 import { DemoPlatform } from './platform.ts'
 
 const tidepool = 'tdpqlmxwvrkhzncbaysf'
+const flyer = 'flyersqkmwzvhxbcnpta'
+
+type Shown = { ref: string; name: string; status: string }
 
 function signedIn(): { platform: DemoPlatform; clock: { now: number } } {
 	const clock = { now: Date.parse('2026-11-28T12:00:00Z') }
@@ -32,7 +35,9 @@ test('a new project comes up by itself and a deleted one goes', () => {
 	assert.match(ref, /^[a-z0-9]{20}$/)
 	assert.equal(name, 'harbor')
 	assert.equal(status, 'COMING_UP')
-	assert.equal(platform.handle('GET', `/api/platform/projects/${ref}/site`, undefined).status, 409)
+	// The site does not wait for the backend, the keys do.
+	assert.equal(platform.handle('GET', `/api/platform/projects/${ref}/site`, undefined).status, 200)
+	assert.deepEqual(platform.handle('GET', `/api/v1/projects/${ref}/api-keys`, undefined).body, [])
 
 	clock.now += 10000
 	assert.equal((platform.handle('GET', `/api/v1/projects/${ref}`, undefined).body as { status: string }).status, 'ACTIVE_HEALTHY')
@@ -94,4 +99,52 @@ test('a sign-out ends the session', () => {
 	const { platform } = signedIn()
 	assert.equal(platform.handle('POST', '/_console/sign-out', undefined).status, 204)
 	assert.equal(platform.handle('GET', '/api/v1/projects', undefined).status, 401)
+})
+
+test('a project made without a backend has its site and refuses the backend routes', () => {
+	const { platform } = signedIn()
+	const created = platform.handle('POST', '/api/v1/projects', { organization_slug: 'lantern-works', name: 'leaflet', backend: false })
+	assert.equal(created.status, 201)
+	const { ref, status } = created.body as Shown
+	assert.equal(status, 'INACTIVE')
+	assert.equal(platform.handle('GET', `/api/platform/projects/${ref}/site`, undefined).status, 200)
+	for (const path of [`/api/v1/projects/${ref}/api-keys`, `/api/v1/projects/${ref}/secrets`, `/api/platform/projects/${ref}/backups`]) {
+		const answer = platform.handle('GET', path, undefined)
+		assert.equal(answer.status, 409, `${path} answered ${answer.status}`)
+		assert.match((answer.body as { message: string }).message, /has no backend/)
+	}
+})
+
+test('a backend added comes up with new keys, and one removed leaves the site', () => {
+	const { platform, clock } = signedIn()
+	const shown = (): Shown => platform.handle('GET', `/api/v1/projects/${flyer}`, undefined).body as Shown
+	const site = (): unknown => platform.handle('GET', `/api/platform/projects/${flyer}/site`, undefined).body
+	const before = site()
+	assert.equal(shown().status, 'INACTIVE')
+
+	const added = platform.handle('POST', `/api/platform/projects/${flyer}/backend`, undefined)
+	assert.equal(added.status, 202)
+	assert.equal((added.body as Shown).status, 'COMING_UP')
+	assert.equal(platform.handle('POST', `/api/platform/projects/${flyer}/backend`, undefined).status, 409)
+	clock.now += 10000
+	assert.equal(shown().status, 'ACTIVE_HEALTHY')
+	const keys = platform.handle('GET', `/api/v1/projects/${flyer}/api-keys`, undefined).body as { api_key: string }[]
+	assert.match(keys[0]?.api_key ?? '', /^sb_publishable_/)
+	assert.deepEqual(site(), before)
+
+	assert.equal(platform.handle('DELETE', `/api/platform/projects/${flyer}/backend`, { name: 'not flyer' }).status, 400)
+	const removed = platform.handle('DELETE', `/api/platform/projects/${flyer}/backend`, { name: 'flyer' })
+	assert.equal(removed.status, 202)
+	assert.equal((removed.body as Shown).status, 'PAUSING')
+	assert.equal(platform.handle('DELETE', `/api/platform/projects/${flyer}/backend`, { name: 'flyer' }).status, 409)
+	clock.now += 5000
+	assert.equal(shown().status, 'INACTIVE')
+	assert.deepEqual(site(), before)
+	assert.equal(platform.handle('GET', `/api/v1/projects/${flyer}/api-keys`, undefined).status, 409)
+
+	// A second backend has keys of its own.
+	platform.handle('POST', `/api/platform/projects/${flyer}/backend`, undefined)
+	clock.now += 10000
+	const again = platform.handle('GET', `/api/v1/projects/${flyer}/api-keys`, undefined).body as { api_key: string }[]
+	assert.notEqual(again[0]?.api_key, keys[0]?.api_key)
 })

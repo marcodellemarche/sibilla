@@ -1,5 +1,6 @@
 // A project's overview: its status, its site, the key an app is configured with
-// and the commands that carry it. Deleting is on the settings page.
+// and the commands that carry it, or Add backend when it has none. Deleting is
+// on the settings page.
 
 import { Fragment, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
@@ -10,11 +11,12 @@ import { formatSize, relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
 import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
-import { healthy } from '../status.ts'
+import { backendGoing, healthy, siteOnly, siteOpen } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { useProject } from '../queries.ts'
 import { serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
+import { BackendCard } from '../components/Backend.tsx'
 import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
 import { CopyButton, Notice } from '../components/ui.tsx'
@@ -33,7 +35,7 @@ function Overview({ ref }: { ref: string }): ReactNode {
 	const status = shown.data?.status ?? ''
 
 	const keys = useQuery({ queryKey: ['keys', ref], queryFn: () => projectKeys(ref), enabled: healthy(status), retry: false })
-	const site = useQuery({ queryKey: ['site', ref], queryFn: () => projectSite(ref), enabled: healthy(status), retry: false })
+	const site = useQuery({ queryKey: ['site', ref], queryFn: () => projectSite(ref), enabled: siteOpen(status), retry: false })
 	const backups = useQuery({
 		queryKey: ['backups', ref],
 		queryFn: () => projectBackups(ref),
@@ -84,7 +86,6 @@ function OverviewBody({
 	backups: UseQueryResult<Backups>
 	url: string
 }): ReactNode {
-	const key = keys.data === undefined ? null : publishableKey(keys.data)
 	const live = site.data?.deploys.find((deploy) => deploy.live)
 
 	return (
@@ -94,9 +95,8 @@ function OverviewBody({
 					<h2>Site</h2>
 					<Link to={`/projects/${project.ref}/site`}>All deploys</Link>
 				</div>
-				{!healthy(project.status) && <p className="muted">A site shows up once the project is healthy.</p>}
-				{healthy(project.status) && site.isError && <p className="muted">The site could not be read.</p>}
-				{healthy(project.status) && site.data !== undefined && (
+				{site.isError && <p className="muted">The site could not be read.</p>}
+				{site.data !== undefined && (
 					<>
 						<p className="site-address">
 							{!serving(site.data) ? (
@@ -130,6 +130,30 @@ function OverviewBody({
 				)}
 			</section>
 
+			{siteOnly(project.status) || backendGoing(project.status) ? (
+				<BackendCard project={project} />
+			) : (
+				<BackendFacts project={project} keys={keys} backups={backups} url={url} />
+			)}
+		</>
+	)
+}
+
+function BackendFacts({
+	project,
+	keys,
+	backups,
+	url,
+}: {
+	project: Project
+	keys: UseQueryResult<Awaited<ReturnType<typeof projectKeys>>>
+	backups: UseQueryResult<Backups>
+	url: string
+}): ReactNode {
+	const key = keys.data === undefined ? null : publishableKey(keys.data)
+
+	return (
+		<>
 			<section className="card">
 				<div className="card-header">
 					<h2>Connect your app</h2>

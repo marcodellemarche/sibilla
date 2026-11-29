@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError } from './api.ts'
 import { MOVING_INTERVAL, RESTING_INTERVAL } from './poll.ts'
-import { listedProject, missing, pollUntil, present } from './queries.ts'
+import { QueryClient } from '@tanstack/react-query'
+import { forgetBackend, listedProject, missing, pollUntil, present } from './queries.ts'
 
 test('a project that is not there is asked about no more', () => {
 	assert.equal(pollUntil({ state: { error: new ApiError(404, 'project not found') } }), false)
@@ -73,4 +74,27 @@ test('a project the list knows is shown from the list until its own read is in',
 	assert.equal(listedProject(listed, 'bbbbbbbbbbbbbbbbbbbb')?.name, 'tasks')
 	assert.equal(listedProject(listed, 'cccccccccccccccccccc'), undefined)
 	assert.equal(listedProject(undefined, 'aaaaaaaaaaaaaaaaaaaa'), undefined)
+})
+
+test('a project with no backend rests, and one losing it keeps moving', () => {
+	assert.equal(pollUntil({ state: { data: { status: 'INACTIVE' } } }), RESTING_INTERVAL)
+	assert.equal(pollUntil({ state: { data: { status: 'PAUSING' } } }), MOVING_INTERVAL)
+})
+
+test('what was read of a backend is forgotten, and the site and the project are kept', () => {
+	const client = new QueryClient()
+	const ref = 'kxwqnbrmtzvphlgdacfe'
+	for (const name of ['keys', 'auth-config', 'secrets', 'functions', 'backups', 'site', 'project']) {
+		client.setQueryData([name, ref], { read: name })
+	}
+	client.setQueryData(['keys', 'pmvbcrkztlqshdawgxfe'], { read: 'another project' })
+	client.setQueryData(['studio', ref, 'database', 0], 'studio/address')
+	forgetBackend(client, ref)
+	for (const name of ['keys', 'auth-config', 'secrets', 'functions', 'backups']) {
+		assert.equal(client.getQueryData([name, ref]), undefined, `${name} is still there`)
+	}
+	assert.equal(client.getQueryData(['studio', ref, 'database', 0]), undefined)
+	assert.deepEqual(client.getQueryData(['site', ref]), { read: 'site' })
+	assert.deepEqual(client.getQueryData(['project', ref]), { read: 'project' })
+	assert.deepEqual(client.getQueryData(['keys', 'pmvbcrkztlqshdawgxfe']), { read: 'another project' })
 })

@@ -238,6 +238,7 @@ test('the page is the mockup’s, and the menu carries it under Project', async 
 		'Sign-in addresses',
 		'API keys',
 		'Function secrets',
+		'Backend',
 		`Delete ${projectName}`,
 	])
 

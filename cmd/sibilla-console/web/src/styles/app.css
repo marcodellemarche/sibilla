@@ -801,13 +801,15 @@ td.when {
 
 .status-healthy i,
 .status-live i,
-.status-ready i {
+.status-ready i,
+.status-site-only i {
 	background: var(--sib-success);
 }
 
 .status-coming-up i,
 .status-upgrading i,
 .status-going-down i,
+.status-removing-backend i,
 .status-waiting i {
 	background: var(--sib-info);
 }
@@ -1613,4 +1615,95 @@ dialog.dialog::backdrop {
 .mail-file input:focus-visible + label {
 	outline: var(--sib-focus-width) solid var(--sib-link);
 	outline-offset: var(--sib-focus-offset);
+}
+
+/* --- a project's backend ------------------------------------------------------- */
+
+.facts-words dd:first-of-type {
+	font-family: inherit;
+}
+
+.dialog .facts,
+.dialog .notice {
+	margin-bottom: var(--sib-space-4);
+}
+
+/* The new project dialog's Backend: a switch, which is a checkbox to the browser. */
+.field-switch,
+.field-check {
+	display: flex;
+	align-items: center;
+	gap: var(--sib-space-3);
+	min-height: var(--sib-control-height);
+	margin-bottom: var(--sib-space-4);
+	font-size: var(--sib-text-sm);
+	cursor: pointer;
+}
+
+.field-switch {
+	justify-content: space-between;
+}
+
+.field-switch input {
+	appearance: none;
+	position: relative;
+	flex: none;
+	width: var(--sib-space-10);
+	height: var(--sib-space-6);
+	margin: 0;
+	border: 1px solid var(--sib-control);
+	border-radius: var(--sib-radius-pill);
+	background: var(--sib-raised);
+	cursor: pointer;
+	transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.field-switch input::before {
+	content: '';
+	position: absolute;
+	top: var(--sib-space-1);
+	left: var(--sib-space-1);
+	width: var(--sib-space-4);
+	height: var(--sib-space-4);
+	border-radius: var(--sib-radius-pill);
+	background: var(--sib-muted);
+	transition: transform 120ms cubic-bezier(0.3, 1.4, 0.6, 1), background-color 120ms ease-out;
+}
+
+.field-switch input:checked {
+	border-color: var(--sib-primary);
+	background: var(--sib-primary);
+}
+
+.field-switch input:checked::before {
+	transform: translateX(var(--sib-space-4));
+	background: var(--sib-on-primary);
+}
+
+.field-switch input:focus-visible,
+.field-check input:focus-visible {
+	outline: 2px solid var(--sib-link);
+	outline-offset: 2px;
+}
+
+.field-check input {
+	flex: none;
+	width: var(--sib-space-4);
+	height: var(--sib-space-4);
+	margin: 0;
+	accent-color: var(--sib-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.field-switch input,
+	.field-switch input::before {
+		transition: none;
+	}
+}
+
+@media (max-width: 48rem) {
+	.field-switch,
+	.field-check {
+		min-height: var(--sib-space-12);
+	}
 }

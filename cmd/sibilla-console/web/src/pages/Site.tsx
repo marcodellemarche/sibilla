@@ -9,7 +9,7 @@ import { ApiError, projectSite, rollbackSite, type Site } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
 import { contentOf, deployRows, rollbackOutcome, serving, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
 import { isARef } from '../ref.ts'
-import { healthy } from '../status.ts'
+import { siteOpen } from '../status.ts'
 import { useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
 import { ProjectPage } from '../components/ProjectPage.tsx'
@@ -29,7 +29,7 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 	const site = useQuery({
 		queryKey: ['site', ref],
 		queryFn: () => projectSite(ref),
-		enabled: healthy(status),
+		enabled: siteOpen(status),
 		// A deploy made from a terminal shows up without a reload: the list is
 		// read again every 30 s while the tab is visible, and when it becomes so.
 		refetchInterval: 30000,
@@ -38,7 +38,7 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 	})
 	useTitle(shown.data === undefined ? 'Site' : `Site of ${shown.data.name}`)
 
-	const live = healthy(status) && site.data !== undefined && serving(site.data) ? site.data.url : null
+	const live = site.data !== undefined && serving(site.data) ? site.data.url : null
 
 	return (
 		<ProjectPage
@@ -53,10 +53,8 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 				)
 			}
 		>
-			{(project) =>
-				!healthy(project.status) ? (
-					<Notice kind="info">A site shows up once the project is healthy, so there is nothing to deploy to yet.</Notice>
-				) : site.isError && site.data === undefined ? (
+			{() =>
+				site.isError && site.data === undefined ? (
 					// A read that fails with nothing to show is the page's failure; one that
 					// fails after the list arrived keeps the list and only says so.
 					<Notice kind="danger">
