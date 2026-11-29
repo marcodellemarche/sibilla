@@ -1,4 +1,4 @@
-// The made-up platform the tour starts from: one organization and four projects,
+// The made-up platform the tour starts from: one organization and five projects,
 // each in a state a real platform passes through. Every name, address and key is
 // invented, and every time is counted back from the moment the page opened.
 
@@ -106,6 +106,11 @@ function okBackups(now: number, since: number, key: string): Backups {
 	}
 }
 
+/** startingBackups is the report of a backend that has just come up. */
+export function startingBackups(): NonNullable<Backups['status']> {
+	return { state: 'starting', problems: null, window_from: null, window_to: null, wal: { closed_at: null, spooled: 0 }, base_backups: { newest_at: null } }
+}
+
 function deploy(now: number, number: number, ago: number, by: string | null, files: number, bytes: number): Deploy {
 	return { number, created_at: new Date(now - ago).toISOString(), created_by: by, files, bytes, live: false }
 }
@@ -130,6 +135,7 @@ export function seed(now: number): DemoState {
 	const ledger = 'lgdrkwzpvhqmtnxcbfse'
 	const postcard = 'pstcrdvnhqmwzlkxbyje'
 	const fieldnotes = 'fldntsqzkvmwhrxpbcya'
+	const flyer = 'flyersqkmwzvhxbcnpta'
 
 	const tidepoolDeploys = [
 		deploy(now, 7, 40 * minute, 'mara@example.com', 214, 3_912_448),
@@ -151,10 +157,19 @@ export function seed(now: number): DemoState {
 	const newest = postcardDeploys[0]
 	if (newest !== undefined) newest.live = true
 
+	const flyerDeploys = [
+		deploy(now, 3, 3 * hour, 'mara@example.com', 9, 96_410),
+		deploy(now, 2, 4 * day, 'mara@example.com', 9, 95_877),
+		deploy(now, 1, 8 * day, 'mara@example.com', 6, 61_204),
+	]
+	const flyerLive = flyerDeploys[0]
+	if (flyerLive !== undefined) flyerLive.live = true
+
 	const tidepoolKeys = keysOf(tidepool)
 	const ledgerKeys = keysOf(ledger)
 	const postcardKeys = keysOf(postcard)
 	const fieldnotesKeys = keysOf(fieldnotes)
+	const flyerKeys = keysOf(flyer)
 
 	return {
 		organizations: [organization],
@@ -254,7 +269,29 @@ export function seed(now: number): DemoState {
 				functions: [],
 				secrets: [],
 				auth: defaultAuth(fieldnotes),
-				backups: { enabled: true, reachable: true, status: { state: 'starting', problems: null, window_from: null, window_to: null, wal: { closed_at: null, spooled: 0 }, base_backups: { newest_at: null } } },
+				backups: { enabled: true, reachable: true, status: startingBackups() },
+			},
+			{
+				// A site with no backend: a page of its own, and nothing in the cluster.
+				project: { ref: flyer, name: 'flyer', status: 'INACTIVE', organization_slug: organization.id },
+				settlesAt: null,
+				publishableKey: flyerKeys.publishable,
+				secretKey: flyerKeys.secret,
+				deploys: flyerDeploys,
+				domains: [
+					{
+						host: 'flyer.example.com',
+						url: 'https://flyer.example.com',
+						state: 'ready',
+						reason: '',
+						created_at: new Date(now - 7 * day).toISOString(),
+						dns: { type: 'CNAME', name: 'flyer.example.com', value: siteHost(flyer) },
+					},
+				],
+				functions: [],
+				secrets: [],
+				auth: defaultAuth(flyer),
+				backups: { enabled: true, reachable: true, status: startingBackups() },
 			},
 		],
 		tokens: [

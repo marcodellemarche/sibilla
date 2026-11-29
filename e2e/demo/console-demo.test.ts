@@ -24,6 +24,7 @@ const base = process.env.DEMO_BASE || '/sibilla/'
 
 const tidepool = 'tdpqlmxwvrkhzncbaysf'
 const fieldnotes = 'fldntsqzkvmwhrxpbcya'
+const flyer = 'flyersqkmwzvhxbcnpta'
 
 // Every page of a project: the heading it shows, and a text that is there only
 // once its own data is in (or the still of Studio it shows in the frame's place).
@@ -104,8 +105,8 @@ after(async () => {
 	server?.close()
 })
 
-async function open(width: number): Promise<Page> {
-	const context = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: 'dark' })
+async function open(width: number, colorScheme: 'dark' | 'light' = 'dark'): Promise<Page> {
+	const context = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme })
 	const page = await context.newPage()
 	// A page opened at its own address is the host's 404.html, answered with a
 	// 404 that Chromium logs as an error. Any other 404 is one.
@@ -172,8 +173,9 @@ for (const width of [390, 1440]) {
 		assert.match((await bar.getByRole('link', { name: 'Install' }).getAttribute('href')) ?? '', /docs\/install\.md$/)
 
 		const rows = page.locator('tbody tr')
-		await rows.nth(3).waitFor()
-		assert.equal(await rows.count(), 4)
+		await rows.nth(4).waitFor()
+		assert.equal(await rows.count(), 5)
+		await page.locator('tr', { has: page.getByRole('link', { name: 'flyer', exact: true }) }).getByText('site only').waitFor()
 		await page.getByRole('link', { name: 'tidepool', exact: true }).waitFor()
 		await page.getByText('coming up').first().waitFor()
 		await page.getByRole('link', { name: `${tidepool}.site.sibilla.example.com` }).waitFor()
@@ -211,6 +213,8 @@ for (const width of [390, 1440]) {
 		await go(page, `/projects/${fieldnotes}/database`)
 		await page.locator('.notice', { hasText: 'The backend opens once the project is healthy' }).waitFor()
 
+		await siteOnlyPages(page, width, 'dark')
+
 		await go(page, '/access-tokens')
 		await page.getByRole('heading', { name: 'Access tokens', level: 1 }).waitFor()
 		await page.getByRole('cell', { name: 'laptop', exact: true }).waitFor()
@@ -220,6 +224,102 @@ for (const width of [390, 1440]) {
 		await page.context().close()
 	})
 }
+
+// siteOnlyPages walks the project with no backend: its menu has no Backend
+// group, and each of its pages has the site and Add backend in their place.
+async function siteOnlyPages(page: Page, width: number, scheme: string): Promise<void> {
+	await go(page, `/projects/${flyer}`)
+	await page.getByRole('heading', { name: 'Overview', level: 1 }).waitFor()
+	await page.getByRole('link', { name: `${flyer}.site.sibilla.example.com` }).waitFor()
+	await page.getByRole('button', { name: 'Add backend' }).waitFor()
+	assert.equal(await page.getByText('Connect your app').count(), 0, 'a project with no backend says how to connect to one')
+	assert.deepEqual(await page.$$eval('.menu-group > p', (all: any[]) => all.map((each) => each.textContent)), ['App', 'Project'])
+	await noSidewaysScroll(page, 'the overview of a site only project')
+	await page.screenshot({ path: join(shots, `site-only-overview-${width}-${scheme}.png`), fullPage: true })
+
+	await go(page, `/projects/${flyer}/site`)
+	await page.getByRole('heading', { name: 'Site', level: 1 }).waitFor()
+	await page.getByText('flyer.example.com').first().waitFor()
+	await noSidewaysScroll(page, 'the site of a site only project')
+
+	await go(page, `/projects/${flyer}/settings`)
+	await page.getByRole('heading', { name: 'Settings', level: 1 }).waitFor()
+	await page.getByRole('button', { name: 'Add backend' }).waitFor()
+	assert.deepEqual(await page.$$eval('section.card h2', (all: any[]) => all.map((each) => each.textContent)), ['General', 'Backend', 'Delete flyer'])
+	assert.match((await page.locator('section.card-danger').textContent()) ?? '', /The site and its domains go with it/)
+	await noSidewaysScroll(page, 'the settings of a site only project')
+	await page.screenshot({ path: join(shots, `site-only-settings-${width}-${scheme}.png`), fullPage: true })
+
+	// A backend page reached by its address offers the backend instead.
+	await go(page, `/projects/${flyer}/database`)
+	await page.getByRole('heading', { name: 'Database', level: 1 }).waitFor()
+	await page.getByRole('button', { name: 'Add backend' }).waitFor()
+	assert.equal(await page.locator('.studio-still').count(), 0, 'a project with no backend shows Studio')
+}
+
+for (const width of [390, 1440]) {
+	test(`the site only project in the light scheme at ${width} px`, async () => {
+		const page = await open(width, 'light')
+		await signIn(page)
+		await siteOnlyPages(page, width, 'light')
+		await page.context().close()
+	})
+}
+
+test('a backend is added to a site and removed again, and a project is made without one', async () => {
+	for (const width of [390, 1440]) {
+		const page = await open(width)
+		await signIn(page)
+		await go(page, `/projects/${flyer}`)
+		await page.getByRole('button', { name: 'Add backend' }).click()
+		const adding = page.getByRole('dialog')
+		await adding.getByText('the site, its domains, its address').waitFor()
+		await noSidewaysScroll(page, 'the add dialog')
+		await page.screenshot({ path: join(shots, `add-backend-${width}.png`) })
+		await adding.getByRole('button', { name: 'Add backend' }).click()
+		await adding.waitFor({ state: 'detached' })
+		await page.locator('.project-header').getByText('coming up').waitFor()
+		// It comes up like a new project: the backend entries become links, and the keys arrive.
+		await page.locator('a.menu-entry', { hasText: 'Database' }).waitFor({ state: 'attached', timeout: 20000 })
+		await page.waitForFunction(() =>
+			[...document.querySelectorAll('input')].some((input: any) => input.value.startsWith('sb_publishable_')),
+		)
+		await page.getByRole('link', { name: `${flyer}.site.sibilla.example.com` }).waitFor()
+
+		await go(page, `/projects/${flyer}/settings`)
+		await page.getByRole('button', { name: 'Remove backend' }).click()
+		const removing = page.getByRole('dialog')
+		await removing.getByText('the backup bucket').waitFor()
+		const submit = removing.getByRole('button', { name: 'Remove the backend of flyer' })
+		assert.equal(await submit.isDisabled(), true, 'the removal is enabled with nothing typed')
+		await removing.getByLabel('Type flyer to confirm').fill('not flyer')
+		assert.equal(await submit.isDisabled(), true, 'the removal is enabled with another name')
+		await removing.getByLabel('Type flyer to confirm').fill('flyer')
+		await noSidewaysScroll(page, 'the remove dialog')
+		await page.screenshot({ path: join(shots, `remove-backend-${width}.png`) })
+		await submit.click()
+		await removing.waitFor({ state: 'detached' })
+		await page.locator('.project-header').getByText('removing backend').waitFor()
+		await page.locator('.project-header').getByText('site only').waitFor({ timeout: 20000 })
+		assert.equal(await page.locator('.menu-entry', { hasText: 'Database' }).count(), 0, 'the menu still has the backend')
+		await page.context().close()
+	}
+
+	const page = await open(390)
+	await signIn(page)
+	await page.getByRole('button', { name: 'New project' }).click()
+	await page.getByLabel('Name').fill('leaflet')
+	const backend = page.getByRole('switch', { name: 'Backend' })
+	assert.equal(await backend.isChecked(), true, 'the Backend switch is off by default')
+	await backend.click()
+	assert.equal(await backend.isChecked(), false)
+	await page.screenshot({ path: join(shots, 'new-project-site-only-390.png') })
+	await page.getByRole('dialog').getByRole('button', { name: /Create/ }).click()
+	await page.waitForURL(new RegExp(`^${address('/projects/')}[a-z0-9]{20}$`))
+	await page.locator('.project-header').getByText('site only').waitFor()
+	await page.getByRole('button', { name: 'Add backend' }).waitFor()
+	await page.context().close()
+})
 
 test('writes hold until a reload', async () => {
 	const page = await open(1440)
