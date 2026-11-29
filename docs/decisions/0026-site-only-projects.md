@@ -61,3 +61,5 @@ Each task is one reviewable change, in this order. The numbers are given when ea
 - Function code goes with the backend; the sign-in addresses and the mail stay.
 - The status word is `site only`, in the success color.
 - `<ref>.<domain>` answers a clear 503 for a project with no backend, with its own certificate.
+- A backend that never became healthy (coming up or failed) is removed without a final copy: it never served a request (2026-11-29).
+- Before the final copy is closed, the platform stops every way of writing to the database, so no acknowledged write is lost (2026-11-29, task 071).
