@@ -11,18 +11,19 @@ import { Dialog, Notice, Status } from './ui.tsx'
 /** BackendCard is Add backend without one, Remove backend with one, and the status while it moves. */
 export function BackendCard({ project, remove = false }: { project: Project; remove?: boolean }): ReactNode {
 	const [asking, setAsking] = useState<'add' | 'remove' | null>(null)
+	const removing = remove && removable(project.status)
 	const action = siteOnly(project.status) ? (
 		<button type="button" className="button button-primary" onClick={() => setAsking('add')}>
 			Add backend
 		</button>
-	) : remove && removable(project.status) ? (
+	) : removing ? (
 		<button type="button" className="button button-danger" onClick={() => setAsking('remove')}>
 			Remove backend
 		</button>
 	) : null
 
 	return (
-		<section className={action !== null && remove ? 'card card-danger' : 'card'} aria-label="Backend">
+		<section className={removing ? 'card card-danger' : 'card'} aria-label="Backend">
 			<div className="key-row">
 				<div className="key-text">
 					<h2>Backend</h2>
