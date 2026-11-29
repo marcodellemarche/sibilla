@@ -48,6 +48,8 @@ type engineBackend interface {
 	EnvoyURL(ref string) string
 	BackupStatus(ctx context.Context, ref string) (engine.BackupStatus, error)
 	BackupsOn() bool
+	FenceBackend(ctx context.Context, ref string) error
+	LiftFence(ctx context.Context, ref string) error
 	CloseArchive(ctx context.Context, ref string, generation int) (engine.ClosedArchive, error)
 }
 

@@ -275,7 +275,8 @@ func (rt *router) handle(client net.Conn, seq int) {
 		return
 	}
 
-	server, err := net.Dial("tcp", upstream)
+	// A fenced project's Postgres may drop a connection rather than refuse it.
+	server, err := net.DialTimeout("tcp", upstream, time.Until(deadline))
 	if err != nil {
 		rt.out.Printf("conn %d from %s: ClientHello SNI: %s, upstream %s, connect failed: %v, closing", seq, remote, sni, upstream, err)
 		return

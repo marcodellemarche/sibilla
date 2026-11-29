@@ -408,3 +408,58 @@ func TestSegmentReaches(t *testing.T) {
 		}
 	}
 }
+
+// The fence of a backend being removed lives in the custom folder; a bundle
+// taken while it is up must not carry it, and a restore must not write it
+// from a bundle that does.
+func TestTheFenceFileIsNeverBundledNorRestored(t *testing.T) {
+	root := t.TempDir()
+	secretDirs := map[string]string{}
+	for _, name := range RequiredSecrets {
+		dir := filepath.Join(root, "secrets", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "value"), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		secretDirs[name] = dir
+	}
+	custom := filepath.Join(root, "custom")
+	for name, data := range map[string]string{
+		"pgsodium_root.key":   "key",
+		"conf.d/pg_cron.conf": "cron.database_name = 'postgres'\n",
+		FenceFile:             "default_transaction_read_only = on\n",
+	} {
+		path := filepath.Join(custom, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	bundle, err := CollectBundle("abcdefghijklmnopqrst", secretDirs, custom)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if _, ok := bundle.Custom[FenceFile]; ok {
+		t.Errorf("the bundle carries %s", FenceFile)
+	}
+	if _, ok := bundle.Custom["conf.d/pg_cron.conf"]; !ok {
+		t.Errorf("the bundle lost conf.d/pg_cron.conf: %v", bundle.Custom)
+	}
+
+	bundle.Custom[FenceFile] = CustomFile{Mode: 0o600, Data: []byte("default_transaction_read_only = on\n")}
+	restored := filepath.Join(root, "restored")
+	if err := bundle.WriteCustom(restored, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(restored, FenceFile)); !os.IsNotExist(err) {
+		t.Errorf("the restore wrote %s: %v", FenceFile, err)
+	}
+	if _, err := os.Stat(filepath.Join(restored, "conf.d/pg_cron.conf")); err != nil {
+		t.Errorf("the restore did not write conf.d/pg_cron.conf: %v", err)
+	}
+}

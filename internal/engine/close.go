@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 
@@ -44,8 +43,8 @@ func (e *Engine) ArchivePath(ref string, generation int) string {
 // CloseArchive takes the final copy of a backend that is about to go: it
 // closes the WAL segment being written, waits for the sidecar to push it, and
 // plans a restore to the end of the archive in a pod, the same plan admin
-// restore makes. The copy holds every commit up to the switch; one made after
-// it, before the stack is deleted, is not in it.
+// restore makes. The copy holds every commit up to the switch, so the caller
+// fences the backend first (FenceBackend).
 func (e *Engine) CloseArchive(ctx context.Context, ref string, generation int) (ClosedArchive, error) {
 	if err := ValidateRef(ref); err != nil {
 		return ClosedArchive{}, err
@@ -80,15 +79,11 @@ func (e *Engine) CloseArchive(ctx context.Context, ref string, generation int) (
 // database with nothing written since the last switch, nothing is closed and
 // the answer is the segment closed before, which is already archived.
 func (e *Engine) switchWAL(ctx context.Context, ref string) (backup.Segment, error) {
-	password, err := e.databasePassword(ctx, ref)
-	if err != nil {
-		return backup.Segment{}, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, e.databaseURL(ref, password))
+	conn, err := e.adminConn(ctx, ref)
 	if err != nil {
-		return backup.Segment{}, fmt.Errorf("engine: connect to the database of %s: %w", ref, describeSecretError(err))
+		return backup.Segment{}, err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	var name string

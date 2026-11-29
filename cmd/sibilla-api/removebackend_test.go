@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,9 @@ func TestRemoveBackendClosesTheArchiveThenTakesTheStack(t *testing.T) {
 	}
 	if deleted := fake.deletedRefs(); len(deleted) != 1 || deleted[0] != project.Ref {
 		t.Errorf("deleted = %v, want the stack of %s", deleted, project.Ref)
+	}
+	if steps, want := fake.removalSteps(), []string{"fence " + project.Ref, "close " + project.Ref, "delete " + project.Ref}; !slices.Equal(steps, want) {
+		t.Errorf("the removal ran %v, want %v: the fence first, and up until the stack goes", steps, want)
 	}
 	if shown, _ := s.ProjectByRef(t.Context(), project.Ref); shown.Status != store.ProjectNoBackend {
 		t.Errorf("after the removal the project is %s, want no_backend", shown.Status)
@@ -149,6 +153,10 @@ func TestRemoveBackendRetriesTheStackWithoutASecondCopy(t *testing.T) {
 	if closes := fake.closeCalls(); len(closes) != 1 {
 		t.Errorf("copies = %d, want one", len(closes))
 	}
+	ref := project.Ref
+	if steps, want := fake.removalSteps(), []string{"fence " + ref, "close " + ref, "delete " + ref, "delete " + ref}; !slices.Equal(steps, want) {
+		t.Errorf("the removal ran %v, want %v: the fence holds while the stack is retried", steps, want)
+	}
 	if shown, _ := s.ProjectByRef(t.Context(), project.Ref); shown.Status != store.ProjectNoBackend {
 		t.Errorf("the project is %s, want no_backend", shown.Status)
 	}
@@ -194,6 +202,9 @@ func TestRemoveBackendRules(t *testing.T) {
 	newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0)).reconcile(t.Context())
 	if closes := fake.closeCalls(); len(closes) != 0 {
 		t.Errorf("a removal without a copy took one: %+v", closes)
+	}
+	if steps := fake.removalSteps(); slices.Contains(steps, "fence "+project.Ref) {
+		t.Errorf("a removal without a copy fenced the backend: %v", steps)
 	}
 	if code, body := removeBackend(t, handler, token, project.Ref, `{"name": "app", "without_copy": true}`); code != http.StatusConflict ||
 		!strings.Contains(body, "is no_backend") {
@@ -241,5 +252,85 @@ func TestRemoveBackendEndsStudioSessions(t *testing.T) {
 	a.studio.now = func() time.Time { return clock }
 	if rec := page(t, handler, other, "/project/default", otherCookie); rec.Code != http.StatusForbidden {
 		t.Errorf("Studio of a project going away = %d, want 403", rec.Code)
+	}
+}
+
+// removingProject is a healthy backend whose removal with a copy has started.
+func removingProject(t *testing.T) (projectResponse, *store.Store, *fakeEngine, *reconciler) {
+	t.Helper()
+	handler, s, fake := newProjectAPI(t)
+	fake.backupsOn = true
+	_, token, org := userWithOrg(t, s, "one@example.com", "one")
+	project := healthyBackend(t, handler, s, fake, token, org.Slug, "app")
+	if code, body := removeBackend(t, handler, token, project.Ref, `{"name": "app"}`); code != http.StatusAccepted {
+		t.Fatalf("the removal = %d %s", code, body)
+	}
+	return project, s, fake, newReconciler(storeBackend{s}, fake, log.New(io.Discard, "", 0))
+}
+
+// A copy that fails lifts the fence, so the backend serves again while it
+// waits, and the next try fences it again before its copy.
+func TestRemoveBackendLiftsTheFenceWhenTheCopyFails(t *testing.T) {
+	project, s, fake, r := removingProject(t)
+	ref := project.Ref
+	fake.setCloseError(errors.New("S3 refused the push"))
+	r.reconcile(t.Context())
+	if steps, want := fake.removalSteps(), []string{"fence " + ref, "close " + ref, "lift " + ref}; !slices.Equal(steps, want) {
+		t.Errorf("a failed copy ran %v, want %v", steps, want)
+	}
+	if site, ok := fake.syncedSite(ref); !ok || !site.NoBackend {
+		t.Errorf("the site Ingress = %+v, %v, want it to name the API host for the whole removal", site, ok)
+	}
+	if details := auditDetails(t, s, "project.backend_copy_failed"); !strings.Contains(details, "S3 refused the push") {
+		t.Errorf("the failed copy is not audited: %q", details)
+	}
+
+	r.reconcile(t.Context())
+	if steps := fake.removalSteps(); len(steps) != 3 {
+		t.Errorf("a pass before the retry is due ran %v", steps[3:])
+	}
+
+	fake.setCloseError(nil)
+	r.now = func() time.Time { return time.Now().Add(closeRetry + time.Second) }
+	r.reconcile(t.Context())
+	want := []string{"fence " + ref, "close " + ref, "lift " + ref, "fence " + ref, "close " + ref, "delete " + ref}
+	if steps := fake.removalSteps(); !slices.Equal(steps, want) {
+		t.Errorf("the retry ran %v, want %v", steps, want)
+	}
+}
+
+// A fence that does not hold is never followed by a copy: what it did is
+// undone and the failure is the copy's.
+func TestRemoveBackendNeverCopiesWithoutAFence(t *testing.T) {
+	project, s, fake, r := removingProject(t)
+	ref := project.Ref
+	fake.setFenceErrors(errors.New("engine: the fence of "+ref+" does not hold"), nil)
+	r.reconcile(t.Context())
+	if steps, want := fake.removalSteps(), []string{"fence " + ref, "lift " + ref}; !slices.Equal(steps, want) {
+		t.Errorf("a failed fence ran %v, want %v", steps, want)
+	}
+	if details := auditDetails(t, s, "project.backend_copy_failed"); !strings.Contains(details, "does not hold") {
+		t.Errorf("the failed fence is not audited: %q", details)
+	}
+	if shown, _ := s.ProjectByRef(t.Context(), ref); shown.Status != store.ProjectRemovingBackend {
+		t.Errorf("the project is %s, want removing_backend", shown.Status)
+	}
+}
+
+// A lift that fails is tried again on the next passes, until it works, while
+// the copy waits for its retry.
+func TestRemoveBackendTriesAFailedLiftAgain(t *testing.T) {
+	project, _, fake, r := removingProject(t)
+	ref := project.Ref
+	fake.setCloseError(errors.New("S3 refused the push"))
+	fake.setFenceErrors(nil, errors.New("the database does not answer"))
+	r.reconcile(t.Context())
+	r.reconcile(t.Context())
+	fake.setFenceErrors(nil, nil)
+	r.reconcile(t.Context())
+	r.reconcile(t.Context())
+	want := []string{"fence " + ref, "close " + ref, "lift " + ref, "lift " + ref, "lift " + ref}
+	if steps := fake.removalSteps(); !slices.Equal(steps, want) {
+		t.Errorf("the passes ran %v, want %v", steps, want)
 	}
 }

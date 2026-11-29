@@ -167,6 +167,11 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [create, get, list, watch, update, patch, delete]
+  # A backend being removed is cut off before its final copy. A NetworkPolicy
+  # only takes connections away from the namespace it is in.
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, create, update, delete]
   # A backend added to a site-only project takes its API host from the site's
   # Ingress once its own certificate is ready (decision 0026).
   - apiGroups: [cert-manager.io]

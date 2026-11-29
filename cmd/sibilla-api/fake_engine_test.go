@@ -149,6 +149,11 @@ type fakeEngine struct {
 	backupsOn  bool
 	closes     []closeCall
 	closeError error
+	// steps is every fence, lift, copy and delete, in order, as "fence <ref>"
+	// and so on; fenceError and liftError are what those answer.
+	steps      []string
+	fenceError error
+	liftError  error
 }
 
 type closeCall struct {
@@ -168,12 +173,40 @@ func (f *fakeEngine) CloseArchive(_ context.Context, ref string, generation int)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closes = append(f.closes, closeCall{ref: ref, generation: generation})
+	f.steps = append(f.steps, "close "+ref)
 	if f.closeError != nil {
 		return engine.ClosedArchive{}, f.closeError
 	}
 	return engine.ClosedArchive{
 		Path: backup.ArchivePath("test", ref, generation), Segment: "000000010000000000000003", BaseBackup: "base_000000010000000000000002",
 	}, nil
+}
+
+func (f *fakeEngine) FenceBackend(_ context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steps = append(f.steps, "fence "+ref)
+	return f.fenceError
+}
+
+func (f *fakeEngine) LiftFence(_ context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steps = append(f.steps, "lift "+ref)
+	return f.liftError
+}
+
+// removalSteps is every fence, lift, copy and delete so far, in order.
+func (f *fakeEngine) removalSteps() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.steps...)
+}
+
+func (f *fakeEngine) setFenceErrors(fence, lift error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fenceError, f.liftError = fence, lift
 }
 
 func (f *fakeEngine) closeCalls() []closeCall {
@@ -313,6 +346,7 @@ func (f *fakeEngine) Delete(ctx context.Context, ref string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, ref)
+	f.steps = append(f.steps, "delete "+ref)
 	return f.deleteErrors[ref]
 }
 

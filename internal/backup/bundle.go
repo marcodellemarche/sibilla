@@ -32,6 +32,12 @@ type Bundle struct {
 	Custom  map[string]CustomFile        `json:"custom"`
 }
 
+// FenceFile is the file of /etc/postgresql-custom that keeps a database from
+// writing while its backend is removed (internal/engine/fence.go). No bundle
+// carries it and no restore writes it, so a restored project never starts
+// fenced.
+const FenceFile = "conf.d/zz-sibilla-fence.conf"
+
 // CustomFile is one file of /etc/postgresql-custom.
 type CustomFile struct {
 	Mode fs.FileMode `json:"mode"`
@@ -83,6 +89,9 @@ func CollectBundle(ref string, secretDirs map[string]string, customDir string) (
 			return err
 		}
 		relative, _ := filepath.Rel(customDir, path)
+		if relative == FenceFile {
+			return nil
+		}
 		bundle.Custom[relative] = CustomFile{Mode: info.Mode().Perm(), Data: data}
 		return nil
 	})
@@ -234,7 +243,11 @@ func CheckPrivateKey(armored []byte) error {
 // WriteCustom writes a bundle's custom directory into dir, owned by uid and gid.
 func (b Bundle) WriteCustom(dir string, uid, gid int) error {
 	for name, file := range b.Custom {
-		path := filepath.Join(dir, filepath.Clean("/"+name))
+		clean := filepath.Clean("/" + name)
+		if clean == "/"+FenceFile {
+			continue
+		}
+		path := filepath.Join(dir, clean)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}

@@ -47,7 +47,10 @@ type reconciler struct {
 	// again, and closeFailures why the last try failed.
 	closeAfter    map[string]time.Time
 	closeFailures map[string]string
-	wg            sync.WaitGroup
+	// unlifted holds the backends whose fence could not be lifted after a
+	// failed copy.
+	unlifted map[string]bool
+	wg       sync.WaitGroup
 	// platform is how the projects behind the platform's generation are
 	// brought forward, one at a time.
 	platform *platformMover
@@ -69,6 +72,7 @@ func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler
 		siteWaits:      map[string]string{},
 		closeAfter:     map[string]time.Time{},
 		closeFailures:  map[string]string{},
+		unlifted:       map[string]bool{},
 	}
 	r.platform = newPlatformMover(r.applySettings, b.PlatformRevision, r.siteReady)
 	return r

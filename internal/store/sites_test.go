@@ -673,7 +673,7 @@ func TestSiteBodiesAreNeverReadAcrossProjects(t *testing.T) {
 func TestServedSitesAreTheLiveProjects(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	f := newFixture(t, s, 4)
+	f := newFixture(t, s, 5)
 	kept := healthyProject(t, s, f, "kept")
 	deleting := healthyProject(t, s, f, "deleting")
 	deleted := healthyProject(t, s, f, "deleted")
@@ -694,12 +694,16 @@ func TestServedSitesAreTheLiveProjects(t *testing.T) {
 	}
 
 	siteOnly := siteOnlyProject(t, s, f, "site only")
+	removing := healthyProject(t, s, f, "removing")
+	if _, _, err := s.RemoveBackend(ctx, f.actor, removing.Ref, true); err != nil {
+		t.Fatalf("remove the backend: %v", err)
+	}
 
 	sites, err := s.ServedSites(ctx)
 	if err != nil {
 		t.Fatalf("list the served sites: %v", err)
 	}
-	want := []store.ServedSite{{Ref: kept.Ref}, {Ref: creating.Ref}, {Ref: siteOnly.Ref, NoBackend: true}}
+	want := []store.ServedSite{{Ref: kept.Ref}, {Ref: creating.Ref}, {Ref: siteOnly.Ref, NoBackend: true}, {Ref: removing.Ref, NoBackend: true}}
 	if fmt.Sprint(sites) != fmt.Sprint(want) {
 		t.Errorf("served sites = %+v, want %+v", sites, want)
 	}
