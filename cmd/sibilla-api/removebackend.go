@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
 
@@ -79,7 +80,8 @@ func (a *api) handleBackendRemove(w http.ResponseWriter, r *http.Request, user s
 const closeRetry = 5 * time.Minute
 
 // removeBackend takes a backend away in three steps, each of which a later
-// pass repeats until it holds: the final copy, the stack, the rows.
+// pass repeats until it holds: the fence and the final copy, the stack, the
+// rows. The fence stays up until the stack goes.
 func (r *reconciler) removeBackend(ctx context.Context, project store.Project) {
 	removal, err := r.backend.BackendRemovalOf(ctx, project.Ref)
 	if err != nil {
@@ -104,19 +106,32 @@ func (r *reconciler) removeBackend(ctx context.Context, project store.Project) {
 	r.syncSites(ctx)
 }
 
-// closeArchive takes the final copy and records it, and says whether it did.
-// A copy that fails is logged, audited when its reason changes and tried again
-// after closeRetry.
+// closeArchive fences the backend, takes the final copy and records it, and
+// says whether it did. A fence or a copy that fails lifts the fence, so the
+// backend serves again; it is logged, audited when its reason changes and
+// tried again after closeRetry. A lift that fails is tried again meanwhile.
 func (r *reconciler) closeArchive(ctx context.Context, project store.Project, generation int) bool {
 	r.mu.Lock()
 	next, waiting := r.closeAfter[project.Ref]
+	unlifted := r.unlifted[project.Ref]
 	r.mu.Unlock()
 	if waiting && r.now().Before(next) {
+		if unlifted {
+			r.liftFence(ctx, project.Ref)
+		}
 		return false
 	}
 
-	closed, err := r.engine.CloseArchive(ctx, project.Ref, generation)
+	// The site's Ingress names the API host for the whole removal; the fence
+	// makes it the one that answers.
+	r.syncSites(ctx)
+	err := r.engine.FenceBackend(ctx, project.Ref)
+	var closed engine.ClosedArchive
+	if err == nil {
+		closed, err = r.engine.CloseArchive(ctx, project.Ref, generation)
+	}
 	if err != nil {
+		r.liftFence(ctx, project.Ref)
 		r.mu.Lock()
 		r.closeAfter[project.Ref] = r.now().Add(closeRetry)
 		changed := r.closeFailures[project.Ref] != err.Error()
@@ -145,4 +160,18 @@ func (r *reconciler) closeArchive(ctx context.Context, project store.Project, ge
 	}
 	r.logger.Printf("reconciler: the final copy of %s is %s, up to %s", project.Ref, closed.Path, closed.Segment)
 	return true
+}
+
+// liftFence lets a backend whose copy failed serve again, and remembers a lift
+// that failed so the next pass tries it again.
+func (r *reconciler) liftFence(ctx context.Context, ref string) {
+	err := r.engine.LiftFence(ctx, ref)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.unlifted[ref] = true
+		r.logger.Printf("reconciler: lift the fence of %s: %v", ref, err)
+		return
+	}
+	delete(r.unlifted, ref)
 }
