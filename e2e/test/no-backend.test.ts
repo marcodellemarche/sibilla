@@ -339,6 +339,31 @@ async function backupsEnabled(): Promise<boolean> {
 }
 
 let removedWithCopy = false
+// Every note the first backend acknowledged while it was being removed: each
+// one must be in its final copy.
+const acknowledged: string[] = []
+
+// writeUntil inserts a note after another through the API host until stopped,
+// and keeps the ones the backend acknowledged. It says whether the API host
+// answered the sites server's 503 at some point, which is the fence.
+async function writeUntil(stopped: () => boolean): Promise<{ fenced: boolean; failures: string[] }> {
+	const client = createClient(platform.projectUrl(ref), firstKeys.secret, { auth: { persistSession: false } })
+	const failures: string[] = []
+	let fenced = false
+	for (let i = 0; !stopped(); i++) {
+		const body = `${marker} loop ${i}`
+		try {
+			const inserted = await client.from('notes').insert({ owner: randomUUID(), body }).abortSignal(AbortSignal.timeout(15000))
+			if (inserted.error === null && inserted.status === 201) acknowledged.push(body)
+			else if (inserted.status === 503 && inserted.error?.message === `project ${ref} has no backend`) fenced = true
+			else failures.push(`${inserted.status} ${inserted.error?.message ?? ''}`)
+		} catch (error) {
+			failures.push(String(error))
+		}
+		await new Promise((resolve) => setTimeout(resolve, 200))
+	}
+	return { fenced, failures }
+}
 
 test('removing the backend keeps the site serving and leaves a project with no backend', async () => {
 	const before = await siteState()
@@ -352,6 +377,10 @@ test('removing the backend keeps the site serving and leaves a project with no b
 
 	const wrongName = await remove({ name: `${name} typo`, without_copy: !removedWithCopy })
 	assert.equal(wrongName.status, 400, `a removal with another name answered ${wrongName.status}`)
+	// The app keeps writing through the removal, as a real one would.
+	let removalDone = false
+	const writes = writeUntil(() => removalDone)
+	await new Promise((resolve) => setTimeout(resolve, 3000))
 	const removed = await remove({ name, without_copy: !removedWithCopy })
 	const body = (await removed.json()) as Project
 	assert.equal(removed.status, 202, `the removal answered ${removed.status}: ${JSON.stringify(body)}`)
@@ -366,10 +395,16 @@ test('removing the backend keeps the site serving and leaves a project with no b
 		const shown = await apiRequest(`/v1/projects/${ref}`)
 		const status = ((await shown.json()) as Project).status
 		if (status === 'INACTIVE') break
+		if (status !== 'PAUSING') removalDone = true
 		assert.equal(status, 'PAUSING', `the project went to ${status} during the removal`)
 		assert.ok(Date.now() < deadline, 'the backend is still being removed after 20 minutes')
 		await new Promise((resolve) => setTimeout(resolve, 3000))
 	}
+	removalDone = true
+	const { fenced, failures } = await writes
+	console.log(`   > ${acknowledged.length} writes acknowledged during the removal, ${failures.length} failed otherwise`)
+	assert.ok(acknowledged.length > 0, 'no write was acknowledged before the removal')
+	if (removedWithCopy) assert.ok(fenced, 'the API host never answered the 503 during the removal')
 	missed.push(...(await missedPages()))
 	assert.deepEqual(missed, [], 'the site missed while the backend went away')
 	assert.deepEqual(await siteState(), before, 'the site changed with the removal')
@@ -421,6 +456,12 @@ test('admin restore brings the removed backend’s last commit back into a new p
 			'-U', 'supabase_admin', '-d', 'postgres', '-tAc', `select count(*) from public.notes where body = '${firstNote}'`])
 		assert.equal(rows.status, 0, rows.output)
 		assert.equal(rows.output.trim(), '1', `the restored project has ${rows.output.trim()} rows of the first backend’s note`)
+		const looped = kubectl(['exec', '-n', restored, `${restored}-supabase-project-postgres-0`, '-c', 'postgres', '--', 'psql', '-X',
+			'-U', 'supabase_admin', '-d', 'postgres', '-tAc', `select body from public.notes where body like '${marker} loop %'`])
+		assert.equal(looped.status, 0, looped.output)
+		const kept = new Set(looped.output.split('\n').map((line) => line.trim()).filter((line) => line !== ''))
+		const lost = acknowledged.filter((body) => !kept.has(body))
+		assert.deepEqual(lost, [], `${lost.length} of the ${acknowledged.length} acknowledged writes are not in the final copy`)
 	} finally {
 		await deleteProject(restored)
 	}
