@@ -76,6 +76,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Task 058: upgrades without stopping every project | done: the images inside a project's pods are tagged by their content, so an upgrade that does not change them restarts nothing; when they change, projects move one at a time, each serving again before the next; `make upgrade-test` passes with both |
 | Releases `0.9.0` and `1.0.0` | done: published and signed through `make release`; a real server went to `0.9.0` by hand from the release and to `1.0.0` with `sudo sibilla-upgrade 1.0.0` |
 | Tasks 059 to 063 and release `1.1.0` | done: changing the backup key (059), a deleted project gone from the console at once (060), the design of site-only projects (061, decision 0026), console polish (062), every site with an Ingress of its own (063). Merged on `make check` and review; a real server took `1.1.0` with a new backup key and a restore with only the new key matched the source. The slow suites have not run on them yet |
+| Tasks 064 to 071 and releases `1.1.1` and `1.2.0` | done: the console tour on GitHub Pages (064, 065), site-only projects end to end (066 to 070: no backend, add, remove with a final copy, console, CLI), no write lost on a removal (071). Merged on `make check` and review; a real server took `1.2.0` and one of its projects lost its backend in 54 s with its site serving throughout. The slow suites have not run on 066 to 071 yet |
 
 ## Next
 
