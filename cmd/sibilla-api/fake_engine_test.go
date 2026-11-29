@@ -518,8 +518,9 @@ func (f *fakeEngine) EnsureSyncToken(ctx context.Context, projectRef, digest str
 
 // authApplied is one ApplySettings call: the ref and what it was given.
 type authApplied struct {
-	ref  string
-	auth engine.AuthSettings
+	ref        string
+	generation int
+	auth       engine.AuthSettings
 }
 
 // EnsureSMTP records what a create wrote and how many passes found it already
@@ -542,9 +543,9 @@ func (f *fakeEngine) WriteFunctionsMainConfigMap(ctx context.Context, ref string
 }
 
 // ApplySettings records the call and fails when the test asked for it.
-func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error {
+func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, generation int, auth engine.AuthSettings) error {
 	f.mu.Lock()
-	f.authApplied = append(f.authApplied, authApplied{ref: ref, auth: auth})
+	f.authApplied = append(f.authApplied, authApplied{ref: ref, generation: generation, auth: auth})
 	f.calls = append(f.calls, "settings")
 	f.moves = append(f.moves, "apply "+ref)
 	f.applying++

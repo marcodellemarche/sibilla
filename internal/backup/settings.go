@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -100,6 +101,32 @@ func (s Settings) validate() error {
 // two installs share a bucket, the ref keeps two WAL histories apart.
 func ProjectPath(prefix, ref string) string {
 	return strings.Trim(prefix, "/") + "/projects/" + ref
+}
+
+// ArchivePath is the archive of one backend of a project. The first backend's
+// is the project's path and a later one's adds its generation: a new backend
+// starts at timeline 1 again, so its segments would take the old one's names.
+func ArchivePath(prefix, ref string, generation int) string {
+	if generation <= 1 {
+		return ProjectPath(prefix, ref)
+	}
+	return fmt.Sprintf("%s-%d", ProjectPath(prefix, ref), generation)
+}
+
+// GenerationEnv names the sidecar's variable with its backend's generation. A
+// pod without it is the first backend's.
+const GenerationEnv = "SIBILLA_BACKEND_GENERATION"
+
+// ParseGeneration reads GenerationEnv's value.
+func ParseGeneration(value string) (int, error) {
+	if strings.TrimSpace(value) == "" {
+		return 1, nil
+	}
+	generation, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || generation < 1 {
+		return 0, fmt.Errorf("backup: %s is %q, not a generation", GenerationEnv, value)
+	}
+	return generation, nil
 }
 
 // PlatformPath is where the platform database's dumps live.

@@ -357,3 +357,32 @@ func TestBackupKey(t *testing.T) {
 		t.Fatalf("keys %q %q %q", listed[0].Key(), listed[1].Key(), listed[2].Key())
 	}
 }
+
+// A later backend of a project never shares the first one's archive, whose
+// path stays the project's own.
+func TestEachBackendHasAnArchiveOfItsOwn(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	for generation, want := range map[int]string{
+		0: "install/projects/" + ref,
+		1: "install/projects/" + ref,
+		2: "install/projects/" + ref + "-2",
+		7: "install/projects/" + ref + "-7",
+	} {
+		if got := ArchivePath("/install/", ref, generation); got != want {
+			t.Errorf("generation %d: %s, want %s", generation, got, want)
+		}
+	}
+}
+
+func TestParseGeneration(t *testing.T) {
+	for value, want := range map[string]int{"": 1, "1": 1, " 3 ": 3} {
+		if got, err := ParseGeneration(value); err != nil || got != want {
+			t.Errorf("ParseGeneration(%q) = %d, %v, want %d", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"0", "-1", "two"} {
+		if _, err := ParseGeneration(value); err == nil {
+			t.Errorf("ParseGeneration(%q) took it", value)
+		}
+	}
+}

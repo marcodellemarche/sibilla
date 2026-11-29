@@ -27,7 +27,9 @@ func adminRestore(args []string) {
 
 // restoreOptions is what the command takes.
 type restoreOptions struct {
-	source       string
+	source string
+	// generation is which of the source's backends to restore, 0 for its newest.
+	generation   int
 	target       backup.Target
 	key          []byte
 	org          string
@@ -41,6 +43,7 @@ func parseRestore(args []string, stdin io.Reader, stderr io.Writer) (restoreOpti
 	flags := flag.NewFlagSet("sibilla-api admin restore", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	source := flags.String("project", "", "the ref of the project whose backups to restore")
+	generation := flags.Int("generation", 0, "which of the project's backends to restore, its newest by default")
 	to := flags.String("to", "", `the second to restore to, RFC 3339 (2026-11-27T10:00:05Z), or "latest"`)
 	keyFile := flags.String("key", "", `the armored OpenPGP private key, or "-" to read it on stdin`)
 	org := flags.String("org", "", "the organization the new project goes in, the source's by default")
@@ -53,6 +56,9 @@ func parseRestore(args []string, stdin io.Reader, stderr io.Writer) (restoreOpti
 	}
 	if engine.ValidateRef(*source) != nil || *to == "" || *keyFile == "" {
 		return restoreOptions{}, errors.New("admin restore needs --project <ref>, --to <time|latest> and --key <file|->")
+	}
+	if *generation < 0 {
+		return restoreOptions{}, fmt.Errorf("--generation is %d: a backend's generation is 1 or more", *generation)
 	}
 	target, err := backup.ParseTarget(*to)
 	if err != nil {
@@ -71,7 +77,7 @@ func parseRestore(args []string, stdin io.Reader, stderr io.Writer) (restoreOpti
 		return restoreOptions{}, err
 	}
 	return restoreOptions{
-		source: *source, target: target, key: key, org: *org, name: *name, prefix: *prefix,
+		source: *source, generation: *generation, target: target, key: key, org: *org, name: *name, prefix: *prefix,
 		fetchTimeout: *fetchTimeout, walTimeout: *walTimeout,
 	}, nil
 }
@@ -122,7 +128,7 @@ func (r *restorer) say(format string, args ...any) { fmt.Fprintf(r.out, format+"
 // run does the restore in the order that keeps a refusal cheap: the plan comes
 // before anything of the project exists, and a failure removes what was made.
 func (r *restorer) run(ctx context.Context, options restoreOptions) error {
-	organization, name, err := r.destination(ctx, options)
+	organization, name, generation, err := r.destination(ctx, options)
 	if err != nil {
 		return err
 	}
@@ -135,10 +141,10 @@ func (r *restorer) run(ctx context.Context, options restoreOptions) error {
 		prefix = options.prefix
 	}
 	request := engine.RestoreRequest{
-		SourcePath: backup.ProjectPath(prefix, options.source), Target: options.target, PrivateKey: options.key,
+		SourcePath: backup.ArchivePath(prefix, options.source, generation), Target: options.target, PrivateKey: options.key,
 		FetchTimeout: options.fetchTimeout, WALTimeout: options.walTimeout,
 	}
-	r.say("restoring %s to %s from %s", options.source, options.target, request.SourcePath)
+	r.say("restoring backend %d of %s to %s from %s", generation, options.source, options.target, request.SourcePath)
 
 	if err := r.engine.PrepareRestore(ctx, ref, request); err != nil {
 		r.abandon(ref)
@@ -194,7 +200,7 @@ func (r *restorer) run(ctx context.Context, options restoreOptions) error {
 	auth := engineAuth(defaultAuthSettings(store.ProjectAuthSettings{}, r.engine.PublicURL(ref), r.engine.SiteURL(ref)))
 	createCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
-	if err := r.engine.Create(createCtx, ref, engine.CreateParams{SyncToken: token, Auth: auth, Restored: true}); err != nil {
+	if err := r.engine.Create(createCtx, ref, engine.CreateParams{SyncToken: token, Auth: auth, Restored: true, Generation: 1}); err != nil {
 		r.abandon(ref)
 		return err
 	}
@@ -221,34 +227,46 @@ func (r *restorer) run(ctx context.Context, options restoreOptions) error {
 	return nil
 }
 
-// destination is the organization and the name the new project gets: the
-// source's own when it is on this install, the options' otherwise.
-func (r *restorer) destination(ctx context.Context, options restoreOptions) (store.Organization, string, error) {
+// destination is the organization and the name the new project gets, and the
+// generation of the backend it comes from: the source's own when it is on this
+// install, the options' otherwise. A source from another install is its first
+// backend unless --generation says otherwise.
+func (r *restorer) destination(ctx context.Context, options restoreOptions) (store.Organization, string, int, error) {
 	name := options.name
 	slug := options.org
+	generation := options.generation
 	source, err := r.store.ProjectByRef(ctx, options.source)
 	switch {
 	case err == nil:
+		if generation == 0 {
+			generation = source.BackendGeneration
+		}
+		if generation == 0 {
+			return store.Organization{}, "", 0, fmt.Errorf("%s never had a backend, so it has no backups", options.source)
+		}
 		if name == "" {
 			name = source.Name + " (restored)"
 		}
 		if slug == "" {
 			organization, err := r.store.OrganizationByID(ctx, source.OrganizationID)
-			return organization, name, err
+			return organization, name, generation, err
 		}
 	case !errors.Is(err, store.ErrNotFound):
-		return store.Organization{}, "", err
+		return store.Organization{}, "", 0, err
 	case slug == "":
-		return store.Organization{}, "", fmt.Errorf("%s is not a project of this install: say which organization the restore goes in with --org <slug>", options.source)
+		return store.Organization{}, "", 0, fmt.Errorf("%s is not a project of this install: say which organization the restore goes in with --org <slug>", options.source)
+	}
+	if generation == 0 {
+		generation = 1
 	}
 	if name == "" {
 		name = options.source + " (restored)"
 	}
 	organization, err := r.store.OrganizationBySlugOrID(ctx, slug)
 	if err != nil {
-		return store.Organization{}, "", fmt.Errorf("the organization %s: %w", slug, err)
+		return store.Organization{}, "", 0, fmt.Errorf("the organization %s: %w", slug, err)
 	}
-	return organization, name, nil
+	return organization, name, generation, nil
 }
 
 func (r *restorer) newRef(ctx context.Context) (string, error) {

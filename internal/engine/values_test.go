@@ -62,7 +62,7 @@ func TestValuesAreWhatTheChartExpects(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
 	engine := testEngine(t, devConfig())
 
-	got, err := engine.values(ref, testAuthSettings(ref))
+	got, err := engine.values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestValuesFollowTheRefAndTheConfig(t *testing.T) {
 		SMTPSender:      "Example",
 	}
 
-	values, err := testEngine(t, config).values(ref, ownURLSettings(t, config, ref))
+	values, err := testEngine(t, config).values(ref, 1, ownURLSettings(t, config, ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestValuesSurviveHostileAuthSettings(t *testing.T) {
 	for _, value := range hostile {
 		t.Run(value, func(t *testing.T) {
 			engine := testEngine(t, devConfig())
-			values, err := engine.values(ref, AuthSettings{SiteURL: value, URIAllowList: value})
+			values, err := engine.values(ref, 1, AuthSettings{SiteURL: value, URIAllowList: value})
 			if err != nil {
 				t.Fatalf("values of %q: %v", value, err)
 			}
@@ -188,7 +188,7 @@ func TestValuesSurviveHostileAuthSettings(t *testing.T) {
 // an empty site_url.
 func TestValuesRenderAnEmptySiteURL(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, devConfig()).values(ref, AuthSettings{SiteURL: "", URIAllowList: ""})
+	values, err := testEngine(t, devConfig()).values(ref, 1, AuthSettings{SiteURL: "", URIAllowList: ""})
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -306,7 +306,7 @@ func authConfig(t *testing.T, values map[string]any) map[string]string {
 // nothing to route by, so the keys it relies on are checked by name.
 func TestValuesTurnOnPostgresTls(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, devConfig()).values(ref, testAuthSettings(ref))
+	values, err := testEngine(t, devConfig()).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestValuesTurnOnPostgresTls(t *testing.T) {
 // two containers the design asks for.
 func TestValuesServeDeployedFunctions(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, devConfig()).values(ref, testAuthSettings(ref))
+	values, err := testEngine(t, devConfig()).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}

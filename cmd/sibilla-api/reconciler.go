@@ -281,7 +281,7 @@ func (r *reconciler) create(ctx context.Context, project store.Project) {
 		return
 	}
 
-	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token, Auth: auth})
+	err = r.engine.Create(ctx, project.Ref, engine.CreateParams{SyncToken: token, Auth: auth, Generation: project.BackendGeneration})
 	switch {
 	case err == nil:
 		// The hash lands only after the install that wrote the Secret with

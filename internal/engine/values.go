@@ -115,11 +115,14 @@ type valuesData struct {
 	KeysSecretName      string
 	AuthSecretName      string
 	FunctionSecretsName string
+	// BackendGeneration says which of the project's backends this is, and so
+	// which archive its sidecar writes to.
+	BackendGeneration int
 }
 
-// values renders the chart values for a project and parses them into what the
-// Helm SDK takes.
-func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
+// values renders the chart values for a project's backend of that generation
+// and parses them into what the Helm SDK takes.
+func (e *Engine) values(ref string, generation int, auth AuthSettings) (map[string]any, error) {
 	if err := ValidateRef(ref); err != nil {
 		return nil, err
 	}
@@ -158,6 +161,7 @@ func (e *Engine) values(ref string, auth AuthSettings) (map[string]any, error) {
 		KeysSecretName:         e.fullname(ref) + "-keys",
 		AuthSecretName:         e.authSecretName(ref),
 		FunctionSecretsName:    SecretsName,
+		BackendGeneration:      generation,
 	}
 	if auth.Mail.SenderEmail != "" {
 		data.SMTPAdminEmail = auth.Mail.SenderEmail

@@ -91,6 +91,12 @@ singleDatabase:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+{{- if gt .BackendGeneration 1}}
+            # Each backend of a project has an archive of its own; a pod with
+            # no generation is the first backend's.
+            - name: SIBILLA_BACKEND_GENERATION
+              value: "{{.BackendGeneration}}"
+{{- end}}
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
