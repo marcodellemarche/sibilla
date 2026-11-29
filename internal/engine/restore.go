@@ -121,12 +121,7 @@ func (e *Engine) RestorePlan(ctx context.Context, ref string, request RestoreReq
 	if err != nil {
 		return backup.Plan{}, err
 	}
-	lines := strings.Split(strings.TrimSpace(output["plan"]), "\n")
-	var plan backup.Plan
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &plan); err != nil {
-		return backup.Plan{}, &RestoreFailure{Step: "the plan", Log: output["plan"]}
-	}
-	return plan, nil
+	return readPlan(output["plan"])
 }
 
 // WriteRestoredSecrets puts the old project's keys where the operator looks

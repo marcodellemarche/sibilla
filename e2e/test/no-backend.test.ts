@@ -1,18 +1,18 @@
 // A project created without a backend (decision 0026), from its create through
-// the add of a backend to its delete, through the API, the official CLI and
-// supabase-js.
+// the add of a backend, its removal and a second backend to its delete,
+// through the API, the official CLI and supabase-js.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
 import test, { after, before } from 'node:test'
 import { createClient } from '@supabase/supabase-js'
 import { dbEnv, officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
-import { e2eRoot } from '../src/env.ts'
+import { e2eRoot, repoRoot } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
 import { deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
@@ -23,6 +23,10 @@ const domain = `site-only-${randomBytes(4).toString('hex')}.localhost`
 const marker = `site-only-${randomBytes(4).toString('hex')}`
 let ref = ''
 let deleted = false
+// What the first backend held, to find it again in its final copy and to tell
+// the second backend's keys from its own.
+let firstNote = ''
+let firstKeys = { publishable: '', secret: '' }
 
 type Project = { ref: string; name: string; status: string }
 
@@ -322,6 +326,132 @@ test('the official CLI links, pushes a migration and deploys a function, and sup
 	const read = await client.from('notes').select('body').eq('body', note)
 	assert.equal(read.error, null, `the read failed: ${read.error?.message}`)
 	assert.deepEqual(read.data, [{ body: note }])
+	firstNote = note
+	firstKeys = { publishable, secret }
+})
+
+// backupsEnabled says whether the install keeps a final copy of a removed
+// backend, which decides the body of the removal.
+async function backupsEnabled(): Promise<boolean> {
+	const response = await apiRequest(`/platform/projects/${ref}/backups`)
+	assert.equal(response.status, 200, `GET backups answered ${response.status}`)
+	return ((await response.json()) as { enabled: boolean }).enabled
+}
+
+let removedWithCopy = false
+
+test('removing the backend keeps the site serving and leaves a project with no backend', async () => {
+	const before = await siteState()
+	removedWithCopy = await backupsEnabled()
+	const remove = (body: unknown): Promise<Response> =>
+		apiRequest(`/platform/projects/${ref}/backend`, platform.platformToken(), {
+			method: 'DELETE',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body),
+		})
+
+	const wrongName = await remove({ name: `${name} typo`, without_copy: !removedWithCopy })
+	assert.equal(wrongName.status, 400, `a removal with another name answered ${wrongName.status}`)
+	const removed = await remove({ name, without_copy: !removedWithCopy })
+	const body = (await removed.json()) as Project
+	assert.equal(removed.status, 202, `the removal answered ${removed.status}: ${JSON.stringify(body)}`)
+	assert.equal(body.status, 'PAUSING')
+
+	// The site is asked on every round, from the removal until the project has
+	// no backend, so a single miss in between fails the test.
+	const missed: string[] = []
+	const deadline = Date.now() + 20 * 60 * 1000
+	while (true) {
+		missed.push(...(await missedPages()))
+		const shown = await apiRequest(`/v1/projects/${ref}`)
+		const status = ((await shown.json()) as Project).status
+		if (status === 'INACTIVE') break
+		assert.equal(status, 'PAUSING', `the project went to ${status} during the removal`)
+		assert.ok(Date.now() < deadline, 'the backend is still being removed after 20 minutes')
+		await new Promise((resolve) => setTimeout(resolve, 3000))
+	}
+	missed.push(...(await missedPages()))
+	assert.deepEqual(missed, [], 'the site missed while the backend went away')
+	assert.deepEqual(await siteState(), before, 'the site changed with the removal')
+
+	const keys = await apiRequest(`/v1/projects/${ref}/api-keys?reveal=true`)
+	assert.equal(keys.status, 409, `api-keys answered ${keys.status} with no backend`)
+	const functions = await apiRequest(`/v1/projects/${ref}/functions`)
+	assert.equal(functions.status, 409, `functions answered ${functions.status} with no backend`)
+	await waitFor('the API host does not answer the 503 again', 180, async () => {
+		const response = await fetch(`${platform.projectUrl(ref)}/rest/v1/notes`, { signal: AbortSignal.timeout(15000) })
+		return response.status === 503 ? true : null
+	})
+	if (platform.name === 'local') {
+		await waitFor('the namespace is still there', 120, async () => {
+			const namespace = kubectl(['get', 'namespace', ref])
+			return namespace.status !== 0 && /NotFound/.test(namespace.output) ? true : null
+		})
+	}
+})
+
+// restoreRun runs admin restore in the API's pod with the local private key.
+function restoreRun(args: string[]): { status: number | null; output: string } {
+	const privateKey = join(repoRoot, '.cache', 'local-env', 'backup', 'private-key.asc')
+	const result = spawnSync('kubectl', ['exec', '-i', '-n', 'sibilla-system', 'deploy/sibilla-api', '--', '/sibilla-api', 'admin', 'restore',
+		'--key', '-', ...args], {
+		encoding: 'utf8',
+		input: readFileSync(privateKey, 'utf8'),
+		env: { ...process.env, KUBECONFIG: platform.kubeconfigPath() },
+	})
+	const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+	console.log(`   > admin restore ${args.join(' ')} exited ${result.status}\n${output.replace(/^/gm, '     | ')}`)
+	return { status: result.status, output }
+}
+
+test('admin restore brings the removed backend’s last commit back into a new project', async (t) => {
+	const privateKey = join(repoRoot, '.cache', 'local-env', 'backup', 'private-key.asc')
+	if (platform.name !== 'local' || !removedWithCopy || !existsSync(privateKey)) {
+		t.skip('the target keeps no final copy the suite can restore')
+		return
+	}
+	const run = restoreRun(['--project', ref, '--to', 'latest'])
+	assert.equal(run.status, 0, `the restore failed:\n${run.output}`)
+	assert.match(run.output, new RegExp(`from \\S*/projects/${ref}\\n`), 'the restore did not read the first backend’s archive')
+	const match = /^\s+ref: ([a-z]{20})$/m.exec(run.output)
+	assert.ok(match, `the restore printed no new ref:\n${run.output}`)
+	const restored = match[1] ?? ''
+	try {
+		const rows = kubectl(['exec', '-n', restored, `${restored}-supabase-project-postgres-0`, '-c', 'postgres', '--', 'psql', '-X',
+			'-U', 'supabase_admin', '-d', 'postgres', '-tAc', `select count(*) from public.notes where body = '${firstNote}'`])
+		assert.equal(rows.status, 0, rows.output)
+		assert.equal(rows.output.trim(), '1', `the restored project has ${rows.output.trim()} rows of the first backend’s note`)
+	} finally {
+		await deleteProject(restored)
+	}
+})
+
+test('a second backend has new keys and an archive of its own', async () => {
+	const added = await apiRequest(`/platform/projects/${ref}/backend`, platform.platformToken(), { method: 'POST' })
+	assert.equal(added.status, 202, `the add answered ${added.status}: ${await added.text()}`)
+
+	const keys = await waitFor('the second backend does not come up', 20 * 60, async () => {
+		const shown = await apiRequest(`/v1/projects/${ref}`)
+		const status = ((await shown.json()) as Project).status
+		assert.notEqual(status, 'INIT_FAILED', 'the second backend failed to come up')
+		if (status !== 'ACTIVE_HEALTHY') return null
+		const current = await projectKeys()
+		return (await stackAnswers(current.publishable)) ? current : null
+	})
+	assert.notEqual(keys.publishable, firstKeys.publishable, 'the second backend has the first one’s publishable key')
+	assert.notEqual(keys.secret, firstKeys.secret, 'the second backend has the first one’s secret key')
+
+	const client = createClient(platform.projectUrl(ref), keys.secret, { auth: { persistSession: false } })
+	const old = await client.from('notes').select('body').eq('body', firstNote)
+	assert.ok(old.error !== null || old.data?.length === 0, 'the second backend holds the first one’s rows')
+
+	if (platform.name === 'local' && removedWithCopy) {
+		const archive = await waitFor('the sidecar does not name its archive', 180, async () => {
+			const logs = kubectl(['logs', '-n', ref, `${ref}-supabase-project-postgres-0`, '-c', 'backup'])
+			return logs.status === 0 && /backing up \S+ to \S+/.test(logs.output) ? logs.output : null
+		})
+		assert.match(archive, new RegExp(`backing up ${ref} to \\S*/projects/${ref}-2\\n`), 'the second backend writes another archive')
+	}
 })
 
 test('the delete removes the project, its site and its Ingress', async () => {

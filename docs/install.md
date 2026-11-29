@@ -289,6 +289,12 @@ sudo k3s kubectl exec -i -n sibilla-system deploy/sibilla-api -- \
 
 It prints the base backup it started from, the last commit it replayed, and the new project's ref and URL. The new project has the old one's database, keys, Vault and function secrets; its site and its functions are deployed again with `sibilla deploy` and `supabase functions deploy`, and its Storage files are not restored.
 
+### A removed backend's archive
+
+Removing a project's backend (the project keeps its site) takes a final copy first: the last WAL segment is closed and pushed, and a restore to `latest` is planned on the archive, the same check `admin restore` makes, before the namespace goes. The copy holds every commit up to that switch, so stop the app's writes before removing its backend. A copy that cannot be taken (S3 away, a hole in the archive) leaves the backend running and is tried again every five minutes; the project stays `removing backend` until it works, and an `--upgrade` waits for it. The audit log has the copy as `project.backend_closed`, with the archive's path and its last segment.
+
+Each backend of a project has its own archive: the first one at `<prefix>/projects/<ref>`, a backend added after a removal at `<prefix>/projects/<ref>-2`, then `-3`, and so on. The archive of a removed backend stays in the bucket for good, since the retention ran in the sidecar that went with it; delete it with an S3 client when you no longer need it. To bring it back, restore it into a new project as above: `--project <ref>` takes the project's newest backend, the removed one when the project has none now, and `--generation <n>` an older one.
+
 ### Restoring the platform database
 
 The dumps are `pg_dump --format=custom` files encrypted with the public key. On your computer, download the one you want with any S3 client and decrypt it with the private key:

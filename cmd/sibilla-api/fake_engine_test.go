@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"sibilla/deploy"
+	"sibilla/internal/backup"
 	"sibilla/internal/engine"
 )
 
@@ -142,6 +143,49 @@ type fakeEngine struct {
 	sitesPending map[string]bool
 	syncError    error
 	syncs        int
+
+	// The removal side: whether the install backs up, every final copy asked
+	// for and the error a test wants back from it.
+	backupsOn  bool
+	closes     []closeCall
+	closeError error
+}
+
+type closeCall struct {
+	ref        string
+	generation int
+}
+
+func (f *fakeEngine) BackupsOn() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.backupsOn
+}
+
+// CloseArchive records the copy asked for and answers the test's error, or an
+// archive named as the engine would.
+func (f *fakeEngine) CloseArchive(_ context.Context, ref string, generation int) (engine.ClosedArchive, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closes = append(f.closes, closeCall{ref: ref, generation: generation})
+	if f.closeError != nil {
+		return engine.ClosedArchive{}, f.closeError
+	}
+	return engine.ClosedArchive{
+		Path: backup.ArchivePath("test", ref, generation), Segment: "000000010000000000000003", BaseBackup: "base_000000010000000000000002",
+	}, nil
+}
+
+func (f *fakeEngine) closeCalls() []closeCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]closeCall(nil), f.closes...)
+}
+
+func (f *fakeEngine) setCloseError(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeError = err
 }
 
 func newFakeEngine() *fakeEngine {
@@ -518,8 +562,9 @@ func (f *fakeEngine) EnsureSyncToken(ctx context.Context, projectRef, digest str
 
 // authApplied is one ApplySettings call: the ref and what it was given.
 type authApplied struct {
-	ref  string
-	auth engine.AuthSettings
+	ref        string
+	generation int
+	auth       engine.AuthSettings
 }
 
 // EnsureSMTP records what a create wrote and how many passes found it already
@@ -542,9 +587,9 @@ func (f *fakeEngine) WriteFunctionsMainConfigMap(ctx context.Context, ref string
 }
 
 // ApplySettings records the call and fails when the test asked for it.
-func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error {
+func (f *fakeEngine) ApplySettings(ctx context.Context, ref string, generation int, auth engine.AuthSettings) error {
 	f.mu.Lock()
-	f.authApplied = append(f.authApplied, authApplied{ref: ref, auth: auth})
+	f.authApplied = append(f.authApplied, authApplied{ref: ref, generation: generation, auth: auth})
 	f.calls = append(f.calls, "settings")
 	f.moves = append(f.moves, "apply "+ref)
 	f.applying++

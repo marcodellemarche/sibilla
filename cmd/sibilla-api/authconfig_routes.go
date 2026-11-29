@@ -276,7 +276,7 @@ func (r *reconciler) applySettings(ctx context.Context, project store.Project) b
 		r.logger.Printf("reconciler: mail settings of %s: %v", project.Ref, err)
 		return false
 	}
-	if err := r.engine.ApplySettings(ctx, project.Ref, auth); err != nil {
+	if err := r.engine.ApplySettings(ctx, project.Ref, project.BackendGeneration, auth); err != nil {
 		r.logger.Printf("reconciler: apply the settings of %s: %v", project.Ref, err)
 		return false
 	}

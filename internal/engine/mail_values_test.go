@@ -19,7 +19,7 @@ func TestValuesCarryAProjectsOwnMail(t *testing.T) {
 		Subjects:        map[string]string{"magic_link": "Sign in to {{ .SiteURL }}", "email_change": "New address"},
 		TemplateDigests: map[string]string{"magic_link": "abc123"},
 	}
-	values, err := engine.values(ref, settings)
+	values, err := engine.values(ref, 1, settings)
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestValuesCarryAProjectsOwnMail(t *testing.T) {
 	}
 
 	// Without an internal URL a template has nowhere to be served from.
-	if _, err := testEngine(t, devConfig()).values(ref, settings); err == nil || !strings.Contains(err.Error(), "internal URL") {
+	if _, err := testEngine(t, devConfig()).values(ref, 1, settings); err == nil || !strings.Contains(err.Error(), "internal URL") {
 		t.Errorf("values without an internal URL = %v, want a refusal", err)
 	}
 }
@@ -51,13 +51,13 @@ func TestValuesWithoutMailAreUnchanged(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
 	config := devConfig()
 	config.InternalURL = "http://sibilla-api.sibilla-system.svc:8081"
-	plain, err := testEngine(t, devConfig()).values(ref, testAuthSettings(ref))
+	plain, err := testEngine(t, devConfig()).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
 	empty := testAuthSettings(ref)
 	empty.Mail = MailSettings{Subjects: map[string]string{}, TemplateDigests: map[string]string{}}
-	withEmpty, err := testEngine(t, config).values(ref, empty)
+	withEmpty, err := testEngine(t, config).values(ref, 1, empty)
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}

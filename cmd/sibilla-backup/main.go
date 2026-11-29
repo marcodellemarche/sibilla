@@ -72,14 +72,18 @@ func runSidecar(ctx context.Context) error {
 	if ref == "" {
 		return fmt.Errorf("SIBILLA_PROJECT_REF is empty")
 	}
+	generation, err := backup.ParseGeneration(os.Getenv(backup.GenerationEnv))
+	if err != nil {
+		return err
+	}
 	secrets := "/var/run/sibilla/secrets/"
-	walg := backup.NewWALG(settings, backup.ProjectPath(settings.Prefix, ref))
+	walg := backup.NewWALG(settings, backup.ArchivePath(settings.Prefix, ref, generation))
 	walg.Reload = func() ([]string, error) {
 		current, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
 		if err != nil {
 			return nil, err
 		}
-		return current.Env(backup.ProjectPath(current.Prefix, ref)), nil
+		return current.Env(backup.ArchivePath(current.Prefix, ref, generation)), nil
 	}
 	sidecar := &backup.Sidecar{
 		WALG:      walg,
@@ -96,7 +100,7 @@ func runSidecar(ctx context.Context) error {
 		},
 		Logger: log.Default(),
 	}
-	log.Printf("backing up %s to %s", ref, backup.ProjectPath(settings.Prefix, ref))
+	log.Printf("backing up %s to %s", ref, backup.ArchivePath(settings.Prefix, ref, generation))
 	return sidecar.Run(ctx)
 }
 
@@ -224,7 +228,11 @@ func runWALG(args []string) error {
 	if err != nil {
 		return err
 	}
-	path := backup.ProjectPath(settings.Prefix, os.Getenv("SIBILLA_PROJECT_REF"))
+	generation, err := backup.ParseGeneration(os.Getenv(backup.GenerationEnv))
+	if err != nil {
+		return err
+	}
+	path := backup.ArchivePath(settings.Prefix, os.Getenv("SIBILLA_PROJECT_REF"), generation)
 	if len(args) > 0 && args[0] == "--platform" {
 		path, args = backup.PlatformPath(settings.Prefix), args[1:]
 	} else if os.Getenv("SIBILLA_PROJECT_REF") == "" {

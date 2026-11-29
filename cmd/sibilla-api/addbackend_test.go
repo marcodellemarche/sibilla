@@ -42,6 +42,9 @@ func TestAddBackendBringsTheStackUpOnTheSameRef(t *testing.T) {
 	if got := fake.createdRefs(); len(got) != 1 || got[0] != site.Ref {
 		t.Fatalf("the reconciler installed %v, want %s", got, site.Ref)
 	}
+	if params := fake.createParams[0].params; params.Generation != 1 {
+		t.Errorf("the install is generation %d, want 1", params.Generation)
+	}
 	fake.setStatus(site.Ref, engine.Status{State: engine.StateReady, Reason: "ready"})
 	r.reconcile(t.Context())
 	if project, _ := s.ProjectByRef(t.Context(), site.Ref); project.Status != store.ProjectHealthy {

@@ -357,3 +357,54 @@ func TestBackupKey(t *testing.T) {
 		t.Fatalf("keys %q %q %q", listed[0].Key(), listed[1].Key(), listed[2].Key())
 	}
 }
+
+// A later backend of a project never shares the first one's archive, whose
+// path stays the project's own.
+func TestEachBackendHasAnArchiveOfItsOwn(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	for generation, want := range map[int]string{
+		0: "install/projects/" + ref,
+		1: "install/projects/" + ref,
+		2: "install/projects/" + ref + "-2",
+		7: "install/projects/" + ref + "-7",
+	} {
+		if got := ArchivePath("/install/", ref, generation); got != want {
+			t.Errorf("generation %d: %s, want %s", generation, got, want)
+		}
+	}
+}
+
+func TestParseGeneration(t *testing.T) {
+	for value, want := range map[string]int{"": 1, "1": 1, " 3 ": 3} {
+		if got, err := ParseGeneration(value); err != nil || got != want {
+			t.Errorf("ParseGeneration(%q) = %d, %v, want %d", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"0", "-1", "two"} {
+		if _, err := ParseGeneration(value); err == nil {
+			t.Errorf("ParseGeneration(%q) took it", value)
+		}
+	}
+}
+
+func TestSegmentReaches(t *testing.T) {
+	segment := func(name string) Segment {
+		t.Helper()
+		parsed, ok := ParseSegment(name)
+		if !ok {
+			t.Fatalf("%s is not a segment", name)
+		}
+		return parsed
+	}
+	closed := segment("000000010000000000000005")
+	for name, want := range map[string]bool{
+		"000000010000000000000005": true,
+		"000000010000000100000000": true,
+		"000000020000000000000001": true,
+		"000000010000000000000004": false,
+	} {
+		if got := segment(name).Reaches(closed); got != want {
+			t.Errorf("%s reaches %s = %v, want %v", name, closed.Name(), got, want)
+		}
+	}
+}

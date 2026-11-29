@@ -261,6 +261,9 @@ type CreateParams struct {
 	// Restored is a project whose volume and keys a restore made: the operator
 	// is handed them while the chart installs.
 	Restored bool
+	// Generation is which of the project's backends this is; 0 is read as the
+	// first.
+	Generation int
 }
 
 func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) error {
@@ -304,7 +307,7 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 		return nil
 	}
 
-	values, err := e.values(ref, params.Auth)
+	values, err := e.values(ref, params.Generation, params.Auth)
 	if err != nil {
 		return err
 	}
@@ -341,8 +344,9 @@ func (e *Engine) Create(ctx context.Context, ref string, params CreateParams) er
 
 // ApplySettings brings a deployed project to the platform's current settings in
 // one Helm upgrade, rolling back an abandoned one first (upgradeDecision). A
-// project with no deployed release is ErrNotDeployed.
-func (e *Engine) ApplySettings(ctx context.Context, ref string, auth AuthSettings) error {
+// project with no deployed release is ErrNotDeployed. generation is the
+// backend's, which the install was rendered with.
+func (e *Engine) ApplySettings(ctx context.Context, ref string, generation int, auth AuthSettings) error {
 	if err := ValidateRef(ref); err != nil {
 		return err
 	}
@@ -377,7 +381,7 @@ func (e *Engine) ApplySettings(ctx context.Context, ref string, auth AuthSetting
 	if err := e.ensureBackupSecret(ctx, ref); err != nil {
 		return err
 	}
-	values, err := e.values(ref, auth)
+	values, err := e.values(ref, generation, auth)
 	if err != nil {
 		return err
 	}

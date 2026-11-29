@@ -347,6 +347,12 @@ func TestReconcilerAppliesANewerRevisionOnce(t *testing.T) {
 	if applied[0].SiteURL != "https://app.example.test" || applied[0].URIAllowList != "https://app.example.test/**" {
 		t.Errorf("the engine got %+v", applied[0])
 	}
+	fake.mu.Lock()
+	generation := fake.authApplied[len(fake.authApplied)-1].generation
+	fake.mu.Unlock()
+	if generation != 1 {
+		t.Errorf("the upgrade rendered generation %d, want the project's 1", generation)
+	}
 
 	settings, err := s.ProjectAuthSettings(context.Background(), created.Ref)
 	if err != nil {

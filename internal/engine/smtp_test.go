@@ -47,7 +47,7 @@ func authEnv(t *testing.T, values map[string]any) map[string]map[string]any {
 
 func TestValuesWithoutCredentialsAreWhatTheyWere(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, devConfig()).values(ref, testAuthSettings(ref))
+	values, err := testEngine(t, devConfig()).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestValuesWithoutCredentialsAreWhatTheyWere(t *testing.T) {
 
 func TestValuesCarryTheCredentialsAsASecretReference(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
-	values, err := testEngine(t, smtpConfig()).values(ref, testAuthSettings(ref))
+	values, err := testEngine(t, smtpConfig()).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestValuesSurviveOddCredentialsAndSender(t *testing.T) {
 			config.SMTPFrom = test.from
 			engine := testEngine(t, config)
 
-			values, err := engine.values(ref, testAuthSettings(ref))
+			values, err := engine.values(ref, 1, testAuthSettings(ref))
 			if err != nil {
 				t.Fatalf("values: %v", err)
 			}
@@ -200,7 +200,7 @@ func TestValuesMountTheMailAuthorityOnlyInTheAuthContainer(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
 	config := smtpConfig()
 	config.SMTPCAPEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
-	values, err := testEngine(t, config).values(ref, testAuthSettings(ref))
+	values, err := testEngine(t, config).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}
@@ -439,7 +439,7 @@ func TestNoPodThatRunsTenantCodeReadsTheMailSecret(t *testing.T) {
 	const ref = "abcdefghijklmnopqrst"
 	config := smtpConfig()
 	config.SMTPCAPEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
-	values, err := testEngine(t, config).values(ref, testAuthSettings(ref))
+	values, err := testEngine(t, config).values(ref, 1, testAuthSettings(ref))
 	if err != nil {
 		t.Fatalf("values: %v", err)
 	}

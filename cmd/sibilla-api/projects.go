@@ -18,7 +18,7 @@ import (
 // a fake.
 type engineBackend interface {
 	Create(ctx context.Context, ref string, params engine.CreateParams) error
-	ApplySettings(ctx context.Context, ref string, auth engine.AuthSettings) error
+	ApplySettings(ctx context.Context, ref string, generation int, auth engine.AuthSettings) error
 	PlatformGeneration() string
 	EnsureSMTP(ctx context.Context, ref string) (bool, error)
 	WriteFunctionsMainConfigMap(ctx context.Context, ref string) error
@@ -47,6 +47,8 @@ type engineBackend interface {
 	EnvoyAuth(ctx context.Context, ref string) (engine.EnvoyAuth, error)
 	EnvoyURL(ref string) string
 	BackupStatus(ctx context.Context, ref string) (engine.BackupStatus, error)
+	BackupsOn() bool
+	CloseArchive(ctx context.Context, ref string, generation int) (engine.ClosedArchive, error)
 }
 
 // managementStatus maps a store status to the value the Management API

@@ -67,6 +67,10 @@ type Project struct {
 	// BackendRequestedAt is when a backend was last added to a project created
 	// without one: its create deadline counts from here, not from CreatedAt.
 	BackendRequestedAt *time.Time
+	// BackendGeneration counts the backends the project has had: 0 before its
+	// first, and the one it has or last had after that. Each one backs up to an
+	// archive of its own.
+	BackendGeneration int
 }
 
 // CreateProjectParams is what CreateProject needs.
@@ -132,10 +136,10 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, params CreatePro
 			err = tx.QueryRow(ctx,
 				`insert into projects (ref, organization_id, name, region, status, platform_applied_revision, backend_generation)
 				 values ($1, $2, $3, $4, $5, (select revision from platform_revision), case when $5 = 'no_backend' then 0 else 1 end)
-				 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at`,
+				 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at, backend_generation`,
 				ref, params.OrganizationID, params.Name, params.Region, status).
 				Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
-					&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt)
+					&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt, &project.BackendGeneration)
 			if err == nil {
 				break
 			}
@@ -223,10 +227,10 @@ func newProjectRef() (string, error) {
 func (s *Store) ProjectByRef(ctx context.Context, ref string) (Project, error) {
 	var project Project
 	err := s.pool.QueryRow(ctx,
-		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at, backend_generation
 		 from projects where ref = $1`, strings.TrimSpace(ref)).
 		Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
-			&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt)
+			&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt, &project.BackendGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Project{}, fmt.Errorf("%w: project %q", ErrNotFound, ref)
 	}
@@ -247,7 +251,7 @@ func (s *Store) ProjectsByStatus(ctx context.Context, statuses ...ProjectStatus)
 		wanted[i] = string(status)
 	}
 	rows, err := s.pool.Query(ctx,
-		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at, backend_generation
 		 from projects where status = any($1::text[])
 		 order by created_at, ref`, wanted)
 	if err != nil {
@@ -259,7 +263,7 @@ func (s *Store) ProjectsByStatus(ctx context.Context, statuses ...ProjectStatus)
 	for rows.Next() {
 		var p Project
 		if err := rows.Scan(&p.Ref, &p.OrganizationID, &p.Name, &p.Region, &p.Status,
-			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt, &p.BackendRequestedAt); err != nil {
+			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt, &p.BackendRequestedAt, &p.BackendGeneration); err != nil {
 			return nil, fmt.Errorf("list projects by status: %w", err)
 		}
 		projects = append(projects, p)
@@ -274,7 +278,7 @@ func (s *Store) ProjectsByStatus(ctx context.Context, statuses ...ProjectStatus)
 // deleted ones left out, newest first.
 func (s *Store) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]Project, error) {
 	rows, err := s.pool.Query(ctx,
-		`select p.ref, p.organization_id, p.name, p.region, p.status, p.created_at, p.updated_at, p.deleted_at, p.backend_requested_at
+		`select p.ref, p.organization_id, p.name, p.region, p.status, p.created_at, p.updated_at, p.deleted_at, p.backend_requested_at, p.backend_generation
 		 from projects p
 		 join organization_members m on m.organization_id = p.organization_id
 		 where m.user_id = $1 and p.deleted_at is null
@@ -288,7 +292,7 @@ func (s *Store) ProjectsForUser(ctx context.Context, userID uuid.UUID) ([]Projec
 	for rows.Next() {
 		var p Project
 		if err := rows.Scan(&p.Ref, &p.OrganizationID, &p.Name, &p.Region, &p.Status,
-			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt, &p.BackendRequestedAt); err != nil {
+			&p.CreatedAt, &p.UpdatedAt, &p.DeletedAt, &p.BackendRequestedAt, &p.BackendGeneration); err != nil {
 			return nil, fmt.Errorf("list projects for user: %w", err)
 		}
 		projects = append(projects, p)
@@ -330,10 +334,10 @@ func (s *Store) SetProjectStatusWithReason(ctx context.Context, actor Actor, ref
 		previous := project.Status
 		if err := tx.QueryRow(ctx,
 			`update projects set status = $2, updated_at = now() where ref = $1
-			 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at`,
+			 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at, backend_generation`,
 			ref, status).
 			Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
-				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt); err != nil {
+				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt, &project.BackendGeneration); err != nil {
 			return describe(err)
 		}
 
@@ -381,10 +385,10 @@ func (s *Store) MarkProjectDeleted(ctx context.Context, actor Actor, ref string)
 		previous := project.Status
 		if err := tx.QueryRow(ctx,
 			`update projects set status = $2, deleted_at = now(), updated_at = now() where ref = $1
-			 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at`,
+			 returning ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at, backend_generation`,
 			ref, ProjectDeleted).
 			Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
-				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt); err != nil {
+				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt, &project.BackendGeneration); err != nil {
 			return describe(err)
 		}
 
@@ -438,7 +442,6 @@ func (s *Store) AddBackend(ctx context.Context, actor Actor, ref string) (Projec
 
 		// The install renders every setting, so the row starts at the current
 		// revisions, as a new project does.
-		var generation int
 		if err := tx.QueryRow(ctx,
 			`update projects set status = $2, backend_requested_at = now(),
 			     backend_generation = backend_generation + 1,
@@ -452,7 +455,7 @@ func (s *Store) AddBackend(ctx context.Context, actor Actor, ref string) (Projec
 			ref, ProjectCreating).
 			Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
 				&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt,
-				&generation); err != nil {
+				&project.BackendGeneration); err != nil {
 			return describe(err)
 		}
 		// EnsureSyncToken keeps a row it finds, and the new namespace's Secret
@@ -466,7 +469,7 @@ func (s *Store) AddBackend(ctx context.Context, actor Actor, ref string) (Projec
 			organization: &project.OrganizationID,
 			projectRef:   &project.Ref,
 			action:       "project.backend_added",
-			details:      map[string]any{"generation": generation},
+			details:      map[string]any{"generation": project.BackendGeneration},
 		})
 	})
 	if err != nil {
@@ -479,10 +482,10 @@ func (s *Store) AddBackend(ctx context.Context, actor Actor, ref string) (Projec
 // so two changes to it queue instead of interleaving.
 func lockProject(ctx context.Context, tx pgx.Tx, ref string, project *Project) error {
 	err := tx.QueryRow(ctx,
-		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at
+		`select ref, organization_id, name, region, status, created_at, updated_at, deleted_at, backend_requested_at, backend_generation
 		 from projects where ref = $1 for update`, ref).
 		Scan(&project.Ref, &project.OrganizationID, &project.Name, &project.Region,
-			&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt)
+			&project.Status, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt, &project.BackendRequestedAt, &project.BackendGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: project %q", ErrNotFound, ref)
 	}
