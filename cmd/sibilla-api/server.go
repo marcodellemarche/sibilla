@@ -32,6 +32,10 @@ type backend interface {
 	CreateProject(ctx context.Context, actor store.Actor, params store.CreateProjectParams) (store.Project, error)
 	SetProjectStatus(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus) (store.Project, error)
 	AddBackend(ctx context.Context, actor store.Actor, ref string) (store.Project, error)
+	RemoveBackend(ctx context.Context, actor store.Actor, ref string, backupsOn bool) (store.Project, store.BackendRemoval, error)
+	BackendRemovalOf(ctx context.Context, ref string) (store.BackendRemoval, error)
+	MarkBackendClosed(ctx context.Context, ref string, details map[string]any) error
+	FinishBackendRemoval(ctx context.Context, ref string) (store.Project, error)
 	SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error)
 	ProjectAuthSettings(ctx context.Context, ref string) (store.ProjectAuthSettings, error)
 	SetProjectAuthSettings(ctx context.Context, actor store.Actor, ref string, params store.ProjectAuthSettingsParams) (store.ProjectAuthSettings, error)
@@ -171,6 +175,7 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("DELETE /platform/access-tokens/{id}", a.withToken(a.handleAccessTokenRevoke))
 	mux.Handle("POST /platform/projects/{ref}/studio-ticket", a.withToken(a.handleStudioTicket))
 	mux.Handle("POST /platform/projects/{ref}/backend", a.withToken(a.handleBackendAdd))
+	mux.Handle("DELETE /platform/projects/{ref}/backend", a.withToken(a.handleBackendRemove))
 	mux.Handle("GET /platform/projects/{ref}/site", a.withToken(a.handleSiteGet))
 	mux.Handle("GET /platform/projects/{ref}/backups", a.withToken(a.handleBackups))
 	mux.Handle("POST /platform/projects/{ref}/site/deploys", a.withToken(a.handleSiteDeploy))

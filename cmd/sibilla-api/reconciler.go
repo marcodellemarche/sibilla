@@ -16,8 +16,8 @@ import (
 // tests shorten it.
 var servingPoll = 5 * time.Second
 
-// reconciler creates the projects in `creating` and deletes the ones in
-// `deleting`. It keeps no state: a restart resumes from the store.
+// reconciler creates the projects in `creating`, deletes the ones in
+// `deleting` and takes the stack of the ones in `removing_backend` away. It keeps no state: a restart resumes from the store.
 type reconciler struct {
 	backend backend
 	engine  engineBackend
@@ -43,7 +43,11 @@ type reconciler struct {
 	inFlight map[string]bool
 	// siteWaits holds why each project still waits for its site's certificate.
 	siteWaits map[string]string
-	wg        sync.WaitGroup
+	// closeAfter holds when a backend being removed may try its final copy
+	// again, and closeFailures why the last try failed.
+	closeAfter    map[string]time.Time
+	closeFailures map[string]string
+	wg            sync.WaitGroup
 	// platform is how the projects behind the platform's generation are
 	// brought forward, one at a time.
 	platform *platformMover
@@ -63,6 +67,8 @@ func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler
 		now:            time.Now,
 		inFlight:       map[string]bool{},
 		siteWaits:      map[string]string{},
+		closeAfter:     map[string]time.Time{},
+		closeFailures:  map[string]string{},
 	}
 	r.platform = newPlatformMover(r.applySettings, b.PlatformRevision, r.siteReady)
 	return r
@@ -92,7 +98,7 @@ func (r *reconciler) reconcile(ctx context.Context) {
 // dispatch starts the work for every project that needs it and returns at once:
 // an install can take minutes, and the next project must not wait for it.
 func (r *reconciler) dispatch(ctx context.Context) {
-	projects, err := r.backend.ProjectsByStatus(ctx, store.ProjectCreating, store.ProjectDeleting)
+	projects, err := r.backend.ProjectsByStatus(ctx, store.ProjectCreating, store.ProjectDeleting, store.ProjectRemovingBackend)
 	if err != nil {
 		r.logger.Printf("reconciler: list the projects: %v", err)
 		return
@@ -243,6 +249,8 @@ func (r *reconciler) start(ctx context.Context, project store.Project) {
 			r.create(ctx, project)
 		case store.ProjectDeleting:
 			r.delete(ctx, project)
+		case store.ProjectRemovingBackend:
+			r.removeBackend(ctx, project)
 		}
 	}()
 }

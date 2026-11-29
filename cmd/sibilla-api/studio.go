@@ -169,6 +169,23 @@ func (s *studioStore) record(id string, valid bool) (studioSession, bool) {
 	return *found, true
 }
 
+// endProject ends every Studio session and ticket of a project, whose stack is
+// going away.
+func (s *studioStore) endProject(ref string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, session := range s.sessions {
+		if session.ref == ref {
+			delete(s.sessions, id)
+		}
+	}
+	for ticket, found := range s.tickets {
+		if found.ref == ref {
+			delete(s.tickets, ticket)
+		}
+	}
+}
+
 // due reports whether a session's console token is worth checking again.
 func (s *studioStore) due(session studioSession) bool {
 	return !session.checkedAt.Add(studioRecheckAfter).After(s.now())
@@ -402,8 +419,9 @@ func (a *api) studioSessionFor(w http.ResponseWriter, r *http.Request, ref strin
 }
 
 // studioSessionValid is the check a Studio session survives: the console token
-// still works, it still belongs to the same user, and that user is still in the
-// project's organization. An error is the store failing, not a refusal.
+// still works, it still belongs to the same user, that user is still in the
+// project's organization, and the project is still healthy. An error is the
+// store failing, not a refusal.
 func (a *api) studioSessionValid(r *http.Request, session studioSession) (bool, error) {
 	user, _, err := a.backend.Authenticate(r.Context(), session.token)
 	switch {
@@ -416,10 +434,17 @@ func (a *api) studioSessionValid(r *http.Request, session studioSession) (bool, 
 		return false, nil
 	}
 	member, err := a.backend.UserIsMember(r.Context(), session.orgID, session.userID)
-	if err != nil {
+	if err != nil || !member {
 		return false, err
 	}
-	return member, nil
+	project, err := a.backend.ProjectByRef(r.Context(), session.ref)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return project.Status == store.ProjectHealthy, nil
 }
 
 // proxyStudio forwards one request to the project's Envoy with the basic auth

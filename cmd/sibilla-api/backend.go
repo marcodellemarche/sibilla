@@ -50,6 +50,22 @@ func (b storeBackend) AddBackend(ctx context.Context, actor store.Actor, ref str
 	return b.s.AddBackend(ctx, actor, ref)
 }
 
+func (b storeBackend) RemoveBackend(ctx context.Context, actor store.Actor, ref string, backupsOn bool) (store.Project, store.BackendRemoval, error) {
+	return b.s.RemoveBackend(ctx, actor, ref, backupsOn)
+}
+
+func (b storeBackend) BackendRemovalOf(ctx context.Context, ref string) (store.BackendRemoval, error) {
+	return b.s.BackendRemovalOf(ctx, ref)
+}
+
+func (b storeBackend) MarkBackendClosed(ctx context.Context, ref string, details map[string]any) error {
+	return b.s.MarkBackendClosed(ctx, ref, details)
+}
+
+func (b storeBackend) FinishBackendRemoval(ctx context.Context, ref string) (store.Project, error) {
+	return b.s.FinishBackendRemoval(ctx, ref)
+}
+
 func (b storeBackend) SetProjectStatus(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus) (store.Project, error) {
 	return b.s.SetProjectStatus(ctx, actor, ref, status)
 }

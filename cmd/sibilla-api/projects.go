@@ -47,6 +47,8 @@ type engineBackend interface {
 	EnvoyAuth(ctx context.Context, ref string) (engine.EnvoyAuth, error)
 	EnvoyURL(ref string) string
 	BackupStatus(ctx context.Context, ref string) (engine.BackupStatus, error)
+	BackupsOn() bool
+	CloseArchive(ctx context.Context, ref string, generation int) (engine.ClosedArchive, error)
 }
 
 // managementStatus maps a store status to the value the Management API

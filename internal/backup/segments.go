@@ -52,3 +52,12 @@ func (s Segment) StartLSN() string {
 func (s Segment) VerifyLSN() string {
 	return Segment{Timeline: s.Timeline, Number: s.Number + 2}.StartLSN()
 }
+
+// Reaches says whether an archive that goes up to s holds other: a later
+// timeline, or the same one at other or after it.
+func (s Segment) Reaches(other Segment) bool {
+	if s.Timeline != other.Timeline {
+		return s.Timeline > other.Timeline
+	}
+	return s.Number >= other.Number
+}

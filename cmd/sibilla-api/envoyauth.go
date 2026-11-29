@@ -24,6 +24,13 @@ type cachedEnvoyAuth struct {
 	expires time.Time
 }
 
+// forget drops a project's credential, whose stack is going away.
+func (c *envoyAuthCache) forget(ref string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, ref)
+}
+
 func (c *envoyAuthCache) get(ctx context.Context, ref string, read func(context.Context, string) (engine.EnvoyAuth, error)) (engine.EnvoyAuth, error) {
 	c.mu.Lock()
 	entry, ok := c.entries[ref]

@@ -386,3 +386,25 @@ func TestParseGeneration(t *testing.T) {
 		}
 	}
 }
+
+func TestSegmentReaches(t *testing.T) {
+	segment := func(name string) Segment {
+		t.Helper()
+		parsed, ok := ParseSegment(name)
+		if !ok {
+			t.Fatalf("%s is not a segment", name)
+		}
+		return parsed
+	}
+	closed := segment("000000010000000000000005")
+	for name, want := range map[string]bool{
+		"000000010000000000000005": true,
+		"000000010000000100000000": true,
+		"000000020000000000000001": true,
+		"000000010000000000000004": false,
+	} {
+		if got := segment(name).Reaches(closed); got != want {
+			t.Errorf("%s reaches %s = %v, want %v", name, closed.Name(), got, want)
+		}
+	}
+}
