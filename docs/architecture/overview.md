@@ -75,7 +75,7 @@ The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a dir
 
 ## Project lifecycle
 
-The names in the diagram are the store's; a client sees the Management API's, mapped below. The reconciler is what moves a project from `creating` to `healthy` and from `deleting` to `deleted`; the routes only write the first and the `deleting` step.
+The names in the diagram are the store's; a client sees the Management API's, mapped below. The reconciler is what moves a project from `creating` to `healthy`, from `removing_backend` to `no_backend` and from `deleting` to `deleted`; the routes only write the first status and the steps into `creating`, `removing_backend` and `deleting`.
 
 ```mermaid
 stateDiagram-v2
@@ -89,6 +89,11 @@ stateDiagram-v2
   Upgrading --> Healthy
   Healthy --> Deleting: DELETE /v1/projects/{ref}
   Failed --> Deleting
+  Healthy --> RemovingBackend: DELETE /platform/projects/{ref}/backend
+  Creating --> RemovingBackend
+  Failed --> RemovingBackend
+  RemovingBackend --> NoBackend: the reconciler took the final copy and removed the namespace
+  RemovingBackend --> Deleting
   Deleting --> Deleted: the reconciler removed the namespace
   Deleted --> [*]
 ```
@@ -102,4 +107,4 @@ stateDiagram-v2
 | `deleting` | `GOING_DOWN` |
 | `deleted` | not found |
 | `no_backend` | `INACTIVE` |
-| `removing_backend` | `PAUSING` (nothing moves a project here yet) |
+| `removing_backend` | `PAUSING` |
