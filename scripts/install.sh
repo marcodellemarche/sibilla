@@ -1298,9 +1298,9 @@ moving_query() {
 		"select count(*) from information_schema.columns where table_name = 'projects' and column_name = 'platform_applied_revision'" \
 		2>/dev/null) || die "cannot read the schema of the platform database"
 	if [ "${has_platform:-0}" != 0 ]; then
-		printf "select ref from projects where status in ('creating', 'deleting', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision or platform_applied_revision < (select revision from platform_revision))) order by ref"
+		printf "select ref from projects where status in ('creating', 'deleting', 'removing_backend', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision or platform_applied_revision < (select revision from platform_revision))) order by ref"
 	else
-		printf "select ref from projects where status in ('creating', 'deleting', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision)) order by ref"
+		printf "select ref from projects where status in ('creating', 'deleting', 'removing_backend', 'upgrading') or (status = 'healthy' and (auth_applied_revision < auth_revision or smtp_applied_revision < smtp_revision)) order by ref"
 	fi
 }
 

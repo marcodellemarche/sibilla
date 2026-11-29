@@ -1077,6 +1077,14 @@ else
 	printf '%s\n' "$new_query"
 fi
 
+# A backend being removed runs Helm too (decision 0026).
+if printf '%s' "$new_query" | grep -q "'removing_backend'"; then
+	report pass "an upgrade waits for a backend being removed"
+else
+	report fail "an upgrade waits for a backend being removed"
+	printf '%s\n' "$new_query"
+fi
+
 # A database without that column takes the statement as a syntax error, so it is
 # asked the older question instead.
 fake_db "$work/db-old" 0 "aabbbccddeeffgghhiij"
