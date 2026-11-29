@@ -34,24 +34,11 @@ type linkedProject struct {
 // supabase/config.toml, the way the pinned CLI does, so a nested app with its own
 // configuration never takes its parent's project.
 func findLinkedProject(dir string) (linkedProject, error) {
-	start, err := filepath.Abs(dir)
+	workdir, project, err := projectWorkdir(dir)
 	if err != nil {
-		return linkedProject{}, fmt.Errorf("cannot read the working directory: %w", err)
+		return linkedProject{}, err
 	}
-	workdir, project := start, false
-	for current := start; ; {
-		if hasProjectConfig(current) {
-			workdir, project = current, true
-			break
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		current = parent
-	}
-
-	link := filepath.Join(workdir, supabaseDir, filepath.FromSlash(linkedRefFile))
+	link := linkFile(workdir)
 	ref, err := readLinkedRef(link)
 	if err != nil {
 		return linkedProject{}, err
@@ -60,6 +47,42 @@ func findLinkedProject(dir string) (linkedProject, error) {
 		return linkedProject{}, notLinked(workdir, project)
 	}
 	return linkedProject{Ref: ref, File: link}, nil
+}
+
+// projectWorkdir is the directory the pinned CLI works in from dir: the nearest
+// one holding a project configuration, else dir itself. project says which.
+func projectWorkdir(dir string) (workdir string, project bool, err error) {
+	start, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false, fmt.Errorf("cannot read the working directory: %w", err)
+	}
+	for current := start; ; {
+		if hasProjectConfig(current) {
+			return current, true, nil
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return start, false, nil
+		}
+		current = parent
+	}
+}
+
+func linkFile(workdir string) string {
+	return filepath.Join(workdir, supabaseDir, filepath.FromSlash(linkedRefFile))
+}
+
+// writeLink links a working directory to a project in the layout the pinned CLI
+// writes, which is where findLinkedProject reads it back.
+func writeLink(workdir, ref string) error {
+	link := linkFile(workdir)
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		return fmt.Errorf("cannot make %s: %w", filepath.Dir(link), err)
+	}
+	if err := os.WriteFile(link, []byte(ref), 0o644); err != nil {
+		return fmt.Errorf("cannot write the link at %s: %w", link, err)
+	}
+	return nil
 }
 
 // hasProjectConfig says whether a directory holds a project's configuration.

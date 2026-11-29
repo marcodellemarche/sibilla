@@ -1,6 +1,6 @@
 # The `sibilla` CLI
 
-What the `sibilla` binary does, as of task 050. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), and deploys a built folder to a project's site.
+What the `sibilla` binary does, as of task 070. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), deploys a built folder to a project's site, and creates projects with or without a backend (decision 0026).
 
 ## Commands of our own
 
@@ -12,14 +12,18 @@ What the `sibilla` binary does, as of task 050. It signs in to one platform, run
 | `sibilla logout` | removes the configuration. Not being signed in is a success that says so |
 | `sibilla whoami` | the email and the platform address, from a live `GET /v1/profile` |
 | `sibilla projects` | the table of the design system, from `GET /v1/projects` |
-| `sibilla link <name-or-ref> [arguments]` | finds the project by exact ref, else by exact name, and runs the official `link --project-ref <ref>` with the rest of the arguments as they are |
+| `sibilla create <name> [--org <slug>] [--no-backend] [--json]` | creates a project, with a backend or only a site, and prints its ref and its site address |
+| `sibilla link <name-or-ref> [arguments]` | finds the project by exact ref, else by exact name, and runs the official `link --project-ref <ref>` with the rest of the arguments as they are; a project with no backend is linked by `sibilla` itself (below) |
+| `sibilla backend [--project <p>] [--json]` | whether the project has a backend, and its status |
+| `sibilla backend add [--project <p>] [--json]` | gives a project with no backend one |
+| `sibilla backend remove [--project <p>] [--confirm <name>] [--without-copy] [--json]` | takes the project's backend down and keeps its site |
 | `sibilla deploy <dir> [--project <p>] [--json]` | uploads a built folder as the project's next site deploy and prints where it is live |
 | `sibilla rollback [number] [--project <p>] [--json]` | makes an earlier deploy live |
 | `sibilla domains [--project <p>] [--json]` | the project's custom domains, with each one's state and DNS record |
 | `sibilla domains add <host> [--project <p>] [--json]` | gives the project's site one more host |
 | `sibilla domains remove <host> [--project <p>] [--json]` | takes a host away from the project's site |
 
-`login`, `logout`, `whoami`, `projects`, `version`, `deploy`, `rollback` and `domains` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, `{"project":{"name","ref"},"number","url","files","bytes"}` for `deploy` and `rollback`, `{"project":{"name","ref"},"domains":[{"host","url","state","reason","dns":{"type","name","value"}}]}` for `domains`, the project and one domain's fields side by side for `domains add`, and `{"project":{"name","ref"},"host","removed":true}` for `domains remove`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`); a status we do not know is shown as the API sent it, unpainted.
+`login`, `logout`, `whoami`, `projects`, `version`, `deploy`, `rollback`, `domains`, `create` and `backend` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, `{"project":{"name","ref"},"number","url","files","bytes"}` for `deploy` and `rollback`, `{"project":{"name","ref"},"domains":[{"host","url","state","reason","dns":{"type","name","value"}}]}` for `domains`, the project and one domain's fields side by side for `domains add`, `{"project":{"name","ref"},"host","removed":true}` for `domains remove`, `{"name","ref","status","site","url"}` for `create`, `{"project":{"name","ref"},"backend","status"}` for `backend` and `backend add`, and the same with `"final_copy"` for `backend remove`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`, `site only` for `INACTIVE`, `removing backend` for `PAUSING`); `site only` is green like `healthy` and `removing backend` cyan like the others on their way. A status we do not know is shown as the API sent it, unpainted.
 
 A command of our own refuses an unknown flag or argument with exit code 2, and so does an argument after a `--`. Every command of ours with `--help` or `-h` prints our own help and exit 0.
 
@@ -62,6 +66,24 @@ The order is what a person can fix first: signed in, then the folder's own check
 - `sibilla domains remove <host>` prints `<host> is not a domain of <name> (<ref>) any more`. No confirmation is asked: a domain is added back with one command.
 
 Anything but nothing, `add <host>` or `remove <host>` is wrong usage (2) and sends nothing. The platform's refusals are shown with its message, the 409 of a project that is not healthy reads as it does for `deploy`.
+
+## Projects with and without a backend
+
+Decision 0026: a project can be only a site, get a backend later and lose it again (`docs/spec/projects.md`, "Projects without a backend"). Both commands are ours outright: the pinned official CLI has no `create` and no `backend`, and its `projects create` stays passed through.
+
+`create <name>` reads `GET /v1/organizations` and sends `POST /v1/projects` with the name and `organization_slug`. The organization is `--org`, by slug or by name, else the caller's only one; more than one without `--org` is wrong usage (2) and lists the slugs, and an `--org` that is not one of the caller's is exit 1. With `--no-backend` the body also carries `"backend": false`; without it the body is the official CLI's. It prints `<name> (<ref>) is created`, the site address `<ref>.site.<domain>`, and either that the backend is coming up or how to deploy and add one. A platform that answers a `--no-backend` create with anything but `INACTIVE` is older than projects without a backend and installed one: that is exit 1, saying so.
+
+The `backend` commands find the project the way `deploy` does: `--project` by exact ref, then by exact name, else the linked one. Anything but nothing, `add` or `remove` is wrong usage, and so is `--confirm` or `--without-copy` on anything but `remove`.
+
+- `backend` prints `<name> (<ref>) has no backend: add one with sibilla backend add` for `INACTIVE`, else `<name> (<ref>) has a backend: <status>`.
+- `backend add` sends `POST /platform/projects/{ref}/backend` and prints `<name> (<ref>) is getting a backend: coming up` and the command to watch it. The platform's refusals (a project that has a backend, the quota) are shown with its message.
+- `backend remove` needs the project's name: on a terminal it prints on stderr what goes (the database, the users, the files, the functions and their secrets, the keys), what stays (the site, its domains, its sign-in settings) and where the final copy will be, then asks for the name; off a terminal `--confirm <name>` is required, and without it the command is wrong usage (2) and sends nothing. A name that is not exactly the project's is exit 1 and nothing is sent. A project with no backend, or one already `PAUSING`, is exit 1 before anything is sent.
+- Before it asks, `backend remove` reads `GET /platform/projects/{ref}/backups`. With backups on, the final copy is required and `--without-copy` is exit 1. With no backups, the data is lost, and the command needs `--without-copy` (exit 1 with that hint otherwise), which it sends as `"without_copy": true`. A backend that is not healthy cannot answer that route (409): the removal is then sent with the flags as given, and the platform's own 409 for a missing `without_copy` gets the `--without-copy` hint.
+- It sends `DELETE /platform/projects/{ref}/backend` with `{"name": ...}` and prints `the backend of <name> (<ref>) is going: removing backend`, then where the final copy is (the platform's backups, which `sibilla-api admin restore` brings back into a new project, or none), and that the site stays at its address.
+
+`link <name-or-ref>` on a project whose status is `INACTIVE` does not pass through, because the official `link` stops on it with `project is paused`. It writes `supabase/.temp/project-ref` in the working directory the pinned CLI would use (the nearest ancestor with a project configuration, else the directory it ran in, or `--workdir` as given), which is where `deploy` reads it, and prints `<name> (<ref>) is linked; it has no backend, so only sibilla deploy, rollback and domains work here`. The official link's other arguments are about the database and are not read. On any other status it passes through as before.
+
+## `projects`
 
 `sibilla projects` is ours only with no argument or exactly `--json`. `projects list`, `projects --help` and `projects -o=json` are the official CLI's and are passed through, like any other command.
 
@@ -129,7 +151,7 @@ Rules:
 |---|---|
 | 0 | success |
 | 1 | a failure: the platform refused the token, the project is not there, a download failed, the folder holds a path a deploy cannot take |
-| 2 | wrong usage: an unknown flag, a missing one, `--profile`, a rollback number that is not a whole number from 1 |
+| 2 | wrong usage: an unknown flag, a missing one, `--profile`, a rollback number that is not a whole number from 1, `backend remove` off a terminal without `--confirm`, `create` with several organizations and no `--org` |
 | the official CLI's own | a passed-through command |
 
 ## Where the pins are

@@ -30,7 +30,7 @@ func (c *Client) Domains(ref string) ([]Domain, error) {
 	var answer struct {
 		Domains []Domain `json:"domains"`
 	}
-	err := c.callSite(ref, siteCall{method: http.MethodGet, suffix: "/domains"}, func(body []byte) error {
+	err := c.callSite(ref, apiCall{method: http.MethodGet, suffix: "/domains"}, func(body []byte) error {
 		return json.Unmarshal(body, &answer)
 	})
 	if err != nil {
@@ -46,7 +46,7 @@ func (c *Client) AddDomain(ref, host string) (Domain, error) {
 		return Domain{}, err
 	}
 	var domain Domain
-	err = c.callSite(ref, siteCall{
+	err = c.callSite(ref, apiCall{
 		method:          http.MethodPost,
 		suffix:          "/domains",
 		body:            bytes.NewReader(body),
@@ -70,7 +70,7 @@ func (c *Client) AddDomain(ref, host string) (Domain, error) {
 
 // RemoveDomain takes a host away from a project's site.
 func (c *Client) RemoveDomain(ref, host string) error {
-	return c.callSite(ref, siteCall{
+	return c.callSite(ref, apiCall{
 		method:          http.MethodDelete,
 		suffix:          "/domains/" + url.PathEscape(host),
 		mayHaveHappened: "the domain may have been removed",
