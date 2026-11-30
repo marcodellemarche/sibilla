@@ -1,13 +1,14 @@
 // The made-up platform: every route the console calls, answered from memory.
 // Writes change the state for this visit only; a reload seeds it again.
 
-import type { AccessToken, AuthConfig, Deploy, Domain, Project } from '../api.ts'
+import type { AccessToken, AuthConfig, Domain, Project, Site } from '../api.ts'
 import { normalHost } from '../domains.ts'
 import {
 	defaultAuth,
 	digestOf,
 	keysOf,
 	minute,
+	noApp,
 	platformAddress,
 	scramble,
 	seed,
@@ -19,14 +20,17 @@ import {
 	type DemoState,
 } from './data.ts'
 
-/** Answer is what the platform says to one request. */
-export type Answer = { status: number; body?: unknown }
+/** Answer is what the platform says to one request: JSON, or plain text for an app's logs. */
+export type Answer = { status: number; body?: unknown; text?: string }
 
 // How long a new project or backend takes to come up, and a deleted one to go.
 const comingUpFor = 8000
 const goingDownFor = 4000
 // How long a new custom domain waits for its certificate.
 const certificateAfter = 20000
+// How long an image deploy is pending before its app is ready.
+const appReadyAfter = 6000
+const variableName = /^[A-Za-z_][A-Za-z0-9_]{0,255}$/
 
 const domainLimit = 5
 
@@ -48,6 +52,8 @@ export class DemoPlatform {
 	// When each domain added during the visit gets its certificate. The seeded
 	// waiting one is not here: its DNS was never set, so it keeps waiting.
 	private readonly certificates = new Map<string, number>()
+	// When each pending image deploy goes live, by project ref.
+	private readonly appsReady = new Map<string, number>()
 
 	constructor(now: () => number = Date.now) {
 		this.now = now
@@ -85,7 +91,7 @@ export class DemoPlatform {
 		const rest = parts.slice(1)
 
 		if (rest[0] === 'v1') return this.v1(method, rest.slice(1), body)
-		if (rest[0] === 'platform') return this.platform(method, rest.slice(1), body)
+		if (rest[0] === 'platform') return this.platform(method, rest.slice(1), body, new URLSearchParams(address.split('?')[1] ?? ''))
 		return fail(404, 'no such route')
 	}
 
@@ -138,7 +144,7 @@ export class DemoPlatform {
 		return fail(404, 'no such route')
 	}
 
-	private platform(method: string, parts: string[], body: unknown): Answer {
+	private platform(method: string, parts: string[], body: unknown, query: URLSearchParams): Answer {
 		if (parts[0] === 'access-tokens') return this.tokens(method, parts.slice(1), body)
 		if (parts[0] !== 'projects') return fail(404, 'no such route')
 		const found = this.find(parts[1] ?? '')
@@ -152,6 +158,7 @@ export class DemoPlatform {
 		if (what[0] === 'backups' && what.length === 1 && method === 'GET') {
 			return hasBackend(found.project) ? ok(found.backups) : noBackend(found.project)
 		}
+		if (what[0] === 'app' && what.length === 2) return this.app(found, method, what[1] ?? '', query, body)
 		if (what[0] !== 'site') return fail(404, 'no such route')
 		if (what.length === 1 && method === 'GET') return ok(siteOf(found))
 		if (what[1] === 'rollback' && what.length === 2 && method === 'POST') return this.rollback(found, body)
@@ -187,6 +194,7 @@ export class DemoPlatform {
 			publishableKey: keys.publishable,
 			secretKey: keys.secret,
 			deploys: [],
+			app: noApp(),
 			domains: [],
 			functions: [],
 			secrets: [],
@@ -260,12 +268,79 @@ export class DemoPlatform {
 		return ok({})
 	}
 
+	// rollback makes a deploy of files live at once; an image goes pending and
+	// live once its app is ready, as on the platform.
 	private rollback(found: DemoProject, body: unknown): Answer {
 		const wanted = (body as { number?: number } | undefined)?.number
 		const target = found.deploys.find((one) => one.number === wanted)
 		if (target === undefined) return fail(404, `the site has no deploy ${String(wanted)}`)
+		if (target.live) return fail(409, `deploy ${target.number} is live already`)
+		if (target.state === 'pending') return fail(409, `deploy ${target.number} is going live already`)
+		for (const one of found.deploys) {
+			if (one.state === 'pending') {
+				one.state = 'failed'
+				one.reason = `deploy ${target.number} replaced it before it was ready`
+			}
+		}
+		this.appsReady.delete(found.project.ref)
+		if (target.kind === 'image') {
+			target.state = 'pending'
+			target.reason = ''
+			this.appsReady.set(found.project.ref, this.now() + appReadyAfter)
+			return { status: 202, body: target }
+		}
 		for (const one of found.deploys) one.live = one === target
 		return ok(target)
+	}
+
+	private app(found: DemoProject, method: string, what: string, query: URLSearchParams, body: unknown): Answer {
+		const app = found.app
+		if (what === 'env' && method === 'GET') return ok({ variables: app.variables })
+		if (what === 'env' && method === 'PUT') return this.changeVariables(found, body)
+		if (what === 'registry') {
+			if (method === 'GET') return app.registry === null ? fail(404, 'the project has no pull credentials') : ok(app.registry)
+			if (method === 'PUT') {
+				const { registry = '', username = '', password = '' } = (body ?? {}) as Record<string, string>
+				if (registry === '' || username === '' || password === '') {
+					return fail(400, 'pull credentials need "registry", "username" and "password"')
+				}
+				if (!/^[a-z0-9.-]+(:[0-9]+)?$/.test(registry)) {
+					return fail(400, `${registry} is not a registry host, such as ghcr.io or registry.example.com:5000`)
+				}
+				app.registry = { registry, username, updated_at: new Date(this.now()).toISOString() }
+				return ok(app.registry)
+			}
+			if (method === 'DELETE') {
+				if (app.registry === null) return fail(404, 'the project has no pull credentials')
+				app.registry = null
+				return noContent
+			}
+		}
+		if (what === 'logs' && method === 'GET') {
+			const previous = query.get('previous') === 'true'
+			if (!runsAnApp(found)) return fail(404, 'the project has no app running')
+			const logs = previous ? app.previousLogs : app.logs
+			if (logs === null) return fail(404, 'the app has not restarted, so it has no previous run')
+			const tail = Number(query.get('tail') ?? '200')
+			return { status: 200, text: logs.split('\n').slice(-tail - 1).join('\n') }
+		}
+		return fail(404, 'no such route')
+	}
+
+	private changeVariables(found: DemoProject, body: unknown): Answer {
+		const { set = {}, unset = [] } = (body ?? {}) as { set?: Record<string, string>; unset?: string[] }
+		const names = [...Object.keys(set), ...unset]
+		if (names.length === 0) return fail(400, 'the request names nothing to set and nothing to unset')
+		for (const name of names) {
+			if (!variableName.test(name)) return fail(400, `${name} is not a variable name: a letter or _, then letters, digits and _`)
+			if (name === 'PORT') return fail(400, 'PORT is set by the platform to the port of the deploy')
+			if (name in set && unset.includes(name)) return fail(400, `${name} is both set and unset`)
+		}
+		const at = new Date(this.now()).toISOString()
+		const kept = found.app.variables.filter((one) => !names.includes(one.name))
+		const added = Object.keys(set).map((name) => ({ name, updated_at: at }))
+		found.app.variables = [...kept, ...added].sort((a, b) => a.name.localeCompare(b.name))
+		return ok({ variables: found.app.variables })
 	}
 
 	private addDomain(found: DemoProject, body: unknown): Answer {
@@ -333,6 +408,14 @@ export class DemoPlatform {
 					one.secrets = []
 				}
 			}
+			const ready = this.appsReady.get(one.project.ref)
+			if (ready !== undefined && now >= ready) {
+				this.appsReady.delete(one.project.ref)
+				for (const deploy of one.deploys) {
+					deploy.live = deploy.state === 'pending'
+					if (deploy.live) deploy.state = 'ready'
+				}
+			}
 			for (const domain of one.domains) {
 				const certified = this.certificates.get(domain.host)
 				if (domain.state === 'waiting' && certified !== undefined && now >= certified) {
@@ -357,7 +440,13 @@ function noBackend(project: Project): Answer {
 	return fail(409, `project ${project.name} (${project.ref}) has no backend: add one from the console or with sibilla backend add`)
 }
 
-function siteOf(found: DemoProject): { url: string; live: number | null; deploys: Deploy[] } {
+function siteOf(found: DemoProject): Site {
 	const live = found.deploys.find((one) => one.live)
-	return { url: siteURL(found.project.ref), live: live?.number ?? null, deploys: found.deploys }
+	const pending = found.deploys.find((one) => one.state === 'pending')
+	return { url: siteURL(found.project.ref), live: live?.number ?? null, pending: pending?.number ?? null, deploys: found.deploys }
+}
+
+// runsAnApp says whether an app's container is there to read: an image is live or on its way.
+function runsAnApp(found: DemoProject): boolean {
+	return found.deploys.some((one) => one.kind === 'image' && (one.live || one.state === 'pending'))
 }

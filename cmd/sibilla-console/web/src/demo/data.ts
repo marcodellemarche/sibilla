@@ -2,7 +2,19 @@
 // each in a state a real platform passes through. Every name, address and key is
 // invented, and every time is counted back from the moment the page opened.
 
-import type { AccessToken, AuthConfig, Backups, Deploy, Domain, EdgeFunction, Organization, Project, Secret } from '../api.ts'
+import type {
+	AccessToken,
+	AppRegistry,
+	AppVariable,
+	AuthConfig,
+	Backups,
+	Deploy,
+	Domain,
+	EdgeFunction,
+	Organization,
+	Project,
+	Secret,
+} from '../api.ts'
 
 /** The platform's own address, which the sign-in answers and every project URL is built on. */
 export const platformAddress = 'https://sibilla.example.com'
@@ -23,6 +35,21 @@ export type DemoProject = {
 	secrets: Secret[]
 	auth: AuthConfig
 	backups: Backups
+	app: DemoApp
+}
+
+/** DemoApp is what the console reads of a project's app: names and lines, never a value. */
+export type DemoApp = {
+	variables: AppVariable[]
+	registry: AppRegistry | null
+	logs: string
+	/** The run before the last restart, or null when the app never restarted. */
+	previousLogs: string | null
+}
+
+/** noApp is the app of a project that never deployed an image. */
+export function noApp(): DemoApp {
+	return { variables: [], registry: null, logs: '', previousLogs: null }
 }
 
 export type DemoState = {
@@ -112,7 +139,39 @@ export function startingBackups(): NonNullable<Backups['status']> {
 }
 
 function deploy(now: number, number: number, ago: number, by: string | null, files: number, bytes: number): Deploy {
-	return { number, created_at: new Date(now - ago).toISOString(), created_by: by, files, bytes, live: false }
+	return {
+		number,
+		created_at: new Date(now - ago).toISOString(),
+		created_by: by,
+		files,
+		bytes,
+		live: false,
+		kind: 'files',
+		image: null,
+		digest: null,
+		port: null,
+		memory_mib: null,
+		state: 'ready',
+		reason: '',
+	}
+}
+
+function imageDeploy(now: number, number: number, ago: number, by: string, image: string, state: Deploy['state'], reason = ''): Deploy {
+	return {
+		...deploy(now, number, ago, by, 0, 0),
+		kind: 'image',
+		image,
+		digest: `sha256:${digestOf(`${image}-${number}`)}`,
+		port: 3000,
+		memory_mib: 512,
+		state,
+		reason,
+	}
+}
+
+/** logLines is what an app wrote, one line a few seconds apart, ending now. */
+function logLines(now: number, lines: string[]): string {
+	return lines.map((line, index) => `${new Date(now - (lines.length - index) * 7000).toISOString()} ${line}`).join('\n') + '\n'
 }
 
 function fn(now: number, slug: string, version: number, createdAgo: number, updatedAgo: number, verifyJWT: boolean): EdgeFunction {
@@ -150,12 +209,65 @@ export function seed(now: number): DemoState {
 	const live = tidepoolDeploys.find((one) => one.number === 6)
 	if (live !== undefined) live.live = true
 
+	// postcard is an app: a Next.js server in an image, after two deploys of files.
+	const postcardImage = 'ghcr.io/lantern-works/postcard'
 	const postcardDeploys = [
-		deploy(now, 2, 5 * hour, 'jonas@example.com', 12, 184_220),
-		deploy(now, 1, 2 * day, 'jonas@example.com', 11, 179_006),
+		imageDeploy(
+			now,
+			5,
+			50 * minute,
+			'deploy-bot@example.com',
+			`${postcardImage}:1.3.0`,
+			'failed',
+			'the app keeps crashing (exit code 1); its last lines:\n' +
+				'   ▲ Next.js 15.5.2\n' +
+				'   - Local:        http://localhost:3000\n' +
+				' ✓ Starting...\n' +
+				'Error: RESEND_API_KEY is not set\n' +
+				'    at loadConfig (/app/.next/server/chunks/412.js:1:2203)',
+		),
+		imageDeploy(now, 4, 5 * hour, 'deploy-bot@example.com', `${postcardImage}:1.2.1`, 'ready'),
+		imageDeploy(
+			now,
+			3,
+			26 * hour,
+			'jonas@example.com',
+			`${postcardImage}:1.2.0`,
+			'failed',
+			'the image could not be pulled: ghcr.io/lantern-works/postcard:1.2.0: denied',
+		),
+		deploy(now, 2, 2 * day, 'jonas@example.com', 12, 184_220),
+		deploy(now, 1, 3 * day, 'jonas@example.com', 11, 179_006),
 	]
-	const newest = postcardDeploys[0]
-	if (newest !== undefined) newest.live = true
+	const postcardLive = postcardDeploys[1]
+	if (postcardLive !== undefined) postcardLive.live = true
+	const postcardApp: DemoApp = {
+		variables: [
+			{ name: 'DATABASE_URL', updated_at: new Date(now - 2 * day).toISOString() },
+			{ name: 'NEXT_PUBLIC_SITE_URL', updated_at: new Date(now - 2 * day).toISOString() },
+			{ name: 'STRIPE_SECRET', updated_at: new Date(now - 6 * hour).toISOString() },
+		],
+		registry: { registry: 'ghcr.io', username: 'lantern-deploy', updated_at: new Date(now - 25 * hour).toISOString() },
+		logs: logLines(now, [
+			'   ▲ Next.js 15.5.2',
+			'   - Local:        http://localhost:3000',
+			'   - Network:      http://0.0.0.0:3000',
+			' ✓ Starting...',
+			' ✓ Ready in 412ms',
+			'GET / 200 in 38ms',
+			'GET /cards/harbor-at-dawn 200 in 61ms',
+			'POST /api/send 202 in 140ms',
+			'GET /cards/new 200 in 22ms',
+		]),
+		previousLogs: logLines(now - 5 * hour, [
+			'   ▲ Next.js 15.5.2',
+			' ✓ Starting...',
+			' ✓ Ready in 398ms',
+			'GET / 200 in 41ms',
+			'<--- Last few GCs --->',
+			'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
+		]),
+	}
 
 	const flyerDeploys = [
 		deploy(now, 3, 3 * hour, 'mara@example.com', 9, 96_410),
@@ -180,6 +292,7 @@ export function seed(now: number): DemoState {
 				publishableKey: tidepoolKeys.publishable,
 				secretKey: tidepoolKeys.secret,
 				deploys: tidepoolDeploys,
+				app: noApp(),
 				domains: [
 					{
 						host: 'tidepool.example.com',
@@ -229,6 +342,7 @@ export function seed(now: number): DemoState {
 				publishableKey: ledgerKeys.publishable,
 				secretKey: ledgerKeys.secret,
 				deploys: [],
+				app: noApp(),
 				domains: [],
 				functions: [fn(now, 'monthly-report', 3, 20 * day, 6 * day, true)],
 				secrets: [{ name: 'REPORT_BUCKET', value: digestOf('ledger-bucket'), updated_at: new Date(now - 20 * day).toISOString() }],
@@ -241,6 +355,7 @@ export function seed(now: number): DemoState {
 				publishableKey: postcardKeys.publishable,
 				secretKey: postcardKeys.secret,
 				deploys: postcardDeploys,
+				app: postcardApp,
 				domains: [],
 				functions: [],
 				secrets: [],
@@ -265,6 +380,7 @@ export function seed(now: number): DemoState {
 				publishableKey: fieldnotesKeys.publishable,
 				secretKey: fieldnotesKeys.secret,
 				deploys: [],
+				app: noApp(),
 				domains: [],
 				functions: [],
 				secrets: [],
@@ -278,6 +394,7 @@ export function seed(now: number): DemoState {
 				publishableKey: flyerKeys.publishable,
 				secretKey: flyerKeys.secret,
 				deploys: flyerDeploys,
+				app: noApp(),
 				domains: [
 					{
 						host: 'flyer.example.com',
