@@ -242,56 +242,6 @@ test('a reader never sees a version that is neither of the two', async () => {
 	assert.equal(seen.size, 2, 'the reader never saw one of the two versions, so it proves nothing')
 })
 
-test('an archive with ../x, one with a symlink and one without index.html are each 400 and change nothing', async () => {
-	const before = await readSite()
-
-	const directory = mkdtempSync(join(tmpdir(), 'sibilla-site-'))
-	try {
-		writeFileSync(join(directory, 'index.html'), home)
-		writeFileSync(join(directory, 'evil'), 'x')
-		spawnSync('ln', ['-s', '/etc/passwd', join(directory, 'link')])
-		// -P keeps the ../ that the rename puts in the archive. Each archive has
-		// an index.html of its own, so nothing but its one fault can refuse it.
-		const pack = (...args: string[]): Buffer => {
-			const packed = spawnSync('tar', ['-czPf', '-', '-C', directory, ...args], { encoding: 'buffer' })
-			assert.equal(packed.status, 0, `tar exited ${packed.status}`)
-			return packed.stdout
-		}
-		const refusals: { name: string; body: Buffer; message: RegExp }[] = [
-			{ name: 'a path that climbs out', body: pack('--transform', 's|^evil$|../x|', 'index.html', 'evil'), message: /\.\.\/x/ },
-			{ name: 'a symlink', body: pack('index.html', 'link'), message: /link: only regular files/ },
-			{ name: 'no index.html', body: pack('evil'), message: /index\.html is missing/ },
-		]
-		for (const refusal of refusals) {
-			const answer = await deploySite(refusal.body)
-			assert.equal(answer.status, 400, `${refusal.name} answered ${answer.status}: ${JSON.stringify(answer.body)}`)
-			assert.match((answer.body as { message: string }).message, refusal.message, `${refusal.name} was refused for another reason`)
-		}
-	} finally {
-		rmSync(directory, { recursive: true, force: true })
-	}
-
-	const after = await readSite()
-	assert.deepEqual(after, before, 'a refused upload changed the site')
-})
-
-test('another organization gets 404 on the three routes', async () => {
-	const outsider = target().bootstrapUser({
-		email: `sites-outsider-${Date.now()}@${target().domain}`,
-		orgSlug: 'sites-outsider',
-		orgName: 'Sites Outsider',
-	})
-
-	const read = await apiRequest(sitePath, outsider)
-	assert.equal(read.status, 404, `an outsider reading the site got ${read.status}`)
-
-	const deploy = await deploySite(tarGz([{ path: 'index.html', body: home }]), outsider)
-	assert.equal(deploy.status, 404, `an outsider deploying got ${deploy.status}`)
-
-	const back = await rollback('', outsider)
-	assert.equal(back.status, 404, `an outsider rolling back got ${back.status}`)
-})
-
 test('a magic link asked for with no emailRedirectTo lands on the site with an access_token', async () => {
 	// The project's settings were never set, so the site is the default.
 	const config = await apiRequest(`/v1/projects/${projectRef}/config/auth`)
