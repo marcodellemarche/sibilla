@@ -282,8 +282,7 @@ if (registry === null) {
 	})
 
 	test('a tag on a registry inside the network is refused before anything is stored', async () => {
-		assert.ok(registry !== null)
-		const answer = await api('/site/deploys', json('POST', { image: `${registry.cluster}/sibilla-e2e-app:serve-${run}` }))
+		const answer = await api('/site/deploys', json('POST', { image: '10.43.0.1:5000/sibilla-e2e-app:latest' }))
 		assert.equal(answer.status, 400, answer.text)
 		assert.match(answer.text, /not public/)
 	})
