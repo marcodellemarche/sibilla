@@ -119,11 +119,18 @@ The same 404 answers a ref that does not exist, a project with no live deploy an
 |---|---|
 | `Content-Type` | from a table of our own, since the image has no system table: web types, fonts, images, media, `webmanifest`, `wasm`, `map`; text types carry `charset=utf-8`; `application/octet-stream` otherwise |
 | `ETag` | the quoted SHA-256 of the file |
-| `Cache-Control` | `public, max-age=0, must-revalidate` (`no-store` on the platform's own 404) |
+| `Cache-Control` | `public, max-age=31536000, immutable` for a fingerprinted file (below), `public, max-age=0, must-revalidate` for anything else, `no-store` on the platform's own 404 |
 | `X-Content-Type-Options` | `nosniff` |
 | `Content-Length` | the file's size, or the range's |
 
-`If-None-Match` is answered with 304, and `Range` is honoured. A body is fetched 256 KiB at a time and the reader keeps that chunk for the smaller reads `io.Copy` makes, so a 25 MiB file costs one chunk of memory and about a hundred queries, not eight hundred. A client that goes away stops the queries, which carry the request's context. A 404 is always a whole 404: the deploy's own `404.html` is never a 304 and never a range of it, and the answer carries no `ETag`. Every file is revalidated on each use, so a rollback is visible on the next request. Traefik compresses.
+`If-None-Match` is answered with 304, and `Range` is honoured. A body is fetched 256 KiB at a time and the reader keeps that chunk for the smaller reads `io.Copy` makes, so a 25 MiB file costs one chunk of memory and about a hundred queries, not eight hundred. A client that goes away stops the queries, which carry the request's context. A 404 is always a whole 404: the deploy's own `404.html` is never a 304 and never a range of it, and the answer carries no `ETag`. Every file is revalidated on each use, except a fingerprinted one, so a rollback is visible on the next request. Traefik compresses.
+
+A file is fingerprinted when its name carries a hash of its content, so the name never answers anything else and a browser or a CDN can keep it for a year. That is a path under `_next/static/` (Next.js), or a base name that ends right before its extension with:
+
+- a dot or a dash and eight or more hex digits, at least one a digit and one a letter (webpack's `main.0e0b4c5f.js`);
+- a dash and exactly eight characters of `A-Z a-z 0-9 _ -` that mix letters and digits or hold two capitals in a row (Vite's `index-Uesefh68.js` and `index-BDavyLSr.js`, esbuild's `chunk-5H4R2CZR.js`).
+
+An HTML file never is. A rollback still shows at once: the HTML that names those files is revalidated, and a deploy that names other files names other paths. A hash with no digit and no two capitals in a row is missed and only revalidated, which costs a request and nothing else. A name given by hand that still fits, like `icon-Dark2024.svg`, is kept for a year too: give it a new name when its content changes.
 
 `GET` and `HEAD` only: anything else is 405 with `Allow: GET, HEAD`. The API host of a project with no backend (below) is the one exception. Errors are logged; requests are not.
 

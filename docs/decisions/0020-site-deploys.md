@@ -10,7 +10,7 @@ Date: 2026-11-24. Status: accepted by the planner; Marco confirmed the host on 2
 - **Rollback** moves the live pointer to an earlier deploy, in one row. Nothing is copied or rebuilt.
 - **Who serves.** `sibilla-api serve-sites`, a Deployment of its own from the API's image: no Kubernetes account, a read-only database session, its own connection pool. Public traffic does not go through the process that drives the cluster.
 - **How a path is found.** The file; `path/index.html` (with a redirect to the trailing slash); `path.html`; the deploy's own `404.html` with status 404 when it has one; otherwise, for a browser navigation, `/index.html` with status 200 (a single-page app). Anything else is 404. There is nothing to configure.
-- **Caching.** Every file has its SHA-256 as `ETag` and is revalidated on each use, so a rollback is visible on the next request. Traefik compresses.
+- **Caching.** Every file has its SHA-256 as `ETag` and is revalidated on each use, so a rollback is visible on the next request; a file whose name carries a content hash (Vite, webpack, esbuild, Next.js's `_next/static/`) is `immutable` for a year instead, since only the revalidated HTML points to it (task 080). Traefik compresses.
 - **The auth default.** A project whose owner set no auth URLs has its site address as `site_url`, and the site and the project URL in the allow list, so a sign-in link from the site lands back on it with nothing to set.
 
 ## Why
