@@ -37,6 +37,10 @@ const ServePort = 9188
 // Prepare makes the spool, and for a restore the data and custom folders, on
 // the volume mounted at root, owned by postgres. It runs as root.
 func Prepare(root string, dirs ...string) error {
+	return prepareOwned(root, PostgresUID, PostgresGID, dirs...)
+}
+
+func prepareOwned(root string, uid, gid int, dirs ...string) error {
 	for _, dir := range dirs {
 		path := filepath.Join(root, dir)
 		mode := os.FileMode(0o700)
@@ -46,7 +50,7 @@ func Prepare(root string, dirs ...string) error {
 		if err := os.MkdirAll(path, mode); err != nil {
 			return err
 		}
-		if err := os.Chown(path, PostgresUID, PostgresGID); err != nil {
+		if err := os.Chown(path, uid, gid); err != nil {
 			return err
 		}
 		if err := os.Chmod(path, mode); err != nil {
@@ -75,11 +79,8 @@ func CopySelf(destination string) error {
 // A volume that already holds a cluster is refused: a restore never overwrites.
 func FetchBase(ctx context.Context, walg WALG, root, backupName, bundleName string, timeout time.Duration) error {
 	data := filepath.Join(root, DataDir)
-	if _, err := os.Stat(filepath.Join(data, "PG_VERSION")); err == nil {
-		return fmt.Errorf("%s already holds a cluster", data)
-	}
-	if _, err := walg.Run(ctx, timeout, nil, nil, "backup-fetch", data, backupName); err != nil {
-		return fmt.Errorf("fetching the base backup %s: %w", backupName, err)
+	if err := fetchData(ctx, walg, data, backupName, timeout); err != nil {
+		return err
 	}
 	raw, err := walg.Run(ctx, 5*time.Minute, nil, nil, "st", "cat", "--decrypt", BundleFolder+bundleName)
 	if err != nil {
@@ -92,6 +93,29 @@ func FetchBase(ctx context.Context, walg WALG, root, backupName, bundleName stri
 	if err := bundle.WriteCustom(filepath.Join(root, CustomDir), PostgresUID, PostgresGID); err != nil {
 		return fmt.Errorf("writing /etc/postgresql-custom: %w", err)
 	}
+	return markRecovery(data)
+}
+
+// FetchData writes the base backup into data, an empty folder, and the
+// recovery.signal: all a database without keys of ours needs, the platform's.
+func FetchData(ctx context.Context, walg WALG, data, backupName string, timeout time.Duration) error {
+	if err := fetchData(ctx, walg, data, backupName, timeout); err != nil {
+		return err
+	}
+	return markRecovery(data)
+}
+
+func fetchData(ctx context.Context, walg WALG, data, backupName string, timeout time.Duration) error {
+	if _, err := os.Stat(filepath.Join(data, "PG_VERSION")); err == nil {
+		return fmt.Errorf("%s already holds a cluster", data)
+	}
+	if _, err := walg.Run(ctx, timeout, nil, nil, "backup-fetch", data, backupName); err != nil {
+		return fmt.Errorf("fetching the base backup %s: %w", backupName, err)
+	}
+	return nil
+}
+
+func markRecovery(data string) error {
 	if err := os.WriteFile(filepath.Join(data, "recovery.signal"), nil, 0o600); err != nil {
 		return err
 	}
@@ -206,9 +230,12 @@ func FetchWAL(name, destination string) int {
 // the admin command reads the time after it.
 const RecoveredLine = "RECOVERED last replayed commit at "
 
+// RestoreDSN reaches a project's Postgres in its restore pod.
+const RestoreDSN = postgresDSN
+
 // WaitForPromotion waits for Postgres to leave recovery, then stops it cleanly.
 // The pod shares its process namespace, so the postmaster is ours to signal.
-func WaitForPromotion(ctx context.Context, pgdata string, logger *log.Logger) error {
+func WaitForPromotion(ctx context.Context, pgdata, dsn string, logger *log.Logger) error {
 	seenRunning := false
 	for ctx.Err() == nil {
 		_, pidErr := os.Stat(filepath.Join(pgdata, "postmaster.pid"))
@@ -217,7 +244,7 @@ func WaitForPromotion(ctx context.Context, pgdata string, logger *log.Logger) er
 		} else if seenRunning {
 			return errors.New("postgres stopped before the recovery finished: see the postgres container's log")
 		}
-		done, replayed, err := promoted(ctx)
+		done, replayed, err := promoted(ctx, dsn)
 		if err == nil && done {
 			logger.Printf("%s%s", RecoveredLine, replayed)
 			return stopPostgres(ctx, pgdata)
@@ -227,10 +254,10 @@ func WaitForPromotion(ctx context.Context, pgdata string, logger *log.Logger) er
 	return ctx.Err()
 }
 
-func promoted(ctx context.Context) (bool, string, error) {
+func promoted(ctx context.Context, dsn string) (bool, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, "host=127.0.0.1 port=5432 user=supabase_admin dbname=postgres sslmode=disable")
+	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return false, "", err
 	}

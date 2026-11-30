@@ -20,8 +20,9 @@ import (
 // StatusPort is where a sidecar answers GET /status inside its pod.
 const StatusPort = 9187
 
-// Sidecar runs next to a project's Postgres: it pushes the spool, takes the
-// base backups, keeps the retention, uploads the keys and checks the archive.
+// Sidecar runs next to a Postgres, a project's or the platform's: it pushes the
+// spool, takes the base backups, keeps the retention, uploads a project's keys
+// and checks the archive.
 type Sidecar struct {
 	WALG      WALG
 	Ref       string
@@ -29,9 +30,13 @@ type Sidecar struct {
 	PGData    string
 	CustomDir string
 	// KeyFile is the mounted public key WAL-G encrypts with.
-	KeyFile    string
+	KeyFile string
+	// SecretDirs are the project's keys to upload; none means a database whose
+	// keys are not ours to keep, the platform's.
 	SecretDirs map[string]string
-	Logger     *log.Logger
+	// DSN reaches Postgres on loopback, a project's by default.
+	DSN    string
+	Logger *log.Logger
 
 	now      func() time.Time
 	mu       sync.Mutex
@@ -57,14 +62,22 @@ func (s *Sidecar) Run(ctx context.Context) error {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	if s.DSN == "" {
+		s.DSN = postgresDSN
+	}
 	s.verified = make(chan struct{}, 1)
-	s.update(func(st *Status) { st.StartedAt = s.now().UTC() })
+	withoutKeys := s.SecretDirs == nil
+	s.update(func(st *Status) { st.StartedAt, st.WithoutKeys = s.now().UTC(), withoutKeys })
 	s.seedFromArchive(ctx)
 
 	serveStatus(ctx, s.Logger, func() any { return s.Status() })
 
+	loops := []func(context.Context){s.pushLoop, s.backupLoop, s.verifyLoop}
+	if !withoutKeys {
+		loops = append(loops, s.bundleLoop)
+	}
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context){s.pushLoop, s.backupLoop, s.bundleLoop, s.verifyLoop} {
+	for _, loop := range loops {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -200,7 +213,8 @@ func (s *Sidecar) pushFailed(message string) {
 
 // backupLoop takes a base backup when one is due, then applies the retention.
 // A new key is a full base backup at once, so a restore with the new private
-// key never needs an object encrypted with the old one.
+// key never needs an object encrypted with the old one, and so is a new
+// timeline, so a restored database starts its window at the restore.
 func (s *Sidecar) backupLoop(ctx context.Context) {
 	if !s.waitForPostgres(ctx) {
 		return
@@ -220,6 +234,11 @@ func (s *Sidecar) backupLoop(ctx context.Context) {
 			continue
 		}
 		next, full := NextBackup(backups, key, s.now())
+		if timeline, err := s.timeline(ctx); err != nil {
+			s.Logger.Printf("read the timeline: %v", err)
+		} else if !OnTimeline(backups, timeline) {
+			next, full = s.now().UTC(), true
+		}
 		s.update(func(st *Status) { st.BaseBackups.NextAt = &next })
 		if wait := next.Sub(s.now()); wait > 0 {
 			s.sleepUntilKeyChanges(ctx, min(wait, 10*time.Minute), key)
@@ -292,7 +311,7 @@ func (s *Sidecar) sleepUntilKeyChanges(ctx context.Context, d time.Duration, key
 func (s *Sidecar) switchWAL(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, postgresDSN)
+	conn, err := pgx.Connect(ctx, s.DSN)
 	if err != nil {
 		return err
 	}
@@ -301,12 +320,36 @@ func (s *Sidecar) switchWAL(ctx context.Context) error {
 	return err
 }
 
+// timeline is the timeline Postgres writes on now.
+func (s *Sidecar) timeline(ctx context.Context) (uint32, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, s.DSN)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close(ctx)
+	var timeline uint32
+	err = conn.QueryRow(ctx, "select timeline_id from pg_control_checkpoint()").Scan(&timeline)
+	return timeline, err
+}
+
+// OnTimeline says whether the newest base backup is on timeline. None is, when
+// there is none; a backup whose name says no timeline is taken as on it.
+func OnTimeline(backups []BaseBackup, timeline uint32) bool {
+	if len(backups) == 0 {
+		return false
+	}
+	segment, ok := ParseSegment(backups[len(backups)-1].WALFileName)
+	return !ok || segment.Timeline == timeline
+}
+
 const postgresDSN = "host=127.0.0.1 port=5432 user=supabase_admin dbname=postgres sslmode=disable"
 
 func (s *Sidecar) waitForPostgres(ctx context.Context) bool {
 	for ctx.Err() == nil {
 		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		conn, err := pgx.Connect(pingCtx, postgresDSN)
+		conn, err := pgx.Connect(pingCtx, s.DSN)
 		if err == nil {
 			_ = conn.Close(pingCtx)
 			cancel()
@@ -352,12 +395,34 @@ func NextBackup(backups []BaseBackup, key string, now time.Time) (time.Time, boo
 // RetentionCutoff is the oldest second a restore must still reach.
 func RetentionCutoff(now time.Time) time.Time { return now.Add(-Retention).UTC() }
 
-// applyRetention deletes what no restore inside the window needs: WAL-G keeps
-// the full backup a restore to the cutoff starts from, and everything after.
+// RetentionTarget is the start of the backup a restore to the cutoff starts from,
+// for wal-g delete before, which keeps it and all newer ones. False: none is that old.
+func RetentionTarget(backups []BaseBackup, cutoff time.Time) (time.Time, bool) {
+	for i := len(backups) - 1; i >= 0; i-- {
+		if backups[i].FinishTime.After(cutoff) {
+			continue
+		}
+		start := backups[i].StartTime
+		if start.IsZero() {
+			start = backups[i].FinishTime
+		}
+		return start.UTC().Truncate(time.Second), true
+	}
+	return time.Time{}, false
+}
+
+// applyRetention deletes what no restore inside the window needs: everything
+// before the base backup a restore to the cutoff starts from, and before the
+// full backup that one is a delta of.
 func (s *Sidecar) applyRetention(ctx context.Context) {
 	cutoff := RetentionCutoff(s.now())
-	if _, err := s.WALG.Run(ctx, 30*time.Minute, nil, nil, "delete", "before", "FIND_FULL", cutoff.Format(time.RFC3339), "--confirm"); err != nil {
+	backups, err := s.WALG.ListBackups(ctx)
+	if err != nil {
 		s.Logger.Printf("retention: %v", err)
+	} else if before, ok := RetentionTarget(backups, cutoff); ok {
+		if _, err := s.WALG.Run(ctx, 30*time.Minute, nil, nil, "delete", "before", "FIND_FULL", before.Format(time.RFC3339), "--confirm"); err != nil {
+			s.Logger.Printf("retention: %v", err)
+		}
 	}
 	bundles, err := s.WALG.ListObjects(ctx, BundleFolder)
 	if err != nil {
