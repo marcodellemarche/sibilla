@@ -229,3 +229,43 @@ func (b storeBackend) PlatformRevision(ctx context.Context, ref string) (int, in
 func (b storeBackend) MarkPlatformApplied(ctx context.Context, ref string, revision int) error {
 	return b.s.MarkPlatformApplied(ctx, ref, revision)
 }
+
+func (b storeBackend) DeploySiteImage(ctx context.Context, actor store.Actor, projectRef string, input store.ImageDeployInput) (store.SiteDeploy, error) {
+	return b.s.DeploySiteImage(ctx, actor, projectRef, input)
+}
+
+func (b storeBackend) SiteDeployByNumber(ctx context.Context, projectRef string, number int) (store.SiteDeploy, error) {
+	return b.s.SiteDeployByNumber(ctx, projectRef, number)
+}
+
+func (b storeBackend) AppTargets(ctx context.Context) ([]store.AppTarget, error) {
+	return b.s.AppTargets(ctx)
+}
+
+func (b storeBackend) MarkAppReady(ctx context.Context, projectRef string, number int) error {
+	return b.s.MarkAppReady(ctx, projectRef, number)
+}
+
+func (b storeBackend) FailAppDeploy(ctx context.Context, projectRef string, number int, reason string) error {
+	return b.s.FailAppDeploy(ctx, projectRef, number, reason)
+}
+
+func (b storeBackend) AppVariables(ctx context.Context, projectRef string) ([]store.AppVariable, error) {
+	return b.s.AppVariables(ctx, projectRef)
+}
+
+func (b storeBackend) SetAppVariables(ctx context.Context, actor store.Actor, projectRef string, set map[string]string, unset []string) ([]store.AppVariable, error) {
+	return b.s.SetAppVariables(ctx, actor, projectRef, set, unset)
+}
+
+func (b storeBackend) AppRegistryOf(ctx context.Context, projectRef string) (store.AppRegistry, error) {
+	return b.s.AppRegistryOf(ctx, projectRef)
+}
+
+func (b storeBackend) SetAppRegistry(ctx context.Context, actor store.Actor, projectRef string, registry store.AppRegistry) (store.AppRegistry, error) {
+	return b.s.SetAppRegistry(ctx, actor, projectRef, registry)
+}
+
+func (b storeBackend) DeleteAppRegistry(ctx context.Context, actor store.Actor, projectRef string) error {
+	return b.s.DeleteAppRegistry(ctx, actor, projectRef)
+}

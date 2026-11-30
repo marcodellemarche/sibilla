@@ -50,7 +50,9 @@ type reconciler struct {
 	// unlifted holds the backends whose fence could not be lifted after a
 	// failed copy.
 	unlifted map[string]bool
-	wg       sync.WaitGroup
+	// appProblems holds the last error each app met, so it is logged once.
+	appProblems map[string]string
+	wg          sync.WaitGroup
 	// platform is how the projects behind the platform's generation are
 	// brought forward, one at a time.
 	platform *platformMover
@@ -73,6 +75,7 @@ func newReconciler(b backend, eng engineBackend, logger *log.Logger) *reconciler
 		closeAfter:     map[string]time.Time{},
 		closeFailures:  map[string]string{},
 		unlifted:       map[string]bool{},
+		appProblems:    map[string]string{},
 	}
 	r.platform = newPlatformMover(r.applySettings, b.PlatformRevision, r.siteReady)
 	return r
@@ -135,6 +138,7 @@ func (r *reconciler) dispatch(ctx context.Context) {
 	r.syncSites(ctx)
 	r.startPlatformMove(ctx, pending)
 	r.syncDomains(ctx)
+	r.syncApps(ctx)
 }
 
 // syncSites puts back a site's Ingress that went missing or was changed, makes

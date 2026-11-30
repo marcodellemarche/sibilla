@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"sibilla/deploy"
+	"sibilla/internal/appimage"
 	"sibilla/internal/clientaddr"
 	"sibilla/internal/store"
 )
@@ -61,6 +62,16 @@ type backend interface {
 	ProjectSite(ctx context.Context, projectRef string) (store.ProjectSite, error)
 	DeploySite(ctx context.Context, actor store.Actor, projectRef string, input store.SiteDeployInput) (store.SiteDeploy, error)
 	RollbackSite(ctx context.Context, actor store.Actor, projectRef string, number int) (store.SiteDeploy, error)
+	DeploySiteImage(ctx context.Context, actor store.Actor, projectRef string, input store.ImageDeployInput) (store.SiteDeploy, error)
+	SiteDeployByNumber(ctx context.Context, projectRef string, number int) (store.SiteDeploy, error)
+	AppTargets(ctx context.Context) ([]store.AppTarget, error)
+	MarkAppReady(ctx context.Context, projectRef string, number int) error
+	FailAppDeploy(ctx context.Context, projectRef string, number int, reason string) error
+	AppVariables(ctx context.Context, projectRef string) ([]store.AppVariable, error)
+	SetAppVariables(ctx context.Context, actor store.Actor, projectRef string, set map[string]string, unset []string) ([]store.AppVariable, error)
+	AppRegistryOf(ctx context.Context, projectRef string) (store.AppRegistry, error)
+	SetAppRegistry(ctx context.Context, actor store.Actor, projectRef string, registry store.AppRegistry) (store.AppRegistry, error)
+	DeleteAppRegistry(ctx context.Context, actor store.Actor, projectRef string) error
 	SiteDomains(ctx context.Context, projectRef string) ([]store.SiteDomain, error)
 	ServedSiteDomains(ctx context.Context) ([]store.SiteDomain, error)
 	ServedSites(ctx context.Context) ([]store.ServedSite, error)
@@ -104,6 +115,10 @@ type api struct {
 	// client address; trustedProxies are the peers that address is read through.
 	signInLimiter  *signInLimiter
 	trustedProxies clientaddr.Trusted
+	// maxAppMemoryMiB is the install's max_app_memory, and resolveImage pins
+	// the image an app deploy names.
+	maxAppMemoryMiB int
+	resolveImage    imageResolver
 }
 
 // newAPIHandler builds the routes.
@@ -122,15 +137,17 @@ func newAPIHandlerWithURL(b backend, eng engineBackend, versions deploy.Versions
 // tests that need to move its clock.
 func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u publicURL, logger *log.Logger) (*api, http.Handler) {
 	a := &api{
-		backend:        b,
-		engine:         eng,
-		versions:       versions,
-		projectDomain:  u.Domain,
-		publicURL:      u,
-		studio:         newStudioStore(),
-		logger:         logger,
-		signInLimiter:  newSignInLimiter(defaultSignInLimits),
-		trustedProxies: clientaddr.Trusted{clientaddr.PodNetwork},
+		backend:         b,
+		engine:          eng,
+		versions:        versions,
+		projectDomain:   u.Domain,
+		publicURL:       u,
+		studio:          newStudioStore(),
+		logger:          logger,
+		signInLimiter:   newSignInLimiter(defaultSignInLimits),
+		trustedProxies:  clientaddr.Trusted{clientaddr.PodNetwork},
+		maxAppMemoryMiB: defaultMaxAppMemoryMiB,
+		resolveImage:    appimage.Resolver{}.Resolve,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)
@@ -179,7 +196,14 @@ func newAPIWithURL(b backend, eng engineBackend, versions deploy.Versions, u pub
 	mux.Handle("GET /platform/projects/{ref}/site", a.withToken(a.handleSiteGet))
 	mux.Handle("GET /platform/projects/{ref}/backups", a.withToken(a.handleBackups))
 	mux.Handle("POST /platform/projects/{ref}/site/deploys", a.withToken(a.handleSiteDeploy))
+	mux.Handle("GET /platform/projects/{ref}/site/deploys/{number}", a.withToken(a.handleSiteDeployGet))
 	mux.Handle("POST /platform/projects/{ref}/site/rollback", a.withToken(a.handleSiteRollback))
+	mux.Handle("GET /platform/projects/{ref}/app/env", a.withToken(a.handleAppEnvGet))
+	mux.Handle("PUT /platform/projects/{ref}/app/env", a.withToken(a.handleAppEnvPut))
+	mux.Handle("GET /platform/projects/{ref}/app/registry", a.withToken(a.handleAppRegistryGet))
+	mux.Handle("PUT /platform/projects/{ref}/app/registry", a.withToken(a.handleAppRegistryPut))
+	mux.Handle("DELETE /platform/projects/{ref}/app/registry", a.withToken(a.handleAppRegistryDelete))
+	mux.Handle("GET /platform/projects/{ref}/app/logs", a.withToken(a.handleAppLogs))
 	mux.Handle("GET /platform/projects/{ref}/site/domains", a.withToken(a.handleDomainsList))
 	mux.Handle("POST /platform/projects/{ref}/site/domains", a.withToken(a.handleDomainAdd))
 	mux.Handle("DELETE /platform/projects/{ref}/site/domains/{host}", a.withToken(a.handleDomainRemove))

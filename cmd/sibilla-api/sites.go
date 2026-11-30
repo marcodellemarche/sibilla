@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"sibilla/internal/store"
@@ -13,8 +15,10 @@ import (
 // siteResponse is the answer GET /platform/projects/{ref}/site gives: where the
 // site is, which deploy is live, and the latest deploys newest first.
 type siteResponse struct {
-	URL     string              `json:"url"`
-	Live    *int                `json:"live"`
+	URL  string `json:"url"`
+	Live *int   `json:"live"`
+	// Pending is the image deploy waiting for its app to be ready.
+	Pending *int                `json:"pending"`
 	Deploys []siteDeploySummary `json:"deploys"`
 }
 
@@ -26,6 +30,16 @@ type siteDeploySummary struct {
 	Files     int     `json:"files"`
 	Bytes     int64   `json:"bytes"`
 	Live      bool    `json:"live"`
+	// Kind is files or image; an image deploy names its image, its digest,
+	// its port and its memory, which are null for files.
+	Kind      string  `json:"kind"`
+	Image     *string `json:"image"`
+	Digest    *string `json:"digest"`
+	Port      *int    `json:"port"`
+	MemoryMiB *int    `json:"memory_mib"`
+	// State is pending, ready or failed, and Reason says why one failed.
+	State  string `json:"state"`
+	Reason string `json:"reason"`
 }
 
 // siteDeployedResponse is the answer a deploy and a rollback give: the deploy
@@ -64,12 +78,29 @@ func renderSiteDeploy(deploy store.SiteDeploy, live *int) siteDeploySummary {
 		Files:     deploy.Files,
 		Bytes:     deploy.Bytes,
 		Live:      live != nil && *live == deploy.Number,
+		Kind:      deploy.Kind,
+		State:     deploy.State,
+		Reason:    deploy.Reason,
 	}
 	if deploy.CreatedByEmail != "" {
 		email := deploy.CreatedByEmail
 		summary.CreatedBy = &email
 	}
+	if deploy.Kind == store.DeployImage {
+		image, port, memory := deploy.Image, deploy.Port, deploy.MemoryMiB
+		_, digest, _ := strings.Cut(deploy.ImageDigest, "@")
+		summary.Image, summary.Digest, summary.Port, summary.MemoryMiB = &image, &digest, &port, &memory
+	}
 	return summary
+}
+
+// liveIfReady is the live pointer a deploy just made answers with: a pending
+// image is not live yet.
+func liveIfReady(deploy store.SiteDeploy) *int {
+	if deploy.State != store.DeployReady {
+		return nil
+	}
+	return &deploy.Number
 }
 
 func (a *api) handleSiteGet(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -86,6 +117,7 @@ func (a *api) handleSiteGet(w http.ResponseWriter, r *http.Request, user store.U
 	response := siteResponse{
 		URL:     a.siteURL(project.Ref),
 		Live:    site.LiveDeploy,
+		Pending: site.PendingDeploy,
 		Deploys: make([]siteDeploySummary, 0, len(site.Deploys)),
 	}
 	for _, deploy := range site.Deploys {
@@ -100,6 +132,10 @@ func (a *api) handleSiteGet(w http.ResponseWriter, r *http.Request, user store.U
 func (a *api) handleSiteDeploy(w http.ResponseWriter, r *http.Request, user store.User) {
 	project, ok := a.siteProject(w, r, user)
 	if !ok {
+		return
+	}
+	if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType == "application/json" {
+		a.handleImageDeploy(w, r, user, project)
 		return
 	}
 
@@ -168,9 +204,13 @@ func (a *api) handleSiteRollback(w http.ResponseWriter, r *http.Request, user st
 		writeError(w, http.StatusInternalServerError, "cannot roll back the site")
 		return
 	}
-	writeJSON(w, http.StatusOK, siteDeployedResponse{
+	status := http.StatusOK
+	if deploy.State == store.DeployPending {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, siteDeployedResponse{
 		URL:               a.siteURL(project.Ref),
-		siteDeploySummary: renderSiteDeploy(deploy, &deploy.Number),
+		siteDeploySummary: renderSiteDeploy(deploy, liveIfReady(deploy)),
 	})
 }
 

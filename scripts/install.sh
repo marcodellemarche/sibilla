@@ -41,6 +41,8 @@ acme_email=""
 tls_cert=""
 tls_key=""
 fix_firewall=false
+# The most memory one app may ask for, in MiB (decision 0027).
+max_app_memory=2048
 # Backups to S3 (decision 0024): all four of endpoint, bucket, credentials and
 # public key, or none. The prefix keeps two installs apart in one bucket.
 backup_endpoint=""
@@ -141,6 +143,9 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
                         Let's Encrypt
   --fix-firewall        let the pod and service networks through this host's
                         firewall, and keep the rules across a reboot
+  --max-app-memory <MiB>
+                        the most memory one project's app may ask for, 2048
+                        by default
 
   --backup-s3-endpoint <url>
                         back every project up to this S3 endpoint, such as
@@ -180,6 +185,7 @@ parse_args() {
 		--tls-cert) tls_cert=${2:-}; shift 2 || die "--tls-cert needs a value" ;;
 		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
 		--fix-firewall) fix_firewall=true; shift ;;
+		--max-app-memory) max_app_memory=${2:-}; shift 2 || die "--max-app-memory needs a value" ;;
 		--backup-s3-endpoint) backup_endpoint=${2:-}; shift 2 || die "--backup-s3-endpoint needs a value" ;;
 		--backup-s3-bucket) backup_bucket=${2:-}; shift 2 || die "--backup-s3-bucket needs a value" ;;
 		--backup-s3-region) backup_region=${2:-}; shift 2 || die "--backup-s3-region needs a value" ;;
@@ -196,7 +202,8 @@ parse_args() {
 		[ $# -eq 0 ] || die "--upgrade takes no other option but the backup ones"
 		[ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
 			[ -z "$acme_email" ] && [ -z "$smtp_user" ] && [ "$with_test_mail" = false ] &&
-			[ "$fix_firewall" = false ] || die "--upgrade takes no other option but the backup ones"
+			[ "$fix_firewall" = false ] && [ "$max_app_memory" = 2048 ] ||
+			die "--upgrade takes no other option but the backup ones"
 		return 0
 	fi
 	[ -n "$domain" ] || { usage >&2; die "--domain is required"; }
@@ -215,6 +222,8 @@ parse_args() {
 		smtp_sender="Sibilla test mail"
 	fi
 	[[ "$smtp_port" =~ ^[0-9]+$ ]] || die "--smtp-port must be a port number, not '$smtp_port'"
+	[[ "$max_app_memory" =~ ^[0-9]+$ ]] && [ "$max_app_memory" -ge 64 ] ||
+		die "--max-app-memory must be a number of MiB, at least 64, not '$max_app_memory'"
 	if [ -z "$smtp_from" ]; then
 		smtp_from="admin@$domain"
 	fi
@@ -475,7 +484,16 @@ already_installed() {
 		[ "$(state_value SMTP_FROM)" = "$smtp_from" ] &&
 		[ "$(state_value SMTP_USER)" = "$smtp_user" ] &&
 		[ "$(state_value TEST_MAIL)" = "$with_test_mail" ] &&
-		[ "$(state_value TLS)" = "$(tls_source)" ]
+		[ "$(state_value TLS)" = "$(tls_source)" ] &&
+		[ "$(recorded_max_app_memory)" = "$max_app_memory" ]
+}
+
+# recorded_max_app_memory is the record's app memory limit; a record from before
+# apps has none, which is the default.
+recorded_max_app_memory() {
+	local recorded
+	recorded=$(state_value MAX_APP_MEMORY)
+	printf '%s' "${recorded:-2048}"
 }
 
 # tls_source is what the install record keeps of the certificate choice: the
@@ -1093,6 +1111,7 @@ install_platform() {
 		"CONSOLE_IMAGE=$console_image" \
 		"BACKUP_IMAGE=$backup_image" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
+		"MAX_APP_MEMORY=$max_app_memory" \
 		"MAILPIT_IMAGE=$mailpit_image" ||
 		die "cannot render the platform manifests"
 	k3s kubectl apply -f "$state_dir/manifests/platform.yaml" >/dev/null ||
@@ -1551,6 +1570,7 @@ read_install_record() {
 	smtp_from=$(state_value SMTP_FROM)
 	smtp_user=$(state_value SMTP_USER)
 	with_test_mail=$(state_value TEST_MAIL)
+	max_app_memory=$(recorded_max_app_memory)
 	tls=$(state_value TLS)
 	case "$tls" in
 	acme:*) acme_email=${tls#acme:} ;;
@@ -1619,6 +1639,7 @@ apply_platform_manifests() {
 		"CONSOLE_IMAGE=$console_image" \
 		"BACKUP_IMAGE=$backup_image" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
+		"MAX_APP_MEMORY=$max_app_memory" \
 		"MAILPIT_IMAGE=$mailpit_image" ||
 		die "cannot render the platform manifests"
 	k3s kubectl apply -f "$(manifests_dir)/platform.yaml" >/dev/null ||
@@ -1680,6 +1701,7 @@ record_install() {
 		printf 'SMTP_USER=%s\n' "$smtp_user"
 		printf 'TEST_MAIL=%s\n' "$with_test_mail"
 		printf 'TLS=%s\n' "$(tls_source)"
+		printf 'MAX_APP_MEMORY=%s\n' "$max_app_memory"
 		backup_record
 		printf 'VERSION=%s\n' "${SIBILLA_BUNDLE_VERSION:-}"
 		printf 'BUILT=%s\n' "$bundle_built"

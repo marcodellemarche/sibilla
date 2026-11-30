@@ -35,6 +35,8 @@ data:
   # Secret there means backups are off (decision 0024).
   SIBILLA_BACKUP_IMAGE: __BACKUP_IMAGE__
   SIBILLA_BACKUP_DIR: /etc/sibilla-backup
+  # The most memory one app may ask for, in MiB (decision 0027).
+  SIBILLA_MAX_APP_MEMORY: "__MAX_APP_MEMORY__"
 ---
 # The database password never goes through this manifest: the caller creates
 # the sibilla-db Secret (with a generated password) if it is missing.
@@ -129,8 +131,12 @@ rules:
     verbs: [create, get, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
-    resourceNames: [sibilla-project]
+    resourceNames: [sibilla-project, sibilla-app]
     verbs: [bind]
+  # An app's fence blocks the nodes' own addresses, which it reads here.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
 ---
 # One project namespace: the Helm release records (secrets), readiness (pods,
 # jobs and workloads), the project's Ingress and the operator's custom resources the
@@ -194,6 +200,30 @@ rules:
       - vectors
     verbs: ["*"]
 ---
+# One app's namespace (decision 0027): the app's Deployment, Service, Secrets
+# and fence, and the reads of readiness and logs. No pod is made directly; the
+# policy sibilla-engine-apps-only below bounds what the Deployment may hold.
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: sibilla-app
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets, services]
+    verbs: [get, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, create, update, patch, delete]
+---
 kind: ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -209,7 +239,9 @@ subjects:
 ---
 # The ValidatingAdmissionPolicy closes what RBAC cannot: RoleBindings and
 # namespace deletions by the engine account are allowed only in namespaces
-# carrying the sibilla.dev/project label the engine sets at creation.
+# carrying the sibilla.dev/project or the sibilla.dev/app label the engine sets
+# at creation, and a namespace it creates with the app label is fenced by Pod
+# Security from its first moment.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -224,23 +256,44 @@ spec:
         resources: [rolebindings]
       - apiGroups: [""]
         apiVersions: [v1]
-        operations: [DELETE]
+        operations: [CREATE, DELETE]
         resources: [namespaces]
   matchConditions:
     - name: only-the-engine-account
       expression: "request.userInfo.username == 'system:serviceaccount:sibilla-system:sibilla-api'"
-  validations:
+  variables:
     # RoleBindings are namespaced: namespaceObject is the namespace the
-    # binding would land in. Namespaces are cluster-scoped: oldObject is the
-    # namespace being deleted.
-    - expression: >-
+    # binding would land in. Namespaces are cluster-scoped: the subject is
+    # the namespace being created or deleted.
+    - name: labels
+      expression: >-
         request.resource.resource == 'namespaces'
-        ? 'sibilla.dev/project' in oldObject.metadata.labels && oldObject.metadata.labels['sibilla.dev/project'] == 'true'
-        : namespaceObject != null && 'sibilla.dev/project' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['sibilla.dev/project'] == 'true'
+        ? (request.operation == 'DELETE' ? oldObject : object).metadata.?labels.orValue({})
+        : (namespaceObject == null ? {} : namespaceObject.metadata.?labels.orValue({}))
+    - name: project
+      expression: "'sibilla.dev/project' in variables.labels && variables.labels['sibilla.dev/project'] == 'true'"
+    - name: app
+      expression: "'sibilla.dev/app' in variables.labels && variables.labels['sibilla.dev/app'] == 'true'"
+  validations:
+    - expression: >-
+        (request.resource.resource == 'namespaces' && request.operation == 'CREATE') || variables.project || variables.app
       messageExpression: >-
         request.resource.resource == 'namespaces'
-        ? 'the engine account may delete only project namespaces (labeled sibilla.dev/project=true), not ' + oldObject.metadata.name
-        : 'the engine account may manage RoleBindings only in project namespaces (labeled sibilla.dev/project=true), not ' + request.namespace
+        ? 'the engine account may delete only project and app namespaces (labeled sibilla.dev/project=true or sibilla.dev/app=true), not ' + oldObject.metadata.name
+        : 'the engine account may manage RoleBindings only in project and app namespaces (labeled sibilla.dev/project=true or sibilla.dev/app=true), not ' + request.namespace
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'rolebindings' || request.operation == 'DELETE' ||
+        (variables.app ? object.roleRef.name == 'sibilla-app' : object.roleRef.name == 'sibilla-project')
+      message: "a RoleBinding the engine account makes binds sibilla-project in a project namespace and sibilla-app in an app namespace"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'CREATE' || !variables.app || (
+        !variables.project &&
+        object.metadata.name.matches('^sibilla-app-[a-z]{20}$') &&
+        variables.labels[?'pod-security.kubernetes.io/enforce'].orValue('') == 'restricted' &&
+        variables.labels[?'pod-security.kubernetes.io/enforce-version'].orValue('') != '')
+      message: "an app namespace is named sibilla-app-<ref> and enforces the restricted Pod Security standard at a pinned version"
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -294,6 +347,65 @@ metadata:
   name: sibilla-engine-restore-pods-only
 spec:
   policyName: sibilla-engine-restore-pods-only
+  validationActions: [Deny]
+---
+# What the engine account writes in an app namespace: a ClusterIP Service only,
+# and one replica of a pod with no token, no volume and nothing of the host's.
+# Pod Security (restricted) holds the rest of the pod at creation.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sibilla-engine-apps-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [services]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+  matchConditions:
+    - name: only-the-engine-account
+      expression: "request.userInfo.username == 'system:serviceaccount:sibilla-system:sibilla-api'"
+  variables:
+    - name: app
+      expression: >-
+        namespaceObject != null &&
+        namespaceObject.metadata.?labels[?'sibilla.dev/app'].orValue('') == 'true'
+  validations:
+    - expression: >-
+        !variables.app || request.resource.resource != 'services' || (
+        object.spec.?type.orValue('ClusterIP') == 'ClusterIP' &&
+        size(object.spec.?externalIPs.orValue([])) == 0)
+      message: "an app's Service is a ClusterIP Service with no external address"
+      reason: Forbidden
+    - expression: >-
+        !variables.app || request.resource.resource != 'deployments' || (
+        object.spec.?replicas.orValue(1) == 1 &&
+        object.spec.template.spec.?automountServiceAccountToken.orValue(true) == false &&
+        object.spec.template.spec.?serviceAccountName.orValue('default') == 'default' &&
+        size(object.spec.template.spec.?volumes.orValue([])) == 0 &&
+        size(object.spec.template.spec.?initContainers.orValue([])) == 0 &&
+        !object.spec.template.spec.?hostNetwork.orValue(false) &&
+        !object.spec.template.spec.?hostPID.orValue(false) &&
+        !object.spec.template.spec.?hostIPC.orValue(false) &&
+        object.spec.template.spec.containers.all(c,
+          c.?securityContext.?privileged.orValue(false) == false &&
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          size(c.?ports.orValue([]).filter(p, has(p.hostPort))) == 0))
+      message: "an app's Deployment runs one replica of a pod with no service account token, no volume, no host namespace or port, and nothing privileged"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sibilla-engine-apps-only
+spec:
+  policyName: sibilla-engine-apps-only
   validationActions: [Deny]
 ---
 # A site's custom domain (decision 0023) and every project's site (decision

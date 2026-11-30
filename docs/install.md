@@ -88,6 +88,7 @@ For a test install with a mail catcher instead of a real SMTP server, pass `--wi
 | `--acme-email <e>` | get the certificates from Let's Encrypt; it writes to this address about the account |
 | `--tls-cert <file>`, `--tls-key <file>` | a certificate you bring (PEM, chain included) and its key, instead of Let's Encrypt |
 | `--fix-firewall` | let the pod and service networks through this host's firewall, and keep the rules across a reboot |
+| `--max-app-memory <MiB>` | the most memory one project's app may ask for (`max_app_memory`, `spec/apps.md`); 2048 by default. It is kept in the install record and an upgrade keeps it |
 
 Every name under the domain must resolve to the server, at the API, the console, the project hosts, the Studio hosts and the site hosts. A wildcard `*.<domain>` record covers the projects, the Studio hosts and the site hosts; the API and console are two more records, or part of the same wildcard.
 

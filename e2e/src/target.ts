@@ -37,6 +37,9 @@ export type Target = {
 	readonly consolePublicUrl: string
 	readonly browserArgs: string[]
 	readonly mailpitApi: string
+	// imageRegistry is where the suite pushes an image of its own and the name
+	// the cluster pulls it by; null where there is none to push to.
+	readonly imageRegistry: { push: string; cluster: string } | null
 	// kubeconfigPath is the kubeconfig of the cluster the platform runs in.
 	kubeconfigPath(): string
 	// caCertPath is the CA that signs every HTTPS host of this target.
@@ -111,6 +114,8 @@ abstract class BaseTarget implements Target {
 	abstract readonly httpPort: number
 
 	abstract readonly databasePort: number
+
+	abstract readonly imageRegistry: { push: string; cluster: string } | null
 
 	// cacheDir holds the token, the password and the kubeconfig of this target.
 	protected abstract readonly cacheDir: string
@@ -298,6 +303,9 @@ class LocalTarget extends BaseTarget {
 
 	readonly databasePort = Number(process.env.SIBILLA_E2E_ROUTER_PORT ?? 5432)
 
+	// The registry scripts/env.sh makes for the platform's own images.
+	readonly imageRegistry = { push: 'localhost:12345', cluster: 'k3d-sibilla-dev-registry:12345' }
+
 	protected readonly cacheDir = join(repoRoot, '.cache', 'local-env')
 
 	kubeconfigPath(): string {
@@ -338,6 +346,8 @@ function boxRunning(): boolean {
 // API on 6443.
 export class VmTarget extends BaseTarget {
 	readonly name = 'vm'
+
+	readonly imageRegistry = null
 
 	readonly domain = 'vm.sibilla.localhost'
 

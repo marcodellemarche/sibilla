@@ -53,8 +53,9 @@ func testPublicJWK() (kid, ecPublic string) {
 // call is recorded, so a test can say what the reconciler did, and each ref's
 // behaviour is set by the test.
 type fakeEngine struct {
-	backups engine.BackupStatus
-	mu      sync.Mutex
+	backups   engine.BackupStatus
+	appsState *fakeApps
+	mu        sync.Mutex
 	// statuses and createErrors are keyed by ref; a missing ref means a
 	// project that is creating.
 	statuses     map[string]engine.Status
@@ -224,6 +225,7 @@ func (f *fakeEngine) setCloseError(err error) {
 func newFakeEngine() *fakeEngine {
 	kid, ecPublic := testPublicJWK()
 	return &fakeEngine{
+		appsState:     &fakeApps{running: map[string]engine.App{}, states: map[int]engine.AppState{}},
 		statuses:      map[string]engine.Status{},
 		notServingFor: map[string]int{},
 		createErrors:  map[string]error{},

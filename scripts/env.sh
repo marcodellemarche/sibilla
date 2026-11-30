@@ -683,7 +683,8 @@ install_platform() {
 		"ROUTER_IMAGE=$(cluster_router_image)" \
 		"CONSOLE_IMAGE=$(cluster_console_image)" \
 		"BACKUP_IMAGE=$(cluster_backup_image)" \
-		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" ||
+		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
+		"MAX_APP_MEMORY=2048" ||
 		die "cannot render the platform manifest"
 	# The suite signs in from one address many times a minute; a server keeps
 	# the API's default of 20.
