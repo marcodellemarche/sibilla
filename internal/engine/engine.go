@@ -599,6 +599,23 @@ func ProjectRoleBinding(config Config, ref string) *rbacv1.RoleBinding {
 	}
 }
 
+// StackPresent says whether a project's namespace exists, which is where all of
+// its stack lives.
+func (e *Engine) StackPresent(ctx context.Context, ref string) (bool, error) {
+	if err := ValidateRef(ref); err != nil {
+		return false, err
+	}
+	_, err := e.clientset.CoreV1().Namespaces().Get(ctx, ref, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		return true, nil
+	case apierrors.IsNotFound(err):
+		return false, nil
+	default:
+		return false, fmt.Errorf("engine: read namespace %s: %w", ref, err)
+	}
+}
+
 func (e *Engine) waitNamespaceGone(ctx context.Context, ref string) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

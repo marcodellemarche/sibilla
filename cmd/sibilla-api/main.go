@@ -85,7 +85,9 @@ func main() {
 	if err := recordGenerations(ctx, s, config, eng); err != nil {
 		log.Fatalf("%v", err)
 	}
-	go newReconciler(storeBackend{s}, eng, log.Default()).run(ctx)
+	reconciler := newReconciler(storeBackend{s}, eng, log.Default())
+	markMissingStacks(ctx, storeBackend{s}, eng, log.Default(), reconciler.createDeadline, time.Now())
+	go reconciler.run(ctx)
 
 	platform, handler := newAPIWithURL(storeBackend{s}, eng, versions, platformURL, log.Default())
 	platform.signInLimiter = newSignInLimiter(config.SignInLimits)

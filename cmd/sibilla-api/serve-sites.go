@@ -268,7 +268,10 @@ func (s *sitesServer) serveAbsentBackend(w http.ResponseWriter, r *http.Request,
 	answer := absentBackendAnswer{Code: "no_backend", Message: "project " + ref + " has no backend"}
 	// A project with a backend meets this host only for the moment its
 	// Ingress takes to change, which for a new backend is while it comes up.
-	if project.Status.HasBackend() {
+	switch {
+	case project.Status == store.ProjectAwaitingRestore:
+		answer = absentBackendAnswer{Code: "backend_awaiting_restore", Message: "the backend of project " + ref + " is waiting to be restored"}
+	case project.Status.HasBackend():
 		answer = absentBackendAnswer{Code: "backend_coming_up", Message: "the backend of project " + ref + " is coming up"}
 	}
 	body, _ := json.Marshal(answer)

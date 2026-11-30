@@ -36,6 +36,7 @@ type engineBackend interface {
 	Serving(ctx context.Context, ref string) (bool, string, error)
 	Keys(ctx context.Context, ref string) (engine.Keys, error)
 	Delete(ctx context.Context, ref string) error
+	StackPresent(ctx context.Context, ref string) (bool, error)
 	CreateLoginRole(ctx context.Context, ref string, ttl time.Duration) (engine.LoginRole, error)
 	Secrets(ctx context.Context, ref string) ([]engine.Secret, error)
 	SetSecrets(ctx context.Context, ref string, values map[string]string) error
@@ -80,6 +81,8 @@ func managementStatus(status store.ProjectStatus) string {
 		return "INACTIVE"
 	case store.ProjectRemovingBackend:
 		return "PAUSING"
+	case store.ProjectAwaitingRestore:
+		return "RESTORING"
 	default:
 		return "UNKNOWN"
 	}
@@ -624,6 +627,9 @@ func (a *api) backendProject(w http.ResponseWriter, r *http.Request, user store.
 // noBackendMessage is what every backend route answers for a project that has
 // no backend.
 func noBackendMessage(project store.Project) string {
+	if project.Status == store.ProjectAwaitingRestore {
+		return "the backend of project " + project.Name + " (" + project.Ref + ") is waiting to be restored from its backups"
+	}
 	return "project " + project.Name + " (" + project.Ref + ") has no backend: add one from the console or with sibilla backend add"
 }
 
