@@ -55,6 +55,19 @@ var ErrTimeout = errors.New("backup: wal-g did not finish in time")
 // Run runs wal-g with args, stdin and extra environment, and stops it after
 // timeout. A non-zero exit is an error carrying wal-g's last error line.
 func (w WALG) Run(ctx context.Context, timeout time.Duration, stdin io.Reader, extraEnv []string, args ...string) (Result, error) {
+	var stdout bytes.Buffer
+	result, err := w.run(ctx, timeout, stdin, &stdout, extraEnv, args)
+	result.Stdout = stdout.Bytes()
+	return result, err
+}
+
+// Stream runs wal-g like Run, writing what it prints to stdout as it comes.
+func (w WALG) Stream(ctx context.Context, timeout time.Duration, stdout io.Writer, args ...string) error {
+	_, err := w.run(ctx, timeout, nil, stdout, nil, args)
+	return err
+}
+
+func (w WALG) run(ctx context.Context, timeout time.Duration, stdin io.Reader, stdout io.Writer, extraEnv []string, args []string) (Result, error) {
 	env := w.Env
 	if w.Reload != nil {
 		reloaded, err := w.Reload()
@@ -68,12 +81,12 @@ func (w WALG) Run(ctx context.Context, timeout time.Duration, stdin io.Reader, e
 	cmd := exec.CommandContext(ctx, w.Binary, args...)
 	cmd.Env = append(append(os.Environ(), env...), extraEnv...)
 	cmd.Stdin = stdin
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
-	result := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	result := Result{Stderr: stderr.Bytes()}
 	if ctx.Err() == context.DeadlineExceeded {
 		return result, fmt.Errorf("%w: wal-g %s after %s: %s", ErrTimeout, args[0], timeout, result.LastError())
 	}

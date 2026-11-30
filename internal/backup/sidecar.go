@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// StatusPort is where the sidecar answers GET /status inside the pod.
+// StatusPort is where a sidecar answers GET /status inside its pod.
 const StatusPort = 9187
 
 // Sidecar runs next to a project's Postgres: it pushes the spool, takes the
@@ -61,27 +61,7 @@ func (s *Sidecar) Run(ctx context.Context) error {
 	s.update(func(st *Status) { st.StartedAt = s.now().UTC() })
 	s.seedFromArchive(ctx)
 
-	server := &http.Server{
-		Addr:              fmt.Sprintf(":%d", StatusPort),
-		ReadHeaderTimeout: 5 * time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/status" {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(s.Status())
-		}),
-	}
-	go func() {
-		<-ctx.Done()
-		_ = server.Close()
-	}()
-	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			s.Logger.Printf("status server: %v", err)
-		}
-	}()
+	serveStatus(ctx, s.Logger, func() any { return s.Status() })
 
 	var wg sync.WaitGroup
 	for _, loop := range []func(context.Context){s.pushLoop, s.backupLoop, s.bundleLoop, s.verifyLoop} {
@@ -384,7 +364,7 @@ func (s *Sidecar) applyRetention(ctx context.Context) {
 		s.Logger.Printf("retention of the bundles: %v", err)
 		return
 	}
-	for _, name := range bundlesToDelete(bundles, cutoff) {
+	for _, name := range expiredBefore(bundles, cutoff) {
 		if _, err := s.WALG.Run(ctx, 5*time.Minute, nil, nil, "st", "rm", BundleFolder+name); err != nil {
 			s.Logger.Printf("retention of %s: %v", name, err)
 		}
@@ -476,6 +456,32 @@ func (s *Sidecar) verify(ctx context.Context) {
 		s.Logger.Printf("the archive has a hole: %s", problem)
 	}
 	s.update(func(st *Status) { st.Integrity.CheckedAt, st.Integrity.Problem = &now, problem })
+}
+
+// serveStatus answers GET /status on StatusPort with what status gives, until
+// ctx ends.
+func serveStatus(ctx context.Context, logger *log.Logger, status func() any) {
+	server := &http.Server{
+		Addr:              fmt.Sprintf(":%d", StatusPort),
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/status" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(status())
+		}),
+	}
+	go func() {
+		<-ctx.Done()
+		_ = server.Close()
+	}()
+	go func() {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Printf("status server: %v", err)
+		}
+	}()
 }
 
 func sleep(ctx context.Context, d time.Duration) {

@@ -144,8 +144,9 @@ func BundleName(at time.Time, digest string) string {
 	return at.UTC().Format(bundleStamp) + "-" + digest[:12] + ".json"
 }
 
-// bundleTime reads the time back out of a bundle's name.
-func bundleTime(name string) (time.Time, bool) {
+// stampTime reads the time back out of a name that starts with a stamp: a
+// bundle's or a manifest's.
+func stampTime(name string) (time.Time, bool) {
 	stamp, _, ok := strings.Cut(name, "-")
 	if !ok {
 		return time.Time{}, false
@@ -154,17 +155,17 @@ func bundleTime(name string) (time.Time, bool) {
 	return at, err == nil
 }
 
-// chooseBundle is the newest bundle taken at or before the target, or the
-// oldest one when all are later: the keys rarely change, and a restore with
-// later keys beats none.
-func chooseBundle(objects []Object, target Target) (string, bool) {
+// chooseByTime is the newest stamped object taken at or before the target, or
+// the oldest one when all are later: a bundle or a manifest from after the
+// target beats none.
+func chooseByTime(objects []Object, target Target) (string, bool) {
 	type dated struct {
 		name string
 		at   time.Time
 	}
 	var bundles []dated
 	for _, object := range objects {
-		if at, ok := bundleTime(object.Name); ok {
+		if at, ok := stampTime(object.Name); ok {
 			bundles = append(bundles, dated{object.Name, at})
 		}
 	}
@@ -184,12 +185,12 @@ func chooseBundle(objects []Object, target Target) (string, bool) {
 	return chosen, true
 }
 
-// bundlesToDelete is every bundle older than cutoff but the newest of those,
-// which a restore to the cutoff still needs.
-func bundlesToDelete(objects []Object, cutoff time.Time) []string {
+// expiredBefore is every stamped object older than cutoff but the newest of
+// those, which a restore to the cutoff still needs.
+func expiredBefore(objects []Object, cutoff time.Time) []string {
 	var old []string
 	for _, object := range objects {
-		if at, ok := bundleTime(object.Name); ok && at.Before(cutoff) {
+		if at, ok := stampTime(object.Name); ok && at.Before(cutoff) {
 			old = append(old, object.Name)
 		}
 	}
