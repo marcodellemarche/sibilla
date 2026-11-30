@@ -51,6 +51,12 @@ type engineBackend interface {
 	FenceBackend(ctx context.Context, ref string) error
 	LiftFence(ctx context.Context, ref string) error
 	CloseArchive(ctx context.Context, ref string, generation int) (engine.ClosedArchive, error)
+	Apps() bool
+	ApplyApp(ctx context.Context, app engine.App) error
+	RemoveApp(ctx context.Context, ref string) error
+	AppRefs(ctx context.Context) ([]string, error)
+	AppStateOf(ctx context.Context, ref string, deploy int) (engine.AppState, error)
+	AppLogs(ctx context.Context, ref string, tail int64, previous bool) (string, error)
 }
 
 // managementStatus maps a store status to the value the Management API

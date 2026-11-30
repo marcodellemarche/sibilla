@@ -55,6 +55,9 @@ type Config struct {
 	// sibilla-backup Secret, mounted at SIBILLA_BACKUP_DIR, none when off.
 	BackupImage    string
 	BackupSettings map[string][]byte
+	// MaxAppMemoryMiB is the most memory one app may ask for, max_app_memory
+	// of the install.
+	MaxAppMemoryMiB int
 	// SignInLimits are the sign-in limits; only the attempts per address are a
 	// setting, which the local environment loosens for the end-to-end suite.
 	SignInLimits signInLimits
@@ -123,7 +126,25 @@ func FromEnv() (Config, error) {
 	if len(config.BackupSettings) > 0 && config.BackupImage == "" {
 		return Config{}, fmt.Errorf("backups are configured and SIBILLA_BACKUP_IMAGE is empty")
 	}
+	if config.MaxAppMemoryMiB, err = maxAppMemoryFromEnv(); err != nil {
+		return Config{}, err
+	}
 	return config, nil
+}
+
+// defaultMaxAppMemoryMiB is max_app_memory when the install sets none.
+const defaultMaxAppMemoryMiB = 2048
+
+func maxAppMemoryFromEnv() (int, error) {
+	raw := strings.TrimSpace(os.Getenv("SIBILLA_MAX_APP_MEMORY"))
+	if raw == "" {
+		return defaultMaxAppMemoryMiB, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < minAppMemoryMiB {
+		return 0, fmt.Errorf("SIBILLA_MAX_APP_MEMORY must be a number of MiB, at least %d, not %q", minAppMemoryMiB, raw)
+	}
+	return value, nil
 }
 
 // readBackupSettings reads the mounted backup Secret, the same files the engine

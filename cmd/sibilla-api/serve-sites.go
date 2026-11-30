@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
 
@@ -109,12 +110,21 @@ type sitesServer struct {
 	store         siteStore
 	projectDomain string
 	logger        *log.Logger
+	// proxy sends the requests of a site whose live deploy is an image to
+	// the project's app.
+	proxy http.Handler
 }
 
 // newSitesHandler builds the whole handler: the health check on every host that
 // is not a site host, and the site itself on the ones that are.
 func newSitesHandler(s siteStore, projectDomain string, logger *log.Logger) http.Handler {
-	return &sitesServer{store: s, projectDomain: projectDomain, logger: logger}
+	return newSitesHandlerWithApps(s, projectDomain, logger, engine.AppHost)
+}
+
+// newSitesHandlerWithApps is newSitesHandler with where each project's app
+// answers, which the tests point at a server of their own.
+func newSitesHandlerWithApps(s siteStore, projectDomain string, logger *log.Logger, appAddress func(ref string) string) http.Handler {
+	return &sitesServer{store: s, projectDomain: projectDomain, logger: logger, proxy: newAppProxy(appAddress, logger)}
 }
 
 func (s *sitesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {

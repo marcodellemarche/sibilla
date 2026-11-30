@@ -18,7 +18,9 @@ import (
 type fakeSiteStore struct {
 	project string
 	deploy  int
-	files   map[string]string
+	// kind is the live deploy's kind, files when empty.
+	kind  string
+	files map[string]string
 	// liveError, fileError and bodyError make the store fail the way a broken
 	// database does.
 	liveError error
@@ -70,7 +72,7 @@ func (f *fakeSiteStore) LiveSiteFor(_ context.Context, ref string) (store.LiveSi
 	if ref != f.project {
 		return store.LiveSite{}, fmt.Errorf("%w: %s", store.ErrNotFound, ref)
 	}
-	return store.LiveSite{ProjectRef: f.project, Deploy: f.deploy}, nil
+	return store.LiveSite{ProjectRef: f.project, Deploy: f.deploy, Kind: f.kind}, nil
 }
 
 func (f *fakeSiteStore) SiteFileAt(_ context.Context, _ string, _ int, path string) (store.SiteFile, error) {

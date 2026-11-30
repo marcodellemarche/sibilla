@@ -32,13 +32,6 @@ const reservedSitePath = siterules.ReservedPath
 
 // serveSite answers one request for one project's site.
 func (s *sitesServer) serveSite(w http.ResponseWriter, r *http.Request, ref string) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-
 	// One request reads one deploy: the pointer is read here and never again,
 	// so a deploy that goes live halfway through does not mix with this one.
 	site, err := s.store.LiveSiteFor(r.Context(), ref)
@@ -49,6 +42,17 @@ func (s *sitesServer) serveSite(w http.ResponseWriter, r *http.Request, ref stri
 		}
 		s.logger.Printf("read the live site of %s: %v", ref, err)
 		writePlain(w, http.StatusServiceUnavailable, "the site is not available right now")
+		return
+	}
+	if site.Kind == store.DeployImage {
+		s.proxy.ServeHTTP(w, withAppTarget(r, ref))
+		return
+	}
+
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 
