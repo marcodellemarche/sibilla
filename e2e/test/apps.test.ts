@@ -304,7 +304,7 @@ if (registry === null) {
 
 	test('the sibilla CLI deploys, configures and reads the same app', () => {
 		const signedIn = signedInFor(platform.platformToken())
-		const cli = (args: string[], stdin?: string) => sibilla([...args, '--project', ref], { signedIn, stdin })
+		const cli = (args: string[], stdin?: string) => sibilla([...args, '--project', ref], stdin === undefined ? { signedIn } : { signedIn, stdin })
 
 		const secret = `secret-${run}`
 		const set = cli(['app', 'env', 'set', 'GREETING=salve', 'CLI_SECRET'], `${secret}\n`)
