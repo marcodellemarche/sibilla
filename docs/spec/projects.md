@@ -16,6 +16,7 @@ The store keeps our names and the API publishes the Management API's. A deleted 
 | `deleted` | `REMOVED` | the row stays, the ref stays taken, the project is not found |
 | `no_backend` | `INACTIVE` | the project is live and nothing runs in the cluster for it (below) |
 | `removing_backend` | `PAUSING` | the stack is being taken down and the project stays (below) |
+| `awaiting_restore` | `RESTORING` | the row says a stack runs and none is in the cluster, as after a rebuild: it waits for a restore into its ref (below) |
 
 `failed` is not a dead end: `DELETE` moves it to `deleting` like any other.
 
@@ -228,6 +229,32 @@ With backup settings on the install (decision 0024, `docs/install.md`), every pr
 
 `sibilla-api admin restore` makes a new project from a project's backups. It draws a ref, makes the namespace and a `sibilla-restore` Secret with the private key, runs the plan in a pod (`sibilla-restore-plan`: the base backup newest before the target, the archive listed, `wal-verify` from that backup up to the target, the newest copy of the keys) and removes the namespace if it refuses. It refuses too when the base backup records a key and the private key given is another one, naming both. Then it writes the old keys into the Secrets the operator will use. When the archive has a manifest of the Storage files, the plan takes the newest one not after the target, or the oldest when every one is later (the output says so), and the restore refuses when it is encrypted with another key than the private key given. It makes Storage's volume (5Gi, the chart's size) and writes the files onto it in a pod (`sibilla-restore-files`, as root like Storage itself): each object fetched, decrypted and checked against its digest, with its mode, time and attributes, under the new project's tenant; it refuses a volume that already holds files. An archive without a manifest restores without files, and the operator makes the volume. Then it makes the data volume, and recovers onto it in a pod (`sibilla-restore`) with the stock Postgres image, whose `restore_command` asks a WAL server in the same pod for one segment at a time, and stops it cleanly once it promoted. Only then is the chart installed; the engine hands the volumes and the Secrets to the operator's resources as their controller (Storage's volume with the `core.supabase.io/owner-uid` annotation the operator also checks), and the operator keeps the keys it finds. The project row is written last, with a `project.restored` audit event. The engine account may make pods only in project namespaces, with the backup image and the project's Postgres image, off the host (the `sibilla-engine-restore-pods-only` policy).
 
+### Restore into the same ref
+
+Decision 0028. `sibilla-api admin restore --into <ref> --to <time|latest> --key <file|->` rebuilds the backend of a project of this install in its own ref, so its clients keep their URL and its keys, and the site, functions, domains, app, sign-in addresses and mail the row keeps line up with its data again. `--project` may be left out or be the same ref; `--org` and `--name` are refused, since the project keeps its own. `--generation` and `--prefix` work as for a restore into a new project.
+
+It refuses, before anything is made:
+
+| Case | Message |
+|---|---|
+| no row for the ref | `<ref> is not a project of this install: restore the platform database first, or restore it into a new project with --project` |
+| a status other than `awaiting_restore` or `no_backend` | `<ref> is <status>: a restore goes into the ref of a project awaiting one or without a backend; restore it into a new project with --project instead` |
+| `no_backend` and generation 0 | `<ref> never had a backend, so it has no backups` |
+| the namespace `<ref>` exists | `<ref> has a stack in the cluster (the namespace <ref>): a restore into its ref needs it gone` |
+| the archive has no base backup, a hole, or ends before the target | `refused, nothing was changed: <the plan's reason> (in <archive path>)` |
+
+The source is the backend the row names (`backend_generation`), or `--generation`. The restored backend is the next one, `max(backend_generation, source) + 1`, with an archive of its own (`<prefix>/projects/<ref>-<n>`, "Backups of a backend" below): it starts a new WAL timeline, and the archive it was restored from stays as it was. A project in `no_backend` is first moved to `awaiting_restore` (`AwaitRestore`, within `max_projects`, audited as `project.restore_started`), so an add cannot start in the same namespace meanwhile; a restore that fails puts it back (`project.restore_abandoned`). A project in `awaiting_restore` already counts against `max_projects`.
+
+Then the restore runs as one into a new project does, in the ref's namespace: the plan, the keys, the Storage files, the data. The chart is installed with the row's own auth settings and mail (`installAuth`), not the defaults, and with the next generation. Only then does the row move, in one transaction (`FinishRestoreInto` in `internal/store/restore.go`): to `creating`, `backend_generation` the new one, `backend_requested_at` now, the applied revisions the current ones, the sync token replaced by the one the namespace holds, and an audit event `project.restored` with `into`, `from` and `generation`. The reconciler then marks it `healthy` as it does an added backend, and the site's Ingress hands the API host back to the stack's once that serves it (`spec/sites.md`). A failure before that row moves removes the namespace. The functions' code is the platform's, so the functions-sync sidecar brings every active function back; their secrets come from the copy of the keys. A project restored from `no_backend` had its functions removed with its backend, so it comes back without them.
+
+A known limit: when the backend was added or removed after the platform dump the rebuild started from, the row names an older generation than the bucket holds. `--generation` restores the newer one; a restore of the older one makes its next generation, whose archive may then be the newer backend's. Look at `<prefix>/projects/` in the bucket first.
+
+### A stack missing at start
+
+As the API starts, before its reconciler, it moves every project whose row says a stack runs for it and whose namespace is not in the cluster to `awaiting_restore` (`markMissingStacks` in `cmd/sibilla-api/missingstacks.go`): `healthy` and `upgrading` ones, a `creating` one past its 15 minutes, and a `removing_backend` one whose final copy is not recorded. A younger `creating` is one the reconciler has not reached yet; a removal with its copy, or without one, finishes on its own. The move is `MarkAwaitingRestore`, audited as `project.stack_missing` with the status it left. This is what a platform dump restored on a new server holds, and it is what keeps the reconciler from installing an empty backend into an archive that has data, the platform's moves from upgrading a release that is not there (`ErrNotDeployed`), and `install.sh --upgrade` from waiting on them: its query lists none of these. A namespace the API cannot read is logged and left for the next start.
+
+A project in `awaiting_restore` answers `RESTORING`; every route that needs the stack answers 409 with `the backend of project <name> (<ref>) is waiting to be restored from its backups`, and its site and domains work. Only a delete or a restore into its ref moves it. The console and the `sibilla` CLI word it `waiting for restore`, in `warning`.
+
 ### What a project's owner can read
 
 The mail Secret is in the project's namespace, whose code a project's owner runs: their functions run there, in the Edge Runtime. So the question is not the namespace, it is the pods.
@@ -270,7 +297,7 @@ A project in `creating` for longer than 15 minutes is moved to `failed`, with th
 
 Every status change is audited as `store.SystemActor`, with the reason.
 
-A project in `no_backend` is never read by any of these: it has no release to install, upgrade or move. Its site's Ingress is the only thing the reconciler keeps for it (`spec/sites.md`), and a delete is the `deleting` step above, whose `engine.Delete` finds no release and no namespace.
+A project in `no_backend` or `awaiting_restore` is never read by any of these: it has no release to install, upgrade or move. Its site's Ingress is the only thing the reconciler keeps for it (`spec/sites.md`), and a delete is the `deleting` step above, whose `engine.Delete` finds no release and no namespace.
 
 ### Limits
 
@@ -420,7 +447,7 @@ Nothing the fence does is in the copy: none of it is written to the WAL or the d
 
 A backend's archive is `<prefix>/projects/<ref>` for generation 1, which is every backend a project created with one has, and `<prefix>/projects/<ref>-<generation>` for the later ones (`backup.ArchivePath`), so a new backend never writes WAL into the archive of an old one: both start at timeline 1, and their segment names collide. The engine renders `SIBILLA_BACKEND_GENERATION` into the backup sidecar of a backend from generation 2 on; a pod without it is generation 1, so the first backend's pods render as before. `engine.Create` and `engine.ApplySettings` take the generation from the row's `backend_generation`, so a settings move never moves a backend to another archive.
 
-`admin restore --project <ref>` restores the newest backend of a project of this install (`backend_generation`, which a removal keeps, so a project with no backend restores the one it last had) and takes `--generation <n>` for an older one. A source from another install is generation 1 unless `--generation` says otherwise. It prints the archive it reads. A restore still makes a new project, whose backend is its generation 1.
+`admin restore --project <ref>` restores the newest backend of a project of this install (`backend_generation`, which a removal keeps, so a project with no backend restores the one it last had) and takes `--generation <n>` for an older one. A source from another install is generation 1 unless `--generation` says otherwise. It prints the archive it reads. A restore with `--project` makes a new project, whose backend is its generation 1; one with `--into` makes the project's next backend ("Restore into the same ref" above).
 
 A project without a backend has nothing to back up: its site is in the platform database, which `install.sh` dumps daily with the rest. Nothing deletes a removed backend's archive: retention runs in the sidecar, which went with the stack. A backend's Storage files are under `storage/` of its archive path. The final copy waits for the database only: the files are as of the Storage sidecar's newest manifest when the stack went.
 

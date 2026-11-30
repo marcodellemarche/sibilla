@@ -78,7 +78,7 @@ The CLI takes two paths: HTTPS to `api.<host>` for the Management API, and a dir
 
 ## Project lifecycle
 
-The names in the diagram are the store's; a client sees the Management API's, mapped below. The reconciler is what moves a project from `creating` to `healthy`, from `removing_backend` to `no_backend` and from `deleting` to `deleted`; the routes only write the first status and the steps into `creating`, `removing_backend` and `deleting`.
+The names in the diagram are the store's; a client sees the Management API's, mapped below. The reconciler is what moves a project from `creating` to `healthy`, from `removing_backend` to `no_backend` and from `deleting` to `deleted`; the routes only write the first status and the steps into `creating`, `removing_backend` and `deleting`. The API, as it starts, moves a project whose stack is missing from the cluster to `awaiting_restore`, and `sibilla-api admin restore --into` takes it to `creating` again with its backend restored (decision 0028).
 
 ```mermaid
 stateDiagram-v2
@@ -97,6 +97,10 @@ stateDiagram-v2
   Failed --> RemovingBackend
   RemovingBackend --> NoBackend: the reconciler took the final copy and removed the namespace
   RemovingBackend --> Deleting
+  Healthy --> AwaitingRestore: the API starts and the namespace is missing
+  NoBackend --> AwaitingRestore: admin restore --into
+  AwaitingRestore --> Creating: admin restore --into installed the stack
+  AwaitingRestore --> Deleting
   Deleting --> Deleted: the reconciler removed the namespace
   Deleted --> [*]
 ```
@@ -111,3 +115,4 @@ stateDiagram-v2
 | `deleted` | not found |
 | `no_backend` | `INACTIVE` |
 | `removing_backend` | `PAUSING` |
+| `awaiting_restore` | `RESTORING` |
