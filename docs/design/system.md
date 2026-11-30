@@ -85,6 +85,7 @@ Each component lists the tokens it may use and the one rule that keeps it honest
 | `upgrading` | `info` | being changed, doing what it should |
 | `going down` | `info` | being deleted, doing what it should |
 | `removing backend` | `info` | its backend being taken down, the project and its site staying |
+| `pending` | `info` | an image deploy whose app is starting, not live yet |
 | `failed` | `danger` | something went wrong and someone has to look |
 | `removed` | `muted` | gone |
 
