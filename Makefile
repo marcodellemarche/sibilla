@@ -51,7 +51,7 @@ SHELL_SOURCES := { find . $(PRUNE) -o -name '*.sh' -print; echo ./scripts/sibill
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest install-test upgrade-test release console-web console-dev demo demo-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
+.PHONY: check check-selftest install-test upgrade-test release console-web console-dev demo demo-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-core e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -203,6 +203,13 @@ e2e:
 	@$(MAKE) --no-print-directory env-up
 	@$(E2E_DEPS)
 	@cd "$(E2E_DIR)" && node run.ts
+
+# The files that run on the suite's one project only, as the gate before a
+# merge: the ones that bring up projects of their own run with make e2e.
+e2e-core:
+	@$(MAKE) --no-print-directory env-up
+	@$(E2E_DEPS)
+	@cd "$(E2E_DIR)" && SIBILLA_E2E_CORE=1 node run.ts
 
 # The engine's integration test needs a cluster: it creates a real project, so
 # it is not part of make check and it brings the environment up itself.

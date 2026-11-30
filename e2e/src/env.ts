@@ -48,3 +48,9 @@ export function suiteContext(): SuiteContext {
 		cliProfile: read('SIBILLA_E2E_CLI_PROFILE'),
 	}
 }
+
+// siteOnlyProjectName is the project without a backend that no-backend.test.ts
+// makes and console-no-backend.test.ts carries on and deletes.
+export function siteOnlyProjectName(): string {
+	return `${suiteContext().projectName} site only`
+}

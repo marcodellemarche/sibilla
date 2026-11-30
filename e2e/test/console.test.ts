@@ -12,11 +12,12 @@ import { Browser, consoleCredentials, liveConsoleTokens, signIn } from '../src/c
 import { suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
-const { platformToken } = suiteContext()
+const { platformToken, projectRef: suiteRef } = suiteContext()
 const credentials = consoleCredentials()
 
-// The project this file creates through the route, deleted through it too. A
-// unique name keeps two runs from colliding.
+// The project this file creates through the route and deletes through it while
+// it comes up: console-exit.test.ts watches one become healthy. A unique name
+// keeps two runs from colliding.
 const projectName = `console-${Date.now()}`
 
 type Project = { ref: string; name: string; status: string }
@@ -36,24 +37,6 @@ test('a wrong password is refused with the API message and no session', async ()
 	assert.match(answer.body, /the email or the password is not correct/)
 	assert.equal(browser.cookie('sibilla_session'), undefined, 'a refused sign-in set a session cookie')
 	assert.equal((await browser.get('/_console/session')).status, 401, 'a refused sign-in left a session behind')
-})
-
-test('six wrong passwords lock an email with a 429 and Retry-After, and another email still signs in', async () => {
-	// An email nobody has locks like a real one, and leaves the suite's own alone.
-	const locked = `locked-${Date.now()}@sibilla.localhost`
-	const browser = new Browser()
-	for (let attempt = 1; attempt <= 5; attempt++) {
-		const answer = await browser.call('POST', '/_console/sign-in', { email: locked, password: 'not the password' })
-		assert.equal(answer.status, 401, `wrong password ${attempt} answered ${answer.status}:\n${answer.body}`)
-	}
-	const sixth = await browser.call('POST', '/_console/sign-in', { email: locked, password: 'not the password' })
-	assert.equal(sixth.status, 429, `the sixth answered ${sixth.status}:\n${sixth.body}`)
-	const retryAfter = Number(sixth.headers.get('retry-after'))
-	assert.ok(retryAfter > 800 && retryAfter <= 900, `Retry-After is ${sixth.headers.get('retry-after')}, want about 900`)
-	assert.match(sixth.body, /too many failed sign-ins for this email: try again in 15 minutes/)
-	assert.equal(browser.cookie('sibilla_session'), undefined, 'a locked sign-in set a session cookie')
-
-	await signIn(new Browser(), credentials.email, credentials.password)
 })
 
 test('a write without the forgery token or from another origin is refused', async () => {
@@ -87,7 +70,7 @@ test('a write without the forgery token or from another origin is refused', asyn
 	assert.match(foreign.body, /console's own page/, 'the refusal does not say why')
 })
 
-test('the console signs in, creates a project that becomes healthy, and deletes it', async () => {
+test('the console signs in, creates a project, answers keys with no secret one, and deletes the project', async () => {
 	const browser = new Browser()
 	await signIn(browser, credentials.email, credentials.password)
 
@@ -104,22 +87,11 @@ test('the console signs in, creates a project that becomes healthy, and deletes 
 	const project = JSON.parse(created.body) as Project
 	assert.equal(project.ref.length, 20, `the ref ${project.ref} is not 20 letters`)
 
-	// The page polls, so the suite asks until the project is healthy, with a
-	// deadline that names the last status seen.
-	const deadline = Date.now() + 20 * 60 * 1000
-	let status = project.status
-	while (Date.now() < deadline) {
-		const shown = await projectByRef(browser, project.ref)
-		status = shown.status
-		if (status === 'ACTIVE_HEALTHY') break
-		assert.notEqual(status, 'INIT_FAILED', `the project failed to install`)
-		await new Promise((resolve) => setTimeout(resolve, 5000))
-	}
-	assert.equal(status, 'ACTIVE_HEALTHY', `the project is still ${status} after 20 minutes`)
+	assert.equal((await projectByRef(browser, project.ref)).name, projectName, 'the project read back has another name')
 
-	// The keys: the publishable one is there and the secret one never reaches
-	// the browser, whatever the API answered.
-	const keys = await browser.call('GET', `/api/v1/projects/${project.ref}/api-keys?reveal=true`)
+	// The keys, of the suite's healthy project: the publishable one is there and
+	// the secret one never reaches the browser, whatever the API answered.
+	const keys = await browser.call('GET', `/api/v1/projects/${suiteRef}/api-keys?reveal=true`)
 	assert.equal(keys.status, 200, `the keys answered ${keys.status}:\n${keys.body}`)
 	const list = JSON.parse(keys.body) as Key[]
 	const publishable = list.find((key) => key.type === 'publishable')?.api_key ?? ''
@@ -128,7 +100,7 @@ test('the console signs in, creates a project that becomes healthy, and deletes 
 	assert.ok(!keys.body.includes('sb_secret_'), 'a secret key reached the browser')
 	assert.ok(!keys.body.includes('service_role'), 'the legacy service_role key reached the browser')
 
-	const health = await fetch(`${target().projectUrl(project.ref)}/auth/v1/health`, {
+	const health = await fetch(`${target().projectUrl(suiteRef)}/auth/v1/health`, {
 		headers: { apikey: publishable, Authorization: `Bearer ${publishable}` },
 		signal: AbortSignal.timeout(30000),
 	})

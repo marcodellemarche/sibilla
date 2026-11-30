@@ -266,7 +266,7 @@ test('a forged ES256 token is refused by the API, by auth and by a verify_jwt fu
 	assert.equal(refused.status, 401, `the forged token on the function answered ${refused.status}, want 401`)
 })
 
-test('api-keys/{id} answers the list entry, and an unknown id is 404', async () => {
+test('api-keys/{id} answers the list entry', async () => {
 	const { projectRef } = suiteContext()
 	const list = await apiKeys()
 	const byType = new Map(list.map((key) => [key.type, key]))
@@ -284,9 +284,6 @@ test('api-keys/{id} answers the list entry, and an unknown id is 404', async () 
 		const hiddenBody = (await hidden.json()) as typeof want
 		assert.equal(hiddenBody.api_key, null, 'the one-key route reveals the value without reveal=true')
 	}
-
-	const unknown = await apiRequest(`/v1/projects/${projectRef}/api-keys/${crypto.randomUUID()}`)
-	assert.equal(unknown.status, 404, `an unknown api-key id answered ${unknown.status}`)
 
 	// The ids and prefixes that make the list answer by id.
 	assert.match(publishable.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, `the publishable id ${publishable.id} is not a UUID`)

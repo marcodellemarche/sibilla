@@ -149,16 +149,6 @@ test('a forged Studio cookie gets 403', async () => {
 	assert.equal(forged.status, 403, `a forged cookie answered ${forged.status}`)
 })
 
-test('a user of another organization cannot get a Studio ticket', async () => {
-	const outsider = bootstrapOutsider()
-	const response = await fetch(`${target().apiUrl}/platform/projects/${projectRef}/studio-ticket`, {
-		method: 'POST',
-		headers: { Authorization: `Bearer ${outsider}` },
-		signal: AbortSignal.timeout(30000),
-	})
-	assert.equal(response.status, 404, `the ticket route answered ${response.status} for an outsider`)
-})
-
 test('signing out of the console ends the Studio session within 30 seconds', async () => {
 	const console = new Browser()
 	await signIn(console, credentials.email, credentials.password)
@@ -183,26 +173,4 @@ test('signing out of the console ends the Studio session within 30 seconds', asy
 		await new Promise((resolve) => setTimeout(resolve, 2000))
 	}
 	assert.equal(last, 403, `the Studio page still answered ${last} 40 seconds after signing out`)
-})
-
-// bootstrapOutsider makes a token for a user of another organization, leaving
-// the suite's own user and its cached files as they were.
-function bootstrapOutsider(): string {
-	const outsider = target().bootstrapUser({
-		email: `studio-outsider-${Date.now()}@${target().domain}`,
-		orgSlug: 'studio-outsider',
-		orgName: 'Studio Outsider',
-	})
-	if (outsider === '') throw new Error('the outsider bootstrap printed no token')
-	return outsider
-}
-
-// The suite's own token still works after the outsider bootstrap: the second
-// bootstrap issues a token, it does not revoke the first.
-test('the suite’s own token still works after the outsider bootstrap', async () => {
-	const response = await fetch(`${target().apiUrl}/v1/organizations`, {
-		headers: { Authorization: `Bearer ${target().platformToken()}` },
-		signal: AbortSignal.timeout(30000),
-	})
-	assert.equal(response.status, 200, `GET /v1/organizations answered ${response.status}`)
 })

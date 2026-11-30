@@ -3,11 +3,10 @@
 
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, cpSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import test, { after } from 'node:test'
-import { cli, dbEnv, login, officialCli, privateDirectory, readLinkFile, sibilla, signedInFor } from '../src/cli.ts'
+import test from 'node:test'
+import { cli, login, officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { e2eRoot, suiteContext } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
 import { deleteProject } from '../src/project.ts'
@@ -210,113 +209,32 @@ test('sibilla whoami and the official whoami both succeed', () => {
 	assert.equal(official.status, 0, `the official whoami exited ${official.status}:\n${official.output}`)
 })
 
-// siteOnlyRef is the project the whole-life test makes, deleted at the end
-// whatever happens.
-let siteOnlyRef = ''
-let siteOnlyDeleted = false
-
-after(async () => {
-	if (siteOnlyRef !== '' && !siteOnlyDeleted) await deleteProject(siteOnlyRef).catch(() => undefined)
-})
-
 type BackendJson = { project: { name: string; ref: string }; backend: boolean; status: string }
 
-// backendOf is what sibilla backend --json says of the project.
-function backendOf(ref: string, signedIn: { dir: string; token: string }): BackendJson {
-	const shown = sibilla(['backend', '--project', ref, '--json'], { signedIn })
-	assert.equal(shown.status, 0, `backend --json exited ${shown.status}:\n${shown.output}`)
-	return JSON.parse(shown.stdout) as BackendJson
-}
-
-async function waitForStatus(ref: string, signedIn: { dir: string; token: string }, wanted: string, minutes: number): Promise<void> {
-	const deadline = Date.now() + minutes * 60 * 1000
-	while (true) {
-		const { status } = backendOf(ref, signedIn)
-		if (status === wanted) return
-		assert.notEqual(status, 'failed', `the project failed on its way to ${wanted}`)
-		assert.ok(Date.now() < deadline, `the project is ${status}, not ${wanted}, after ${minutes} minutes`)
-		await new Promise((resolve) => setTimeout(resolve, 3000))
-	}
-}
-
-// siteServes fetches the site until it answers the marker, so a miss is a
-// failure only once the time is up.
-async function siteServes(ref: string, marker: string, seconds: number): Promise<void> {
-	const deadline = Date.now() + seconds * 1000
-	let last = ''
-	while (Date.now() < deadline) {
-		try {
-			const response = await fetch(`${target().siteOrigin(ref)}/`, { headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(15000) })
-			const body = await response.text()
-			if (response.status === 200 && body.includes(marker)) return
-			last = `answered ${response.status}`
-		} catch (error) {
-			last = String(error)
-		}
-		await new Promise((resolve) => setTimeout(resolve, 2000))
-	}
-	assert.fail(`the site of ${ref} does not serve the deploy after ${seconds} s: ${last}`)
-}
-
-test('a project that is only a site gets a backend and loses it through sibilla alone', async () => {
+// The whole life of a site-only project through sibilla (link, backend add and
+// remove) is in no-backend.test.ts, on the project that file carries.
+test('sibilla create --no-backend makes a site-only project, and projects and backend say so', async () => {
 	const signedIn = signedInFor(platformToken)
 	const organizations = (await (await apiRequest('/v1/organizations')).json()) as { id: string }[]
 	const org = organizations[0]?.id
 	assert.ok(org !== undefined, 'the token has no organization')
 	const name = `cli site only ${randomBytes(3).toString('hex')}`
-	const marker = `cli-site-only-${randomBytes(4).toString('hex')}`
 
 	const created = sibilla(['create', name, '--no-backend', '--org', org, '--json'], { signedIn })
 	assert.equal(created.status, 0, `create exited ${created.status}:\n${created.output}`)
 	const project = JSON.parse(created.stdout) as { name: string; ref: string; status: string; site: string }
-	siteOnlyRef = project.ref
-	assert.equal(project.name, name)
-	assert.equal(project.status, 'site only')
-	assert.equal(project.site, target().siteOrigin(project.ref))
-	console.log(`   > site-only project of the CLI, ref ${project.ref}`)
+	try {
+		assert.equal(project.name, name)
+		assert.equal(project.status, 'site only')
+		assert.equal(project.site, target().siteOrigin(project.ref))
 
-	const workdir = privateDirectory('sibilla-e2e-site-only-')
-	const linked = sibilla(['link', name], { signedIn, workdir })
-	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
-	assert.match(linked.stdout, /is linked; it has no backend, so only sibilla deploy, rollback and domains work here/)
-	assert.equal(readLinkFile(workdir, 'project-ref'), project.ref)
-
-	mkdirSync(join(workdir, 'dist'))
-	writeFileSync(join(workdir, 'dist', 'index.html'), `<!doctype html><html><body><h1>${marker}</h1></body></html>`)
-	const deployed = sibilla(['deploy', 'dist'], { signedIn, workdir })
-	assert.equal(deployed.status, 0, `deploy exited ${deployed.status}:\n${deployed.output}`)
-	await siteServes(project.ref, marker, 120)
-
-	const listed = sibilla(['projects', '--json'], { signedIn })
-	assert.equal(listed.status, 0, `projects exited ${listed.status}:\n${listed.output}`)
-	assert.equal((JSON.parse(listed.stdout) as ProjectsJson).find((row) => row.ref === project.ref)?.status, 'site only')
-	assert.equal(backendOf(project.ref, signedIn).backend, false)
-
-	const added = sibilla(['backend', 'add', '--json'], { signedIn, workdir })
-	assert.equal(added.status, 0, `backend add exited ${added.status}:\n${added.output}`)
-	assert.equal((JSON.parse(added.stdout) as BackendJson).status, 'coming up')
-	await waitForStatus(project.ref, signedIn, 'healthy', 20)
-	await siteServes(project.ref, marker, 30)
-
-	// With a backend, link is the official CLI's again.
-	const backendWorkdir = privateDirectory('sibilla-e2e-site-only-backend-')
-	cpSync(join(e2eRoot, 'supabase'), join(backendWorkdir, 'supabase'), { recursive: true, filter: (source) => basename(source) !== '.temp' })
-	const relinked = sibilla(['link', name, '--workdir', backendWorkdir], { signedIn, workdir: backendWorkdir, env: dbEnv() })
-	assert.equal(relinked.status, 0, `link with a backend exited ${relinked.status}:\n${relinked.output}`)
-	assert.doesNotMatch(relinked.output, /it has no backend/)
-
-	const backups = await apiRequest(`/platform/projects/${project.ref}/backups`)
-	assert.equal(backups.status, 200, `GET backups answered ${backups.status}`)
-	const { enabled } = (await backups.json()) as { enabled: boolean }
-	const remove = ['backend', 'remove', '--confirm', name, '--json', ...(enabled ? [] : ['--without-copy'])]
-	const removed = sibilla(remove, { signedIn, workdir })
-	assert.equal(removed.status, 0, `backend remove exited ${removed.status}:\n${removed.output}`)
-	const removal = JSON.parse(removed.stdout) as BackendJson & { final_copy: boolean }
-	assert.equal(removal.status, 'removing backend')
-	assert.equal(removal.final_copy, enabled)
-	await waitForStatus(project.ref, signedIn, 'site only', 15)
-	await siteServes(project.ref, marker, 30)
-
-	await deleteProject(project.ref)
-	siteOnlyDeleted = true
+		const listed = sibilla(['projects', '--json'], { signedIn })
+		assert.equal(listed.status, 0, `projects exited ${listed.status}:\n${listed.output}`)
+		assert.equal((JSON.parse(listed.stdout) as ProjectsJson).find((row) => row.ref === project.ref)?.status, 'site only')
+		const shown = sibilla(['backend', '--project', project.ref, '--json'], { signedIn })
+		assert.equal(shown.status, 0, `backend --json exited ${shown.status}:\n${shown.output}`)
+		assert.equal((JSON.parse(shown.stdout) as BackendJson).backend, false)
+	} finally {
+		await deleteProject(project.ref)
+	}
 })

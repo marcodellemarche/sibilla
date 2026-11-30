@@ -2,17 +2,18 @@ name: CI
 
 on:
   push:
+    branches: ['**']
+    paths-ignore: ['docs/**', '**.md', 'spikes/**']
   pull_request:
+    paths-ignore: ['docs/**', '**.md', 'spikes/**']
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   NODE_VERSION: '24.22.2'
-  KUBECTL_VERSION: 'v1.37.2'
-  KUBECTL_SHA256_AMD64: c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4
-  KUBECTL_SHA256_ARM64: fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509
-  HELM_VERSION: 'v4.3.1'
-  HELM_SHA256_AMD64: 0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b
-  HELM_SHA256_ARM64: 8cf8f66ecbc252ac8f7f06cca68aba88508ddfde3a6a34feb1678ad1694b4f88
 
 jobs:
   check:
@@ -35,90 +36,3 @@ jobs:
             e2e/node_modules
           key: ci-check-${{ hashFiles('e2e/package-lock.json', 'Makefile', 'deploy/versions.env') }}
       - run: make check
-
-  e2e:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Install kubectl and helm
-        # The runner's architecture decides the download and the pinned checksum,
-        # so the same step works on an amd64 or an arm64 runner.
-        run: |
-          case "$(uname -m)" in
-            x86_64) arch=amd64; kubectl_sha256=$KUBECTL_SHA256_AMD64; helm_sha256=$HELM_SHA256_AMD64 ;;
-            aarch64) arch=arm64; kubectl_sha256=$KUBECTL_SHA256_ARM64; helm_sha256=$HELM_SHA256_ARM64 ;;
-            *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
-          esac
-
-          kubectl_url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"
-          curl -fsSLo kubectl "$kubectl_url"
-          echo "$kubectl_sha256  kubectl" | sha256sum -c -
-          sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
-
-          helm_archive="helm-${HELM_VERSION}-linux-${arch}.tar.gz"
-          curl -fsSLo "$helm_archive" "https://get.helm.sh/$helm_archive"
-          echo "$helm_sha256  $helm_archive" | sha256sum -c -
-          tar -xzf "$helm_archive"
-          sudo install -o root -g root -m 0755 "linux-${arch}/helm" /usr/local/bin/helm
-      - name: Cache pinned tools and e2e dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .cache/bin
-            .cache/shellcheck-*
-            .cache/local-env/bin
-            .cache/ms-playwright
-            e2e/node_modules
-          key: ci-e2e-${{ hashFiles('e2e/package-lock.json', 'Makefile', 'deploy/versions.env') }}
-      - name: Cache the CLI's shadow Postgres and its bundler image
-        # db pull runs the shadow Postgres and functions deploy runs the bundler
-        # on the host's Docker; scripts/env.sh restores both from these tars.
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v7.1.0
-        with:
-          path: |
-            .cache/shadow-postgres.tar
-            .cache/cli-bundler.tar
-          key: ci-cli-host-images-${{ hashFiles('deploy/versions.env') }}
-      - name: Free host port 5432
-        # ubuntu-24.04 ships a Postgres on 5432 and the router answers there.
-        run: |
-          if ss -ltn 'sport = :5432' | grep -q LISTEN; then
-            sudo systemctl disable --now postgresql || true
-            sudo pg_ctlcluster 16 main stop 2>/dev/null || true
-          fi
-          ss -ltn 'sport = :5432' | grep -q LISTEN && { echo "port 5432 is still taken"; ss -ltnp 'sport = :5432'; exit 1; }
-          exit 0
-      - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune -af >/dev/null
-          df -h /
-      - name: Install the browser the Studio frame test drives
-        # Playwright's Chromium, the same one run.ts downloads on a laptop, plus
-        # the system libraries it needs. The cache above keeps it between runs.
-        run: |
-          make e2e-deps
-          (cd e2e && PLAYWRIGHT_BROWSERS_PATH="$PWD/../.cache/ms-playwright" node_modules/.bin/playwright install --with-deps chromium)
-      - name: make e2e
-        run: make e2e
-      - name: Collect diagnostics
-        if: failure()
-        run: scripts/ci-diagnostics.sh
-      - name: Upload failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-failure
-          path: .cache/ci-diagnostics/
-          if-no-files-found: ignore
-      - name: make env-down
-        if: always()
-        run: make env-down

@@ -1,16 +1,16 @@
-// A project without a backend through the console alone (decision 0026): made
-// with the Backend switch off, deployed to, given a backend and losing it
-// again, with the site serving throughout, at 390 px and in both color schemes.
+// The project without a backend that no-backend.test.ts leaves, in the console
+// at 390 px: a third backend added and removed with the site serving, then the delete.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { after, before } from 'node:test'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { ensureChromium } from '../src/browser.ts'
-import { privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { consoleCredentials } from '../src/console.ts'
-import { repoRoot } from '../src/env.ts'
+import { repoRoot, siteOnlyProjectName } from '../src/env.ts'
+import { apiRequest } from '../src/keys.ts'
 import { deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
 
@@ -23,13 +23,15 @@ const platform = target()
 const credentials = consoleCredentials()
 const consoleOrigin = new URL(platform.consolePublicUrl).origin
 const shots = join(repoRoot, '.cache', 'console-app')
-const name = `site-only-${Date.now()}`
-const marker = `marker-${Date.now()}`
+const name = siteOnlyProjectName()
+// What the site serves when this file starts, which it must keep serving.
+let marker = ''
 
 let browser: Browser
 let context: BrowserContext
 let page: Page
 let ref = ''
+let deleted = false
 const errors: string[] = []
 
 before(async () => {
@@ -57,7 +59,7 @@ before(async () => {
 
 after(async () => {
 	await browser?.close()
-	if (ref !== '') await deleteProject(ref).catch(() => undefined)
+	if (ref !== '' && !deleted) await deleteProject(ref).catch(() => undefined)
 })
 
 async function signIn(): Promise<void> {
@@ -109,32 +111,25 @@ async function shoot(what: string): Promise<void> {
 	await page.emulateMedia({ colorScheme: 'dark' })
 }
 
-test('a project made with the Backend switch off is site only, with App and Project in its menu', async () => {
+test('the project without a backend has App and Project in its menu, its deploy on the overview, and a settings page of its own', async () => {
+	const listed = await apiRequest('/v1/projects')
+	const found = ((await listed.json()) as { name: string; ref: string; status: string }[]).find((one) => one.name === name)
+	assert.ok(found !== undefined, `there is no project ${name}: no-backend.test.ts makes it`)
+	assert.equal(found.status, 'INACTIVE', `${name} is ${found.status}, not a project without a backend`)
+	ref = found.ref
+	marker = await servedMarker()
+	assert.doesNotMatch(marker, /^nothing/, 'the site serves no deploy')
+
 	await signIn()
-	await page.click('button:has-text("New project")')
-	await page.fill('#project-name', name)
-	const backend = page.getByRole('switch', { name: 'Backend' })
-	assert.equal(await backend.isChecked(), true, 'the Backend switch is off by default')
-	await backend.click()
-	await page.click('dialog[open] button[type="submit"]')
-	await page.waitForURL(/\/projects\/[a-z0-9]{20}$/, { timeout: 60_000 })
-	ref = /\/projects\/([a-z0-9]{20})$/.exec(page.url())?.[1] ?? ''
+	await page.goto(`${platform.consolePublicUrl}/projects/${ref}`)
 	await untilStatus('site only', 1)
 	assert.deepEqual(await menuGroups(), ['App', 'Project'])
 	assert.equal(await page.locator('text=Connect your app').count(), 0, 'a project with no backend says how to connect to one')
 	await page.locator('button:has-text("Add backend")').waitFor()
+	await page.locator('a:has-text("Visit site")').waitFor({ timeout: 60_000 })
 	await noSidewaysScroll('the overview of a site only project')
 	await shoot('overview')
-})
 
-test('a deploy to it is served, and the overview shows it', async () => {
-	const folder = privateDirectory('sibilla-e2e-console-no-backend-')
-	writeFileSync(join(folder, 'index.html'), `<!doctype html><html><body><h1>${marker}</h1></body></html>`)
-	const deployed = sibilla(['deploy', folder, '--project', ref], { signedIn: signedInFor(platform.platformToken()) })
-	assert.equal(deployed.status, 0, `sibilla deploy exited ${deployed.status}:\n${deployed.output}`)
-	assert.equal(await servedMarker(), marker)
-	await page.reload()
-	await page.locator('a:has-text("Visit site")').waitFor({ timeout: 60_000 })
 	await page.click('button.menu-toggle')
 	await page.click('a.menu-entry:has-text("Settings")')
 	await page.waitForSelector('h1:has-text("Settings")')
@@ -188,6 +183,30 @@ test('Remove backend asks for the name, says where the copy goes, and leaves the
 	assert.deepEqual(await menuGroups(), ['App', 'Project'])
 	assert.equal(await servedMarker(), marker, 'the site changed with the removal')
 	await page.locator('button:has-text("Add backend")').waitFor()
+})
+
+function kubectl(args: string[]): { status: number | null; output: string } {
+	const result = spawnSync('kubectl', args, { encoding: 'utf8', env: { ...process.env, KUBECONFIG: platform.kubeconfigPath() } })
+	return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+}
+
+test('the delete removes the project, its site, its Ingress and its domains', async () => {
+	const listed = await apiRequest(`/platform/projects/${ref}/site/domains`)
+	assert.equal(listed.status, 200, `GET domains answered ${listed.status}`)
+	const hosts = ((await listed.json()) as { domains: { host: string }[] }).domains.map((domain) => domain.host)
+	await deleteProject(ref)
+	deleted = true
+	const gone = await fetch(`${platform.siteOrigin(ref)}/`, { signal: AbortSignal.timeout(15000) }).catch(() => null)
+	assert.ok(gone === null || gone.status === 404, `the site answered ${gone?.status} after the delete`)
+	if (platform.name === 'local') {
+		const deadline = Date.now() + 60_000
+		while (kubectl(['get', 'ingress', '-n', 'sibilla-system', `sibilla-site-${ref}`]).status === 0) {
+			assert.ok(Date.now() < deadline, 'the site Ingress is still there after 60 s')
+			await new Promise((resolve) => setTimeout(resolve, 2000))
+		}
+		const domains = kubectl(['get', 'ingress', '-n', 'sibilla-system', '-l', 'sibilla.dev/custom-domain=true', '-o', 'jsonpath={.items[*].spec.rules[0].host}'])
+		for (const host of hosts) assert.ok(!domains.output.includes(host), `the Ingress of ${host} is still there: ${domains.output}`)
+	}
 })
 
 test('nothing logged an error', () => {

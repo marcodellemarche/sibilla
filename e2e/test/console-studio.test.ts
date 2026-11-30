@@ -1,6 +1,6 @@
 // The backend sections in a real browser: a frame of Studio on each of the six
-// pages, a table opened in it, the tabs, back and forward, a project that comes up,
-// the whole Studio in a tab, sign-out, and a phone.
+// pages, a table opened in it, the tabs, back and forward, the whole Studio in a
+// tab, sign-out, and a phone. A project that comes up is in console-exit.test.ts.
 
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
@@ -11,7 +11,6 @@ import { frameOf, noSidewaysScroll, shown, tableEntry, waitForText } from '../sr
 import { signInWithMagicLink } from '../src/clients.ts'
 import { Browser as HTTPClient, consoleCredentials, signIn as signInThroughHTTP } from '../src/console.ts'
 import { repoRoot, suiteContext } from '../src/env.ts'
-import { deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
 
 declare const document: any
@@ -212,27 +211,6 @@ async function waitForPath(path: string, timeout = 30_000): Promise<void> {
 	throw new Error(`the console is at ${page.url()}, not at ${path}`)
 }
 
-// aComingProject makes a project of this file's own and answers its ref at
-// once, without waiting for it: the page is what waits, and it is the thing
-// this file checks.
-async function aComingProject(name: string): Promise<string> {
-	const token = platform.platformToken()
-	const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-	const organizations = await fetch(`${platform.apiUrl}/v1/organizations`, { headers, signal: AbortSignal.timeout(30000) })
-	const org = ((await organizations.json()) as { id: string }[])[0]?.id
-	if (org === undefined) throw new Error('the suite\'s token has no organization')
-	const created = await fetch(`${platform.apiUrl}/v1/projects`, {
-		method: 'POST',
-		headers,
-		body: JSON.stringify({ name, organization_slug: org }),
-		signal: AbortSignal.timeout(30000),
-	})
-	if (created.status !== 201) throw new Error(`creating ${name} answered ${created.status}: ${await created.text()}`)
-	const ref = ((await created.json()) as { ref?: string }).ref
-	if (ref === undefined) throw new Error(`the create answer of ${name} names no ref`)
-	return ref
-}
-
 // writeRow puts the row in the table the way a person's app would have, through
 // the platform's own SQL route.
 async function writeRow(): Promise<void> {
@@ -371,47 +349,6 @@ test('the menu marks the section that is open, and every backend entry is a link
 	assert.equal(await page.locator('a.menu-entry[target]').count(), 0, 'an entry of the menu leaves the application')
 })
 
-test('a project that comes up opens its Database page by itself', async () => {
-	// A project of this file's own, so the page is opened while it is coming up.
-	const ref = await aComingProject(`sections-${Date.now()}`)
-	try {
-		await signIn()
-		await visit(page, `${platform.consolePublicUrl}/projects/${ref}/database`)
-		// While it is not healthy the page says so, keeps polling, and has no frame.
-		await page.waitForSelector('.notice-info:has-text("healthy")', { timeout: 60_000 })
-		assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame was put over a project that is not healthy')
-		assert.deepEqual(
-			await page.$$eval('a.menu-entry', (all) => all.map((each) => each.textContent?.trim())),
-			['Overview', 'Site', 'Mail', 'Functions', 'Settings'],
-			'the menu of a project that is coming up does not open the console’s own pages, and those alone',
-		)
-		assert.match((await page.textContent('.notice-info')) ?? '', /coming up|healthy/, 'the notice does not say why')
-		// The console's own pages of the backend open, and say what they wait for.
-		for (const entry of ['Mail', 'Functions']) {
-			await page.click(`a.menu-entry:has-text("${entry}")`)
-			await page.waitForSelector(`.project-header-page:text-is("${entry}")`, { timeout: 30_000 })
-			await page.waitForSelector('.project-body :text("once the project is healthy")', { timeout: 30_000 })
-			assert.equal(await page.locator('.project-body .notice-danger').count(), 0, `the ${entry} page of a project that comes up is an error`)
-		}
-		// Back to the Database page through the router, which keeps the document.
-		await page.evaluate(() => window.history.go(-2))
-		await page.waitForURL(new RegExp(`/projects/${ref}/database$`), { timeout: 30_000 })
-		await page.waitForSelector('.project-header-page:text-is("Database")', { timeout: 30_000 })
-
-		// The page polls on its own: no reload, and the frame arrives by itself.
-		const navigations = await page.evaluate(() => window.performance.getEntriesByType('navigation').length)
-		await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
-		assert.equal(
-			await page.evaluate(() => window.performance.getEntriesByType('navigation').length),
-			navigations,
-			'the page reloaded instead of polling',
-		)
-		assert.equal(await page.locator('.notice-info:has-text("healthy")').count(), 0, 'the notice is still there once the project is healthy')
-	} finally {
-		await deleteProject(ref)
-	}
-})
-
 test('Open in Studio is the whole Studio, in a tab of its own', async () => {
 	await signIn()
 	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
@@ -481,20 +418,35 @@ test('a refused ticket is the API’s message and a way to try again', async () 
 })
 
 test('a frame that never answers says so, with the two ways out', async () => {
-	await signIn()
-	// A frame of the project's own Studio host that never answers: the request is
-	// held and nothing is sent, so no `load` arrives. The page waits thirty
-	// seconds and then says so.
-	await context.route(`**/_sibilla/enter**`, () => {
-		// Never continued: the frame is loading for as long as the test runs.
+	// A context of its own, so the fake clock that skips the page's thirty seconds
+	// stays in this test. The frame's entry is held and nothing is sent, so no
+	// `load` arrives.
+	const held = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })
+	await held.route('**/*', (route) => {
+		const url = route.request().url()
+		requests.push(url)
+		if (url.includes('/_sibilla/enter')) return
+		if (url.startsWith(consoleOrigin) || studioHost.test(url) || url.startsWith('data:') || url.startsWith('blob:')) {
+			void route.continue()
+			return
+		}
+		void route.abort()
 	})
+	const shared = page
+	page = await held.newPage()
+	watch(page)
+	await page.clock.install()
 	try {
+		await signIn()
 		await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
-		await page.waitForSelector('.notice-warning:has-text("did not answer")', { timeout: 90_000 })
+		await page.locator('iframe.studio-iframe').waitFor({ state: 'attached', timeout: 60_000 })
+		await page.clock.fastForward('00:31')
+		await page.waitForSelector('.notice-warning:has-text("did not answer")', { timeout: 30_000 })
 		assert.equal(await page.locator('.notice-warning button:has-text("Reload")').count(), 1, 'the notice offers no Reload')
 		assert.equal(await page.locator('.notice-warning a:has-text("open it in Studio")').count(), 1, 'the notice offers no way to Studio')
 	} finally {
-		await context.unroute(`**/_sibilla/enter**`)
+		await held.close()
+		page = shared
 	}
 })
 
