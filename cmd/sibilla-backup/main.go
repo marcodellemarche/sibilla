@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -274,6 +275,7 @@ func runRestoreServe(ctx context.Context, args []string) error {
 func runPlatformDump(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("platform-dump", flag.ContinueOnError)
 	file := flags.String("file", "/work/platform.dump", "the pg_dump -Fc file")
+	record := flags.String("install-record", "", "install.sh's record of the install, uploaded next to the dump when it is there")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -281,11 +283,25 @@ func runPlatformDump(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	name, err := backup.UploadPlatformDump(ctx, backup.NewWALG(settings, backup.PlatformPath(settings.Prefix)), settings.KeyPath, *file, time.Now())
+	walg := backup.NewWALG(settings, backup.PlatformPath(settings.Prefix))
+	name, err := backup.UploadPlatformDump(ctx, walg, settings.KeyPath, *file, time.Now())
 	if err != nil {
 		return err
 	}
 	log.Printf("platform database dumped to %s/%s", backup.PlatformPath(settings.Prefix), name)
+	if *record == "" {
+		return nil
+	}
+	// An install from before the record was published has none to mount.
+	if _, err := os.Stat(*record); errors.Is(err, os.ErrNotExist) {
+		log.Printf("no install record at %s: only the dump was uploaded", *record)
+		return nil
+	}
+	name, err = backup.UploadInstallRecord(ctx, walg, *record)
+	if err != nil {
+		return err
+	}
+	log.Printf("install record written to %s/%s", backup.PlatformPath(settings.Prefix), name)
 	return nil
 }
 

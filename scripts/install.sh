@@ -1551,6 +1551,7 @@ run_upgrade() {
 		go_back "a Deployment did not become available within $((platform_timeout / 60)) minutes"
 	fi
 	record_upgraded
+	publish_install_record
 	install_upgrade_command
 	mark_upgrade_finished
 	wait_projects_moved
@@ -1709,6 +1710,15 @@ record_install() {
 	chmod 600 "$state_file"
 }
 
+# publish_install_record copies the install record into the cluster, where the
+# platform's dump puts it next to the dumps in the bucket: it holds no secret,
+# and a rebuild reads the settings from there.
+publish_install_record() {
+	k3s kubectl create configmap -n "$namespace" sibilla-install --from-file=install.env="$state_file" \
+		--dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null ||
+		printf 'install: warning: cannot copy %s into the cluster, so the bucket will not have it\n' "$state_file" >&2
+}
+
 # backup_record is what the install record keeps of the backups: where they
 # go, never the credentials.
 backup_record() {
@@ -1819,6 +1829,7 @@ main() {
 	wait_platform_certificate
 	bootstrap_admin
 	record_install
+	publish_install_record
 	install_upgrade_command
 	print_summary
 }

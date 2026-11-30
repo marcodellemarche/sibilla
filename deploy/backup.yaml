@@ -1,6 +1,6 @@
 # The platform database's dump, applied only when backups are on (decision
 # 0024): pg_dump writes it, the backup image encrypts it with the public key and
-# keeps the last seven in the bucket.
+# keeps the last seven in the bucket, with install.sh's record next to them.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -24,6 +24,10 @@ spec:
             - name: backup-settings
               secret:
                 secretName: sibilla-backup
+            - name: install-record
+              configMap:
+                name: sibilla-install
+                optional: true
           initContainers:
             - name: dump
               image: __PLATFORM_POSTGRES_IMAGE__
@@ -41,11 +45,14 @@ spec:
             - name: upload
               image: __BACKUP_IMAGE__
               imagePullPolicy: __IMAGE_PULL_POLICY__
-              args: ["platform-dump", "--file", "/work/platform.dump"]
+              args: ["platform-dump", "--file", "/work/platform.dump", "--install-record", "/etc/sibilla-install/install.env"]
               volumeMounts:
                 - name: work
                   mountPath: /work
                   readOnly: true
                 - name: backup-settings
                   mountPath: /etc/sibilla-backup
+                  readOnly: true
+                - name: install-record
+                  mountPath: /etc/sibilla-install
                   readOnly: true

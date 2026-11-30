@@ -50,6 +50,23 @@ func UploadPlatformDump(ctx context.Context, walg WALG, publicKey, file string, 
 	return name, nil
 }
 
+// InstallRecord is install.sh's record of the install, next to the dumps and in
+// clear: it holds no secret, and a rebuild reads it before it has a server.
+const InstallRecord = DumpFolder + "install.env"
+
+// UploadInstallRecord writes the install's record next to the dumps, replacing
+// the one there. It prints the object's name.
+func UploadInstallRecord(ctx context.Context, walg WALG, file string) (string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	if _, err := walg.Run(ctx, 5*time.Minute, bytes.NewReader(data), nil, "st", "put", "--no-compress", "--no-encrypt", "--read-stdin", InstallRecord); err != nil {
+		return "", err
+	}
+	return InstallRecord, nil
+}
+
 // dumpsToDelete is every dump but the newest DumpsKept; the names sort by time.
 func dumpsToDelete(objects []Object) []string {
 	var names []string
