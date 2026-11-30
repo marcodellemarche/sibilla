@@ -53,9 +53,22 @@ const allTestFiles = [
 	'test/console-exit.test.ts',
 ]
 
-const testFiles = only === '' ? allTestFiles : allTestFiles.filter((file) =>
-	only.split(',').some((name) => file === `test/${name.trim()}.test.ts`),
-)
+// The files that bring up projects of their own or change the platform for
+// everyone. SIBILLA_E2E_CORE=1 (make e2e-core) leaves them out: the rest run on
+// the suite's one project.
+const ownProjects = [
+	'test/console.test.ts',
+	'test/domains.test.ts',
+	'test/no-backend.test.ts',
+	'test/console-no-backend.test.ts',
+	'test/backups.test.ts',
+	'test/console-exit.test.ts',
+]
+const core = process.env.SIBILLA_E2E_CORE === '1'
+
+const testFiles = allTestFiles
+	.filter((file) => only === '' || only.split(',').some((name) => file === `test/${name.trim()}.test.ts`))
+	.filter((file) => !core || !ownProjects.includes(file))
 
 function note(message: string): void {
 	console.log(`   > ${message}`)
