@@ -1,6 +1,6 @@
 # The `sibilla` CLI
 
-What the `sibilla` binary does, as of task 070. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), deploys a built folder to a project's site, and creates projects with or without a backend (decision 0026).
+What the `sibilla` binary does, as of task 074. It signs in to one platform, runs every command of the pinned official Supabase CLI against it unmodified (decision 0019), deploys a built folder or an image to a project's site, sets up the app an image runs (decision 0027), and creates projects with or without a backend (decision 0026).
 
 ## Commands of our own
 
@@ -18,12 +18,17 @@ What the `sibilla` binary does, as of task 070. It signs in to one platform, run
 | `sibilla backend add [--project <p>] [--json]` | gives a project with no backend one |
 | `sibilla backend remove [--project <p>] [--confirm <name>] [--without-copy] [--json]` | takes the project's backend down and keeps its site |
 | `sibilla deploy <dir> [--project <p>] [--json]` | uploads a built folder as the project's next site deploy and prints where it is live |
-| `sibilla rollback [number] [--project <p>] [--json]` | makes an earlier deploy live |
+| `sibilla deploy --image <reference> [--port <n>] [--memory <MiB>] [--no-wait] [--project <p>] [--json]` | deploys an image as the project's site and waits until it is live or failed |
+| `sibilla rollback [number] [--no-wait] [--project <p>] [--json]` | makes an earlier deploy live |
+| `sibilla deploys [number] [--project <p>] [--json]` | the project's deploys, or one of them, with kind, image, state and reason |
+| `sibilla app env (list \| set NAME=value ... \| unset NAME ...) [--project <p>] [--json]` | the app's variables, by name only |
+| `sibilla app registry (set <registry> <username> \| show \| clear) [--project <p>] [--json]` | the app's pull credentials |
+| `sibilla app logs [--tail <n>] [--previous] [--project <p>]` | the last lines the app wrote |
 | `sibilla domains [--project <p>] [--json]` | the project's custom domains, with each one's state and DNS record |
 | `sibilla domains add <host> [--project <p>] [--json]` | gives the project's site one more host |
 | `sibilla domains remove <host> [--project <p>] [--json]` | takes a host away from the project's site |
 
-`login`, `logout`, `whoami`, `projects`, `version`, `deploy`, `rollback`, `domains`, `create` and `backend` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, `{"project":{"name","ref"},"number","url","files","bytes"}` for `deploy` and `rollback`, `{"project":{"name","ref"},"domains":[{"host","url","state","reason","dns":{"type","name","value"}}]}` for `domains`, the project and one domain's fields side by side for `domains add`, `{"project":{"name","ref"},"host","removed":true}` for `domains remove`, `{"name","ref","status","site","url"}` for `create`, `{"project":{"name","ref"},"backend","status"}` for `backend` and `backend add`, and the same with `"final_copy"` for `backend remove`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`, `site only` for `INACTIVE`, `removing backend` for `PAUSING`); `site only` is green like `healthy` and `removing backend` cyan like the others on their way. A status we do not know is shown as the API sent it, unpainted.
+`login`, `logout`, `whoami`, `projects`, `version`, `deploy`, `rollback`, `deploys`, `app env`, `app registry`, `domains`, `create` and `backend` take `--json` and print one JSON document each: `{"address":...,"email":...}` for `login` and `whoami`, `{"signed_in":false}` for `logout`, an array of `{"name","ref","status","url"}` for `projects`, `{"version","supabase_cli"}` for `version`, one deploy document for `deploy`, `rollback` and `deploys <number>` (below), `{"project","url","live","pending","deploys":[...]}` for `deploys`, `{"project","variables":[{"name","updated_at"}]}` for `app env`, `{"project","registry","username","updated_at"}` for `app registry` (nulls for none), `{"project":{"name","ref"},"domains":[{"host","url","state","reason","dns":{"type","name","value"}}]}` for `domains`, the project and one domain's fields side by side for `domains add`, `{"project":{"name","ref"},"host","removed":true}` for `domains remove`, `{"name","ref","status","site","url"}` for `create`, `{"project":{"name","ref"},"backend","status"}` for `backend` and `backend add`, and the same with `"final_copy"` for `backend remove`. The status word is the design system's (`healthy`, `coming up`, `upgrading`, `going down`, `failed`, `removed`, `site only` for `INACTIVE`, `removing backend` for `PAUSING`); `site only` is green like `healthy` and `removing backend` cyan like the others on their way. A status we do not know is shown as the API sent it, unpainted.
 
 A command of our own refuses an unknown flag or argument with exit code 2, and so does an argument after a `--`. Every command of ours with `--help` or `-h` prints our own help and exit 0.
 
@@ -56,6 +61,30 @@ The order is what a person can fix first: signed in, then the folder's own check
 
 `rollback [number]` makes an earlier deploy live: without a number it is the highest deploy below the live one, with one it is that deploy, so the same command goes back and forward. A number is a whole number from 1, and anything else is exit 2 before anything is sent. One line on stdout, `<name> (deploy <n>) is live at <url>`, or the platform's refusal with a hint where there is something to do. No confirmation is asked: a rollback is undone by a rollback. A number that is not a deploy of the project points at the project's Site page on the console, which lists the deploys there are and the one live: `see the project's deploys on https://console.<domain>/projects/<ref>/site`.
 
+
+## Images
+
+`deploy --image <reference>` deploys an image the owner built and pushed as the project's site; `docs/spec/apps.md` is the contract on the platform's side. The project is found the way `deploy <dir>` finds it. A folder and `--image` together are wrong usage, and so are `--port`, `--memory` and `--no-wait` without `--image`; a port that is not 1 to 65535 and a memory that is not a whole number from 1 are wrong usage before anything is sent. Without `--port` or `--memory` the body names only the image and the platform's defaults apply (3000, 512 MiB); its maximum memory is the install's own, so above it the platform's 400 is shown.
+
+The deploy is sent as `POST /platform/projects/{ref}/site/deploys` with `{"image", "port", "memory_mib"}`. The platform pins a tag to its digest and answers a pending deploy; `deploy` prints a first step, `deploying <image> to <name>`, ending with `deploy <n> of <name> is pending: <image> (sha256:<12 digits>)`, and a second, `waiting for deploy <n> to be ready`, while it asks `GET /site/deploys/<n>` every 2 seconds. It ends with `<name> (deploy <n>) is live at <url>` and exit 0, or with `deploy <n> of <name> failed` and the error `deploy <n> of <name> failed: <reason>`, exit 1, the app's last lines from the reason under it, dimmed, and a hint that the deploy that was live still serves. The wait gives up after 6 minutes, a minute past the platform's own limit, saying the deploy goes on and naming `sibilla deploys <n>`; so does a failed read during the wait. Interrupting the wait stops nothing on the platform. `--no-wait` prints the pending deploy on stdout and returns at once.
+
+`rollback` to a deploy of an image gets a pending deploy back (202) and waits the same way, `--no-wait` included. A rollback to files is live at once, as before.
+
+With `--json` there are no step lines: the deploy document on stdout once it is live (or pending, with `--no-wait`), or one error document on stderr for a failure; the full reason is in `sibilla deploys <n> --json`. The deploy document is `{"project":{"name","ref"},"number","url","created_at","created_by","live","files","bytes","kind","image","digest","port","memory_mib","state","reason"}`, the platform's own fields; a platform older than apps names no kind or state, which reads as `files` and `ready`.
+
+`deploys` reads `GET /platform/projects/{ref}/site` and prints the table `DEPLOY`, `KIND`, `CONTENT` (`<image> (sha256:<12 digits>)`, or `<n> files, <size>`), `STATE` (`live` green, `ready`, `pending` cyan, `failed` red) and `CREATED`, newest first, then one line `deploy <n>: <reason>` with the first line of each failed deploy's reason. `deploys <n>` reads `GET /site/deploys/<n>` and prints the deploy's state, kind, image, full digest, port, memory, when and by whom, and the whole reason. A number is checked the way `rollback` checks it.
+
+## `app`
+
+`app` sets up the app a project's image runs. The project is found the way `deploy` finds it, the routes are those of `docs/spec/apps.md`, and the command is ours outright.
+
+- `app env list` prints the table `NAME`, `UPDATED`, or `the app of <name> has no variables`. A value is never read back.
+- `app env set NAME=value ...` sends every pair in one `PUT /app/env` and prints the names set and that a running app restarts with them. One `NAME` alone reads its value from stdin, so a secret stays out of the shell's history: typed without echo on a terminal, the whole of a pipe otherwise (at most 64 KiB) less one ending newline. Two names alone, a name twice and an empty name are wrong usage. Names are checked by the platform.
+- `app env unset NAME ...` sends them as `unset` in one request.
+- `app registry set <registry> <username>` reads the token from stdin the same way, trimmed, and an empty one is wrong usage; it prints `<name> pulls its images from <registry> as <username>`. `show` prints the same, or `<name> has no pull credentials: its images are pulled anonymously` (exit 0). `clear` removes them; clearing none is the platform's 404, exit 1. The token is never printed.
+- `app logs [--tail <n>] [--previous]` prints the platform's plain text on stdout, 200 lines unless `--tail` (1 to 1000) says otherwise, and with `--previous` the run before the last restart. Control characters are stripped and escape sequences dropped whole, lines and tabs kept. No app running is exit 1 with a hint to deploy one. It takes no `--json`.
+
+Anything else after `app`, `app env` or `app registry` is wrong usage (2) and sends nothing.
 
 ## `domains`
 
@@ -151,7 +180,7 @@ Rules:
 |---|---|
 | 0 | success |
 | 1 | a failure: the platform refused the token, the project is not there, a download failed, the folder holds a path a deploy cannot take |
-| 2 | wrong usage: an unknown flag, a missing one, `--profile`, a rollback number that is not a whole number from 1, `backend remove` off a terminal without `--confirm`, `create` with several organizations and no `--org` |
+| 2 | wrong usage: an unknown flag, a missing one, `--profile`, a rollback number that is not a whole number from 1, `--image` with a folder, a port or memory that is not a number in range, `backend remove` off a terminal without `--confirm`, `create` with several organizations and no `--org` |
 | the official CLI's own | a passed-through command |
 
 ## Where the pins are

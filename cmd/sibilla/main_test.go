@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sibilla/internal/config"
 	"sibilla/internal/terminal"
@@ -31,6 +32,8 @@ type harness struct {
 	platformURL string
 	caPath      string
 	tuneClient  func(*config.Client)
+	pollEvery   time.Duration
+	waitLimit   time.Duration
 
 	// workdir is where the run stands, for the commands that look for a linked
 	// project from the working directory.
@@ -76,6 +79,12 @@ func (h *harness) run(args ...string) int {
 		c.platformURL = h.platformURL
 	}
 	c.tuneClient = h.tuneClient
+	if h.pollEvery > 0 {
+		c.pollEvery = h.pollEvery
+	}
+	if h.waitLimit > 0 {
+		c.waitLimit = h.waitLimit
+	}
 	c.exec = func(path string, argv, env []string) error {
 		h.execPath, h.execArgv, h.execEnv, h.execCalls = path, argv, env, h.execCalls+1
 		return nil

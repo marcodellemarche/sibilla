@@ -28,18 +28,45 @@ const (
 type Site struct {
 	URL     string       `json:"url"`
 	Live    *int         `json:"live"`
+	Pending *int         `json:"pending"`
 	Deploys []SiteDeploy `json:"deploys"`
 }
 
 // SiteDeploy is one deploy, as a deploy, a rollback and the list describe it.
+// Image, Digest, Port and MemoryMiB are set for a deploy of an image only.
 type SiteDeploy struct {
-	Number    int    `json:"number"`
-	CreatedAt string `json:"created_at"`
-	Files     int    `json:"files"`
-	Bytes     int64  `json:"bytes"`
-	Live      bool   `json:"live"`
-	URL       string `json:"url"`
+	Number    int     `json:"number"`
+	CreatedAt string  `json:"created_at"`
+	CreatedBy *string `json:"created_by"`
+	Files     int     `json:"files"`
+	Bytes     int64   `json:"bytes"`
+	Live      bool    `json:"live"`
+	URL       string  `json:"url"`
+	Kind      string  `json:"kind"`
+	Image     *string `json:"image"`
+	Digest    *string `json:"digest"`
+	Port      *int    `json:"port"`
+	MemoryMiB *int    `json:"memory_mib"`
+	State     string  `json:"state"`
+	Reason    string  `json:"reason"`
 }
+
+// Deploy kinds and states, as the platform names them.
+const (
+	DeployFiles   = "files"
+	DeployImage   = "image"
+	DeployPending = "pending"
+	DeployReady   = "ready"
+	DeployFailed  = "failed"
+)
+
+// IsImage says whether the deploy runs an image. A platform older than apps
+// names no kind, and all its deploys are files.
+func (d SiteDeploy) IsImage() bool { return d.Kind == DeployImage }
+
+// Settled says whether the deploy is done changing: ready or failed. A
+// platform older than apps names no state, and its deploys are ready at once.
+func (d SiteDeploy) Settled() bool { return d.State != DeployPending }
 
 func sitePath(ref, suffix string) string {
 	return "/platform/projects/" + ref + "/site" + suffix
@@ -74,6 +101,57 @@ func (c *Client) DeploySite(ref string, archive *os.File, size int64) (SiteDeplo
 		upload:          true,
 		mayHaveHappened: "the deploy may be live",
 	})
+}
+
+// ImageDeploy is what a deploy of an image names; a zero port or memory is
+// the platform's default.
+type ImageDeploy struct {
+	Image     string
+	Port      int
+	MemoryMiB int
+}
+
+// DeploySiteImage stores a deploy of an image, which the platform answers as
+// pending: it goes live once the app is ready.
+func (c *Client) DeploySiteImage(ref string, deploy ImageDeploy) (SiteDeploy, error) {
+	request := map[string]any{"image": deploy.Image}
+	if deploy.Port > 0 {
+		request["port"] = deploy.Port
+	}
+	if deploy.MemoryMiB > 0 {
+		request["memory_mib"] = deploy.MemoryMiB
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return SiteDeploy{}, err
+	}
+	return c.deployAnswer(ref, apiCall{
+		method:          http.MethodPost,
+		suffix:          "/deploys",
+		body:            bytes.NewReader(body),
+		contentLength:   int64(len(body)),
+		contentType:     "application/json",
+		mayHaveHappened: "the deploy may have been stored",
+		check:           "run sibilla deploys to check",
+	})
+}
+
+// SiteDeploy reads one deploy, with its state and the reason of a failure.
+func (c *Client) SiteDeploy(ref string, number int) (SiteDeploy, error) {
+	var deploy SiteDeploy
+	err := c.callSite(ref, apiCall{method: http.MethodGet, suffix: fmt.Sprintf("/deploys/%d", number)}, func(answer []byte) error {
+		if err := json.Unmarshal(answer, &deploy); err != nil {
+			return err
+		}
+		if deploy.Number != number {
+			return errNotADeploy
+		}
+		return nil
+	})
+	if err != nil {
+		return SiteDeploy{}, err
+	}
+	return deploy, nil
 }
 
 // RollbackSite makes an earlier deploy live. A number below 1 asks for the deploy
@@ -119,6 +197,9 @@ type apiCall struct {
 	// expected is what the answer of a write should hold: "a deploy" unless the
 	// call says otherwise.
 	expected string
+	// bodyLimit is the most of the answer read, maxBody unless the call says
+	// otherwise.
+	bodyLimit int64
 }
 
 // deployAnswer runs one of the two write routes and reads the deploy it answers.
@@ -247,7 +328,11 @@ func (c *Client) writeError(err error, sent bool, call apiCall) error {
 // is not a success into an error.
 func (c *Client) readSiteAnswer(response *http.Response, sent bool, call apiCall) ([]byte, error) {
 	defer response.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
+	limit := call.bodyLimit
+	if limit <= 0 {
+		limit = maxBody
+	}
+	answer, err := io.ReadAll(io.LimitReader(response.Body, limit))
 	if err != nil {
 		return nil, &Error{
 			Message: fmt.Sprintf("cannot read the answer from %s", c.BaseURL),

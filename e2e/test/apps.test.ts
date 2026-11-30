@@ -302,6 +302,58 @@ if (registry === null) {
 		assert.equal(greeting.value, 'ciao')
 	})
 
+	test('the sibilla CLI deploys, configures and reads the same app', () => {
+		const signedIn = signedInFor(platform.platformToken())
+		const cli = (args: string[], stdin?: string) => sibilla([...args, '--project', ref], stdin === undefined ? { signedIn } : { signedIn, stdin })
+
+		const secret = `secret-${run}`
+		const set = cli(['app', 'env', 'set', 'GREETING=salve', 'CLI_SECRET'], `${secret}\n`)
+		assert.equal(set.status, 0, set.output)
+		assert.ok(!set.output.includes(secret), 'set printed a value')
+		const listed = cli(['app', 'env', 'list', '--json'])
+		assert.equal(listed.status, 0, listed.output)
+		const names = (JSON.parse(listed.stdout) as { variables: { name: string }[] }).variables.map((one) => one.name)
+		assert.ok(names.includes('CLI_SECRET') && names.includes('GREETING'), listed.stdout)
+		assert.ok(!listed.output.includes(secret), 'the list carries a value')
+
+		const registrySet = cli(['app', 'registry', 'set', 'registry.example.com', 'e2e'], 'not-a-real-token\n')
+		assert.equal(registrySet.status, 0, registrySet.output)
+		const shown = cli(['app', 'registry', 'show', '--json'])
+		assert.equal(shown.status, 0, shown.output)
+		assert.equal((JSON.parse(shown.stdout) as { registry: string }).registry, 'registry.example.com')
+		assert.ok(!shown.output.includes('not-a-real-token'), 'show printed the token')
+		const cleared = cli(['app', 'registry', 'clear'])
+		assert.equal(cleared.status, 0, cleared.output)
+
+		const deployed = cli(['deploy', '--image', appImage, '--memory', '128', '--json'])
+		assert.equal(deployed.status, 0, deployed.output)
+		const deploy = JSON.parse(deployed.stdout) as Deploy
+		assert.equal(deploy.kind, 'image')
+		assert.equal(deploy.state, 'ready')
+		assert.equal(deploy.live, true)
+
+		const logs = cli(['app', 'logs', '--tail', '20'])
+		assert.equal(logs.status, 0, logs.output)
+		assert.match(logs.stdout, /listening on 0\.0\.0\.0:3000/)
+
+		const failing = cli(['deploy', '--image', crashImage, '--memory', '128'])
+		assert.equal(failing.status, 1, failing.output)
+		assert.match(failing.stderr, /failed: the app keeps crashing/)
+		assert.match(failing.stderr, /crashing on purpose/)
+
+		const history = cli(['deploys'])
+		assert.equal(history.status, 0, history.output)
+		assert.match(history.stdout, new RegExp(`${deploy.number}\\s+image\\s+.*sha256:[0-9a-f]{12}\\)\\s+live`))
+		assert.match(history.stdout, /failed/)
+
+		const back = cli(['rollback', '2'])
+		assert.equal(back.status, 0, back.output)
+		assert.match(back.stderr, /\(deploy 2\) is live at/)
+
+		const unset = cli(['app', 'env', 'unset', 'CLI_SECRET'])
+		assert.equal(unset.status, 0, unset.output)
+	})
+
 	test('the engine’s account cannot leave the app namespaces nor break their fence', () => {
 		const appNamespace = `sibilla-app-${ref}`
 		const dryRun = (manifest: object) => kubectl(['create', '--dry-run=server', '--as', engineAccount, '-f', '-'], JSON.stringify(manifest))

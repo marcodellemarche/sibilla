@@ -54,6 +54,9 @@ type siteHarness struct {
 	stalled      chan struct{}
 	// domains are the project's custom domains, in the order they were added.
 	domains []string
+	// apps is the fake platform's side of apps: image deploys, variables,
+	// pull credentials and logs.
+	apps fakeApps
 }
 
 type recordedRequest struct {
@@ -67,6 +70,12 @@ type recordedDeploy struct {
 	number int
 	files  int
 	bytes  int64
+	// image is set for a deploy of an image, with its state and how many reads
+	// it takes to settle.
+	image  string
+	state  string
+	reason string
+	polls  int
 }
 
 // siteRefusal is the answer a route gives instead of its own: a message of ours,
@@ -174,11 +183,21 @@ func (h *siteHarness) serve(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		live := h.live
 		h.mu.Unlock()
-		answer := map[string]any{"url": "https://" + testProjectRef + ".site.sibilla.localhost", "live": nil, "deploys": []any{}}
+		answer := map[string]any{"url": "https://" + testProjectRef + ".site.sibilla.localhost", "live": nil, "pending": nil, "deploys": h.renderDeploys()}
 		if live > 0 {
 			answer["live"] = live
 		}
+		if pending := h.pendingDeploy(); pending > 0 {
+			answer["pending"] = pending
+		}
 		writeJSONAnswer(w, http.StatusOK, answer)
+	case r.Method == http.MethodPost && r.URL.Path == "/platform/projects/"+testProjectRef+"/site/deploys" &&
+		r.Header.Get("Content-Type") == "application/json":
+		h.serveImageDeploy(w, body)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/platform/projects/"+testProjectRef+"/site/deploys/"):
+		h.serveDeploy(w, strings.TrimPrefix(r.URL.Path, "/platform/projects/"+testProjectRef+"/site/deploys/"))
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/"+testProjectRef+"/app/"):
+		h.serveApp(w, r, body)
 	case r.Method == http.MethodPost && r.URL.Path == "/platform/projects/"+testProjectRef+"/site/deploys":
 		if r.Header.Get("Content-Type") != "application/gzip" {
 			writeJSONAnswer(w, http.StatusUnsupportedMediaType, map[string]string{"message": "the deploy must be sent as a gzipped tar"})
@@ -215,6 +234,15 @@ func (h *siteHarness) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if target < 1 || target > len(h.deploys) {
 			writeJSONAnswer(w, http.StatusNotFound, map[string]string{"message": "deploy " + strconv.Itoa(target) + " does not exist"})
+			return
+		}
+		if h.deploys[target-1].image != "" {
+			h.replacePending(target)
+			deploy := &h.deploys[target-1]
+			deploy.state, deploy.reason, deploy.polls = "pending", "", 0
+			answer := h.renderDeploy(*deploy)
+			answer["url"] = "https://" + testProjectRef + ".site.sibilla.localhost"
+			writeJSONAnswer(w, http.StatusAccepted, answer)
 			return
 		}
 		h.live = target
