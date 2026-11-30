@@ -810,7 +810,8 @@ td.when {
 .status-upgrading i,
 .status-going-down i,
 .status-removing-backend i,
-.status-waiting i {
+.status-waiting i,
+.status-pending i {
 	background: var(--sib-info);
 }
 
@@ -1706,4 +1707,122 @@ dialog.dialog::backdrop {
 	.field-check {
 		min-height: var(--sib-space-12);
 	}
+}
+
+/* --- the app on the Site page -------------------------------------------------- */
+
+/* An image reference is never cut: it wraps inside its cell instead. */
+td.deploy-content {
+	max-width: 22rem;
+	overflow-wrap: anywhere;
+}
+
+.deploy-image {
+	overflow-wrap: anywhere;
+}
+
+.deploy-digest {
+	color: var(--sib-muted);
+	font-size: var(--sib-text-xs);
+}
+
+/* Why an image deploy failed belongs to the row above it. */
+tbody tr.deploy-reason {
+	border-top: 0;
+}
+
+.deploy-reason td {
+	padding-top: 0;
+}
+
+.deploy-reason p {
+	margin: 0;
+	color: var(--sib-danger);
+}
+
+.deploy-reason pre,
+.app-logs {
+	margin: 0;
+	padding: var(--sib-space-3);
+	background: var(--sib-raised);
+	border-radius: var(--sib-radius);
+	overflow: auto;
+	white-space: pre;
+	font-size: var(--sib-text-xs);
+}
+
+.deploy-reason pre {
+	margin-top: var(--sib-space-2);
+	max-height: 12rem;
+	max-width: 46rem;
+}
+
+.app-logs {
+	max-height: 24rem;
+	line-height: 1.5;
+}
+
+.card-header .key-actions {
+	flex-wrap: wrap;
+}
+
+/* Two buttons that choose one of two: the chosen one sits lower and darker,
+   with a lit mark. */
+.toggle-group {
+	display: inline-flex;
+	border: 1px solid var(--sib-control);
+	border-radius: var(--sib-radius-sm);
+	overflow: hidden;
+}
+
+.toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sib-space-2);
+	min-height: var(--sib-control-height);
+	padding: 0 var(--sib-space-3);
+	font: inherit;
+	font-size: var(--sib-text-sm);
+	color: var(--sib-muted);
+	background: var(--sib-surface);
+	border: 0;
+	cursor: pointer;
+	transition: background-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.toggle + .toggle {
+	border-left: 1px solid var(--sib-control);
+}
+
+.toggle::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	border-radius: var(--sib-radius-pill);
+	background: var(--sib-border);
+}
+
+.toggle:hover {
+	color: var(--sib-text);
+}
+
+.toggle[aria-pressed='true'] {
+	color: var(--sib-text);
+	font-weight: var(--sib-weight-bold);
+	background: var(--sib-raised);
+	box-shadow: inset 0 2px 0 var(--sib-border);
+}
+
+.toggle[aria-pressed='true']::before {
+	background: var(--sib-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.toggle {
+		transition: none;
+	}
+}
+
+.field input.mono {
+	font-family: var(--sib-font-mono);
 }

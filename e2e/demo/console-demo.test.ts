@@ -25,6 +25,7 @@ const base = process.env.DEMO_BASE || '/sibilla/'
 const tidepool = 'tdpqlmxwvrkhzncbaysf'
 const fieldnotes = 'fldntsqzkvmwhrxpbcya'
 const flyer = 'flyersqkmwzvhxbcnpta'
+const postcard = 'pstcrdvnhqmwzlkxbyje'
 
 // Every page of a project: the heading it shows, and a text that is there only
 // once its own data is in (or the still of Studio it shows in the frame's place).
@@ -310,6 +311,116 @@ async function siteOnlyPages(page: Page, width: number, scheme: string): Promise
 	await page.getByRole('button', { name: 'Add backend' }).waitFor()
 	assert.equal(await page.locator('.studio-still').count(), 0, 'a project with no backend shows Studio')
 }
+
+// The app's Site page, as it opens: the image deploys with their states, the
+// reasons of the failed ones, the variables, the credentials and the logs.
+for (const scheme of ['dark', 'light'] as const) {
+	for (const width of [390, 1440]) {
+		test(`the app of a site in the ${scheme} scheme at ${width} px`, async () => {
+			const page = await open(width, scheme)
+			await signIn(page)
+			await go(page, `/projects/${postcard}/site`)
+			await page.getByRole('heading', { name: 'Site', level: 1 }).waitFor()
+			await page.getByText('ghcr.io/lantern-works/postcard:1.2.1').first().waitFor()
+			await page.getByText('RESEND_API_KEY is not set').waitFor()
+			await page.getByText('the image could not be pulled').waitFor()
+			await page.getByRole('heading', { name: 'Variables' }).waitFor()
+			await page.getByText('NEXT_PUBLIC_SITE_URL').waitFor()
+			await page.getByText('lantern-deploy').waitFor()
+			await page.locator('pre.app-logs', { hasText: 'Ready in 412ms' }).waitFor()
+			assert.match((await page.locator('.site-facts').textContent()) ?? '', /deploy 4, deployed .* sha256:[0-9a-f]{12}/)
+			await noSidewaysScroll(page, 'the site of an app')
+			await page.screenshot({ path: join(shots, `site-app-${width}-${scheme}.png`), fullPage: true })
+
+			await go(page, `/projects/${postcard}`)
+			await page.getByRole('heading', { name: 'Overview', level: 1 }).waitFor()
+			await page.locator('.facts', { hasText: 'ghcr.io/lantern-works/postcard:1.2.1' }).waitFor()
+			await page.context().close()
+		})
+	}
+}
+
+test('an app is changed from its Site page, and a failed image is tried again', async () => {
+	const page = await open(390)
+	await signIn(page)
+	await go(page, `/projects/${postcard}/site`)
+	const variables = page.locator('section', { has: page.getByRole('heading', { name: 'Variables' }) })
+	await variables.getByText('STRIPE_SECRET').waitFor()
+
+	// A new variable: the value goes in and never comes back.
+	await variables.getByRole('button', { name: 'Add variable' }).click()
+	let dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Name').fill('RESEND_API_KEY')
+	await dialog.getByLabel('Value').fill('re_live_7Hq')
+	await noSidewaysScroll(page, 'the variable dialog')
+	await page.screenshot({ path: join(shots, 'site-app-variable-390.png') })
+	await dialog.getByRole('button', { name: 'Add variable' }).click()
+	await dialog.waitFor({ state: 'detached' })
+	await variables.getByText('RESEND_API_KEY is set. The app restarts with it.').waitFor()
+	assert.equal(await page.getByText('re_live_7Hq').count(), 0, 'a value is shown back')
+
+	// A name the platform refuses is its own message, in the dialog.
+	await variables.getByRole('button', { name: 'Add variable' }).click()
+	dialog = page.getByRole('dialog')
+	await dialog.getByLabel('Name').fill('PORT')
+	await dialog.getByRole('button', { name: 'Add variable' }).click()
+	await dialog.getByText('PORT is set by the platform').waitFor()
+	await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+	// Replace keeps the name, Remove asks first.
+	await variables.getByRole('button', { name: 'Replace STRIPE_SECRET' }).click()
+	dialog = page.getByRole('dialog')
+	assert.equal(await dialog.getByLabel('Name').inputValue(), 'STRIPE_SECRET')
+	assert.equal(await dialog.getByLabel('Value').inputValue(), '', 'the old value is shown back')
+	await dialog.getByLabel('Value').fill('sk_live_new')
+	await dialog.getByRole('button', { name: 'Replace STRIPE_SECRET' }).click()
+	await dialog.waitFor({ state: 'detached' })
+	await variables.getByRole('button', { name: 'Remove STRIPE_SECRET' }).click()
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove STRIPE_SECRET' }).click()
+	await variables.getByText('STRIPE_SECRET is removed. The app restarts without it.').waitFor()
+	assert.equal(await variables.locator('.secret-name', { hasText: 'STRIPE_SECRET' }).count(), 0)
+
+	// The registry credentials: replaced, then removed.
+	const registry = page.locator('section', { has: page.getByRole('heading', { name: 'Registry' }) })
+	await registry.getByRole('button', { name: 'Replace credentials' }).click()
+	dialog = page.getByRole('dialog')
+	assert.equal(await dialog.getByLabel('Registry').inputValue(), 'ghcr.io')
+	assert.equal(await dialog.getByLabel('Token').inputValue(), '', 'the token is shown back')
+	await dialog.getByLabel('User').fill('ci-bot')
+	await dialog.getByLabel('Token').fill('ghp_secret')
+	await dialog.getByRole('button', { name: 'Save credentials' }).click()
+	await dialog.waitFor({ state: 'detached' })
+	await registry.getByText('ci-bot').waitFor()
+	await registry.getByRole('button', { name: 'Remove credentials' }).click()
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove credentials for ghcr.io' }).click()
+	await registry.getByText('No credentials.').waitFor()
+	await registry.getByRole('button', { name: 'Set credentials' }).waitFor()
+
+	// The logs of the run before the last restart, and back.
+	const logs = page.locator('section', { has: page.getByRole('heading', { name: 'Logs' }) })
+	await logs.getByRole('button', { name: 'Previous' }).click()
+	assert.equal(await logs.getByRole('button', { name: 'Previous' }).getAttribute('aria-pressed'), 'true')
+	await logs.locator('pre.app-logs', { hasText: 'heap out of memory' }).waitFor()
+	await page.screenshot({ path: join(shots, 'site-app-previous-logs-390.png'), fullPage: true })
+	await logs.getByRole('button', { name: 'Current' }).click()
+	await logs.locator('pre.app-logs', { hasText: 'Ready in 412ms' }).waitFor()
+	await logs.getByRole('button', { name: 'Refresh' }).click()
+	await logs.getByRole('button', { name: 'Refresh' }).waitFor()
+
+	// The failed image tried again: pending, then live once its app is ready.
+	await page.getByRole('button', { name: 'Make deploy 5 live' }).click()
+	await page.locator('.notice', { hasText: 'deploy 5 is pending' }).waitFor()
+	await page.locator('.site-facts', { hasText: 'pending' }).waitFor()
+	await page.screenshot({ path: join(shots, 'site-app-pending-390.png'), fullPage: true })
+	await page.locator('.site-facts', { hasText: 'deploy 5, deployed' }).waitFor({ timeout: 20000 })
+
+	// Back to files: the app's cards go with it.
+	await page.getByRole('button', { name: 'Roll back to deploy 2' }).click()
+	await page.locator('.notice', { hasText: 'deploy 2 is live' }).waitFor()
+	await page.getByRole('heading', { name: 'Variables' }).waitFor({ state: 'detached' })
+	await noSidewaysScroll(page, 'the site of an app after the rollback')
+	await page.context().close()
+})
 
 test('a backend is added to a site and removed again, and a project is made without one', async () => {
 	for (const width of [390, 1440]) {

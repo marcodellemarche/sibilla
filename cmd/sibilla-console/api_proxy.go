@@ -58,6 +58,9 @@ var allowedRoutes = []route{
 	routeOf(`/platform/projects/`+refPattern+`/site/rollback`, http.MethodPost),
 	routeOf(`/platform/projects/`+refPattern+`/site/domains`, http.MethodGet, http.MethodPost),
 	routeOf(`/platform/projects/`+refPattern+`/site/domains/`+hostPattern, http.MethodDelete),
+	routeOf(`/platform/projects/`+refPattern+`/app/env`, http.MethodGet, http.MethodPut),
+	routeOf(`/platform/projects/`+refPattern+`/app/registry`, http.MethodGet, http.MethodPut, http.MethodDelete),
+	routeOf(`/platform/projects/`+refPattern+`/app/logs`, http.MethodGet),
 	routeOf(`/platform/access-tokens`, http.MethodGet, http.MethodPost),
 	routeOf(`/platform/access-tokens/`+tokenIDPattern, http.MethodDelete),
 }
@@ -198,19 +201,37 @@ func (s *server) handleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 // forwardedQuery is the query to send on: the API's routes are read with the
-// arguments the page named and nothing else, so only the keys' reveal survives.
+// arguments the page named and nothing else, so only the keys' reveal and the
+// logs' two arguments survive, each in the one shape the page sends.
 func forwardedQuery(path, rawQuery string) string {
-	if !strings.HasSuffix(path, "/api-keys") || rawQuery == "" {
+	var allowed map[string]*regexp.Regexp
+	switch {
+	case strings.HasSuffix(path, "/api-keys"):
+		allowed = map[string]*regexp.Regexp{"reveal": revealValue}
+	case strings.HasSuffix(path, "/app/logs"):
+		allowed = map[string]*regexp.Regexp{"tail": tailValue, "previous": previousValue}
+	default:
 		return ""
 	}
+	kept := make([]string, 0, len(allowed))
+	seen := map[string]bool{}
 	for _, pair := range strings.Split(rawQuery, "&") {
 		name, value, _ := strings.Cut(pair, "=")
-		if name == "reveal" && value == "true" {
-			return "reveal=true"
+		shape, ok := allowed[name]
+		if !ok || seen[name] || !shape.MatchString(value) {
+			continue
 		}
+		seen[name] = true
+		kept = append(kept, name+"="+value)
 	}
-	return ""
+	return strings.Join(kept, "&")
 }
+
+var (
+	revealValue   = regexp.MustCompile(`^true$`)
+	tailValue     = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
+	previousValue = regexp.MustCompile(`^(true|false)$`)
+)
 
 // apiAnswer is what the API said: the status, the body, and the one header of
 // its answer the browser gets.

@@ -1,19 +1,33 @@
 // A project's Site page: the address, the deploy that is live, the deploys with
-// the button that moves to one, the command that deploys a folder, and the
-// custom domains.
+// the button that moves to one, the command that deploys a folder, the app
+// when the site runs an image, and the custom domains.
 
 import { useState, type ReactNode } from 'react'
 import { useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, projectSite, rollbackSite, type Site } from '../api.ts'
+import { ApiError, projectSite, rollbackSite, type Deploy, type Site } from '../api.ts'
 import { relativeTime, utcTime } from '../format.ts'
-import { contentOf, deployRows, rollbackOutcome, serving, truncated, unconfirmedRollback, type RollbackOutcome } from '../site.ts'
+import {
+	appShown,
+	contentOf,
+	deployRows,
+	deployState,
+	reasonLines,
+	rollbackOutcome,
+	serving,
+	shortDigest,
+	siteInterval,
+	truncated,
+	unconfirmedRollback,
+	type RollbackOutcome,
+} from '../site.ts'
 import { isARef } from '../ref.ts'
 import { siteOpen } from '../status.ts'
 import { useProject } from '../queries.ts'
 import { useTitle } from '../useTitle.ts'
 import { ProjectPage } from '../components/ProjectPage.tsx'
 import { UnknownProjectPage } from './NotFound.tsx'
+import { SiteApp } from './SiteApp.tsx'
 import { SiteDomains } from './SiteDomains.tsx'
 import { CopyButton, Notice, Status } from '../components/ui.tsx'
 
@@ -31,8 +45,8 @@ function SiteView({ ref }: { ref: string }): ReactNode {
 		queryFn: () => projectSite(ref),
 		enabled: siteOpen(status),
 		// A deploy made from a terminal shows up without a reload: the list is
-		// read again every 30 s while the tab is visible, and when it becomes so.
-		refetchInterval: 30000,
+		// read again while the tab is visible, and when it becomes so.
+		refetchInterval: (query) => siteInterval(query.state.data),
 		refetchOnWindowFocus: 'always',
 		retry: false,
 	})
@@ -89,27 +103,59 @@ function SiteFacts({ site }: { site: Site }): ReactNode {
 	)
 }
 
-// LiveLine says which deploy is serving, with the facts of it.
+// LiveLine says which deploy is serving, with the facts of it, and which image
+// is on its way.
 function LiveLine({ site }: { site: Site }): ReactNode {
 	const live = site.deploys.find((deploy) => deploy.live)
-	if (live === undefined) {
-		return (
-			<p className="muted">
-				{site.live === null
-					? 'nothing is live'
-					: `deploy ${site.live} is live, and it is not among the newest ${site.deploys.length} listed below`}
-			</p>
-		)
-	}
+	const pending = site.deploys.find((deploy) => deploy.number === site.pending)
 	return (
-		<p className="muted">
-			<Status status="LIVE" /> deploy {live.number}, deployed{' '}
-			<time dateTime={live.created_at} title={utcTime(live.created_at)}>
-				{relativeTime(live.created_at, new Date())}
-				<span className="visually-hidden"> ({utcTime(live.created_at)})</span>
-			</time>{' '}
-			by {live.created_by ?? 'unknown'}, {contentOf(live)}
-		</p>
+		<>
+			{live === undefined ? (
+				<p className="muted">
+					{site.live === null
+						? 'nothing is live'
+						: `deploy ${site.live} is live, and it is not among the newest ${site.deploys.length} listed below`}
+				</p>
+			) : (
+				<p className="muted">
+					<Status status="LIVE" /> deploy {live.number}, deployed <When at={live.created_at} /> by{' '}
+					{live.created_by ?? 'unknown'}, <Content deploy={live} />
+				</p>
+			)}
+			{pending !== undefined && (
+				<p className="muted">
+					<Status status="pending" /> deploy {pending.number}, <Content deploy={pending} />
+				</p>
+			)}
+		</>
+	)
+}
+
+function When({ at }: { at: string }): ReactNode {
+	return (
+		<time dateTime={at} title={utcTime(at)}>
+			{relativeTime(at, new Date())}
+			<span className="visually-hidden"> ({utcTime(at)})</span>
+		</time>
+	)
+}
+
+// Content is what a deploy holds: its files, or its image with the short digest it runs.
+function Content({ deploy }: { deploy: Deploy }): ReactNode {
+	if (deploy.kind !== 'image') return contentOf(deploy)
+	const digest = shortDigest(deploy.digest)
+	return (
+		<>
+			<span className="mono deploy-image">{contentOf(deploy)}</span>
+			{digest !== null && (
+				<>
+					{' '}
+					<span className="mono deploy-digest" title={deploy.digest ?? ''}>
+						{digest}
+					</span>
+				</>
+			)}
+		</>
 	)
 }
 
@@ -188,20 +234,19 @@ function SiteBody({
 										<th scope="col">Action</th>
 									</tr>
 								</thead>
-								<tbody>
-									{rows.map((row) => (
-										<tr key={row.deploy.number}>
+								{rows.map((row) => (
+									<tbody key={row.deploy.number}>
+										<tr>
 											<td className="mono">{row.deploy.number}</td>
-											<td>{row.deploy.live ? <Status status="LIVE" /> : <span className="muted">kept</span>}</td>
-											<td className="when">
-												{contentOf(row.deploy)}
+											<td>
+												<DeployState deploy={row.deploy} />
+											</td>
+											<td className={row.deploy.kind === 'image' ? 'deploy-content' : 'when'}>
+												<Content deploy={row.deploy} />
 												<div className="muted">{row.deploy.created_by ?? 'unknown'}</div>
 											</td>
 											<td className="when">
-												<time dateTime={row.deploy.created_at} title={utcTime(row.deploy.created_at)}>
-													{relativeTime(row.deploy.created_at, new Date())}
-													<span className="visually-hidden"> ({utcTime(row.deploy.created_at)})</span>
-												</time>
+												<When at={row.deploy.created_at} />
 											</td>
 											<td>
 												{row.label !== null && (
@@ -216,8 +261,9 @@ function SiteBody({
 												)}
 											</td>
 										</tr>
-									))}
-								</tbody>
+										{row.deploy.state === 'failed' && row.deploy.reason !== '' && <ReasonRow reason={row.deploy.reason} />}
+									</tbody>
+								))}
 							</table>
 						</div>
 						{truncated(site.deploys) && <p className="muted">Only the latest {site.deploys.length} deploys are listed.</p>}
@@ -225,8 +271,31 @@ function SiteBody({
 				)}
 			</section>
 
+			{appShown(site) && <SiteApp ref={ref} />}
+
 			<SiteDomains ref={ref} />
 		</>
+	)
+}
+
+function DeployState({ deploy }: { deploy: Deploy }): ReactNode {
+	const state = deployState(deploy)
+	if (state === 'kept') return <span className="muted">kept</span>
+	return <Status status={state} />
+}
+
+// ReasonRow is why an image deploy failed, under its own row, with the app's
+// last lines when it crashed.
+function ReasonRow({ reason }: { reason: string }): ReactNode {
+	const { summary, lines } = reasonLines(reason)
+	return (
+		<tr className="deploy-reason">
+			<td />
+			<td colSpan={4}>
+				<p>{summary}</p>
+				{lines !== null && <pre>{lines}</pre>}
+			</td>
+		</tr>
 	)
 }
 
@@ -234,7 +303,11 @@ function SiteBody({
 function RollbackNotice({ outcome }: { outcome: RollbackOutcome }): ReactNode {
 	switch (outcome.kind) {
 		case 'confirmed':
-			return <Notice kind="success">{`deploy ${outcome.number} is live`}</Notice>
+			return outcome.pending ? (
+				<Notice kind="info">{`deploy ${outcome.number} is pending: it goes live once the app is ready`}</Notice>
+			) : (
+				<Notice kind="success">{`deploy ${outcome.number} is live`}</Notice>
+			)
 		case 'refused':
 			return <Notice kind="danger">{outcome.message}</Notice>
 		case 'unconfirmed':

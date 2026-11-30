@@ -21,6 +21,9 @@ export function installDemoPlatform(): void {
 
 		await wait(latency, init?.signal ?? null)
 		const answer = platform.handle(method, `${path.pathname}${path.search}`, body)
+		if (answer.text !== undefined) {
+			return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'text/plain' } })
+		}
 		if (answer.body === undefined || answer.status === 204) return new Response(null, { status: answer.status })
 		return new Response(JSON.stringify(answer.body), {
 			status: answer.status,

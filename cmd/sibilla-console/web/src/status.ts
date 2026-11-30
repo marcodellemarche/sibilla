@@ -55,6 +55,9 @@ export function statusKind(status: string): string {
 			return 'waiting'
 		case 'failed':
 			return 'failed'
+		// An image deploy on its way to live.
+		case 'pending':
+			return 'pending'
 		default:
 			return 'removed'
 	}

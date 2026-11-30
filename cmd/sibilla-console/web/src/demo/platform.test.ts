@@ -148,3 +148,73 @@ test('a backend added comes up with new keys, and one removed leaves the site', 
 	const again = platform.handle('GET', `/api/v1/projects/${flyer}/api-keys`, undefined).body as { api_key: string }[]
 	assert.notEqual(again[0]?.api_key, keys[0]?.api_key)
 })
+
+const postcard = 'pstcrdvnhqmwzlkxbyje'
+
+test('an image deploy goes pending on a rollback and live once its app is ready', () => {
+	const { platform, clock } = signedIn()
+	type Shown = { live: number | null; pending: number | null; deploys: { number: number; state: string; reason: string }[] }
+	const site = (): Shown => platform.handle('GET', `/api/platform/projects/${postcard}/site`, undefined).body as Shown
+	assert.equal(site().live, 4)
+	assert.equal(site().pending, null)
+
+	const answer = platform.handle('POST', `/api/platform/projects/${postcard}/site/rollback`, { number: 5 })
+	assert.equal(answer.status, 202)
+	assert.equal((answer.body as { state: string }).state, 'pending')
+	assert.equal(site().live, 4)
+	assert.equal(site().pending, 5)
+	assert.equal(platform.handle('POST', `/api/platform/projects/${postcard}/site/rollback`, { number: 5 }).status, 409)
+
+	clock.now += 7000
+	assert.equal(site().live, 5)
+	assert.equal(site().pending, null)
+
+	// A deploy of files replaces an image on its way.
+	platform.handle('POST', `/api/platform/projects/${postcard}/site/rollback`, { number: 3 })
+	assert.equal(platform.handle('POST', `/api/platform/projects/${postcard}/site/rollback`, { number: 2 }).status, 200)
+	assert.equal(site().live, 2)
+	assert.equal(site().deploys.find((one) => one.number === 3)?.reason, 'deploy 2 replaced it before it was ready')
+})
+
+test('the variables of an app are names only, and a change is refused whole', () => {
+	const { platform } = signedIn()
+	const env = `/api/platform/projects/${postcard}/app/env`
+	const names = (): string[] =>
+		(platform.handle('GET', env, undefined).body as { variables: { name: string }[] }).variables.map((one) => one.name)
+	assert.deepEqual(names(), ['DATABASE_URL', 'NEXT_PUBLIC_SITE_URL', 'STRIPE_SECRET'])
+
+	const set = platform.handle('PUT', env, { set: { RESEND_API_KEY: 're_123' }, unset: ['STRIPE_SECRET'] })
+	assert.equal(set.status, 200)
+	assert.ok(!JSON.stringify(set.body).includes('re_123'), 'a value came back')
+	assert.deepEqual(names(), ['DATABASE_URL', 'NEXT_PUBLIC_SITE_URL', 'RESEND_API_KEY'])
+
+	assert.equal(platform.handle('PUT', env, { set: { PORT: '80' } }).status, 400)
+	assert.equal(platform.handle('PUT', env, { set: { 'NOT-A-NAME': 'x' } }).status, 400)
+	assert.equal(platform.handle('PUT', env, { set: { A: 'x' }, unset: ['A'] }).status, 400)
+	assert.equal(platform.handle('PUT', env, { set: {}, unset: [] }).status, 400)
+	assert.deepEqual(names(), ['DATABASE_URL', 'NEXT_PUBLIC_SITE_URL', 'RESEND_API_KEY'])
+})
+
+test('the registry credentials are set and cleared, never with the password', () => {
+	const { platform } = signedIn()
+	const registry = `/api/platform/projects/${postcard}/app/registry`
+	assert.equal((platform.handle('GET', registry, undefined).body as { registry: string }).registry, 'ghcr.io')
+	const set = platform.handle('PUT', registry, { registry: 'registry.example.com:5000', username: 'ci', password: 'hunter2' })
+	assert.equal(set.status, 200)
+	assert.ok(!JSON.stringify(set.body).includes('hunter2'), 'the password came back')
+	assert.equal(platform.handle('PUT', registry, { registry: 'https://ghcr.io', username: 'ci', password: 'x' }).status, 400)
+	assert.equal(platform.handle('DELETE', registry, undefined).status, 204)
+	assert.equal(platform.handle('GET', registry, undefined).status, 404)
+	assert.equal(platform.handle('DELETE', registry, undefined).status, 404)
+})
+
+test('the logs are text, of the current run or the previous one, and only while an app runs', () => {
+	const { platform } = signedIn()
+	const logs = platform.handle('GET', `/api/platform/projects/${postcard}/app/logs?tail=2&previous=false`, undefined)
+	assert.equal(logs.status, 200)
+	assert.equal(logs.text?.trim().split('\n').length, 2)
+	assert.match(logs.text ?? '', /GET \/cards\/new/)
+	const previous = platform.handle('GET', `/api/platform/projects/${postcard}/app/logs?tail=200&previous=true`, undefined)
+	assert.match(previous.text ?? '', /heap out of memory/)
+	assert.equal(platform.handle('GET', `/api/platform/projects/${tidepool}/app/logs?tail=200&previous=false`, undefined).status, 404)
+})
