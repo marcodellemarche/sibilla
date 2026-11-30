@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A box wiped and rebuilt from the bucket and the private key by docs/install.md's
-# procedure: the project has to be back whole, on the same ref with the same keys.
+# procedure: the project has to be back whole, on the same ref with the same keys,
+# and the platform database at the newest second of its archive.
 # shellcheck disable=SC2154 # the bucket's name and the pins come from the sourced files
 set -euo pipefail
 
@@ -131,15 +132,17 @@ join_bucket_network() {
 	docker network connect "$s3_network" sibilla-box || die "cannot connect the box to $s3_network"
 }
 
-# install_with_backups <prefix>: the box's install, with the backup options a
-# person gives it.
+# install_with_backups <prefix> [install.sh option...]: the box's install, with
+# the backup options a person gives it.
 install_with_backups() {
+	local prefix=$1
+	shift
 	printf '%s\n%s\n' "$(cat "$backup_dir/s3-access")" "$(cat "$backup_dir/s3-secret")" |
 		in_box sh -c 'umask 077 && cat >/root/backup-credentials' || die "cannot copy the S3 credentials into the box"
 	in_box sh -c 'cat >/root/backup-public.asc' <"$backup_dir/public-key.asc" || die "cannot copy the public key into the box"
 	"$here/scripts/box.sh" install "$bundle" \
 		--backup-s3-endpoint "$s3_endpoint" --backup-s3-bucket "$dev_s3_bucket" --backup-s3-region garage \
-		--backup-prefix "$1" --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc \
+		--backup-prefix "$prefix" --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc "$@" \
 		>>"$log" 2>&1 || die "the install failed: see $log"
 	"$here/scripts/box.sh" kubeconfig >/dev/null || die "cannot read the box's kubeconfig"
 }
@@ -156,6 +159,35 @@ timed() {
 }
 
 record_value() { sed -n "s/^$1=//p" "$work/install.env" | tail -1; }
+
+platform_sql() { box_kubectl exec -n sibilla-system sibilla-db-0 -c postgres -- psql -U sibilla -d sibilla -tAc "$1"; }
+
+# platform_status is the platform database's sidecar's status, read through the
+# API server.
+platform_status() {
+	box_kubectl get --raw "/api/v1/namespaces/sibilla-system/pods/sibilla-db-0:9187/proxy/status" 2>/dev/null
+}
+
+# platform_pushed is the newest segment that sidecar put in the bucket, once it
+# has a base backup to start a restore from.
+platform_pushed() {
+	local status
+	status=$(platform_status)
+	printf '%s' "$status" | grep -q '"base_backups":{"count":[1-9]' || return 0
+	printf '%s' "$status" | sed -n 's/.*"last_pushed":"\([0-9A-F]*\)".*/\1/p'
+}
+
+# wait_platform_archived closes the platform database's segment and waits for
+# the sidecar to push it: everything written so far is then in the bucket.
+wait_platform_archived() {
+	local segment _
+	segment=$(platform_sql "select pg_walfile_name(pg_switch_wal())") || die "cannot close the platform database's segment"
+	for _ in $(seq 120); do
+		[[ "$(platform_pushed)" < "$segment" ]] || return 0
+		sleep 5
+	done
+	die "the platform database's sidecar did not push $segment in 10 minutes (it pushed '$(platform_pushed)')"
+}
 
 # --- the run --------------------------------------------------------------------
 
@@ -194,7 +226,12 @@ timed "the backups reaching the last write" rebuild_step backedUp
 ref=$(cd "$here/e2e" && SIBILLA_E2E_TARGET=vm node rebuild.ts ref)
 [ ${#ref} -eq 20 ] || die "the project's ref is '$ref'"
 
-note "a platform dump now, as the nightly one"
+note "the platform database's archive, up to its last write"
+old_database=$(platform_sql "select system_identifier from pg_control_system()")
+[[ "$old_database" =~ ^[0-9]+$ ]] || die "the platform database's system identifier is '$old_database'"
+timed "the platform archive reaching the last write" wait_platform_archived
+
+note "a platform dump now, as the nightly one, which writes the install record"
 job="rebuild-dump-$(date -u +%H%M%S)"
 box_kubectl create job -n sibilla-system "$job" --from=cronjob/sibilla-platform-dump >/dev/null || die "cannot start the dump"
 box_kubectl wait -n sibilla-system "job/$job" --for=condition=Complete --timeout=600s >/dev/null ||
@@ -228,29 +265,29 @@ prefix=$(record_value BACKUP_PREFIX)
 [ -n "$prefix" ] || die "the bucket's install.env has no BACKUP_PREFIX"
 
 note "step 2: the install, with the same domain and backup options"
-timed "the second install" install_with_backups "$prefix"
+# The prefix holds the first server's backups: an install refuses it unless told
+# to take it over, which is what the procedure does.
+if "$here/scripts/box.sh" install "$bundle" \
+	--backup-s3-endpoint "$s3_endpoint" --backup-s3-bucket "$dev_s3_bucket" --backup-s3-region garage \
+	--backup-prefix "$prefix" --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc \
+	>"$work/refused.log" 2>&1; then
+	die "the second install wrote under the first server's prefix without --backup-take-over"
+fi
+grep -q 'holds the backups of another install' "$work/refused.log" ||
+	die "the second install failed, but not on the prefix check: see $work/refused.log"
+timed "the second install" install_with_backups "$prefix" --backup-take-over
+new_database=$(platform_sql "select system_identifier from pg_control_system()")
+[ "$new_database" != "$old_database" ] || die "the second server's platform database has the first one's identifier"
 
-note "step 3: the platform database, from the dump"
-dump_object=${dumped#*/platform/}
+note "step 3: the platform database, to the newest second of the first server's archive"
 restore_platform() {
-	bucket_cat "$dump_object" >"$work/platform.dump.gpg" || die "cannot download $dump_object"
-	local home
-	home=$(mktemp -d)
-	if ! { GNUPGHOME=$home gpg --batch --quiet --import "$backup_dir/private-key.asc" &&
-		GNUPGHOME=$home gpg --batch --quiet --yes --output "$work/platform.dump" --decrypt "$work/platform.dump.gpg"; }; then
-		rm -rf "$home"
-		die "cannot decrypt the dump"
-	fi
-	GNUPGHOME=$home gpgconf --kill gpg-agent >/dev/null 2>&1 || true
-	rm -rf "$home"
-	docker cp "$work/platform.dump" sibilla-box:/root/platform.dump >/dev/null || die "cannot copy the dump into the box"
-	box_kubectl scale -n sibilla-system deployment/sibilla-api --replicas=0 >/dev/null
-	box_kubectl wait -n sibilla-system --for=delete pod -l app=sibilla-api --timeout=120s >/dev/null 2>&1 || true
-	in_box sh -c 'k3s kubectl cp /root/platform.dump sibilla-system/sibilla-db-0:/tmp/platform.dump' >/dev/null ||
-		die "cannot copy the dump into the database's pod"
-	box_kubectl exec -n sibilla-system sibilla-db-0 -- pg_restore --clean --if-exists --no-owner -U sibilla -d sibilla /tmp/platform.dump \
-		>>"$log" 2>&1 || die "pg_restore failed: see $log"
-	box_kubectl scale -n sibilla-system deployment/sibilla-api --replicas=1 >/dev/null
+	# shellcheck disable=SC2016 # expanded in the box
+	in_box bash -c 'install=$(find /root/sibilla -maxdepth 2 -name install.sh | head -1); "$install" --restore-platform latest --restore-from '"$old_database" \
+		<"$backup_dir/private-key.asc" 2>&1 | tee -a "$log" || die "the platform database's restore failed"
+	[ "$(platform_sql "select system_identifier from pg_control_system()")" = "$old_database" ] ||
+		die "the platform database is not the first server's after the restore"
+	box_kubectl get secret -n sibilla-system sibilla-db-restore >/dev/null 2>&1 &&
+		die "the private key is still in the cluster after the restore"
 	box_kubectl rollout status -n sibilla-system deployment/sibilla-api --timeout=300s >/dev/null || die "the API did not come back"
 }
 timed "the platform database's restore" restore_platform
