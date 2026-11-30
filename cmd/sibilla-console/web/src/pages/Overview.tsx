@@ -7,14 +7,14 @@ import { Link, useParams } from 'react-router'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { ApiError, projectBackups, projectKeys, projectSite, publishableKey, type Backups, type Project, type Site } from '../api.ts'
 import { backupSummary } from '../backups.ts'
-import { formatSize, relativeTime } from '../format.ts'
+import { relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
 import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
 import { backendGoing, healthy, siteOnly, siteOpen } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { useProject } from '../queries.ts'
-import { serving } from '../site.ts'
+import { contentOf, serving } from '../site.ts'
 import { useTitle } from '../useTitle.ts'
 import { BackendCard } from '../components/Backend.tsx'
 import { ProjectPage } from '../components/ProjectPage.tsx'
@@ -120,10 +120,17 @@ function OverviewBody({
 								<dd>
 									{`${relativeTime(live.created_at, new Date())} by ${live.created_by ?? 'unknown'}`}
 								</dd>
-								<dt>Size</dt>
-								<dd>
-									{`${live.files} ${live.files === 1 ? 'file' : 'files'}, ${formatSize(live.bytes)}`}
-								</dd>
+								{live.kind === 'image' ? (
+									<>
+										<dt>Image</dt>
+										<dd className="mono deploy-image">{contentOf(live)}</dd>
+									</>
+								) : (
+									<>
+										<dt>Size</dt>
+										<dd>{contentOf(live)}</dd>
+									</>
+								)}
 							</dl>
 						)}
 					</>

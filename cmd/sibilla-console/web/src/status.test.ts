@@ -29,6 +29,8 @@ test('every status has the class of its dot', () => {
 	assert.equal(statusKind('REMOVED'), 'removed')
 	assert.equal(statusKind('INACTIVE'), 'site-only')
 	assert.equal(statusKind('PAUSING'), 'removing-backend')
+	assert.equal(statusKind('pending'), 'pending')
+	assert.equal(statusWord('pending'), 'pending')
 	// A status we do not know is drawn as what is gone, not as what works.
 	assert.equal(statusKind('SOMETHING_ELSE'), 'removed')
 })
