@@ -1,5 +1,5 @@
 name: Sibilla deploy
-description: Deploy a built folder to a Sibilla project's site.
+description: Deploy a built folder or an image to a Sibilla project's site.
 author: Sibilla
 
 # A composite action: no JavaScript build, no container. The platform serves its
@@ -20,8 +20,21 @@ inputs:
     description: The project, by name or by ref.
     required: true
   dir:
-    description: The built folder to deploy, the one that holds index.html.
-    required: true
+    description: The built folder to deploy, the one that holds index.html. Pass this or image.
+    required: false
+    default: ""
+  image:
+    description: The image to deploy, already pushed, such as ghcr.io/me/app:<commit>. The step waits until it is live or failed. Pass this or dir.
+    required: false
+    default: ""
+  port:
+    description: The port the image listens on. The platform's default is 3000.
+    required: false
+    default: ""
+  memory:
+    description: The image's memory in MiB. The platform's default is 512.
+    required: false
+    default: ""
   ca:
     description: The certificate authority that signs the platform's certificate, in PEM, when the runner does not trust it.
     required: false
@@ -47,5 +60,8 @@ runs:
         SIBILLA_DEPLOY_TOKEN: ${{ inputs.token }}
         SIBILLA_DEPLOY_PROJECT: ${{ inputs.project }}
         SIBILLA_DEPLOY_DIR: ${{ inputs.dir }}
+        SIBILLA_DEPLOY_IMAGE: ${{ inputs.image }}
+        SIBILLA_DEPLOY_PORT: ${{ inputs.port }}
+        SIBILLA_DEPLOY_MEMORY: ${{ inputs.memory }}
         SIBILLA_DEPLOY_CA: ${{ inputs.ca }}
       run: bash "${{ github.action_path }}/deploy.sh"
