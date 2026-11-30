@@ -815,6 +815,10 @@ td.when {
 	background: var(--sib-info);
 }
 
+.status-waiting-for-restore i {
+	background: var(--sib-warning);
+}
+
 .status-failed i {
 	background: var(--sib-danger);
 }

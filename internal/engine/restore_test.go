@@ -131,3 +131,22 @@ func TestTheBackupStatusAsksTheStoragePodToo(t *testing.T) {
 		t.Fatalf("status %+v, files %+v", status, status.Files)
 	}
 }
+
+// A restore into a project's own ref needs its namespace gone: that is where
+// all of its stack lives.
+func TestStackPresentReadsTheNamespace(t *testing.T) {
+	e := domainsEngine(t)
+	ctx := context.Background()
+	if present, err := e.StackPresent(ctx, restoreRef); err != nil || present {
+		t.Fatalf("before the namespace = %v, %v, want absent", present, err)
+	}
+	if _, err := e.clientset.CoreV1().Namespaces().Create(ctx, ProjectNamespace(restoreRef), metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create the namespace: %v", err)
+	}
+	if present, err := e.StackPresent(ctx, restoreRef); err != nil || !present {
+		t.Fatalf("with the namespace = %v, %v, want present", present, err)
+	}
+	if _, err := e.StackPresent(ctx, "NotARef"); !errors.Is(err, ErrInvalidRef) {
+		t.Fatalf("an invalid ref = %v, want ErrInvalidRef", err)
+	}
+}

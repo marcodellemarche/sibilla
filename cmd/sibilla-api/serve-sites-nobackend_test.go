@@ -59,6 +59,19 @@ func TestTheAPIHostOfAProjectWithNoBackendAnswers503(t *testing.T) {
 	}
 }
 
+func TestTheAPIHostOfAProjectAwaitingARestoreSaysSo(t *testing.T) {
+	fake := newFakeSiteStore(testSiteRef, 1, map[string]string{"index.html": "home"})
+	fake.statuses = map[string]store.ProjectStatus{testSiteRef: store.ProjectAwaitingRestore}
+	rec := siteAnswers(t, newTestSitesHandler(fake), apiHostRequest(http.MethodGet, testSiteRef, "/rest/v1/todos"))
+	var answer absentBackendAnswer
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the answer = %d %q", rec.Code, rec.Body.String())
+	}
+	if want := (absentBackendAnswer{Code: "backend_awaiting_restore", Message: "the backend of project " + testSiteRef + " is waiting to be restored"}); answer != want {
+		t.Errorf("body = %+v, want %+v", answer, want)
+	}
+}
+
 func TestTheAPIHostAnswersABrowsersPreflight(t *testing.T) {
 	fake := newFakeSiteStore(testSiteRef, 1, nil)
 	fake.statuses = map[string]store.ProjectStatus{testSiteRef: store.ProjectNoBackend}

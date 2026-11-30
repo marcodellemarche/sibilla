@@ -37,6 +37,7 @@ type backend interface {
 	BackendRemovalOf(ctx context.Context, ref string) (store.BackendRemoval, error)
 	MarkBackendClosed(ctx context.Context, ref string, details map[string]any) error
 	FinishBackendRemoval(ctx context.Context, ref string) (store.Project, error)
+	MarkAwaitingRestore(ctx context.Context, ref, reason string) (store.Project, error)
 	SetProjectStatusWithReason(ctx context.Context, actor store.Actor, ref string, status store.ProjectStatus, reason string) (store.Project, error)
 	ProjectAuthSettings(ctx context.Context, ref string) (store.ProjectAuthSettings, error)
 	SetProjectAuthSettings(ctx context.Context, actor store.Actor, ref string, params store.ProjectAuthSettingsParams) (store.ProjectAuthSettings, error)

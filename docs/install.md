@@ -222,7 +222,7 @@ What an upgrade does not do: move k3s, the operator chart, cert-manager, or a pr
 
 Every project's Postgres is backed up continuously to an S3 bucket, encrypted with an OpenPGP public key before it leaves the server (decision 0024). The private key is never on the server: a stolen server cannot read old backups. Any S3-compatible store works.
 
-What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they or the backup key change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are not backed up (they are on the server's disk). The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept.
+What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they or the backup key change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are backed up too, each content once and encrypted the same way, with a list of the whole tree at most once a minute while it changes. The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept, with the install's settings next to them (`install.env`, which holds no secret).
 
 ### Setting it up
 
@@ -288,7 +288,16 @@ sudo k3s kubectl exec -i -n sibilla-system deploy/sibilla-api -- \
 
 `--to latest` restores as far as the archive goes. It works on a fresh install pointed at the same bucket: pass `--org <slug>` (the source is not a project there) and `--prefix <the old install's prefix>` if the domain changed. It refuses, before creating anything, when no base backup is old enough, when the archive ends before the target, or when `wal-g wal-verify` finds a segment missing between the base backup and the target, and it names what is missing. Each fetch has a deadline (`--fetch-timeout`, 30 minutes for the base backup; `--wal-timeout`, 5 minutes for each segment), so a corrupted object fails the restore instead of retrying forever. A restore that fails removes what it made.
 
-It prints the base backup it started from, the last commit it replayed, and the new project's ref and URL. The new project has the old one's database, keys, Vault and function secrets; its site and its functions are deployed again with `sibilla deploy` and `supabase functions deploy`, and its Storage files are not restored.
+It prints the base backup it started from, the last commit it replayed, where its Storage files came from, and the new project's ref and URL. The new project has the old one's database, keys, Vault, function secrets and Storage files; its site and its functions are deployed again with `sibilla deploy` and `supabase functions deploy`.
+
+A project whose backend is gone from the server and whose row is still there, as after a rebuild (below) or a removed backend, can get it back in its own ref instead, so nothing changes for its clients:
+
+```sh
+sudo k3s kubectl exec -i -n sibilla-system deploy/sibilla-api -- \
+  /sibilla-api admin restore --into <ref> --to latest --key - < sibilla-backups-private.asc
+```
+
+The project keeps its URL, its keys, its site, its domains, its functions, its app, its sign-in addresses and its mail. It refuses a project whose backend is running, and says so before it creates anything when the archive has nothing to restore. The restored backend backs up to an archive of its own (`<ref>-2`, then `-3`), so the one it came from stays as it was.
 
 ### A removed backend's archive
 
@@ -316,7 +325,36 @@ sudo k3s kubectl exec -n sibilla-system sibilla-db-0 -- pg_restore --clean --if-
 sudo k3s kubectl scale -n sibilla-system deployment/sibilla-api --replicas=1
 ```
 
-A dump runs every day at 03:30, in the time zone of the server's Kubernetes; `sudo k3s kubectl create job -n sibilla-system dump-now --from=cronjob/sibilla-platform-dump` takes one now.
+A dump runs every day at 03:30, in the time zone of the server's Kubernetes; `sudo k3s kubectl create job -n sibilla-system dump-now --from=cronjob/sibilla-platform-dump` takes one now. Each dump also writes the install record, `/var/lib/sibilla/install.env`, to `<prefix>/platform/dumps/install.env`, in clear: the domain, the admin address, the mail server and user, the certificate choice and where the backups go, never a password or a key.
+
+### Rebuilding a server
+
+When the server is gone, a new one gets everything back from the bucket and the private key: every project on its own ref with its own keys, its database to the last WAL segment that reached the bucket (a minute or so before the server went), its Storage files to their last list, and what the platform database held at its last dump: the sites and their deploys, the domains, the functions' code, the apps, the sign-in addresses, the mail, and the console's users and organizations. What changed in the platform database after that dump is lost: a site deployed, a setting changed or a project created since 03:30. A project created after the dump is not in it; its backups are, and `admin restore --project <ref> --org <slug>` brings it back into a new project.
+
+Make sure the old server is off for good first: two servers would both write to the bucket.
+
+1. **The settings.** On your computer, read the old install's settings from the bucket. They are what the new install takes:
+
+   ```sh
+   aws s3 cp s3://<bucket>/<prefix>/platform/dumps/install.env - --endpoint-url https://s3.example.com
+   ```
+
+2. **The install.** On a new server with the DNS records pointing at it, install with the same `DOMAIN`, `ADMIN_EMAIL`, mail options and certificate choice, and the same four backup options with `--backup-prefix <BACKUP_PREFIX>`. Download the dump you will restore before this: the new install dumps its own database to the same prefix every night and keeps the newest seven, so after a week the old server's dumps are gone.
+
+3. **The platform database.** Restore the old server's newest dump, as in [Restoring the platform database](#restoring-the-platform-database). Sign in to the console with the old install's password from now on. As it starts, the API finds every project whose backend is not on this server and marks it `waiting for restore`: its site and its domains answer already, its API host answers 503 with `the backend of project <ref> is waiting to be restored`, and nothing else touches it. An upgrade does not wait for it either.
+
+4. **The projects.** List them, then restore each into its own ref, one at a time. Each one waits until its project is healthy:
+
+   ```sh
+   sudo k3s kubectl exec -n sibilla-system sibilla-db-0 -- \
+     psql -U sibilla -d sibilla -tAc "select ref from projects where status = 'awaiting_restore' order by ref"
+   sudo k3s kubectl exec -i -n sibilla-system deploy/sibilla-api -- \
+     /sibilla-api admin restore --into <ref> --to latest --key - < sibilla-backups-private.asc
+   ```
+
+How long it takes was not measured yet; `make rebuild-test` prints each step's time. What decides it: the install takes as long as a first install; the platform database's restore is seconds for a database of a few projects, since the sites' files are its largest part; a project's restore fetches its newest base backup, replays the WAL since it (up to a day of writes, since a base backup is taken daily), writes its Storage files, and then comes up as a new project does, a few minutes.
+
+**Certificates.** With Let's Encrypt, a rebuild asks for every certificate at once: one for the platform, then the site's of every project when the platform database is back, then each project's own as it is restored, and one per custom domain. That is two per project against the limit of 50 a week for one registered domain (see [Certificates](#certificates)), so an install with more than 24 projects reaches it during the rebuild. Bring a wildcard certificate (`--tls-cert`, `--tls-key`) to the new install instead, which needs nothing issued per project, or restore at most 24 projects a week. Custom domains count against their own registered domain.
 
 ## Certificates
 

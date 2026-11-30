@@ -402,20 +402,24 @@ func statusWord(status string) string {
 		return "site only"
 	case "PAUSING":
 		return "removing backend"
+	case "RESTORING":
+		return "waiting for restore"
 	default:
 		return status
 	}
 }
 
 // paintStatus is the color of a status word: what is serving is green, what is on
-// its way is cyan, a failure is red and what is gone is dim. Nothing on its way
-// is painted as a warning.
+// its way is cyan, what waits for someone is yellow, a failure is red and what
+// is gone is dim. Nothing on its way is painted as a warning.
 func paintStatus(s terminal.Stream, word string) string {
 	switch word {
 	case "healthy", "site only":
 		return s.Green(word)
 	case "coming up", "upgrading", "going down", "removing backend":
 		return s.Cyan(word)
+	case "waiting for restore":
+		return s.Yellow(word)
 	case "failed":
 		return s.Red(word)
 	case "removed":

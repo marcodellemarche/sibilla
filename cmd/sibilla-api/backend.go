@@ -62,6 +62,10 @@ func (b storeBackend) MarkBackendClosed(ctx context.Context, ref string, details
 	return b.s.MarkBackendClosed(ctx, ref, details)
 }
 
+func (b storeBackend) MarkAwaitingRestore(ctx context.Context, ref, reason string) (store.Project, error) {
+	return b.s.MarkAwaitingRestore(ctx, ref, reason)
+}
+
 func (b storeBackend) FinishBackendRemoval(ctx context.Context, ref string) (store.Project, error) {
 	return b.s.FinishBackendRemoval(ctx, ref)
 }

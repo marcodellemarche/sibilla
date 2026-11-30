@@ -6,7 +6,7 @@ import { Link, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, studioAddress } from '../api.ts'
 import { isARef } from '../ref.ts'
-import { backendGoing, healthy, siteOnly } from '../status.ts'
+import { backendAway, healthy, siteOnly } from '../status.ts'
 import { useProject } from '../queries.ts'
 import { studioHandOff, tabsOf, viewOf, type StudioView } from '../studio.ts'
 import { useTitle } from '../useTitle.ts'
@@ -36,7 +36,7 @@ function StudioViewPage({ ref, view }: { ref: string; view: StudioView }): React
 	const shown = useProject(ref)
 	const status = shown.data?.status ?? ''
 	const usable = healthy(status)
-	const backendless = siteOnly(status) || backendGoing(status)
+	const backendless = siteOnly(status) || backendAway(status)
 	// asked counts the mounts, so "Reload" is a new frame with a new ticket and
 	// never the same spent one.
 	const [asked, setAsked] = useState(0)

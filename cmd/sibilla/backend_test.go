@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"sibilla/internal/config"
 )
 
 const (
@@ -528,5 +530,14 @@ func TestASiteOnlyProjectGetsAndLosesABackend(t *testing.T) {
 			t.Fatalf("%v printed no %q:\n%s", step.args, step.want, p.stdout())
 		}
 		t.Logf("sibilla %s\n%s", strings.Join(step.args, " "), p.stdout())
+	}
+}
+
+func TestAProjectAwaitingARestoreHasAWordOfItsOwn(t *testing.T) {
+	if word := statusWord("RESTORING"); word != "waiting for restore" {
+		t.Fatalf("RESTORING is %q", word)
+	}
+	if documentOfBackend(config.Project{Status: "RESTORING"}).Status != "waiting for restore" {
+		t.Fatal("the backend document does not say it waits for a restore")
 	}
 }

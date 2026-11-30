@@ -62,8 +62,11 @@ type fakeEngine struct {
 	createErrors map[string]error
 	statusErrors map[string]error
 	deleteErrors map[string]error
-	keys         engine.Keys
-	keysError    error
+	// missingStacks holds the refs whose namespace is not there; any other
+	// ref's is.
+	missingStacks map[string]bool
+	keys          engine.Keys
+	keysError     error
 	// createBlock holds a ref's Create until the channel is closed, so a test
 	// can prove one slow install does not hold up the others.
 	createBlock map[string]chan struct{}
@@ -231,6 +234,7 @@ func newFakeEngine() *fakeEngine {
 		createErrors:  map[string]error{},
 		statusErrors:  map[string]error{},
 		deleteErrors:  map[string]error{},
+		missingStacks: map[string]bool{},
 		createBlock:   map[string]chan struct{}{},
 		secrets:       map[string]engine.Secret{},
 		domains:       map[string]string{},
@@ -350,6 +354,12 @@ func (f *fakeEngine) Delete(ctx context.Context, ref string) error {
 	f.deleted = append(f.deleted, ref)
 	f.steps = append(f.steps, "delete "+ref)
 	return f.deleteErrors[ref]
+}
+
+func (f *fakeEngine) StackPresent(ctx context.Context, ref string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.missingStacks[ref], nil
 }
 
 // setStatus makes Status answer this for a ref.

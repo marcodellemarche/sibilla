@@ -175,21 +175,30 @@ func (a *api) writeAuthConfig(w http.ResponseWriter, project store.Project, sett
 // engineAuthSettings is what a project's install gets: its own settings, or the
 // defaults of a project whose owner never set any.
 func (r *reconciler) engineAuthSettings(ctx context.Context, ref string) (engine.AuthSettings, error) {
-	stored, err := r.backend.ProjectAuthSettings(ctx, ref)
-	if err != nil {
-		return engine.AuthSettings{}, err
-	}
-	return r.engineAuthFrom(ctx, ref, stored)
+	return installAuth(ctx, r.backend, r.engine, ref)
 }
 
-// engineAuthFrom adds the project's mail to the URL settings read in stored.
-// The mail is read after them, so it is at least as new as their revision.
 func (r *reconciler) engineAuthFrom(ctx context.Context, ref string, stored store.ProjectAuthSettings) (engine.AuthSettings, error) {
-	mail, err := r.backend.ProjectMailSettings(ctx, ref)
+	return authWithMail(ctx, r.backend, r.engine, ref, stored)
+}
+
+// installAuth reads a project's settings for its install, as engineAuthSettings.
+func installAuth(ctx context.Context, b backend, eng engineBackend, ref string) (engine.AuthSettings, error) {
+	stored, err := b.ProjectAuthSettings(ctx, ref)
 	if err != nil {
 		return engine.AuthSettings{}, err
 	}
-	settings := defaultAuthSettings(stored, r.engine.PublicURL(ref), r.engine.SiteURL(ref))
+	return authWithMail(ctx, b, eng, ref, stored)
+}
+
+// authWithMail adds the project's mail to the URL settings read in stored.
+// The mail is read after them, so it is at least as new as their revision.
+func authWithMail(ctx context.Context, b backend, eng engineBackend, ref string, stored store.ProjectAuthSettings) (engine.AuthSettings, error) {
+	mail, err := b.ProjectMailSettings(ctx, ref)
+	if err != nil {
+		return engine.AuthSettings{}, err
+	}
+	settings := defaultAuthSettings(stored, eng.PublicURL(ref), eng.SiteURL(ref))
 	settings.Mail = mail
 	return engineAuth(settings), nil
 }

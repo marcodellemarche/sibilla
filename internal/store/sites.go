@@ -530,8 +530,9 @@ func SiteDigest(content []byte) string {
 }
 
 // ServedSite is a project whose site needs its Ingress, and whether that
-// Ingress also answers the project's API host: with no backend, and while one
-// is removed, from its fence on (internal/engine/fence.go).
+// Ingress also answers the project's API host: with no backend, while one is
+// removed, from its fence on (internal/engine/fence.go), and while one waits
+// for a restore.
 // BackendAdded is a backend added to a project that had none: its stack's
 // Ingress takes the API host over only once it has its certificate.
 type ServedSite struct {
@@ -544,9 +545,9 @@ type ServedSite struct {
 // one's site needs its Ingress.
 func (s *Store) ServedSites(ctx context.Context) ([]ServedSite, error) {
 	rows, err := s.pool.Query(ctx,
-		`select ref, status in ($1, $2), status not in ($1, $2) and backend_requested_at is not null
+		`select ref, status in ($1, $2, $3), status not in ($1, $2, $3) and backend_requested_at is not null
 		 from projects where status not in ('deleting', 'deleted') order by created_at, ref`,
-		ProjectNoBackend, ProjectRemovingBackend)
+		ProjectNoBackend, ProjectRemovingBackend, ProjectAwaitingRestore)
 	if err != nil {
 		return nil, fmt.Errorf("list the served sites: %w", err)
 	}

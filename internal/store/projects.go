@@ -27,6 +27,10 @@ const (
 	// removing its backend is having its stack taken down and stays.
 	ProjectNoBackend       ProjectStatus = "no_backend"
 	ProjectRemovingBackend ProjectStatus = "removing_backend"
+	// A project awaiting a restore should have a stack and has none, as after
+	// its platform's database was restored on a new server: its backend comes
+	// back only through a restore into its ref.
+	ProjectAwaitingRestore ProjectStatus = "awaiting_restore"
 )
 
 // allowedTransitions is the lifecycle of docs/spec/projects.md. A deleted
@@ -39,6 +43,8 @@ var allowedTransitions = map[ProjectStatus][]ProjectStatus{
 	// no_backend to creating is AddBackend's alone, which starts the row over.
 	ProjectNoBackend:       {ProjectDeleting},
 	ProjectRemovingBackend: {ProjectNoBackend, ProjectDeleting},
+	// Into and out of awaiting_restore otherwise only through internal/store/restore.go.
+	ProjectAwaitingRestore: {ProjectDeleting},
 	ProjectDeleting:        {},
 	ProjectDeleted:         {},
 }
@@ -46,7 +52,7 @@ var allowedTransitions = map[ProjectStatus][]ProjectStatus{
 // HasBackend says whether a project in this status has, or is getting, a
 // stack in the cluster that its backend routes can reach for.
 func (s ProjectStatus) HasBackend() bool {
-	return s != ProjectNoBackend && s != ProjectRemovingBackend
+	return s != ProjectNoBackend && s != ProjectRemovingBackend && s != ProjectAwaitingRestore
 }
 
 // GoingAway says whether the project itself is being deleted or is gone.

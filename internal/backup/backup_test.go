@@ -2,8 +2,10 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -157,6 +159,33 @@ func TestDumpRetention(t *testing.T) {
 	deleted := dumpsToDelete(objects)
 	if len(deleted) != 2 || deleted[0] != "platform-20261101T033000Z.dump" || deleted[1] != "platform-20261102T033000Z.dump" {
 		t.Fatalf("deleted %v", deleted)
+	}
+}
+
+// The install's record lands next to the dumps in clear, and the dumps'
+// retention never takes it.
+func TestTheInstallRecordGoesNextToTheDumps(t *testing.T) {
+	walg := fakeWALG(t)
+	record := filepath.Join(t.TempDir(), "install.env")
+	if err := os.WriteFile(record, []byte("DOMAIN=example.com\nBACKUP_PREFIX=example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := UploadInstallRecord(context.Background(), walg, record)
+	if err != nil || name != "dumps/install.env" {
+		t.Fatalf("UploadInstallRecord = %q, %v", name, err)
+	}
+	stored, err := walg.Run(context.Background(), time.Minute, nil, nil, "st", "cat", name)
+	if err != nil || string(stored.Stdout) != "DOMAIN=example.com\nBACKUP_PREFIX=example.com\n" {
+		t.Fatalf("the bucket holds %q, %v", stored.Stdout, err)
+	}
+	objects := []Object{{Name: "install.env"}}
+	for day := 1; day <= 9; day++ {
+		objects = append(objects, Object{Name: fmt.Sprintf("platform-202611%02dT033000Z.dump", day)})
+	}
+	for _, deleted := range dumpsToDelete(objects) {
+		if deleted == "install.env" {
+			t.Fatalf("the retention deletes the install's record")
+		}
 	}
 }
 
