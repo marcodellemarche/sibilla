@@ -31,14 +31,27 @@ export function backupSummary(backups: Backups, now: Date): BackupSummary {
 			: 'not yet',
 	])
 	if (status.wal.spooled > 0) facts.push(['Waiting to upload', `${status.wal.spooled} WAL ${status.wal.spooled === 1 ? 'segment' : 'segments'}`])
-	switch (status.state) {
-		case 'ok':
-			return { kind: 'success', headline: 'Backups are working.', problems: [], facts }
-		case 'starting':
-			return { kind: 'info', headline: 'Backups are starting: the first base backup and WAL are on their way.', problems: [], facts }
-		default:
-			return { kind: 'danger', headline: 'Backups are failing.', problems: status.problems ?? [], facts }
+	const files = filesReport(backups.files, now)
+	if (files.fact !== undefined) facts.push(['Storage files', files.fact])
+	const problems = [...(status.state === 'failing' ? (status.problems ?? []) : []), ...files.problems]
+	if (status.state === 'failing' || problems.length > 0) return { kind: 'danger', headline: 'Backups are failing.', problems, facts }
+	if (status.state === 'starting' || files.starting) {
+		return { kind: 'info', headline: 'Backups are starting: the first base backup, WAL and Storage files are on their way.', problems: [], facts }
 	}
+	return { kind: 'success', headline: 'Backups are working.', problems: [], facts }
+}
+
+/** filesReport reads the Storage files' sidecar: its newest manifest, and why it fails. */
+function filesReport(files: Backups['files'], now: Date): { fact?: string; problems: string[]; starting: boolean } {
+	if (files === undefined) return { problems: [], starting: false }
+	const status = files.status
+	if (!files.reachable || status === undefined) {
+		return { problems: [`Storage files: ${files.problem ?? 'the backup sidecar does not answer'}`], starting: false }
+	}
+	const fact = status.manifest_at === null
+		? 'not yet'
+		: `${status.files} ${status.files === 1 ? 'file' : 'files'}, manifest ${relativeTime(status.manifest_at, now)}`
+	return { fact, problems: status.state === 'failing' ? (status.problems ?? []) : [], starting: status.state === 'starting' }
 }
 
 /** shortKey is gpg's long key ID, the last sixteen digits of the fingerprint, in fours. */
