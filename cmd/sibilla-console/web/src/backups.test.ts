@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Backups } from './api.ts'
-import { backupSummary } from './backups.ts'
+import { backupSetting, backupSummary } from './backups.ts'
 
 const now = new Date('2026-11-28T12:00:00Z')
 
@@ -87,4 +87,12 @@ test('the Storage files show their newest manifest, and their failures fail the 
 	starting.files = { reachable: true, status: { state: 'starting', problems: null, manifest_at: null, files: 0 } }
 	assert.equal(backupSummary(starting, now).kind, 'info')
 	assert.deepEqual(backupSummary(starting, now).facts.at(-1), ['Storage files', 'not yet'])
+})
+
+test('the settings page says backups are off, and what that costs', () => {
+	assert.deepEqual(backupSetting({ enabled: false, reachable: false }), {
+		value: 'Off',
+		warning: 'This platform keeps no backups: a lost disk loses this project.',
+	})
+	assert.deepEqual(backupSetting(report('ok')), { value: 'On', warning: null })
 })
