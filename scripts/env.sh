@@ -551,18 +551,27 @@ cmd_up() {
 	raise_inotify_limit
 	create_cluster
 	pull_images
-	import_images
+	# What runs alongside the import uses no preloaded image: the host's Docker,
+	# our own images and cert-manager, which the node pulls itself.
+	import_images >"$cache/import.log" 2>&1 &
+	local import_pid=$!
 	ensure_shadow_postgres
 	ensure_bundler_image
-	install_operator
-	install_https
-	install_mailpit
-	install_dev_backups
 	registry_healthy || create_registry
 	build_api_image
 	build_backup_image
 	build_router_image
 	build_console_image
+	install_https
+	note "waiting for the image import"
+	if ! wait "$import_pid"; then
+		cat "$cache/import.log" >&2
+		die "the image import failed"
+	fi
+	cat "$cache/import.log"
+	install_operator
+	install_mailpit
+	install_dev_backups
 	install_platform
 	printf 'up: cluster %s, operator %s, Mailpit (%s), the platform (%s), HTTPS on port %s (redirect on %s), Postgres router on port %s\n' \
 		"$cluster" "$CHART_VERSION" "$MAILPIT_IMAGE" "$(api_url)" "$host_https_port" "$host_http_port" "$host_pg_port"
