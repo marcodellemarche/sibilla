@@ -1,28 +1,31 @@
-// A project created without a backend (decision 0026), from its create through
-// the add of a backend, its removal and a second backend to its delete,
-// through the API, the official CLI and supabase-js.
+// A project created without a backend (decision 0026): a backend added and
+// removed through the API, then a second one through sibilla, with the official
+// CLI and supabase-js on the first. console-no-backend.test.ts goes on with it.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { connect } from 'node:tls'
 import test, { after, before } from 'node:test'
 import { createClient } from '@supabase/supabase-js'
-import { dbEnv, officialCli, privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
-import { e2eRoot, repoRoot } from '../src/env.ts'
+import { dbEnv, officialCli, privateDirectory, readLinkFile, sibilla, signedInFor } from '../src/cli.ts'
+import { e2eRoot, repoRoot, siteOnlyProjectName } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
 import { deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
 
 const platform = target()
-const name = `site only ${randomBytes(3).toString('hex')}`
+const name = siteOnlyProjectName()
 const domain = `site-only-${randomBytes(4).toString('hex')}.localhost`
 const marker = `site-only-${randomBytes(4).toString('hex')}`
 let ref = ''
-let deleted = false
+// console-no-backend.test.ts carries the project on and deletes it; a run of this
+// file without that one deletes it here.
+const files = (process.env.SIBILLA_E2E_FILES ?? '').split(',').map((file) => file.trim())
+const handedOn = files.join('') === '' || files.includes('console-no-backend')
 // What the first backend held, to find it again in its final copy and to tell
 // the second backend's keys from its own.
 let firstNote = ''
@@ -47,7 +50,7 @@ before(async () => {
 })
 
 after(async () => {
-	if (ref !== '' && !deleted) await deleteProject(ref).catch(() => undefined)
+	if (ref !== '' && !handedOn) await deleteProject(ref).catch(() => undefined)
 })
 
 function kubectl(args: string[]): { status: number | null; output: string } {
@@ -467,18 +470,41 @@ test('admin restore brings the removed backend’s last commit back into a new p
 	}
 })
 
-test('a second backend has new keys and an archive of its own', async () => {
-	const added = await apiRequest(`/platform/projects/${ref}/backend`, platform.platformToken(), { method: 'POST' })
-	assert.equal(added.status, 202, `the add answered ${added.status}: ${await added.text()}`)
+type BackendJson = { project: { name: string; ref: string }; backend: boolean; status: string }
 
-	const keys = await waitFor('the second backend does not come up', 20 * 60, async () => {
-		const shown = await apiRequest(`/v1/projects/${ref}`)
-		const status = ((await shown.json()) as Project).status
-		assert.notEqual(status, 'INIT_FAILED', 'the second backend failed to come up')
-		if (status !== 'ACTIVE_HEALTHY') return null
+// backendOf is what sibilla backend --json says of the project.
+function backendOf(signedIn: { dir: string; token: string }): BackendJson {
+	const shown = sibilla(['backend', '--project', ref, '--json'], { signedIn })
+	assert.equal(shown.status, 0, `backend --json exited ${shown.status}:\n${shown.output}`)
+	return JSON.parse(shown.stdout) as BackendJson
+}
+
+async function untilBackendIs(signedIn: { dir: string; token: string }, wanted: string, minutes: number): Promise<void> {
+	await waitFor(`the project is not ${wanted}`, minutes * 60, async () => {
+		const { status } = backendOf(signedIn)
+		assert.notEqual(status, 'failed', `the project failed on its way to ${wanted}`)
+		return status === wanted ? true : null
+	})
+}
+
+test('a second backend through sibilla alone has new keys and an archive of its own, and goes again', async () => {
+	const signedIn = signedInFor(platform.platformToken())
+	const workdir = privateDirectory('sibilla-e2e-site-only-')
+	const linked = sibilla(['link', name], { signedIn, workdir })
+	assert.equal(linked.status, 0, `link exited ${linked.status}:\n${linked.output}`)
+	assert.match(linked.stdout, /is linked; it has no backend, so only sibilla deploy, rollback and domains work here/)
+	assert.equal(readLinkFile(workdir, 'project-ref'), ref)
+	assert.equal(backendOf(signedIn).backend, false)
+
+	const added = sibilla(['backend', 'add', '--json'], { signedIn, workdir })
+	assert.equal(added.status, 0, `backend add exited ${added.status}:\n${added.output}`)
+	assert.equal((JSON.parse(added.stdout) as BackendJson).status, 'coming up')
+	await untilBackendIs(signedIn, 'healthy', 20)
+	const keys = await waitFor('the second backend does not answer', 5 * 60, async () => {
 		const current = await projectKeys()
 		return (await stackAnswers(current.publishable)) ? current : null
 	})
+	assert.deepEqual(await missedPages(), [], 'the site missed with the second backend')
 	assert.notEqual(keys.publishable, firstKeys.publishable, 'the second backend has the first one’s publishable key')
 	assert.notEqual(keys.secret, firstKeys.secret, 'the second backend has the first one’s secret key')
 
@@ -493,19 +519,20 @@ test('a second backend has new keys and an archive of its own', async () => {
 		})
 		assert.match(archive, new RegExp(`backing up ${ref} to \\S*/projects/${ref}-2\\n`), 'the second backend writes another archive')
 	}
-})
 
-test('the delete removes the project, its site and its Ingress', async () => {
-	await deleteProject(ref)
-	deleted = true
-	const gone = await fetch(`${platform.siteOrigin(ref)}/`, { signal: AbortSignal.timeout(15000) }).catch(() => null)
-	assert.ok(gone === null || gone.status === 404, `the site answered ${gone?.status} after the delete`)
-	if (platform.name === 'local') {
-		await waitFor('the site Ingress is still there', 60, async () => {
-			const ingress = kubectl(['get', 'ingress', '-n', 'sibilla-system', `sibilla-site-${ref}`])
-			return ingress.status !== 0 && /NotFound/.test(ingress.output) ? true : null
-		})
-		const domains = kubectl(['get', 'ingress', '-n', 'sibilla-system', '-l', 'sibilla.dev/custom-domain=true', '-o', 'jsonpath={.items[*].spec.rules[0].host}'])
-		assert.ok(!domains.output.includes(domain), `the domain's Ingress is still there: ${domains.output}`)
-	}
+	// With a backend, link is the official CLI's again.
+	const backendWorkdir = privateDirectory('sibilla-e2e-site-only-backend-')
+	cpSync(join(e2eRoot, 'supabase'), join(backendWorkdir, 'supabase'), { recursive: true, filter: (source) => basename(source) !== '.temp' })
+	const relinked = sibilla(['link', name, '--workdir', backendWorkdir], { signedIn, workdir: backendWorkdir, env: dbEnv() })
+	assert.equal(relinked.status, 0, `link with a backend exited ${relinked.status}:\n${relinked.output}`)
+	assert.doesNotMatch(relinked.output, /it has no backend/)
+
+	const enabled = await backupsEnabled()
+	const removed = sibilla(['backend', 'remove', '--confirm', name, '--json', ...(enabled ? [] : ['--without-copy'])], { signedIn, workdir })
+	assert.equal(removed.status, 0, `backend remove exited ${removed.status}:\n${removed.output}`)
+	const removal = JSON.parse(removed.stdout) as BackendJson & { final_copy: boolean }
+	assert.equal(removal.status, 'removing backend')
+	assert.equal(removal.final_copy, enabled)
+	await untilBackendIs(signedIn, 'site only', 15)
+	await waitFor('the site does not serve after the second removal', 60, async () => ((await missedPages()).length === 0 ? true : null))
 })
