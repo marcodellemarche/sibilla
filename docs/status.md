@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-27.
+Last updated: 2026-11-30.
 
 ## Where we are
 
@@ -77,16 +77,16 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Releases `0.9.0` and `1.0.0` | done: published and signed through `make release`; a real server went to `0.9.0` by hand from the release and to `1.0.0` with `sudo sibilla-upgrade 1.0.0` |
 | Tasks 059 to 063 and release `1.1.0` | done: changing the backup key (059), a deleted project gone from the console at once (060), the design of site-only projects (061, decision 0026), console polish (062), every site with an Ingress of its own (063). Merged on `make check` and review; a real server took `1.1.0` with a new backup key and a restore with only the new key matched the source. The slow suites have not run on them yet |
 | Tasks 064 to 071 and releases `1.1.1` and `1.2.0` | done: the console tour on GitHub Pages (064, 065), site-only projects end to end (066 to 070: no backend, add, remove with a final copy, console, CLI), no write lost on a removal (071). Merged on `make check` and review; a real server took `1.2.0` and one of its projects lost its backend in 54 s with its site serving throughout. The slow suites have not run on 066 to 071 yet |
+| Tasks 072 to 075 and release `1.3.0` | done: apps (decision 0027), a project's site served by an image its owner built, fenced in a namespace of its own, with variables, pull credentials and logs (072), in the CLI (074) and the console (075); faster verification and CI that runs only `check` on a push and `e2e` at night (073). Merged on `make check`, `make demo-test` and review; the slow suites have not run on them yet |
 
 ## Next
 
-1. Rerun the four console e2e files on the fixes after task 062 (`console`, `console-settings`, `console-site`, `console-studio`). The first full run on `main` after tasks 055 to 064 (2026-11-28): `make e2e` 176 of 181, the five failures all from task 062 and fixed in `1.1.1`; `make upgrade-test` passed.
-2. Site-only projects, steps 2 to 6 of decision 0026's plan.
-3. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
+1. Run the slow suites once on `main` (`make e2e`, `make upgrade-test`, `make demo-test`): nothing of tasks 066 to 075 has run in them, and task 073 rewrote a good part of the e2e files. Fix forward.
+2. Move the first real app (a Next.js site) onto the owner's server with `sibilla deploy --image`.
+3. The deploy action for apps (step 4 of decision 0027).
+4. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
 
-`1.0.1` is released (task 058) and a real server runs it, upgraded with `sudo sibilla-upgrade 1.0.1`: its projects restarted one at a time. The repository is public since 2026-11-28.
-
-GitHub Actions does not start on the repository's account (billing) since 2026-11-28: there is no CI. Until it is back, merge on the implementer's green `make check` and the planner's review, and run `make e2e` and `make upgrade-test` after the merge, in the background.
+GitHub Actions does not start on the repository's account (billing) since 2026-11-28. Since task 073 a push runs only `check` and `e2e` runs at night, so CI costs minutes, not hours, once it is back.
 
 Everything else that is open is in `backlog.md`.
 
