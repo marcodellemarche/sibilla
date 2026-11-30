@@ -25,7 +25,36 @@ type SiteDeploy struct {
 	CreatedByEmail string
 	Files          int
 	Bytes          int64
+	// Kind is DeployFiles or DeployImage. An image deploy has no files: it
+	// names an image, pinned by digest, the port it listens on and its memory.
+	Kind        string
+	Image       string
+	ImageDigest string
+	Port        int
+	MemoryMiB   int
+	// State is DeployPending until an image's app is ready, then DeployReady;
+	// DeployFailed keeps the reason. A file deploy is ready when stored.
+	State  string
+	Reason string
 }
+
+// The kinds and the states of a deploy.
+const (
+	DeployFiles   = "files"
+	DeployImage   = "image"
+	DeployPending = "pending"
+	DeployReady   = "ready"
+	DeployFailed  = "failed"
+)
+
+// insertedDeployColumns is what scanSiteDeploy reads of a row of site_deploys
+// just written, which has no email to join.
+const insertedDeployColumns = `project_ref, number, created_at, created_by, '', files, bytes,
+	kind, coalesce(image, ''), coalesce(image_digest, ''), coalesce(port, 0), coalesce(memory_mib, 0), state, reason`
+
+// siteDeployColumns is insertedDeployColumns read through a join with users.
+const siteDeployColumns = `d.project_ref, d.number, d.created_at, d.created_by, coalesce(u.email, ''), d.files, d.bytes,
+	d.kind, coalesce(d.image, ''), coalesce(d.image_digest, ''), coalesce(d.port, 0), coalesce(d.memory_mib, 0), d.state, d.reason`
 
 // SiteFile is one file of a deploy: its path under the site's root, the SHA-256
 // of its content and its size. The content itself is a body, shared by every
@@ -52,7 +81,9 @@ type SiteDeployInput struct {
 // and which one is live.
 type ProjectSite struct {
 	LiveDeploy *int
-	Deploys    []SiteDeploy
+	// PendingDeploy is the image deploy waiting for its app to be ready.
+	PendingDeploy *int
+	Deploys       []SiteDeploy
 }
 
 // SiteDeployLimit is how many deploys a project's site answer carries.
@@ -77,13 +108,13 @@ func (s *Store) ProjectSite(ctx context.Context, projectRef string) (ProjectSite
 func siteIn(ctx context.Context, tx pgx.Tx, projectRef string) (ProjectSite, error) {
 	var site ProjectSite
 	err := tx.QueryRow(ctx,
-		"select live_deploy from project_sites where project_ref = $1", projectRef).Scan(&site.LiveDeploy)
+		"select live_deploy, pending_deploy from project_sites where project_ref = $1", projectRef).Scan(&site.LiveDeploy, &site.PendingDeploy)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return ProjectSite{}, fmt.Errorf("read the site of %s: %w", projectRef, err)
 	}
 
 	rows, err := tx.Query(ctx,
-		`select d.project_ref, d.number, d.created_at, d.created_by, coalesce(u.email, ''), d.files, d.bytes
+		`select `+siteDeployColumns+`
 		 from site_deploys d left join users u on u.id = d.created_by
 		 where d.project_ref = $1
 		 order by d.number desc
@@ -94,9 +125,8 @@ func siteIn(ctx context.Context, tx pgx.Tx, projectRef string) (ProjectSite, err
 	defer rows.Close()
 
 	for rows.Next() {
-		var d SiteDeploy
-		if err := rows.Scan(&d.ProjectRef, &d.Number, &d.CreatedAt, &d.CreatedBy, &d.CreatedByEmail,
-			&d.Files, &d.Bytes); err != nil {
+		d, err := scanSiteDeploy(rows)
+		if err != nil {
 			return ProjectSite{}, fmt.Errorf("list the deploys of %s: %w", projectRef, err)
 		}
 		site.Deploys = append(site.Deploys, d)
@@ -157,7 +187,7 @@ func (s *Store) DeploySite(ctx context.Context, actor Actor, projectRef string, 
 		deploy, err = scanSiteDeploy(tx.QueryRow(ctx,
 			`insert into site_deploys (project_ref, number, created_by, files, bytes)
 			 values ($1, $2, $3, $4, $5)
-			 returning project_ref, number, created_at, created_by, '', files, bytes`,
+			 returning `+insertedDeployColumns,
 			projectRef, number, actor.userID(), files, total))
 		if err != nil {
 			return describe(err)
@@ -172,6 +202,9 @@ func (s *Store) DeploySite(ctx context.Context, actor Actor, projectRef string, 
 			}
 		}
 
+		if err := cancelPending(ctx, tx, projectRef, number); err != nil {
+			return err
+		}
 		// The pointer moves inside the same transaction and after the files: a
 		// reader never finds a live deploy without its content.
 		if _, err := tx.Exec(ctx,
@@ -272,9 +305,8 @@ func missingSiteBodies(ctx context.Context, tx pgx.Tx, projectRef string, files 
 	return missing, nil
 }
 
-// RollbackSite moves the live pointer to an earlier deploy, in one row: nothing
-// is copied and nothing is rebuilt. A number of zero is the highest deploy below
-// the live one. The deploy it answers is the one live afterwards.
+// RollbackSite makes an earlier deploy live, 0 being the highest ready one below
+// the live one. Files go live at once; an image goes pending until its app is ready.
 func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string, number int) (SiteDeploy, error) {
 	if err := actor.validate(); err != nil {
 		return SiteDeploy{}, err
@@ -293,9 +325,10 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 			return err
 		}
 
-		var live *int
+		var live, pending *int
 		err := tx.QueryRow(ctx,
-			"select live_deploy from project_sites where project_ref = $1 for update", projectRef).Scan(&live)
+			"select live_deploy, pending_deploy from project_sites where project_ref = $1 for update",
+			projectRef).Scan(&live, &pending)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read the site of %s: %w", projectRef, err)
 		}
@@ -307,21 +340,24 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 		}
 
 		target := number
-		if target == 0 {
+		switch {
+		case target == 0:
 			if err := tx.QueryRow(ctx,
 				`select coalesce(max(number), 0) from site_deploys
-				 where project_ref = $1 and number < $2`, projectRef, *live).Scan(&target); err != nil {
+				 where project_ref = $1 and number < $2 and state = $3`, projectRef, *live, DeployReady).Scan(&target); err != nil {
 				return fmt.Errorf("find the deploy before %d of %s: %w", *live, projectRef, err)
 			}
 			if target == 0 {
 				return refuse(ErrDeployNotFound, "there is no deploy before %d", *live)
 			}
-		} else if target == *live {
+		case target == *live:
 			return refuse(ErrDeployLive, "deploy %d is live already", target)
+		case pending != nil && target == *pending:
+			return refuse(ErrDeployLive, "deploy %d is going live already", target)
 		}
 
 		deploy, err = scanSiteDeploy(tx.QueryRow(ctx,
-			`select d.project_ref, d.number, d.created_at, d.created_by, coalesce(u.email, ''), d.files, d.bytes
+			`select `+siteDeployColumns+`
 			 from site_deploys d left join users u on u.id = d.created_by
 			 where d.project_ref = $1 and d.number = $2`, projectRef, target))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -331,7 +367,15 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 			return fmt.Errorf("read deploy %d of %s: %w", target, projectRef, err)
 		}
 
-		if _, err := tx.Exec(ctx,
+		if err := cancelPending(ctx, tx, projectRef, target); err != nil {
+			return err
+		}
+		if deploy.Kind == DeployImage {
+			if err := makePending(ctx, tx, projectRef, target); err != nil {
+				return err
+			}
+			deploy.State, deploy.Reason = DeployPending, ""
+		} else if _, err := tx.Exec(ctx,
 			"update project_sites set live_deploy = $2 where project_ref = $1",
 			projectRef, target); err != nil {
 			return describe(err)
@@ -342,7 +386,7 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 			organization: &project.OrganizationID,
 			projectRef:   &projectRef,
 			action:       "site.rolled_back",
-			details:      map[string]any{"from": *live, "to": target},
+			details:      map[string]any{"from": *live, "to": target, "kind": deploy.Kind},
 		})
 	})
 	if err != nil {
@@ -351,11 +395,47 @@ func (s *Store) RollbackSite(ctx context.Context, actor Actor, projectRef string
 	return deploy, nil
 }
 
+// cancelPending fails the pending deploy, if there is one other than by: the
+// deploy by replaces it before its app was ready.
+func cancelPending(ctx context.Context, tx pgx.Tx, projectRef string, by int) error {
+	if _, err := tx.Exec(ctx,
+		`update site_deploys d set state = $3, reason = $4
+		 from project_sites s
+		 where s.project_ref = $1 and d.project_ref = $1 and d.number = s.pending_deploy and d.number <> $2`,
+		projectRef, by, DeployFailed, fmt.Sprintf("deploy %d replaced it before it was ready", by)); err != nil {
+		return fmt.Errorf("cancel the pending deploy of %s: %w", projectRef, err)
+	}
+	if _, err := tx.Exec(ctx,
+		"update project_sites set pending_deploy = null, pending_since = null where project_ref = $1",
+		projectRef); err != nil {
+		return fmt.Errorf("cancel the pending deploy of %s: %w", projectRef, err)
+	}
+	return nil
+}
+
+// makePending makes an image deploy the one the app runs next, from now.
+func makePending(ctx context.Context, tx pgx.Tx, projectRef string, number int) error {
+	if _, err := tx.Exec(ctx,
+		"update site_deploys set state = $3, reason = '' where project_ref = $1 and number = $2",
+		projectRef, number, DeployPending); err != nil {
+		return describe(err)
+	}
+	if _, err := tx.Exec(ctx,
+		`insert into project_sites (project_ref, pending_deploy, pending_since) values ($1, $2, now())
+		 on conflict (project_ref) do update set pending_deploy = excluded.pending_deploy, pending_since = excluded.pending_since`,
+		projectRef, number); err != nil {
+		return describe(err)
+	}
+	return nil
+}
+
 // LiveSite is what serving a site needs: the project it belongs to and the
 // deploy to serve.
 type LiveSite struct {
 	ProjectRef string
 	Deploy     int
+	// Kind is DeployImage when the project's app serves the site.
+	Kind string
 }
 
 // LiveSiteFor reads the deploy a host serves, in one read: one request reads one
@@ -366,10 +446,12 @@ func (s *Store) LiveSiteFor(ctx context.Context, projectRef string) (LiveSite, e
 	var site LiveSite
 	var status ProjectStatus
 	var deploy *int
+	var kind *string
 	err := s.pool.QueryRow(ctx,
-		`select p.ref, p.status, s.live_deploy
+		`select p.ref, p.status, s.live_deploy, d.kind
 		 from projects p join project_sites s on s.project_ref = p.ref
-		 where p.ref = $1`, projectRef).Scan(&site.ProjectRef, &status, &deploy)
+		 left join site_deploys d on d.project_ref = s.project_ref and d.number = s.live_deploy
+		 where p.ref = $1`, projectRef).Scan(&site.ProjectRef, &status, &deploy, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LiveSite{}, fmt.Errorf("%w: %s has no live site", ErrNotFound, projectRef)
 	}
@@ -380,6 +462,9 @@ func (s *Store) LiveSiteFor(ctx context.Context, projectRef string) (LiveSite, e
 		return LiveSite{}, fmt.Errorf("%w: %s has no live site", ErrNotFound, projectRef)
 	}
 	site.Deploy = *deploy
+	if kind != nil {
+		site.Kind = *kind
+	}
 	return site, nil
 }
 
@@ -432,7 +517,8 @@ func (s *Store) SiteServes(ctx context.Context) error {
 
 func scanSiteDeploy(row rowScanner) (SiteDeploy, error) {
 	var d SiteDeploy
-	err := row.Scan(&d.ProjectRef, &d.Number, &d.CreatedAt, &d.CreatedBy, &d.CreatedByEmail, &d.Files, &d.Bytes)
+	err := row.Scan(&d.ProjectRef, &d.Number, &d.CreatedAt, &d.CreatedBy, &d.CreatedByEmail, &d.Files, &d.Bytes,
+		&d.Kind, &d.Image, &d.ImageDigest, &d.Port, &d.MemoryMiB, &d.State, &d.Reason)
 	return d, err
 }
 
