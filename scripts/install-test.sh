@@ -1126,19 +1126,18 @@ fi
 
 # --- the room the images need ---------------------------------------------------
 
-# check_upgrade_space asks for three times images.tar, which the test bundle
-# makes one line long.
+# check_upgrade_space asks for three times images.tar. The df here says 1 MiB is
+# free whatever the host has.
+one_mib_free='df() { printf "Avail\n1048576\n"; }'
 printf 'images\n' >"$work/up-newer/images.tar"
 expect_passes "a server with room for the images is taken" \
-	run_bundle_check "$work/up-newer" "check_upgrade_space"
-# A bundle whose images.tar is 100 GiB sparse needs 300 GiB free, which no
-# machine this runs on has: the refusal is the same one a full server gets.
+	run_bundle_check "$work/up-newer" "$one_mib_free; check_upgrade_space"
 mkdir -p "$work/up-big"
 cp -r "$work/up-newer/." "$work/up-big/"
-truncate -s 100G "$work/up-big/images.tar"
+truncate -s 1M "$work/up-big/images.tar"
 expect_fails "a server without room for the images is refused" \
 	"free for the images" \
-	run_bundle_check "$work/up-big" "check_upgrade_space"
+	run_bundle_check "$work/up-big" "$one_mib_free; check_upgrade_space"
 
 # --- what --upgrade takes -------------------------------------------------------
 
