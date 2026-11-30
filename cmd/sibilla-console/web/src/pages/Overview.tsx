@@ -11,7 +11,7 @@ import { relativeTime } from '../format.ts'
 import { projectURL } from '../platform.ts'
 import { isARef } from '../ref.ts'
 import { commands } from '../platform.ts'
-import { backendGoing, healthy, siteOnly, siteOpen } from '../status.ts'
+import { backendAway, healthy, siteOnly, siteOpen } from '../status.ts'
 import { useSession } from '../session.tsx'
 import { useProject } from '../queries.ts'
 import { contentOf, serving } from '../site.ts'
@@ -137,7 +137,7 @@ function OverviewBody({
 				)}
 			</section>
 
-			{siteOnly(project.status) || backendGoing(project.status) ? (
+			{siteOnly(project.status) || backendAway(project.status) ? (
 				<BackendCard project={project} />
 			) : (
 				<BackendFacts project={project} keys={keys} backups={backups} url={url} />

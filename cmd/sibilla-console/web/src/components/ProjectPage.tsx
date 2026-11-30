@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ApiError, type Project } from '../api.ts'
 import { missing } from '../queries.ts'
-import { backendGoing, siteOnly } from '../status.ts'
+import { backendAway, siteOnly } from '../status.ts'
 import { BackendCard } from './Backend.tsx'
 import { Shell } from './Shell.tsx'
 import { Notice, Status } from './ui.tsx'
@@ -69,7 +69,7 @@ export function ProjectPage({
 						</button>
 					</Notice>
 				)}
-				{backend && (siteOnly(project.status) || backendGoing(project.status)) ? <BackendCard project={project} /> : children(project)}
+				{backend && (siteOnly(project.status) || backendAway(project.status)) ? <BackendCard project={project} /> : children(project)}
 			</>
 		)
 	}

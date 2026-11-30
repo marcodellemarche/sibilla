@@ -20,7 +20,7 @@ import { relativeTime, utcTime } from '../format.ts'
 import { useProject } from '../queries.ts'
 import { isARef } from '../ref.ts'
 import { applying, changedFields, fieldsOf, type AuthFields } from '../settings.ts'
-import { backendGoing, healthy, siteOnly } from '../status.ts'
+import { backendAway, healthy, siteOnly } from '../status.ts'
 import { useTitle } from '../useTitle.ts'
 import { BackendCard } from '../components/Backend.tsx'
 import { ProjectPage } from '../components/ProjectPage.tsx'
@@ -56,7 +56,7 @@ function Settings({ ref }: { ref: string }): ReactNode {
 							<APIKeys ref={project.ref} />
 							<FunctionSecrets ref={project.ref} />
 						</>
-					) : siteOnly(project.status) || backendGoing(project.status) ? null : (
+					) : siteOnly(project.status) || backendAway(project.status) ? null : (
 						<section className="card">
 							<p className="muted">
 								The sign-in addresses, the keys and the secrets are here once the project is healthy: it is{' '}

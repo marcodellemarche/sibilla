@@ -20,6 +20,8 @@ export function statusWord(status: string): string {
 			return 'site only'
 		case 'PAUSING':
 			return 'removing backend'
+		case 'RESTORING':
+			return 'waiting for restore'
 		// Not a project's status: the state of a deploy that is serving, which the
 		// design system words like the rest of them.
 		case 'LIVE':
@@ -46,6 +48,8 @@ export function statusKind(status: string): string {
 			return 'site-only'
 		case 'PAUSING':
 			return 'removing-backend'
+		case 'RESTORING':
+			return 'waiting-for-restore'
 		case 'LIVE':
 			return 'live'
 		// A custom domain's states, which the API answers in the words already.
@@ -65,7 +69,13 @@ export function statusKind(status: string): string {
 
 /** resting says whether a project has stopped moving by itself. */
 export function resting(status: string): boolean {
-	return status === 'ACTIVE_HEALTHY' || status === 'INIT_FAILED' || status === 'REMOVED' || status === 'INACTIVE'
+	return (
+		status === 'ACTIVE_HEALTHY' ||
+		status === 'INIT_FAILED' ||
+		status === 'REMOVED' ||
+		status === 'INACTIVE' ||
+		status === 'RESTORING'
+	)
 }
 
 /** healthy says whether a project's backend can be used: only a healthy one has keys. */
@@ -83,9 +93,9 @@ export function siteOnly(status: string): boolean {
 	return status === 'INACTIVE'
 }
 
-/** backendGoing says a project's backend is being removed, while the project stays. */
-export function backendGoing(status: string): boolean {
-	return status === 'PAUSING'
+/** backendAway says a project's backend is not there to use while the project stays: being removed, or waiting for a restore. */
+export function backendAway(status: string): boolean {
+	return status === 'PAUSING' || status === 'RESTORING'
 }
 
 /** siteOpen says a project's site can be read: in every status of a project that is there. */
