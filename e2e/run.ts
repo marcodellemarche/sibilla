@@ -45,6 +45,7 @@ const allTestFiles = [
 	'test/domains.test.ts',
 	'test/no-backend.test.ts',
 	'test/console-no-backend.test.ts',
+	'test/apps.test.ts',
 	'test/studio-frame.test.ts',
 	'test/realtime.test.ts',
 	'test/backups.test.ts',
