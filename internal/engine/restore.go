@@ -27,6 +27,7 @@ const (
 	restoreSecretName = "sibilla-restore"
 	restorePlanPod    = "sibilla-restore-plan"
 	restoreDataPod    = "sibilla-restore"
+	restoreFilesPod   = "sibilla-restore-files"
 )
 
 // RestoreRequest is one restore of a project's backups into a new ref.
@@ -236,6 +237,52 @@ func (e *Engine) RestoreData(ctx context.Context, ref string, plan backup.Plan, 
 
 func (e *Engine) dataClaimName(ref string) string { return e.fullname(ref) + "-postgres-data" }
 
+// storageClaimName is the volume the operator gives Storage.
+func (e *Engine) storageClaimName(ref string) string { return e.fullname(ref) + "-storage-data" }
+
+// RestoreFiles makes Storage's volume and writes the plan's files onto it,
+// where the new project's Storage looks for them. It answers what it wrote, or
+// nothing when the plan has no files: the operator then makes the volume.
+func (e *Engine) RestoreFiles(ctx context.Context, ref string, plan backup.Plan, request RestoreRequest) (string, error) {
+	if plan.Files == nil {
+		return "", nil
+	}
+	claim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: e.storageClaimName(ref), Namespace: ref},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			// The chart's default size, which the operator compares with.
+			Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("5Gi")}},
+		},
+	}
+	if _, err := e.clientset.CoreV1().PersistentVolumeClaims(ref).Create(ctx, claim, metav1.CreateOptions{}); err != nil {
+		return "", fmt.Errorf("engine: create the Storage volume of %s: %w", ref, err)
+	}
+	pod := e.restorePod(ref, restoreFilesPod)
+	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: "storage", VolumeSource: corev1.VolumeSource{
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name},
+	}})
+	// Storage runs as root, so its files are root's.
+	pod.Spec.Containers = []corev1.Container{{
+		Name:  "files",
+		Image: e.config.BackupImage,
+		Args: []string{"restore-files", "--storage", request.SourcePath, "--manifest", plan.Files.Manifest,
+			"--root", "/pvc/storage-data", "--tenant", e.fullname(ref), "--timeout", request.WALTimeout.String()},
+		SecurityContext: &corev1.SecurityContext{RunAsUser: ptr.To(int64(0)), RunAsGroup: ptr.To(int64(0))},
+		VolumeMounts:    []corev1.VolumeMount{{Name: "storage", MountPath: "/pvc"}, settingsMount()},
+	}}
+	output, err := e.runPod(ctx, pod, request.FetchTimeout)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(output["files"], "\n") {
+		if _, restored, ok := strings.Cut(line, backup.FilesRestoredLine); ok {
+			return strings.TrimSpace(restored), nil
+		}
+	}
+	return "", &RestoreFailure{Step: "the files' restore", Log: output["files"]}
+}
+
 func settingsMount() corev1.VolumeMount {
 	return corev1.VolumeMount{Name: "settings", MountPath: "/etc/sibilla-backup", ReadOnly: true}
 }
@@ -353,10 +400,25 @@ func (e *Engine) adoptRestored(ctx context.Context, ref string) error {
 		_, err := e.clientset.CoreV1().PersistentVolumeClaims(ref).Patch(ctx, e.dataClaimName(ref), types.MergePatchType, patch(owner), metav1.PatchOptions{})
 		return err
 	}
+	// The operator takes Storage's volume only with its owner's UID in this
+	// annotation as well. A restore without files made none.
+	storageClaim := func(owner metav1.OwnerReference) error {
+		data, _ := json.Marshal(map[string]any{"metadata": map[string]any{
+			"ownerReferences": []metav1.OwnerReference{owner},
+			"annotations":     map[string]string{"core.supabase.io/owner-uid": string(owner.UID)},
+		}})
+		_, err := e.clientset.CoreV1().PersistentVolumeClaims(ref).Patch(ctx, e.storageClaimName(ref), types.MergePatchType, data, metav1.PatchOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
 	owners := []owned{
 		{schema.GroupVersionResource{Group: "core.supabase.io", Version: "v1alpha1", Resource: "singledatabases"}, "SingleDatabase",
 			[]func(metav1.OwnerReference) error{claim, secret(e.authSecretName(ref))}},
 		{projectResource, "Project", []func(metav1.OwnerReference) error{secret(e.keySecretName(ref)), secret(e.fullname(ref) + "-keys")}},
+		{schema.GroupVersionResource{Group: "core.supabase.io", Version: "v1alpha1", Resource: "storages"}, "Storage",
+			[]func(metav1.OwnerReference) error{storageClaim}},
 	}
 	for _, owner := range owners {
 		for {

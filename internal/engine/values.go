@@ -118,6 +118,9 @@ type valuesData struct {
 	// BackendGeneration says which of the project's backends this is, and so
 	// which archive its sidecar writes to.
 	BackendGeneration int
+	// StorageTenant is the name Storage files a project's objects under: the
+	// operator names its bucket and its tenant after the Project resource.
+	StorageTenant string
 }
 
 // values renders the chart values for a project's backend of that generation
@@ -162,6 +165,7 @@ func (e *Engine) values(ref string, generation int, auth AuthSettings) (map[stri
 		AuthSecretName:         e.authSecretName(ref),
 		FunctionSecretsName:    SecretsName,
 		BackendGeneration:      generation,
+		StorageTenant:          e.fullname(ref),
 	}
 	if auth.Mail.SenderEmail != "" {
 		data.SMTPAdminEmail = auth.Mail.SenderEmail

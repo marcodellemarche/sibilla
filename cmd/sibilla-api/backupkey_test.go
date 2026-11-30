@@ -100,6 +100,28 @@ func TestKeyRefusal(t *testing.T) {
 	if !strings.Contains(refusal, "base_0001 is encrypted with the key 1111111111111111") || !strings.Contains(refusal, backup.ShortKey(own)) {
 		t.Fatalf("another key: %q", refusal)
 	}
+	files := &backup.FilesPlan{Manifest: "20261130T100000Z-0123456789ab.json", Key: newKey}
+	refusal = keyRefusal(backup.Plan{Backup: "b", BackupKey: own, Files: files}, private.Bytes())
+	if !strings.Contains(refusal, "Storage files of 20261130T100000Z-0123456789ab.json are encrypted with the key 1111111111111111") {
+		t.Fatalf("files on another key: %q", refusal)
+	}
+	files.Key = own
+	if refusal := keyRefusal(backup.Plan{Backup: "b", BackupKey: own, Files: files}, private.Bytes()); refusal != "" {
+		t.Fatalf("files on its own key: %q", refusal)
+	}
+}
+
+func TestFilesLine(t *testing.T) {
+	if line := filesLine(backup.Plan{}, "", backup.Target{Latest: true}); !strings.Contains(line, "without them") {
+		t.Fatalf("no files: %q", line)
+	}
+	plan := backup.Plan{Files: &backup.FilesPlan{Manifest: "m.json", TakenAt: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)}}
+	if line := filesLine(plan, "3 files, 42 bytes, from m.json", backup.Target{Time: time.Date(2026, 11, 30, 11, 0, 0, 0, time.UTC)}); strings.Contains(line, "later time") {
+		t.Fatalf("a manifest before the target: %q", line)
+	}
+	if line := filesLine(plan, "3 files", backup.Target{Time: time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)}); !strings.Contains(line, "later time") {
+		t.Fatalf("a manifest after the target: %q", line)
+	}
 }
 
 func TestBackupKeyFingerprint(t *testing.T) {

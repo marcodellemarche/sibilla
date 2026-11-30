@@ -60,7 +60,8 @@ func (e *Engine) ensureBackupSecret(ctx context.Context, ref string) error {
 	return nil
 }
 
-// BackupStatus is what the API answers about a project's backups.
+// BackupStatus is what the API answers about a project's backups: the
+// database's sidecar and the Storage files' sidecar.
 type BackupStatus struct {
 	Enabled bool `json:"enabled"`
 	// Reachable is false when the sidecar did not answer: its pod is down, or
@@ -68,9 +69,17 @@ type BackupStatus struct {
 	Reachable bool           `json:"reachable"`
 	Problem   string         `json:"problem,omitempty"`
 	Status    *backup.Status `json:"status,omitempty"`
+	Files     *FilesStatus   `json:"files,omitempty"`
 }
 
-// BackupStatus asks the project's backup sidecar how it is doing.
+// FilesStatus is the Storage files' sidecar, as BackupStatus is the database's.
+type FilesStatus struct {
+	Reachable bool                `json:"reachable"`
+	Problem   string              `json:"problem,omitempty"`
+	Status    *backup.FilesStatus `json:"status,omitempty"`
+}
+
+// BackupStatus asks the project's backup sidecars how they are doing.
 func (e *Engine) BackupStatus(ctx context.Context, ref string) (BackupStatus, error) {
 	if err := ValidateRef(ref); err != nil {
 		return BackupStatus{}, err
@@ -79,33 +88,43 @@ func (e *Engine) BackupStatus(ctx context.Context, ref string) (BackupStatus, er
 		return BackupStatus{}, nil
 	}
 	answer := BackupStatus{Enabled: true}
-	pod, err := e.clientset.CoreV1().Pods(ref).Get(ctx, e.fullname(ref)+"-postgres-0", metav1.GetOptions{})
+	var status backup.Status
+	if answer.Problem = e.askSidecar(ctx, ref, e.fullname(ref)+"-postgres-0", "the database pod", &status); answer.Problem == "" {
+		answer.Reachable, answer.Status = true, &status
+	}
+	files := FilesStatus{}
+	var filesStatus backup.FilesStatus
+	if files.Problem = e.askSidecar(ctx, ref, e.fullname(ref)+"-storage-0", "the Storage pod", &filesStatus); files.Problem == "" {
+		files.Reachable, files.Status = true, &filesStatus
+	}
+	answer.Files = &files
+	return answer, nil
+}
+
+// askSidecar reads a backup sidecar's GET /status into status, and answers
+// why it could not.
+func (e *Engine) askSidecar(ctx context.Context, ref, podName, what string, status any) string {
+	pod, err := e.clientset.CoreV1().Pods(ref).Get(ctx, podName, metav1.GetOptions{})
 	if err != nil || pod.Status.PodIP == "" {
-		answer.Problem = "the database pod is not running"
-		return answer, nil
+		return what + " is not running"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s:%d/status", pod.Status.PodIP, backup.StatusPort), nil)
 	if err != nil {
-		return BackupStatus{}, err
+		return err.Error()
 	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		answer.Problem = "the backup sidecar does not answer"
-		return answer, nil
+		return "the backup sidecar of " + what + " does not answer"
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil || response.StatusCode != http.StatusOK {
-		answer.Problem = "the backup sidecar does not answer"
-		return answer, nil
+		return "the backup sidecar of " + what + " does not answer"
 	}
-	var status backup.Status
-	if err := json.Unmarshal(body, &status); err != nil {
-		answer.Problem = "the backup sidecar answered something unreadable"
-		return answer, nil
+	if err := json.Unmarshal(body, status); err != nil {
+		return "the backup sidecar of " + what + " answered something unreadable"
 	}
-	answer.Reachable, answer.Status = true, &status
-	return answer, nil
+	return ""
 }
