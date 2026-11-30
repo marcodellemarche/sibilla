@@ -1,0 +1,40 @@
+name: demo
+
+# The console against the made-up platform of the tour: no cluster, so it runs on
+# a push that changes the console, and with the nightly e2e otherwise.
+on:
+  push:
+    branches: ['**']
+    paths: ['cmd/sibilla-console/web/**', 'e2e/demo/**', 'e2e/src/browser.ts', 'docs/design/**', 'Makefile']
+  pull_request:
+    paths: ['cmd/sibilla-console/web/**', 'e2e/demo/**', 'e2e/src/browser.ts', 'docs/design/**', 'Makefile']
+  workflow_dispatch:
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24.22.2'
+
+jobs:
+  demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Cache the browser and the test dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/ms-playwright
+            e2e/node_modules
+          key: ci-demo-${{ hashFiles('e2e/package-lock.json') }}
+      - name: Install the browser
+        run: |
+          make e2e-deps
+          (cd e2e && PLAYWRIGHT_BROWSERS_PATH="$PWD/../.cache/ms-playwright" node_modules/.bin/playwright install --with-deps chromium)
+      - run: make demo-test

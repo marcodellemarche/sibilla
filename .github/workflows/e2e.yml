@@ -131,6 +131,9 @@ jobs:
           name: e2e-failure
           path: .cache/ci-diagnostics/
           if-no-files-found: ignore
+      - name: make demo-test
+        if: steps.gate.outputs.run == 'true' && !cancelled()
+        run: make demo-test
       - name: make env-down
         if: steps.gate.outputs.run == 'true' && always()
         run: make env-down

@@ -5,12 +5,11 @@
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { countNetworkChanges, ensureChromium, visit } from '../src/browser.ts'
 import { apiRequest } from '../src/keys.ts'
 import { consoleCredentials } from '../src/console.ts'
-import { repoRoot, suiteContext } from '../src/env.ts'
+import { suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
 // The few globals the callbacks a page evaluates touch. The suite compiles
@@ -30,7 +29,6 @@ const { projectRef, projectName, publishableKey } = suiteContext()
 const projectBrowserOrigin = new URL(platform.projectPublicUrl(projectRef)).origin
 const credentials = consoleCredentials()
 const settingsPath = `/projects/${projectRef}/settings`
-const shots = join(repoRoot, '.cache', 'console-settings')
 
 // theSecret is the secret this file writes, and the value its function reads
 // back. It is unique per run, so a value an earlier run left cannot pass.
@@ -713,20 +711,7 @@ test('the settings page at 390 px does not scroll sideways, and its dialogs fit'
 	}
 })
 
-test('the page is shot at both widths and both schemes, and nothing logged an error', async () => {
-	await signIn()
-	for (const width of [1440, 390]) {
-		for (const scheme of ['dark', 'light'] as const) {
-			await page.setViewportSize({ width, height: 900 })
-			await page.emulateMedia({ colorScheme: scheme })
-			await openSettings()
-			await page.waitForTimeout(500)
-			await page.screenshot({ path: join(shots, `settings-${width}-${scheme}.png`), fullPage: true })
-		}
-	}
-	await page.emulateMedia({ colorScheme: 'dark' })
-	await page.setViewportSize({ width: 1440, height: 900 })
-
+test('nothing logged an error, and no host but the console’s and the project’s was reached', () => {
 	assert.deepEqual(errors, [], `the page logged errors:\n${errors.join('\n')}`)
 	// The browser writes a notice for every answer outside 2xx: the session
 	// route's 401 to a page nobody signed in to, and the refusals this file

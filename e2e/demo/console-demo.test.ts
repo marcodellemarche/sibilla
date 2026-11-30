@@ -105,8 +105,36 @@ after(async () => {
 	server?.close()
 })
 
-async function open(width: number, colorScheme: 'dark' | 'light' = 'dark'): Promise<Page> {
+// A broken answer is one the tour gives instead of the made-up platform's: the
+// page sees it as the console would answer it. `hold` keeps it until released.
+type Broken = { path: string; method?: string; status: number; body: unknown; hold?: boolean }
+
+async function open(width: number, colorScheme: 'dark' | 'light' = 'dark', broken: Broken[] = []): Promise<Page> {
 	const context = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme })
+	// The tour installs its own fetch when it starts, so the one it installs is
+	// wrapped as it is set.
+	await context.addInitScript((initial: Broken[]) => {
+		const page = window as any
+		page.broken = initial
+		page.sent = {} as Record<string, number>
+		page.release = () => undefined
+		let inner = page.fetch
+		Object.defineProperty(page, 'fetch', {
+			configurable: true,
+			set: (value: unknown) => {
+				inner = value
+			},
+			get: () => async (input: any, init?: any) => {
+				const url = new URL(typeof input === 'string' ? input : (input.url ?? String(input)), page.location.href)
+				const method = (init?.method ?? 'GET').toUpperCase()
+				const rule = (page.broken as Broken[]).find((one) => new RegExp(one.path).test(url.pathname) && (one.method ?? 'GET') === method)
+				if (rule === undefined) return await inner(input, init)
+				page.sent[rule.path] = (page.sent[rule.path] ?? 0) + 1
+				if (rule.hold === true) await new Promise((resolve) => (page.release = resolve))
+				return new page.Response(JSON.stringify(rule.body), { status: rule.status, headers: { 'Content-Type': 'application/json' } })
+			},
+		})
+	}, broken)
 	const page = await context.newPage()
 	// A page opened at its own address is the host's 404.html, answered with a
 	// 404 that Chromium logs as an error. Any other 404 is one.
@@ -162,10 +190,22 @@ async function noSidewaysScroll(page: Page, what: string): Promise<void> {
 	assert.ok(overflow <= 0, `${what} scrolls sideways by ${overflow} px`)
 }
 
-for (const width of [390, 1440]) {
-	test(`every page renders at ${width} px`, async () => {
-		const page = await open(width)
-		await signIn(page)
+async function assertTitle(page: Page, what: string, exact?: string): Promise<void> {
+	const shown = await page.title()
+	assert.match(shown, / · Sibilla$/, `${what} has the title ${shown}`)
+	if (exact !== undefined) assert.equal(shown, exact, `${what} has the title ${shown}`)
+}
+
+for (const [width, scheme] of [[390, 'dark'], [390, 'light'], [1440, 'dark'], [1440, 'light']] as const) {
+	test(`every page renders at ${width} px in the ${scheme} scheme`, async () => {
+		const page = await open(width, scheme)
+		await page.goto(`${origin}${base}`)
+		await page.getByRole('button', { name: 'Sign in' }).waitFor()
+		await assertTitle(page, 'the sign-in page', 'Sign in · Sibilla')
+		await noSidewaysScroll(page, 'the sign-in page')
+		await page.screenshot({ path: join(shots, `sign-in-${width}-${scheme}.png`), fullPage: true })
+		await fillSignIn(page)
+		await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor()
 
 		// The bar is on every page, with its two links out.
 		const bar = page.getByRole('note')
@@ -180,7 +220,8 @@ for (const width of [390, 1440]) {
 		await page.getByText('coming up').first().waitFor()
 		await page.getByRole('link', { name: `${tidepool}.site.sibilla.example.com` }).waitFor()
 		await noSidewaysScroll(page, 'Projects')
-		await page.screenshot({ path: join(shots, `projects-${width}.png`), fullPage: true })
+		await assertTitle(page, 'Projects', 'Projects · Sibilla')
+		await page.screenshot({ path: join(shots, `projects-${width}-${scheme}.png`), fullPage: true })
 
 		for (const one of projectPages) {
 			await go(page, `/projects/${tidepool}${one.path === '' ? '' : `/${one.path}`}`)
@@ -205,21 +246,34 @@ for (const width of [390, 1440]) {
 				assert.match((await still.getAttribute('src')) ?? '', new RegExp(`studio/${one.still}\\.png$`))
 			}
 			await noSidewaysScroll(page, one.path === '' ? 'Overview' : one.path)
+			await assertTitle(page, one.path === '' ? 'Overview' : one.path)
 			const name = one.path === '' ? 'overview' : one.path.replaceAll('/', '-')
-			await page.screenshot({ path: join(shots, `${name}-${width}.png`), fullPage: one.still === undefined })
+			await page.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`), fullPage: one.still === undefined })
 		}
 
 		// The project coming up says so instead of a frame.
 		await go(page, `/projects/${fieldnotes}/database`)
 		await page.locator('.notice', { hasText: 'The backend opens once the project is healthy' }).waitFor()
 
-		await siteOnlyPages(page, width, 'dark')
+		await siteOnlyPages(page, width, scheme)
 
 		await go(page, '/access-tokens')
 		await page.getByRole('heading', { name: 'Access tokens', level: 1 }).waitFor()
 		await page.getByRole('cell', { name: 'laptop', exact: true }).waitFor()
 		await noSidewaysScroll(page, 'Access tokens')
-		await page.screenshot({ path: join(shots, `access-tokens-${width}.png`), fullPage: true })
+		await assertTitle(page, 'Access tokens', 'Access tokens · Sibilla')
+		await page.screenshot({ path: join(shots, `access-tokens-${width}-${scheme}.png`), fullPage: true })
+
+		for (const [route, heading, title, file] of [
+			['/projects/aaaaaaaaaaaaaaaaaaaa', 'No such project', 'No such project · Sibilla', 'unknown-project'],
+			['/nowhere', 'This page does not exist', 'Not found · Sibilla', 'not-found'],
+		] as const) {
+			await go(page, route)
+			await page.getByRole('heading', { name: heading, level: 1 }).waitFor()
+			await assertTitle(page, route, title)
+			await noSidewaysScroll(page, route)
+			await page.screenshot({ path: join(shots, `${file}-${width}-${scheme}.png`), fullPage: true })
+		}
 
 		await page.context().close()
 	})
@@ -255,15 +309,6 @@ async function siteOnlyPages(page: Page, width: number, scheme: string): Promise
 	await page.getByRole('heading', { name: 'Database', level: 1 }).waitFor()
 	await page.getByRole('button', { name: 'Add backend' }).waitFor()
 	assert.equal(await page.locator('.studio-still').count(), 0, 'a project with no backend shows Studio')
-}
-
-for (const width of [390, 1440]) {
-	test(`the site only project in the light scheme at ${width} px`, async () => {
-		const page = await open(width, 'light')
-		await signIn(page)
-		await siteOnlyPages(page, width, 'light')
-		await page.context().close()
-	})
 }
 
 test('a backend is added to a site and removed again, and a project is made without one', async () => {
@@ -404,6 +449,124 @@ test('a deep address works opened directly and after a reload', async () => {
 	await page.getByRole('heading', { name: 'Settings', level: 1 }).waitFor()
 	assertAt(page, `/projects/${tidepool}/settings`)
 	await page.context().close()
+})
+
+const badDay = { message: 'the platform is having a bad day' }
+
+test('a poll that fails keeps the page and says the refresh did not happen, and Try again reads it again', async () => {
+	// kept is what the page read, without the times that move with the clock.
+	for (const [route, path, kept] of [
+		[`/projects/${tidepool}`, `^/api/v1/projects/${tidepool}$`, 'h1'],
+		[`/projects/${tidepool}/site`, `^/api/platform/projects/${tidepool}/site$`, 'table tbody tr td:first-child'],
+	] as const) {
+		const page = await open(1440)
+		await page.clock.install()
+		await signIn(page)
+		await go(page, route)
+		await page.locator(`${kept}:not(:has(.skeleton))`).first().waitFor()
+		await page.getByText('tidepool').first().waitFor()
+		const before = await page.locator(kept).allTextContents()
+
+		await page.evaluate((rule: Broken) => {
+			window.broken.push(rule)
+		}, { path, status: 502, body: badDay })
+		await page.clock.fastForward('00:31')
+		const notice = page.locator('.notice-warning', { hasText: 'did not happen' })
+		await notice.waitFor()
+		assert.match((await notice.textContent()) ?? '', /the platform is having a bad day/, `${route}: the notice is not the API's message`)
+		assert.deepEqual(await page.locator(kept).allTextContents(), before, `${route}: the page lost what it read when a poll failed`)
+
+		await page.evaluate(() => {
+			window.broken.length = 0
+		})
+		await notice.getByRole('button', { name: 'Try again' }).click()
+		await notice.waitFor({ state: 'detached' })
+		assert.deepEqual(await page.locator(kept).allTextContents(), before, `${route}: the retry changed the page`)
+		await page.context().close()
+	}
+})
+
+test('a sign-out the console refuses leaves the person signed in', async () => {
+	const page = await open(1440, 'dark', [{ path: '^/_console/sign-out$', method: 'POST', status: 502, body: { message: 'the platform API is not reachable' } }])
+	await signIn(page)
+	await page.locator('.site-header').getByRole('button', { name: 'Sign out' }).click()
+	await page.locator('.notice-danger', { hasText: 'still signed in' }).waitFor()
+	assertAt(page, '/projects')
+	await page.context().close()
+})
+
+test('a console that cannot be asked says so, and Try again asks again', async () => {
+	const page = await open(1440, 'dark', [{ path: '^/_console/session$', status: 502, body: { message: 'the console is not reachable' } }])
+	await page.goto(address('/projects'))
+	await page.getByRole('heading', { name: 'The console is not reachable', level: 1 }).waitFor()
+	assert.match((await page.textContent('body')) ?? '', /the console is not reachable/)
+	await page.evaluate(() => {
+		window.broken.length = 0
+	})
+	await page.getByRole('button', { name: 'Try again' }).click()
+	await page.getByRole('button', { name: 'Sign in' }).waitFor()
+	await page.context().close()
+})
+
+test('a rollback the platform does not confirm says it may have happened, and is not sent twice', async () => {
+	const path = `^/api/platform/projects/${tidepool}/site/rollback$`
+	const page = await open(1440, 'dark', [{ path, method: 'POST', status: 502, body: badDay, hold: true }])
+	await signIn(page)
+	await go(page, `/projects/${tidepool}/site`)
+	const rows = page.locator('table tbody tr')
+	await rows.nth(1).waitFor()
+	const count = await rows.count()
+	await page.locator('table tbody button:not([disabled])').first().click()
+	await page.waitForFunction(() => document.querySelectorAll('table tbody button:not([disabled])').length === 0)
+	await page.evaluate(() => window.release())
+	const notice = page.locator('.notice')
+	await notice.waitFor()
+	const text = (await notice.textContent()) ?? ''
+	assert.match(text, /did not confirm the rollback/, `the page does not say the rollback was not confirmed: ${text}`)
+	assert.match(text, /may have happened/)
+	assert.doesNotMatch(text, /the platform is having a bad day/, 'a 5xx is reported as a plain refusal')
+	assert.equal(await page.evaluate((key: string) => window.sent[key], path), 1, 'the rollback was not sent exactly once')
+	assert.equal(await rows.count(), count, 'the list is gone after a rollback that was not confirmed')
+	await page.context().close()
+})
+
+test('the Domains card holds a long domain and its record without scrolling sideways', async () => {
+	const host = `${'a'.repeat(63)}.${'b'.repeat(40)}.example.test`
+	const value = `${tidepool}.site.sibilla.example.com`
+	const domain = (name: string, state: string) => ({
+		host: name, url: `https://${name}`, state, reason: '', created_at: '2026-11-30T10:00:00Z', dns: { type: 'CNAME', name, value },
+	})
+	const domains = { domains: [domain(host, 'ready'), domain(`w.${host}`, 'waiting')] }
+	for (const width of [1440, 390]) {
+		const page = await open(width, 'dark', [{ path: `^/api/platform/projects/${tidepool}/site/domains$`, status: 200, body: domains }])
+		await signIn(page)
+		await go(page, `/projects/${tidepool}/site`)
+		const card = page.locator('section.card', { has: page.getByRole('heading', { name: 'Domains' }) })
+		await card.locator('.domain-list li').nth(1).waitFor()
+		// Nothing in the card reaches past its edge, and nothing in it is a box that
+		// scrolls sideways; text clipped for a screen reader is neither.
+		const sizes = await card.evaluate((element: any) => {
+			const edge = element.getBoundingClientRect().right
+			const inside = [...element.querySelectorAll('*')]
+			const past = inside.map((one: any) => Math.round(one.getBoundingClientRect().right - edge))
+			const scrolling = inside
+				.filter((one: any) => ['auto', 'scroll'].includes(window.getComputedStyle(one).overflowX))
+				.map((one: any) => one.scrollWidth - one.clientWidth)
+			return {
+				card: element.scrollWidth - element.clientWidth,
+				past: Math.max(0, ...past),
+				scrolling: Math.max(0, ...scrolling),
+				page: document.documentElement.scrollWidth - window.innerWidth,
+			}
+		})
+		assert.ok(sizes.card <= 0 && sizes.past <= 0 && sizes.scrolling <= 0 && sizes.page <= 0,
+			`the Domains card scrolls sideways at ${width} px: ${JSON.stringify(sizes)}`)
+		// The sign-in hint is said once, however many domains are ready, and leads to Settings.
+		assert.equal(await card.locator('a', { hasText: 'sign-in addresses' }).count(), 1)
+		assert.equal(await card.locator('.dns-value').first().textContent(), value)
+		await page.screenshot({ path: join(shots, `site-domains-${width}.png`), fullPage: true })
+		await page.context().close()
+	}
 })
 
 test('no request leaves the page and nothing is logged as an error', () => {

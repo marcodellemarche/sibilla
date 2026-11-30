@@ -9,14 +9,13 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { ensureChromium } from '../src/browser.ts'
 import { privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { consoleCredentials } from '../src/console.ts'
-import { repoRoot, suiteContext } from '../src/env.ts'
+import { suiteContext } from '../src/env.ts'
 import { target } from '../src/target.ts'
 
 // The few globals the callbacks a page evaluates touch. The suite compiles
 // without the DOM library, and adding it would change every other file's fetch.
 declare const document: any
 declare const window: any
-declare const getComputedStyle: any
 // The DOM types are not in the suite's own library list, so the callbacks a page
 // evaluates name them here.
 type Element = any
@@ -30,15 +29,11 @@ const consoleOrigin = new URL(platform.consolePublicUrl).origin
 const sitePath = `/projects/${projectRef}/site`
 const siteOrigin = target().siteOrigin(projectRef)
 const siteBrowserOrigin = new URL(target().sitePublicOrigin(projectRef)).origin
-const shots = join(repoRoot, '.cache', 'console-app')
 
 let browser: Browser
 let context: BrowserContext
 let page: Page
 const errors: string[] = []
-// broken counts the answers this run breaks on purpose, which the browser
-// notices like any other.
-let broken = 0
 
 before(async () => {
 	ensureChromium()
@@ -58,12 +53,11 @@ before(async () => {
 	})
 	page = await context.newPage()
 	// The browser writes a "Failed to load resource" line for every answer outside
-	// 2xx: the session route's 401 to a page nobody signed in to and the two 502s
-	// the tests break on purpose are all expected.
+	// 2xx: the session route's 401 to a page nobody signed in to is expected.
 	page.on('console', (message) => {
 		if (message.type() !== 'error') return
 		if (message.text().startsWith('Failed to load resource:')) {
-			if (/status of (401|502)/.test(message.text())) return
+			if (/status of 401/.test(message.text())) return
 		}
 		errors.push(`${page.url()} ${message.text()}`)
 	})
@@ -73,9 +67,6 @@ before(async () => {
 after(async () => {
 	await browser?.close()
 	assert.deepEqual(errors, [], `the page logged errors:\n${errors.join('\n')}`)
-	// The answers this run breaks on purpose are the two its tests name, and the
-	// browser's notices about them are the ones the console error check allows.
-	assert.equal(broken, 2, `the run broke ${broken} answers, and the count is written for two`)
 })
 
 // deployFolder writes a folder whose index.html carries the marker, which is how
@@ -239,6 +230,7 @@ test('the buttons bring an earlier deploy live and back, and the site serves eac
 })
 
 test('a deploy made while the page is open appears without a reload', async () => {
+	await page.clock.install()
 	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
 	const before = await rowsOf(page)
 	const newest = Math.max(...before.map((row) => row.number))
@@ -248,6 +240,7 @@ test('a deploy made while the page is open appears without a reload', async () =
 
 	// The list is read again every 30 s, so a deploy from a terminal shows up on
 	// its own: no reload, no click.
+	await page.clock.fastForward('00:31')
 	await page.waitForFunction(
 		(number: number) =>
 			[...document.querySelectorAll('table tbody tr')].some(
@@ -285,72 +278,6 @@ test('the list is read again when the tab becomes visible, before its 30 seconds
 		newest + 1,
 		{ timeout: 10_000 },
 	)
-})
-
-test('a rollback the platform does not confirm says it may have happened, and is not sent twice', async () => {
-	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
-	const rows = await rowsOf(page)
-	const newest = Math.max(...rows.map((row) => row.number))
-	const earlier = newest - 1
-
-	// The platform answers 502 to the rollback: the page says the platform did not
-	// confirm it and reads the list again, and the request went out once.
-	let sent = 0
-	broken++
-	// The answer is held, so the buttons are looked at while one is being asked,
-	// which is the only moment the rule is about.
-	const held: { release: () => void } = { release: () => undefined }
-	const answer = new Promise<void>((resolve) => {
-		held.release = resolve
-	})
-	await context.route('**/api/platform/projects/*/site/rollback', async (route) => {
-		sent++
-		await answer
-		void route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform is having a bad day' }) })
-	})
-	try {
-		await page.click(`button:has-text("Roll back to deploy ${earlier}")`)
-		await page.waitForTimeout(300)
-		const enabled = await page.locator('table tbody button:not([disabled])').count()
-		assert.equal(enabled, 0, `${enabled} button(s) are still enabled while a rollback is being asked`)
-		held.release()
-		await page.waitForSelector('.notice', { timeout: 60_000 })
-		const notice = (await page.textContent('.notice')) ?? ''
-		assert.match(notice, /did not confirm the rollback/, `the page does not say the rollback was not confirmed: ${notice}`)
-		assert.match(notice, /may have happened/, 'the notice does not say it may have happened')
-		assert.doesNotMatch(notice, /the platform is having a bad day/, 'a 5xx is reported as a plain refusal')
-	} finally {
-		held.release()
-		await context.unroute('**/api/platform/projects/*/site/rollback')
-	}
-	assert.equal(sent, 1, `the rollback was sent ${sent} time(s)`)
-	// And the page is still the list, with a button on every row that is not live.
-	assert.ok((await rowsOf(page)).length >= 2, 'the list is gone after a rollback that was not confirmed')
-})
-
-test('a background read that fails keeps the list and says the refresh did not happen', async () => {
-	await page.goto(`${platform.consolePublicUrl}${sitePath}`)
-	const before = await rowsOf(page)
-	assert.ok(before.length >= 2, `the page lists ${before.length} deploys before the read is broken`)
-
-	// The next read of the list fails: the page keeps what it has and says the
-	// refresh did not happen, with a way to try again.
-	broken++
-	await context.route('**/api/platform/projects/*/site', (route) =>
-		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform is having a bad day' }) }),
-	)
-	try {
-		await page.waitForSelector('.notice-warning:has-text("did not happen")', { timeout: 90_000 })
-		assert.match((await page.textContent('.notice-warning')) ?? '', /the platform is having a bad day/, 'the notice is not the API’s message')
-		assert.deepEqual(await rowsOf(page), before, 'the list is gone after a read that failed')
-		assert.equal(await page.locator('.notice-warning button:has-text("Try again")').count(), 1, 'the notice offers no way to try again')
-	} finally {
-		await context.unroute('**/api/platform/projects/*/site')
-	}
-	// With the platform back, the retry reads the list and the notice goes.
-	await page.click('.notice-warning button:has-text("Try again")')
-	await page.waitForSelector('.notice-warning', { state: 'detached', timeout: 30_000 })
-	assert.deepEqual(await rowsOf(page), before, 'the retry changed the list')
 })
 
 test('the plaintext of a new token is shown once and is nowhere after coming back', async () => {
@@ -477,60 +404,6 @@ test('a token made on the page signs the CLI in, and the one revoked there stops
 	assert.match(refused.output, /refused the access token/, `the failure is not the platform refusing:\n${refused.output}`)
 })
 
-test('the Domains card holds a long domain and its record without scrolling sideways, at 1440 and 390 px', async () => {
-	// The list is the page's own answer, made up here: the card's layout is what is
-	// checked, with the longest host a DNS name allows a label of.
-	const host = `${'a'.repeat(63)}.${'b'.repeat(40)}.example.test`
-	const route = `**/api/platform/projects/${projectRef}/site/domains`
-	await context.route(route, (request) =>
-		request.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			body: JSON.stringify({
-				domains: [
-					{ host, url: `https://${host}`, state: 'ready', reason: '', created_at: new Date().toISOString(), dns: { type: 'CNAME', name: host, value: `${projectRef}.site.${platform.domain}` } },
-					{ host: `w.${host}`, url: `https://w.${host}`, state: 'waiting', reason: '', created_at: new Date().toISOString(), dns: { type: 'CNAME', name: `w.${host}`, value: `${projectRef}.site.${platform.domain}` } },
-				],
-			}),
-		}),
-	)
-	try {
-		for (const width of [1440, 390]) {
-			await page.setViewportSize({ width, height: 900 })
-			await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/site`)
-			const card = page.locator('section.card:has(h2:has-text("Domains"))')
-			await card.locator('.domain-list li').nth(1).waitFor({ timeout: 60_000 })
-			// Nothing in the card reaches past its edge, and nothing in it is a box that
-			// scrolls sideways; text clipped for a screen reader is neither.
-			const sizes = await card.evaluate((element: any) => {
-				const edge = element.getBoundingClientRect().right
-				const inside = [...element.querySelectorAll('*')]
-				const past = inside.map((one: any) => Math.round(one.getBoundingClientRect().right - edge))
-				const scrolling = inside
-					.filter((one: any) => ['auto', 'scroll'].includes(getComputedStyle(one).overflowX))
-					.map((one: any) => one.scrollWidth - one.clientWidth)
-				return {
-					card: element.scrollWidth - element.clientWidth,
-					past: Math.max(0, ...past),
-					scrolling: Math.max(0, ...scrolling),
-					page: document.documentElement.scrollWidth - window.innerWidth,
-				}
-			})
-			assert.ok(
-				sizes.card <= 0 && sizes.past <= 0 && sizes.scrolling <= 0 && sizes.page <= 0,
-				`the Domains card scrolls sideways at ${width} px: ${JSON.stringify(sizes)}`,
-			)
-			// The sign-in hint is said once, however many domains are ready, and leads to Settings.
-			assert.equal(await card.locator('a:has-text("sign-in addresses")').count(), 1)
-			assert.equal(await card.locator('.dns-value').first().textContent(), `${projectRef}.site.${platform.domain}`)
-			await page.screenshot({ path: join(shots, `site-domains-${width}.png`), fullPage: true })
-		}
-	} finally {
-		await context.unroute(route)
-		await page.setViewportSize({ width: 1440, height: 900 })
-	}
-})
-
 test('at 390 px neither page scrolls sideways, and every page is titled', async () => {
 	await page.setViewportSize({ width: 390, height: 844 })
 	for (const [path, title] of [
@@ -547,23 +420,3 @@ test('at 390 px neither page scrolls sideways, and every page is titled', async 
 	await page.setViewportSize({ width: 1440, height: 900 })
 })
 
-test('both pages are shot at both widths and both schemes', async () => {
-	await page.setViewportSize({ width: 1440, height: 900 })
-	for (const [path, file] of [
-		[sitePath, 'site'],
-		['/access-tokens', 'access-tokens'],
-	]) {
-		for (const width of [1440, 390]) {
-			for (const scheme of ['dark', 'light'] as const) {
-				await page.setViewportSize({ width, height: 900 })
-				await page.emulateMedia({ colorScheme: scheme })
-				await page.goto(`${platform.consolePublicUrl}${path}`)
-				await page.waitForSelector('h1', { timeout: 60_000 })
-				await page.waitForTimeout(500)
-				await page.screenshot({ path: join(shots, `${file}-${width}-${scheme}.png`), fullPage: true })
-			}
-		}
-	}
-	await page.emulateMedia({ colorScheme: 'dark' })
-	await page.setViewportSize({ width: 1440, height: 900 })
-})
