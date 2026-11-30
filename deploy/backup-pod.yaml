@@ -1,0 +1,26 @@
+# One command of the backup image that install.sh runs and reads the log of:
+# the backup prefix check, and the plan of a restore of the platform database.
+# It reads the backup settings from the Secret it is given, and nothing else.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: __NAME__
+  namespace: sibilla-system
+  labels:
+    app: sibilla-backup-run
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: run
+      image: __BACKUP_IMAGE__
+      imagePullPolicy: IfNotPresent
+      args: [__ARGS__]
+      volumeMounts:
+        - name: backup-settings
+          mountPath: /etc/sibilla-backup
+          readOnly: true
+  volumes:
+    - name: backup-settings
+      secret:
+        secretName: __SETTINGS_SECRET__

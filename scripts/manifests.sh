@@ -38,24 +38,39 @@ render_manifest() {
 # render_platform <repo> <output directory> <KEY=value>...: writes platform.yaml
 # and, when MAILPIT_IMAGE is set, mailpit.yaml next to it. SMTP_FROM and
 # SMTP_CREDENTIALS_DIR are always written: an empty one is what "no credentials,
-# admin@<domain>" means, so the manifest never carries a password.
+# admin@<domain>" means, so the manifest never carries a password. BACKUPS=on
+# or BACKUPS=off says whether the platform database is archived.
 render_platform() {
 	local repo=$1 outdir=$2
 	shift 2
-	mkdir -p "$outdir"
-	render_manifest "$repo/deploy/platform.yaml" "$outdir/platform.yaml" "$@" || return 1
-
-	local pair domain="" mailpit="" auth=""
+	local pair domain="" mailpit="" auth="" backups=""
 	for pair in "$@"; do
 		case "${pair%%=*}" in
 		DOMAIN) domain=$pair ;;
 		MAILPIT_IMAGE) mailpit=$pair ;;
 		MAILPIT_AUTH) auth=$pair ;;
+		BACKUPS) backups=${pair#BACKUPS=} ;;
 		esac
 	done
+	case "$backups" in
+	on | off) ;;
+	*)
+		printf 'render_platform needs BACKUPS=on or BACKUPS=off, not "%s"\n' "$backups" >&2
+		return 1
+		;;
+	esac
+	mkdir -p "$outdir"
+	local filled
+	filled=$(mktemp)
+	if ! { backup_blocks "$backups" "$repo/deploy/platform.yaml" "$filled" &&
+		render_manifest "$filled" "$outdir/platform.yaml" "$@"; }; then
+		rm -f "$filled"
+		return 1
+	fi
+	rm -f "$filled"
+
 	if [ -n "${mailpit#MAILPIT_IMAGE=}" ]; then
 		if [ -n "${auth#MAILPIT_AUTH=}" ]; then
-			local filled
 			filled=$(mktemp)
 			fill_auth_blocks "$repo/deploy/mailpit.yaml" "$filled" || {
 				rm -f "$filled"
@@ -71,6 +86,17 @@ render_platform() {
 				"MAILPIT_AUTH_ARGS=" "MAILPIT_AUTH_VOLUMES=" || return 1
 		fi
 	fi
+}
+
+# backup_blocks <on|off> <template> <output>: the template with the lines
+# between "# backups:begin" and "# backups:end" kept when backups are on, and
+# left out when they are off. The two marker lines go either way.
+backup_blocks() {
+	awk -v keep="$1" '
+		/^[[:space:]]*# backups:begin$/ { inside = 1; next }
+		/^[[:space:]]*# backups:end$/ { inside = 0; next }
+		!inside || keep == "on" { print }
+	' "$2" >"$3"
 }
 
 # fill_auth_blocks writes the template with the two blocks a mode adds where

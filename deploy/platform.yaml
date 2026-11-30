@@ -41,6 +41,9 @@ data:
 # The database password never goes through this manifest: the caller creates
 # the sibilla-db Secret (with a generated password) if it is missing.
 # Applying this file twice cannot reset a live password.
+# The lines between "backups:begin" and "backups:end" are there only when
+# backups are on (scripts/manifests.sh): the same WAL-G sidecar as a project's
+# archives the database under <prefix>/platform/archive/ (decision 0024).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -58,10 +61,39 @@ spec:
     metadata:
       labels:
         app: sibilla-db
+      # backups:begin
+      annotations:
+        kubectl.kubernetes.io/default-container: postgres
+      # backups:end
     spec:
+      # backups:begin
+      # It also puts a finished restore of the database in place before it starts.
+      initContainers:
+        - name: backup-spool
+          image: __BACKUP_IMAGE__
+          imagePullPolicy: __IMAGE_PULL_POLICY__
+          args: ["platform-prepare", "--root", "/pvc"]
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          volumeMounts:
+            - name: data
+              mountPath: /pvc
+      # backups:end
       containers:
         - name: postgres
           image: __PLATFORM_POSTGRES_IMAGE__
+          # backups:begin
+          # A finished segment is copied into the spool; the rename makes a
+          # half-copied file invisible to the sidecar.
+          args:
+            - -c
+            - archive_mode=on
+            - -c
+            - archive_timeout=60s
+            - -c
+            - archive_command=cp %p /var/lib/postgresql/wal-spool/%f.tmp && mv /var/lib/postgresql/wal-spool/%f.tmp /var/lib/postgresql/wal-spool/%f
+          # backups:end
           env:
             - name: POSTGRES_DB
               value: sibilla
@@ -85,6 +117,37 @@ spec:
             - name: data
               mountPath: /var/lib/postgresql/data
               subPath: data
+            # backups:begin
+            - name: data
+              mountPath: /var/lib/postgresql/wal-spool
+              subPath: wal-spool
+            # backups:end
+        # backups:begin
+        # The S3 keys and the public key are in this container alone.
+        - name: backup
+          image: __BACKUP_IMAGE__
+          imagePullPolicy: __IMAGE_PULL_POLICY__
+          args: ["platform-sidecar"]
+          # The stock image's postgres, which owns the data it reads.
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+              subPath: data
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/postgresql/wal-spool
+              subPath: wal-spool
+            - name: backup-settings
+              mountPath: /etc/sibilla-backup
+              readOnly: true
+      volumes:
+        - name: backup-settings
+          secret:
+            secretName: sibilla-backup
+        # backups:end
   volumeClaimTemplates:
     - metadata:
         name: data

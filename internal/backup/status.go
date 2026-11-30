@@ -33,7 +33,9 @@ type Status struct {
 	BaseBackups BackupStatus `json:"base_backups"`
 	Integrity   CheckStatus  `json:"integrity"`
 	Bundle      BundleStatus `json:"bundle"`
-	StartedAt   time.Time    `json:"started_at"`
+	// WithoutKeys is a sidecar that uploads no keys: the platform's.
+	WithoutKeys bool      `json:"without_keys,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
 	// Key is the fingerprint of the public key the sidecar encrypts with now,
 	// and KeySince when it first saw that key.
 	Key      string     `json:"key,omitempty"`
@@ -140,7 +142,7 @@ func (s Status) Evaluate(now time.Time) Status {
 	switch {
 	case len(s.Problems) > 0:
 		s.State = StateFailing
-	case s.WindowFrom == nil || s.Bundle.CheckedAt == nil:
+	case s.WindowFrom == nil || (s.Bundle.CheckedAt == nil && !s.WithoutKeys):
 		s.State = StateStarting
 	default:
 		s.State = StateOK

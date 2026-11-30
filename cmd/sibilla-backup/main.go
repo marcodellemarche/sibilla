@@ -1,5 +1,6 @@
 // Command sibilla-backup is what runs next to WAL-G in the backup image: the
-// sidecar of a project's Postgres, the restore's steps and the platform dump.
+// sidecars of a project's Postgres and of the platform's, the restores' steps,
+// the platform dump and the prefix check.
 package main
 
 import (
@@ -26,7 +27,7 @@ const settingsDir = "/etc/sibilla-backup"
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sibilla-backup sidecar|storage-sidecar|prepare|plan|restore-fetch|restore-files|restore-serve|wal-fetch|platform-dump")
+		fmt.Fprintln(os.Stderr, "usage: sibilla-backup sidecar|storage-sidecar|prepare|plan|restore-fetch|restore-files|restore-serve|wal-fetch|platform-dump|platform-sidecar|platform-prepare|platform-plan|platform-fetch|claim-prefix")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -56,6 +57,16 @@ func main() {
 		os.Exit(backup.FetchWAL(args[0], args[1]))
 	case "platform-dump":
 		err = runPlatformDump(ctx, args)
+	case "platform-sidecar":
+		err = runPlatformSidecar(ctx)
+	case "platform-prepare":
+		err = runPlatformPrepare(args)
+	case "platform-plan":
+		err = runPlatformPlan(ctx, args)
+	case "platform-fetch":
+		err = runPlatformFetch(ctx, args)
+	case "claim-prefix":
+		err = runClaimPrefix(ctx, args)
 	case "wal-g":
 		err = runWALG(args)
 	default:
@@ -244,6 +255,7 @@ func runRestoreFiles(ctx context.Context, args []string) error {
 func runRestoreServe(ctx context.Context, args []string) error {
 	flags, storage := storageFlags("restore-serve", args)
 	pgdata := flags.String("pgdata", "/var/lib/postgresql/data", "the restored cluster")
+	platformRoot := flags.String("platform-root", "", "the platform database's volume, for a restore of it: marked restored once Postgres stops")
 	fetchTimeout := flags.Duration("fetch-timeout", 5*time.Minute, "how long fetching one WAL segment may take")
 	deadline := flags.Duration("deadline", 6*time.Hour, "how long the whole recovery may take")
 	if err := flags.Parse(args); err != nil {
@@ -269,7 +281,13 @@ func runRestoreServe(ctx context.Context, args []string) error {
 	}
 	go func() { _ = http.Serve(listener, server) }()
 	defer listener.Close()
-	return backup.WaitForPromotion(ctx, *pgdata, log.Default())
+	if *platformRoot == "" {
+		return backup.WaitForPromotion(ctx, *pgdata, backup.RestoreDSN, log.Default())
+	}
+	if err := backup.WaitForPromotion(ctx, *pgdata, backup.PlatformDSN, log.Default()); err != nil {
+		return err
+	}
+	return backup.MarkRestored(*platformRoot)
 }
 
 func runPlatformDump(ctx context.Context, args []string) error {
@@ -302,6 +320,150 @@ func runPlatformDump(ctx context.Context, args []string) error {
 		return err
 	}
 	log.Printf("install record written to %s/%s", backup.PlatformPath(settings.Prefix), name)
+	return nil
+}
+
+func runPlatformSidecar(ctx context.Context) error {
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+	if err != nil {
+		return err
+	}
+	// The archive is the database's own, so its identity comes first; the spool
+	// keeps what Postgres closes meanwhile.
+	id, err := backup.DatabaseID(ctx, backup.PlatformDSN)
+	if err != nil {
+		return err
+	}
+	walg := backup.WALG{Binary: "wal-g", Env: settings.PlatformEnv(backup.PlatformArchivePath(settings.Prefix, id))}
+	walg.Reload = func() ([]string, error) {
+		current, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+		if err != nil {
+			return nil, err
+		}
+		return current.PlatformEnv(backup.PlatformArchivePath(current.Prefix, id)), nil
+	}
+	sidecar := &backup.Sidecar{
+		WALG:    walg,
+		Ref:     "platform",
+		Spool:   "/var/lib/postgresql/" + backup.SpoolDir,
+		PGData:  "/var/lib/postgresql/data",
+		KeyFile: settings.KeyPath,
+		DSN:     backup.PlatformDSN,
+		Logger:  log.Default(),
+	}
+	log.Printf("backing up the platform database to %s", backup.PlatformArchivePath(settings.Prefix, id))
+	return sidecar.Run(ctx)
+}
+
+func runPlatformPrepare(args []string) error {
+	flags := flag.NewFlagSet("platform-prepare", flag.ContinueOnError)
+	root := flags.String("root", "/pvc", "where the platform database's volume is mounted")
+	restore := flags.Bool("restore", false, "make the empty folders a restore recovers into, instead of starting the database")
+	copySelf := flags.String("copy-self", "", "copy this binary here, for the restore_command")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *restore {
+		if err := backup.PreparePlatformRestore(*root); err != nil {
+			return err
+		}
+		if *copySelf != "" {
+			return backup.CopySelf(*copySelf)
+		}
+		return nil
+	}
+	swapped, err := backup.PreparePlatform(*root)
+	if swapped {
+		log.Printf("the restored database is in place; the one it replaced is in %s%s", backup.PlatformDataDir, backup.ReplacedSuffix)
+	}
+	return err
+}
+
+func runPlatformPlan(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("platform-plan", flag.ContinueOnError)
+	targetValue := flags.String("target", "latest", "latest, or an RFC 3339 time")
+	from := flags.String("from", "", "the system identifier of the database whose archive to restore")
+	current := flags.String("current", "", "the system identifier of the database running now")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	target, err := backup.ParseTarget(*targetValue)
+	if err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, "")
+	if err != nil {
+		return err
+	}
+	archives, err := backup.ListPlatformArchives(ctx, backup.NewWALG(settings, backup.PlatformPath(settings.Prefix)))
+	if err != nil {
+		return err
+	}
+	source, refusal := backup.ChooseArchive(archives, *from, *current)
+	if refusal != "" {
+		return errors.New(refusal)
+	}
+	storage := backup.PlatformArchivePath(settings.Prefix, source)
+	plan, err := backup.MakePlatformPlan(ctx, backup.WALG{Binary: "wal-g", Env: settings.PlatformEnv(storage)}, target)
+	if err != nil {
+		return err
+	}
+	if plan.Refused() {
+		return errors.New(plan.Refusal)
+	}
+	// One line each, for install.sh to read without a JSON parser.
+	fmt.Printf("source=%s\nstorage=%s\nbackup=%s\nbackup_finished_at=%s\nthrough=%s\narchive_to=%s\n",
+		source, storage, plan.Backup, plan.BackupFinishedAt.Format(time.RFC3339), plan.Through, plan.ArchiveTo.Format(time.RFC3339))
+	return nil
+}
+
+func runPlatformFetch(ctx context.Context, args []string) error {
+	flags, storage := storageFlags("platform-fetch", args)
+	data := flags.String("data", "/pvc/"+backup.RestoringDataDir, "the empty folder to recover into")
+	backupName := flags.String("backup", "", "the base backup to start from")
+	timeout := flags.Duration("timeout", 30*time.Minute, "how long fetching the base backup may take")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePrivateKey)
+	if err != nil {
+		return err
+	}
+	walg := backup.WALG{Binary: "wal-g", Env: settings.PlatformEnv(*storage)}
+	if err := backup.FetchData(ctx, walg, *data, *backupName, *timeout); err != nil {
+		return err
+	}
+	log.Printf("base backup %s fetched", *backupName)
+	return nil
+}
+
+func runClaimPrefix(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("claim-prefix", flag.ContinueOnError)
+	id := flags.String("id", "", "this install's id")
+	fresh := flags.Bool("fresh", false, "this is a new install, not one already running")
+	takeOver := flags.Bool("take-over", false, "make the prefix this install's even when another install's backups are there")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	settings, err := backup.ReadSettings(settingsDir, "")
+	if err != nil {
+		return err
+	}
+	claim, err := backup.ClaimPrefix(ctx, backup.NewWALG(settings, backup.PlatformPath(settings.Prefix)), *id, *fresh, *takeOver)
+	if err != nil {
+		return err
+	}
+	if claim.Refusal != "" {
+		return errors.New(claim.Refusal)
+	}
+	switch {
+	case claim.Write && claim.Recorded != "" && claim.Recorded != *id:
+		log.Printf("CLAIMED %s/, taken over from the install %s", settings.Prefix, claim.Recorded)
+	case claim.Write:
+		log.Printf("CLAIMED %s/ for this install", settings.Prefix)
+	default:
+		log.Printf("CLAIMED %s/ already", settings.Prefix)
+	}
 	return nil
 }
 

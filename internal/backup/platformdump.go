@@ -12,14 +12,12 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 )
 
-// DumpsKept is how many dumps of the platform database stay in the bucket.
-const DumpsKept = 7
-
 // DumpFolder holds the platform database's dumps under the platform path.
 const DumpFolder = "dumps/"
 
 // UploadPlatformDump encrypts and uploads a pg_dump custom-format file, then
-// keeps only the newest DumpsKept. It prints the object's name.
+// deletes the dumps older than the retention, never the newest. It answers the
+// object's name.
 func UploadPlatformDump(ctx context.Context, walg WALG, publicKey, file string, now time.Time) (string, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -42,7 +40,7 @@ func UploadPlatformDump(ctx context.Context, walg WALG, publicKey, file string, 
 	if err != nil {
 		return name, err
 	}
-	for _, old := range dumpsToDelete(objects) {
+	for _, old := range dumpsToDelete(objects, now) {
 		if _, err := walg.Run(ctx, 5*time.Minute, nil, nil, "st", "rm", DumpFolder+old); err != nil {
 			return name, err
 		}
@@ -67,19 +65,40 @@ func UploadInstallRecord(ctx context.Context, walg WALG, file string) (string, e
 	return InstallRecord, nil
 }
 
-// dumpsToDelete is every dump but the newest DumpsKept; the names sort by time.
-func dumpsToDelete(objects []Object) []string {
+// dumpsToDelete is every dump taken before the retention's cutoff but the
+// newest one, by the time in its name. A name that holds no time is not a dump
+// of ours and stays.
+func dumpsToDelete(objects []Object, now time.Time) []string {
+	cutoff := RetentionCutoff(now)
 	var names []string
 	for _, object := range objects {
-		if strings.HasPrefix(object.Name, "platform-") {
+		if _, ok := dumpTime(object.Name); ok {
 			names = append(names, object.Name)
 		}
 	}
 	sort.Strings(names)
-	if len(names) <= DumpsKept {
-		return nil
+	var expired []string
+	for i, name := range names {
+		taken, _ := dumpTime(name)
+		if i < len(names)-1 && taken.Before(cutoff) {
+			expired = append(expired, name)
+		}
 	}
-	return names[:len(names)-DumpsKept]
+	return expired
+}
+
+// dumpTime reads the time out of a dump's name, platform-<stamp>.dump.
+func dumpTime(name string) (time.Time, bool) {
+	stamp, ok := strings.CutPrefix(name, "platform-")
+	if !ok {
+		return time.Time{}, false
+	}
+	stamp, ok = strings.CutSuffix(stamp, ".dump")
+	if !ok {
+		return time.Time{}, false
+	}
+	taken, err := time.Parse(bundleStamp, stamp)
+	return taken, err == nil
 }
 
 // encryptBinary encrypts data to the armored public key in a binary literal

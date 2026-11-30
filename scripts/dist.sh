@@ -124,6 +124,8 @@ install -m 0644 "$here/deploy/versions.env" "$work/versions.env"
 install -m 0644 "$here/deploy/platform.yaml" "$work/deploy/platform.yaml"
 install -m 0644 "$here/deploy/mailpit.yaml" "$work/deploy/mailpit.yaml"
 install -m 0644 "$here/deploy/backup.yaml" "$work/deploy/backup.yaml"
+install -m 0644 "$here/deploy/backup-pod.yaml" "$work/deploy/backup-pod.yaml"
+install -m 0644 "$here/deploy/platform-restore.yaml" "$work/deploy/platform-restore.yaml"
 install -m 0644 "$here/deploy/charts/$OPERATOR_CHART.tgz" "$work/charts/$OPERATOR_CHART.tgz"
 install -m 0644 "$here/deploy/charts/cert-manager.tgz" "$work/charts/cert-manager.tgz"
 for manifest in https.yaml https-certificate.yaml letsencrypt.yaml; do

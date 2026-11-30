@@ -41,6 +41,12 @@ export function backupSummary(backups: Backups, now: Date): BackupSummary {
 	return { kind: 'success', headline: 'Backups are working.', problems: [], facts }
 }
 
+/** backupSetting is the settings page's line on backups: on, or off and what that costs. */
+export function backupSetting(backups: Backups): { value: 'On' | 'Off'; warning: string | null } {
+	if (backups.enabled) return { value: 'On', warning: null }
+	return { value: 'Off', warning: 'This platform keeps no backups: a lost disk loses this project.' }
+}
+
 /** filesReport reads the Storage files' sidecar: its newest manifest, and why it fails. */
 function filesReport(files: Backups['files'], now: Date): { fact?: string; problems: string[]; starting: boolean } {
 	if (files === undefined) return { problems: [], starting: false }

@@ -199,13 +199,13 @@ What it does, in this order, and nothing before the checks:
 4. Waits for the projects to settle: none may be coming up, going away or waiting for settings, because replacing the API under a Helm run leaves it pending. It gives up after ten minutes and changes nothing.
 5. Dumps the platform database to `/var/lib/sibilla/backups/`, gzipped, in a directory only root may enter, and checks the dump is whole. The last five are kept. This is the way back if a migration ever breaks the rule that it leaves the version before it working.
 6. Keeps the manifests the server runs in `/var/lib/sibilla/manifests.previous`, which is what going back applies. Each upgrade keeps its own; a run that finishes a cut one keeps the first run's.
-7. Imports the new images, applies the HTTPS manifests and the platform's, and waits for the API, the console, the sites server and the router.
+7. Imports the new images, checks with backups that their prefix is this install's (and stops there with nothing applied when it is not), applies the HTTPS manifests and the platform's, and waits for the platform database, the API, the console, the sites server and the router.
 8. Rewrites the version and the date in the install record, and waits for the projects to move to the new platform, one at a time, for as long as one more moves every ten minutes. Then it checks that every project's pods are ready.
 
 The API's Deployment is `Recreate`, not rolled: two APIs at once are two reconcilers, and both would run Helm on the same project. The API and the console are away for the seconds that takes; the projects, their databases and their sites are not. What restarts inside a project depends on what changed, since the two images of ours a project runs are tagged by their content, not by the version:
 
 - The API's code changed: each project's Edge Runtime rolls once, without a gap, because its sidecar runs the API image.
-- The backup code, WAL-G or the backup image's base changed, or backups were turned on: each project's Postgres restarts once, and the project's REST API and Realtime are away for the minute or so that takes. The projects go one at a time, and the next one starts only when the one before serves again (its pods ready and its REST API answering), or after five minutes.
+- The backup code, WAL-G or the backup image's base changed, or backups were turned on: each project's Postgres restarts once, and the project's REST API and Realtime are away for the minute or so that takes. The projects go one at a time, and the next one starts only when the one before serves again (its pods ready and its REST API answering), or after five minutes. The platform database restarts once too, before the projects move, and the API and the console are away for the seconds that takes; the upgrade says `the platform database restarts once` as it applies the platform, and its summary says it again.
 - Neither: no project's pod restarts.
 
 Nothing else of a project restarts unless its values changed. Open connections through the 5432 router are cut when its pod is replaced. The sites server finishes the requests it has before it stops, but a bundle built before `install.sh --upgrade` existed has no such pause, so the first upgrade from one of those can drop a site request or two while its pod is replaced (one in seventy in `make upgrade-test`).
@@ -222,7 +222,9 @@ What an upgrade does not do: move k3s, the operator chart, cert-manager, or a pr
 
 Every project's Postgres is backed up continuously to an S3 bucket, encrypted with an OpenPGP public key before it leaves the server (decision 0024). The private key is never on the server: a stolen server cannot read old backups. Any S3-compatible store works.
 
-What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they or the backup key change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are backed up too, each content once and encrypted the same way, with a list of the whole tree at most once a minute while it changes. The platform's own database is dumped once a day, encrypted the same way, and the last seven dumps are kept, with the install's settings next to them (`install.env`, which holds no secret).
+What a project's backup holds: each WAL segment (Postgres closes one at least once a minute while the database writes), a base backup a day (a full one a week, deltas in between), and a copy of the project's keys whenever they or the backup key change (the JWT secret and signing keys, the operator's other keys, the database password, the function secrets, and `/etc/postgresql-custom` with the Vault root key). A restore reaches any second of the last 14 days. Storage files are backed up too, each content once and encrypted the same way, with a list of the whole tree at most once a minute while it changes. The platform's own database (the console's users, the sites, the domains, the functions' code, the apps) is backed up the same way as a project's, to the second, and is also dumped once a day, encrypted the same way; the dumps of the last 14 days are kept, and always the newest, with the install's settings next to them (`install.env`, which holds no secret).
+
+Without the backup options nothing is backed up, and an install or an upgrade says so on its last line; each project's settings page in the console says `Off` under Backups. A server rebuilt from the backups asks Let's Encrypt for every certificate at once: read [the note on certificates](#rebuilding-a-server) before you rely on it.
 
 ### Setting it up
 
@@ -251,9 +253,11 @@ sudo ./install.sh --upgrade \
   --backup-s3-credentials-file /root/s3-credentials --backup-public-key /root/sibilla-backups-public.asc
 ```
 
-`--backup-prefix` sets where in the bucket this install's backups go, the domain by default, so two installs can share one bucket: a project's backups are under `<prefix>/projects/<ref>/`, the platform's dumps under `<prefix>/platform/dumps/`. The install refuses a credentials file others can read and a private key given as the public one.
+`--backup-prefix` sets where in the bucket this install's backups go, the domain by default, so two installs can share one bucket: a project's backups are under `<prefix>/projects/<ref>/`, the platform database's under `<prefix>/platform/archive/<its system identifier>/`, its dumps under `<prefix>/platform/dumps/`. The install refuses a credentials file others can read and a private key given as the public one.
 
-Turning backups on is `--upgrade` with these options because it is exactly what an upgrade already does: write the settings, re-render the platform and move every project to it one at a time. Each project restarts its Postgres once (archiving is a setting Postgres reads only at start), so REST answers 503 for the seconds that takes. A later `--upgrade` without the options keeps the backups as they are; running it again with other options (new credentials, another bucket, another key) moves the projects to those. Another key is a section of its own: [Changing the key](#changing-the-key).
+One prefix is one install's. The install writes its id under the prefix (`<prefix>/platform/dumps/install-id`) and refuses a prefix that holds another install's, or another install's dumps from before ids were kept, before it writes anything there. A server rebuilt from an old one's backups takes its prefix over with `--backup-take-over` (see [Rebuilding a server](#rebuilding-a-server)); anything else gets a prefix of its own.
+
+Turning backups on is `--upgrade` with these options because it is exactly what an upgrade already does: write the settings, re-render the platform and move every project to it one at a time. Each project restarts its Postgres once (archiving is a setting Postgres reads only at start), so REST answers 503 for the seconds that takes. The platform database restarts once as well, and the API and the console with it. A later `--upgrade` without the options keeps the backups as they are; running it again with other options (new credentials, another bucket, another key) moves the projects to those. Another key is a section of its own: [Changing the key](#changing-the-key).
 
 ### Is it working
 
@@ -273,7 +277,7 @@ sudo ./install.sh --upgrade \
 
 The install compares the fingerprint of the new key with the one the server has. When they differ, it says so, moves the projects to the new settings one at a time (Postgres does not restart for a key change), and then waits, for up to 30 minutes, for every project to take a full base backup and upload a copy of its keys with the new key, and for a dump of the platform database with it. It prints the new base backup of each project and the dump's name, or the projects that did not finish and why; those finish on their own once their backups work, and the Backups card shows when they did. From then on everything the server sends to the bucket is encrypted with the new key, and a restore to any second after the new base backup needs only the new private key. The same key again starts none of this.
 
-The backups from before the change stay in the bucket, encrypted with the old key, until the retention removes them as it removes any old backup (14 days for a project, seven dumps for the platform). They are unreadable without the old private key, so they are a cost in space, not a risk; a restore to a second before the new base backup needs the old private key, and refuses the new one by name. Before you rely on the new private key, test it: restore a project with it (below) to `latest` and look at its rows, then delete the restored project.
+The platform database's archive takes its own full base backup with the new key within a minute, without the upgrade waiting for it. The backups from before the change stay in the bucket, encrypted with the old key, until the retention removes them as it removes any old backup, after 14 days. They are unreadable without the old private key, so they are a cost in space, not a risk; a restore to a second before the new base backup needs the old private key, and refuses the new one by name. Before you rely on the new private key, test it: restore a project with it (below) to `latest` and look at its rows, then delete the restored project.
 
 The first upgrade to a version that records keys takes one full base backup in every project even with the same key, since the base backups made before carry no key.
 
@@ -307,7 +311,16 @@ Each backend of a project has its own archive: the first one at `<prefix>/projec
 
 ### Restoring the platform database
 
-The dumps are `pg_dump --format=custom` files encrypted with the public key. On your computer, download the one you want with any S3 client and decrypt it with the private key:
+There are two ways. From its archive, to any second of the last 14 days, on the server, with the `install.sh` of the version the server runs (`/opt/sibilla-<version>-<arch>/` after `sibilla-upgrade`):
+
+```sh
+sudo ./install.sh --restore-platform latest < sibilla-backups-private.asc
+sudo ./install.sh --restore-platform 2026-11-27T10:00:05Z < sibilla-backups-private.asc
+```
+
+It plans first, as a project's restore does, and refuses with nothing changed when no base backup is old enough, when the archive ends before the target or when a segment is missing. When the bucket holds more than one archive of the platform database (one per database, after a rebuild), it names them and asks for one with `--restore-from <system identifier>`. Then it stops the API and the database, recovers on the side, and puts the result in place only once the recovery finished; a restore that fails leaves the database as it was. The database it replaced stays on the volume, in `data.before-restore`, until the next restore. The private key is in the cluster only while the restore runs. The API and the console are away for as long as it takes; the projects and their sites keep answering.
+
+From a dump, a portable `pg_dump --format=custom` file encrypted with the public key, which any Postgres reads. On your computer, download the one you want with any S3 client and decrypt it with the private key:
 
 ```sh
 aws s3 ls s3://<bucket>/<prefix>/platform/dumps/ --endpoint-url https://s3.example.com
@@ -329,7 +342,7 @@ A dump runs every day at 03:30, in the time zone of the server's Kubernetes; `su
 
 ### Rebuilding a server
 
-When the server is gone, a new one gets everything back from the bucket and the private key: every project on its own ref with its own keys, its database to the last WAL segment that reached the bucket (a minute or so before the server went), its Storage files to their last list, and what the platform database held at its last dump: the sites and their deploys, the domains, the functions' code, the apps, the sign-in addresses, the mail, and the console's users and organizations. What changed in the platform database after that dump is lost: a site deployed, a setting changed or a project created since 03:30. A project created after the dump is not in it; its backups are, and `admin restore --project <ref> --org <slug>` brings it back into a new project.
+When the server is gone, a new one gets everything back from the bucket and the private key: every project on its own ref with its own keys, its database to the last WAL segment that reached the bucket (a minute or so before the server went), its Storage files to their last list, and the platform database to its own last segment, a minute or so before the server went too: the sites and their deploys, the domains, the functions' code, the apps, the sign-in addresses, the mail, and the console's users and organizations.
 
 Make sure the old server is off for good first: two servers would both write to the bucket.
 
@@ -339,9 +352,15 @@ Make sure the old server is off for good first: two servers would both write to 
    aws s3 cp s3://<bucket>/<prefix>/platform/dumps/install.env - --endpoint-url https://s3.example.com
    ```
 
-2. **The install.** On a new server with the DNS records pointing at it, install with the same `DOMAIN`, `ADMIN_EMAIL`, mail options and certificate choice, and the same four backup options with `--backup-prefix <BACKUP_PREFIX>`. Download the dump you will restore before this: the new install dumps its own database to the same prefix every night and keeps the newest seven, so after a week the old server's dumps are gone.
+2. **The install.** On a new server with the DNS records pointing at it, install with the same `DOMAIN`, `ADMIN_EMAIL`, mail options and certificate choice, and the same four backup options with `--backup-prefix <BACKUP_PREFIX> --backup-take-over`. Without `--backup-take-over` the install refuses the prefix, since it holds the old server's backups. The new install's own database gets an archive of its own next to the old one's.
 
-3. **The platform database.** Restore the old server's newest dump, as in [Restoring the platform database](#restoring-the-platform-database). Sign in to the console with the old install's password from now on. As it starts, the API finds every project whose backend is not on this server and marks it `waiting for restore`: its site and its domains answer already, its API host answers 503 with `the backend of project <ref> is waiting to be restored`, and nothing else touches it. An upgrade does not wait for it either.
+3. **The platform database.** Restore it from the old server's archive, to its newest second, from the folder where you unpacked the bundle:
+
+   ```sh
+   sudo ./install.sh --restore-platform latest < sibilla-backups-private.asc
+   ```
+
+   The bucket now holds two archives of the platform database, the old server's and the new install's, so the first run refuses and names both, marking the new one as `the database running now`; run it again with `--restore-from <the other one>`. A dump works too, as in [Restoring the platform database](#restoring-the-platform-database), but it loses what changed since 03:30. Sign in to the console with the old install's password from now on. The new install's first archive, `<prefix>/platform/archive/<its identifier>/`, is no longer written to: delete it with an S3 client. As it starts, the API finds every project whose backend is not on this server and marks it `waiting for restore`: its site and its domains answer already, its API host answers 503 with `the backend of project <ref> is waiting to be restored`, and nothing else touches it. An upgrade does not wait for it either.
 
 4. **The projects.** List them, then restore each into its own ref, one at a time. Each one waits until its project is healthy:
 
@@ -352,7 +371,7 @@ Make sure the old server is off for good first: two servers would both write to 
      /sibilla-api admin restore --into <ref> --to latest --key - < sibilla-backups-private.asc
    ```
 
-How long it takes was not measured yet; `make rebuild-test` prints each step's time. What decides it: the install takes as long as a first install; the platform database's restore is seconds for a database of a few projects, since the sites' files are its largest part; a project's restore fetches its newest base backup, replays the WAL since it (up to a day of writes, since a base backup is taken daily), writes its Storage files, and then comes up as a new project does, a few minutes.
+How long it takes was not measured yet; `make rebuild-test` prints each step's time. What decides it: the install takes as long as a first install; the platform database's restore fetches its newest base backup and replays up to a day of its WAL, seconds to minutes for a database of a few projects, since the sites' files are its largest part; a project's restore fetches its newest base backup, replays the WAL since it (up to a day of writes, since a base backup is taken daily), writes its Storage files, and then comes up as a new project does, a few minutes.
 
 **Certificates.** With Let's Encrypt, a rebuild asks for every certificate at once: one for the platform, then the site's of every project when the platform database is back, then each project's own as it is restored, and one per custom domain. That is two per project against the limit of 50 a week for one registered domain (see [Certificates](#certificates)), so an install with more than 24 projects reaches it during the rebuild. Bring a wildcard certificate (`--tls-cert`, `--tls-key`) to the new install instead, which needs nothing issued per project, or restore at most 24 projects a week. Custom domains count against their own registered domain.
 
@@ -385,9 +404,9 @@ The script:
 4. Installs k3s `v1.37.2+k3s1` as a systemd unit and waits for the node. On a cgroup v1 host it also tells the kubelet to accept it.
 5. Imports `images.tar` into k3s's containerd.
 6. Writes the mail credentials into the Secret `sibilla-smtp`, with a generation the reconciler uses to bring every project to them.
-7. Installs the operator chart, then HTTPS (the redirect on port 80, the read timeout an upload needs, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, and waits until the database, the API, the console, the sites server and the router are ready.
+7. Installs the operator chart, then HTTPS (the redirect on port 80, the read timeout an upload needs, the certificate, and cert-manager with its issuer for Let's Encrypt), then the platform, after checking with backups that their prefix is this install's, and waits until the database, the API, the console, the sites server and the router are ready.
 8. Runs `admin bootstrap` for `--admin-email` and writes its password to `/var/lib/sibilla/admin-password` (mode 600).
-9. Prints the console URL, the API URL, where the password is, and the `test-mail` command.
+9. Prints the console URL, the API URL, where the password is, and the `test-mail` command, and a warning line when backups are off.
 
 Run it a second time with the same arguments and it says the install is already there and changes nothing. From a newer bundle it says the command to upgrade instead. Run it with different arguments on a machine that already has Sibilla and it refuses, because changing the domain under a live install would break every project's URLs.
 

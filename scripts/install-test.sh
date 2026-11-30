@@ -1175,6 +1175,66 @@ expect_fails "an endpoint that is not a URL is refused" \
 	"must be a URL" \
 	run_bundle_check "$work/up-newer" "parse_args --upgrade --backup-s3-endpoint s3.example.test --backup-s3-bucket sibilla-test --backup-s3-credentials-file $work/backup/credentials --backup-public-key $work/backup/public.asc"
 
+expect_passes "--backup-take-over goes with the backup options" \
+	run_bundle_check "$work/up-newer" "parse_args --domain example.test --admin-email a@example.test --with-test-mail --acme-email a@example.test $backup_args --backup-public-key $work/backup/public.asc --backup-take-over"
+expect_passes "--upgrade takes --backup-take-over alone, for the prefix it has" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --backup-take-over"
+expect_fails "--backup-take-over without backups is refused" \
+	"--backup-take-over goes with the backup options" \
+	run_bundle_check "$work/up-newer" "parse_args --domain example.test --admin-email a@example.test --with-test-mail --acme-email a@example.test --backup-take-over"
+
+# --- restoring the platform database ----------------------------------------------
+
+expect_passes "--restore-platform takes latest" \
+	run_bundle_check "$work/up-newer" "parse_args --restore-platform latest"
+expect_passes "--restore-platform takes a time and an archive" \
+	run_bundle_check "$work/up-newer" "parse_args --restore-platform 2026-11-27T10:00:05.25+01:00 --restore-from 7713986244622254123"
+expect_fails "--restore-platform refuses a time it cannot read" \
+	"latest or an RFC 3339 time" \
+	run_bundle_check "$work/up-newer" "parse_args --restore-platform yesterday"
+expect_fails "--restore-platform takes no other option" \
+	"takes no other option but --restore-from" \
+	run_bundle_check "$work/up-newer" "parse_args --restore-platform latest --domain example.test"
+expect_fails "--restore-from without --restore-platform is refused" \
+	"--restore-from goes with --restore-platform" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --restore-from 1"
+expect_fails "--restore-from takes a system identifier" \
+	"a number" \
+	run_bundle_check "$work/up-newer" "parse_args --restore-platform latest --restore-from ../x"
+
+# --- backups off ------------------------------------------------------------------
+
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+off=$(run_bundle_check "$work/up-newer" 'k3s() { return 1; }; warn_if_backups_off' 2>&1)
+if [ "$(printf '%s\n' "$off" | grep -c 'warning: backups are off')" = 1 ]; then
+	report pass "an install without backups ends with one warning line"
+else
+	report fail "an install without backups ends with one warning line"
+	printf '%s\n' "$off"
+fi
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+on=$(run_bundle_check "$work/up-newer" 'k3s() { :; }; warn_if_backups_off' 2>&1)
+if [ -z "$on" ]; then
+	report pass "an install with backups has no warning"
+else
+	report fail "an install with backups has no warning"
+	printf '%s\n' "$on"
+fi
+expect_fails "the platform is not rendered without saying whether backups are on" \
+	"needs BACKUPS=on or BACKUPS=off" \
+	run_bundle_check "$work/up-newer" "render_platform . '$work/no-backups' DOMAIN=example.test"
+
+# An install id is made once, and kept.
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+first_id=$(run_bundle_check "$work/up-newer" 'rm -f "$(install_id_file)"; install_id')
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+second_id=$(run_bundle_check "$work/up-newer" 'install_id')
+if [[ "$first_id" =~ ^[0-9a-f]{32}$ ]] && [ "$first_id" = "$second_id" ]; then
+	report pass "an install id is made once and kept"
+else
+	report fail "an install id is made once and kept ('$first_id', then '$second_id')"
+fi
+
 # These cases are about what comes after the root check, so they start with a
 # require_root that passes.
 # shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell

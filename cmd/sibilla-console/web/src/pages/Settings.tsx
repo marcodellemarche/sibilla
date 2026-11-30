@@ -1,5 +1,5 @@
 // A project's settings: the name and the ref, the sign-in addresses, the keys,
-// the function secrets, the backend and the delete.
+// the function secrets, whether it is backed up, the backend and the delete.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
@@ -8,6 +8,7 @@ import {
 	ApiError,
 	deleteProject,
 	deleteSecret,
+	projectBackups,
 	projectKeys,
 	publishableKey,
 	secretKey,
@@ -16,6 +17,7 @@ import {
 	type Project,
 	type Secret,
 } from '../api.ts'
+import { backupSetting } from '../backups.ts'
 import { relativeTime, utcTime } from '../format.ts'
 import { useProject } from '../queries.ts'
 import { isARef } from '../ref.ts'
@@ -64,6 +66,7 @@ function Settings({ ref }: { ref: string }): ReactNode {
 							</p>
 						</section>
 					)}
+					{!siteOnly(project.status) && <BackupsCard ref={project.ref} />}
 					<BackendCard project={project} remove />
 					<DeleteProject name={project.name} ref={project.ref} siteOnly={siteOnly(project.status)} />
 					{leaving}
@@ -89,6 +92,23 @@ function General({ name, ref }: { name: string; ref: string }): ReactNode {
 				</div>
 			</div>
 			<p className="muted">The ref names the project in every address and command, and it never changes.</p>
+		</section>
+	)
+}
+
+function BackupsCard({ ref }: { ref: string }): ReactNode {
+	const backups = useQuery({ queryKey: ['backups', ref], queryFn: () => projectBackups(ref), retry: false })
+	const setting = backups.data === undefined ? null : backupSetting(backups.data)
+	return (
+		<section className="card" aria-label="Backups">
+			<h2>Backups</h2>
+			<dl className="facts facts-words">
+				<dt>Backups</dt>
+				<dd>
+					{setting !== null ? setting.value : backups.isError ? 'unknown' : <span className="skeleton skeleton-status" aria-hidden="true" />}
+				</dd>
+			</dl>
+			{setting !== null && setting.warning !== null && <Notice kind="warning">{setting.warning}</Notice>}
 		</section>
 	)
 }

@@ -243,6 +243,21 @@ install_bundle() {
 # box_kubectl is kubectl against the box's cluster.
 box_kubectl() { KUBECONFIG="$here/.cache/vm/kubeconfig" kubectl "$@"; }
 
+# wait_platform_archived waits for the platform database's sidecar to have a
+# base backup and a segment in the bucket, which its status says.
+wait_platform_archived() {
+	local status _
+	for _ in $(seq 120); do
+		status=$(box_kubectl get --raw "/api/v1/namespaces/sibilla-system/pods/sibilla-db-0:9187/proxy/status" 2>/dev/null || true)
+		if printf '%s' "$status" | grep -q '"base_backups":{"count":[1-9]' &&
+			printf '%s' "$status" | grep -q '"last_pushed":"[0-9A-F]\{24\}"'; then
+			return 0
+		fi
+		sleep 5
+	done
+	die "the platform database's sidecar has no base backup and no segment in the bucket after 10 minutes: $status"
+}
+
 # box_backups_ready puts what the upgrade turns backups on with in the box: the
 # local S3 server in its cluster, and the credentials and the public key as the
 # files a person passes the install.
@@ -468,6 +483,12 @@ upgrade_step backups | tee -a "$state_log"
 note "the two projects' Postgres pods restarted one at a time"
 upgrade_step oneAtATime | tee -a "$state_log"
 UPGRADE_EXPECT_VERSION=$new_version UPGRADE_BACKUPS_TURNED_ON=1 upgrade_step after | tee -a "$state_log"
+# Turning backups on restarts the platform database once too, which the upgrade
+# says, and from then on its WAL reaches the bucket.
+note "the platform database is archived"
+grep -q 'platform database: restarted once for its backups' "$state_log" ||
+	die "the upgrade did not say the platform database restarted for its backups"
+wait_platform_archived
 # From here on the project's Postgres is the one with its backups.
 upgrade_step uidBefore | tee -a "$state_log"
 

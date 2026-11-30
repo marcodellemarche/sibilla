@@ -156,6 +156,35 @@ func readVerify(output []byte) string {
 // MakePlan reads the archive under the WALG's path and decides a restore to
 // target. Every way it can fall short is a refusal, never a guess.
 func MakePlan(ctx context.Context, walg WALG, target Target) (Plan, error) {
+	plan, err := planArchive(ctx, walg, target)
+	if err != nil || plan.Refused() {
+		return plan, err
+	}
+	bundles, err := walg.ListObjects(ctx, BundleFolder)
+	if err != nil {
+		return Plan{}, err
+	}
+	bundle, ok := chooseByTime(bundles, target)
+	if !ok {
+		plan.Refusal = "there is no copy of the project's keys in the archive (" + BundleFolder + ")"
+		return plan, nil
+	}
+	raw, err := walg.Run(ctx, 5*time.Minute, nil, nil, "st", "cat", BundleFolder+bundle)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan.Bundle = bundle
+	plan.BundleBytes = base64.StdEncoding.EncodeToString(raw.Stdout)
+	plan.Files, err = planFiles(ctx, walg, target)
+	if err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+// planArchive picks the base backup and checks the WAL from it to the target,
+// which is all a database without keys of ours needs, the platform's.
+func planArchive(ctx context.Context, walg WALG, target Target) (Plan, error) {
 	backups, err := walg.ListBackups(ctx)
 	if err != nil {
 		return Plan{}, err
@@ -184,27 +213,6 @@ func MakePlan(ctx context.Context, walg WALG, target Target) (Plan, error) {
 	}
 	if problem := readVerify(result.Stdout); problem != "" {
 		plan.Refusal = fmt.Sprintf("the WAL is not continuous from %s to %s: %s", backup.Name, through.Name(), problem)
-		return plan, nil
-	}
-
-	bundles, err := walg.ListObjects(ctx, BundleFolder)
-	if err != nil {
-		return Plan{}, err
-	}
-	bundle, ok := chooseByTime(bundles, target)
-	if !ok {
-		plan.Refusal = "there is no copy of the project's keys in the archive (" + BundleFolder + ")"
-		return plan, nil
-	}
-	raw, err := walg.Run(ctx, 5*time.Minute, nil, nil, "st", "cat", BundleFolder+bundle)
-	if err != nil {
-		return Plan{}, err
-	}
-	plan.Bundle = bundle
-	plan.BundleBytes = base64.StdEncoding.EncodeToString(raw.Stdout)
-	plan.Files, err = planFiles(ctx, walg, target)
-	if err != nil {
-		return Plan{}, err
 	}
 	return plan, nil
 }

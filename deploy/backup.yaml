@@ -1,6 +1,6 @@
 # The platform database's dump, applied only when backups are on (decision
 # 0024): pg_dump writes it, the backup image encrypts it with the public key and
-# keeps the last seven in the bucket, with install.sh's record next to them.
+# keeps 14 days of dumps in the bucket, with install.sh's record next to them.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

@@ -29,4 +29,4 @@ An audit of every piece of persistent state on an install (2026-11-30) found wha
 
 1. Storage files: the sidecar, the manifests, retention, restore with the database; `docs/spec/projects.md` Backups. (task 076)
 2. Restore into the same ref, the rebuild procedure with `install.env` in the bucket and the certificate note, run on the box. (task 078)
-3. The platform database archived continuously, retention by age, the prefix check, the warning.
+3. The platform database archived continuously, retention by age, the prefix check, the warning. (task 079)

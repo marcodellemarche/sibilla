@@ -53,6 +53,13 @@ backup_public_key_file=""
 backup_prefix=""
 backup_access_key=""
 backup_secret_key=""
+# A prefix holding another install's backups is refused unless this is set: a
+# rebuilt server takes its old one's over.
+backup_take_over=false
+# A restore of the platform database from its archive: the target, latest or a
+# time, and the system identifier of the database whose archive it reads.
+restore_platform=""
+restore_from=""
 
 # The architecture the bundle was built for, from bundle.env. A bundle built
 # before the architecture was recorded held amd64 binaries only.
@@ -94,12 +101,17 @@ manifests_dir() { printf '%s/manifests' "$state_dir"; }
 manifests_kept() { printf '%s/manifests.previous' "$state_dir"; }
 backups_dir() { printf '%s/backups' "$state_dir"; }
 backups_kept=5
+# The install's id, which the bucket keeps under the prefix it writes to.
+install_id_file() { printf '%s/install-id' "$state_dir"; }
 # How long an upgrade waits for the projects to settle, and for the new platform
 # to come up, before it gives up.
 settle_timeout=600
 platform_timeout=600
 # How long a backup key change waits for every project's full base backup.
 rekey_timeout=1800
+# How long a restore of the platform database may take, the base backup's
+# fetch and the recovery together.
+platform_restore_timeout=25200
 upgrade=false
 # Set by the upgrade: where the dump is, and the projects it moved and left.
 dump_file=""
@@ -114,6 +126,7 @@ usage() {
 	cat <<'EOF'
 usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
        sudo ./install.sh --upgrade [backup options]
+       sudo ./install.sh --restore-platform <latest|time> [--restore-from <id>] < private-key.asc
 
   --domain <d>          the domain projects live under: a project is
                         <ref>.<d>, the API api.<d>, the console console.<d>
@@ -160,6 +173,15 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --backup-s3-region <r> the bucket's region, us-east-1 by default
   --backup-prefix <p>   where this install's backups go in the bucket, the
                         domain by default
+  --backup-take-over    write under a prefix that holds another install's
+                        backups, as a server rebuilt from them does
+
+  --restore-platform <latest|time>
+                        restore the platform database from its archive, to
+                        the newest second there or to an RFC 3339 time; the
+                        private key comes on stdin and leaves with the restore
+  --restore-from <id>   the system identifier of the database whose archive
+                        to read, when the bucket has more than one
   -h, --help            this text
 
 Every host answers on HTTPS (443); port 80 only redirects. Pass --acme-email,
@@ -192,12 +214,23 @@ parse_args() {
 		--backup-s3-credentials-file) backup_credentials_file=${2:-}; shift 2 || die "--backup-s3-credentials-file needs a value" ;;
 		--backup-public-key) backup_public_key_file=${2:-}; shift 2 || die "--backup-public-key needs a value" ;;
 		--backup-prefix) backup_prefix=${2:-}; shift 2 || die "--backup-prefix needs a value" ;;
+		--backup-take-over) backup_take_over=true; shift ;;
+		--restore-platform) restore_platform=${2:-}; shift 2 || die "--restore-platform needs a value" ;;
+		--restore-from) restore_from=${2:-}; shift 2 || die "--restore-from needs a value" ;;
 		--upgrade) upgrade=true; shift ;;
 		-h | --help) usage; exit 0 ;;
 		*) usage >&2; die "unknown argument: $1" ;;
 		esac
 	done
 	check_backup_args
+	if [ -n "$restore_platform" ]; then
+		check_restore_args
+		return 0
+	fi
+	[ -z "$restore_from" ] || die "--restore-from goes with --restore-platform"
+	if [ "$backup_take_over" = true ] && [ "$upgrade" = false ] && ! backups_wanted; then
+		die "--backup-take-over goes with the backup options"
+	fi
 	if [ "$upgrade" = true ]; then
 		[ $# -eq 0 ] || die "--upgrade takes no other option but the backup ones"
 		[ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
@@ -248,6 +281,20 @@ parse_args() {
 		[ -n "$tls_cert" ] && [ -n "$tls_key" ] ||
 			die "every host is served on HTTPS: pass --acme-email for Let's Encrypt, or --tls-cert and --tls-key"
 	fi
+}
+
+# check_restore_args takes --restore-platform alone, with --restore-from, and a
+# target the restore can read.
+check_restore_args() {
+	[ "$upgrade" = false ] && [ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
+		[ -z "$acme_email" ] && [ -z "$smtp_user" ] && [ "$with_test_mail" = false ] &&
+		[ "$fix_firewall" = false ] && [ "$max_app_memory" = 2048 ] && ! backups_wanted && [ "$backup_take_over" = false ] ||
+		die "--restore-platform takes no other option but --restore-from"
+	[ "$restore_platform" = latest ] ||
+		[[ "$restore_platform" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] ||
+		die "--restore-platform takes latest or an RFC 3339 time such as 2026-11-27T10:00:05Z, not '$restore_platform'"
+	[ -z "$restore_from" ] || [[ "$restore_from" =~ ^[0-9]+$ ]] ||
+		die "--restore-from takes a database's system identifier, a number, not '$restore_from'"
 }
 
 # backups_wanted says whether this run was given backup settings.
@@ -304,19 +351,127 @@ ensure_backup_secret() {
 	wanted="$wanted $(sha256sum "$backup_public_key_file" | cut -d' ' -f1)"
 	current=$(k3s kubectl get secret -n "$namespace" sibilla-backup -o jsonpath='{.metadata.annotations.sibilla\.dev/settings}' 2>/dev/null || true)
 	[ "$current" != "$wanted" ] || return 1
-	# On stdin, not the command line: a command line is visible in ps.
-	printf '%s' "$backup_secret_key" | k3s kubectl create secret generic -n "$namespace" sibilla-backup \
-		--from-literal=endpoint="$backup_endpoint" \
-		--from-literal=bucket="$backup_bucket" \
-		--from-literal=region="$backup_region" \
-		--from-literal=prefix="$prefix" \
-		--from-literal=access-key-id="$backup_access_key" \
-		--from-file=secret-access-key=/dev/stdin \
-		--from-file=public-key.asc="$backup_public_key_file" \
-		--dry-run=client -o yaml |
+	backup_secret sibilla-backup |
 		k3s kubectl annotate --local -f - "sibilla.dev/settings=$wanted" -o yaml |
 		k3s kubectl apply -f - >/dev/null || die "cannot write the backup settings into the cluster"
 	note "backups go to $backup_endpoint, bucket $backup_bucket, under $prefix/"
+}
+
+# backup_secret <name> prints this run's backup settings as a Secret.
+backup_secret() {
+	# On stdin, not the command line: a command line is visible in ps.
+	printf '%s' "$backup_secret_key" | k3s kubectl create secret generic -n "$namespace" "$1" \
+		--from-literal=endpoint="$backup_endpoint" \
+		--from-literal=bucket="$backup_bucket" \
+		--from-literal=region="$backup_region" \
+		--from-literal=prefix="${backup_prefix:-$domain}" \
+		--from-literal=access-key-id="$backup_access_key" \
+		--from-file=secret-access-key=/dev/stdin \
+		--from-file=public-key.asc="$backup_public_key_file" \
+		--dry-run=client -o yaml
+}
+
+# install_id is this install's id, made the first time it is asked for.
+install_id() {
+	if [ ! -s "$(install_id_file)" ]; then
+		mkdir -p "$state_dir"
+		(umask 077 && od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >"$(install_id_file)") ||
+			die "cannot write $(install_id_file)"
+	fi
+	cat "$(install_id_file)"
+}
+
+# claim_backup_prefix <fresh|running> <settings Secret>: the prefix check. The
+# bucket keeps the id of the install that writes under the prefix, and another
+# install's id there is a refusal, unless --backup-take-over.
+claim_backup_prefix() {
+	local output claimed
+	local -a args=(claim-prefix --id "$(install_id)")
+	[ "$1" = fresh ] && args+=(--fresh)
+	[ "$backup_take_over" = true ] && args+=(--take-over)
+	if ! output=$(run_backup_pod sibilla-backup-claim "$2" "${args[@]}"); then
+		printf '%s\n' "$output" | sed -n 's/.*FAILED: /install: /p' >&2
+		return 1
+	fi
+	claimed=$(printf '%s\n' "$output" | sed -n 's/.*CLAIMED //p' | tail -1)
+	note "backup prefix: ${claimed:-checked}"
+}
+
+# claim_prefix_on_upgrade checks the prefix an upgrade writes to: the one its
+# backup options give, read from a Secret of their own until the check passes,
+# or the one the cluster has.
+claim_prefix_on_upgrade() {
+	local rc=0
+	if backups_wanted; then
+		backup_secret sibilla-backup-claim | k3s kubectl apply -f - >/dev/null ||
+			die "cannot write the backup settings to check"
+		claim_backup_prefix running sibilla-backup-claim || rc=1
+		k3s kubectl delete secret -n "$namespace" sibilla-backup-claim --ignore-not-found >/dev/null 2>&1 || true
+	elif backups_installed; then
+		claim_backup_prefix running sibilla-backup || rc=1
+	fi
+	return "$rc"
+}
+
+# run_backup_pod <name> <settings Secret> <args...>: runs one command of the
+# backup image with those settings, prints its log, and says whether it worked.
+run_backup_pod() {
+	local name=$1 secret=$2 arg quoted="" manifest phase
+	shift 2
+	for arg in "$@"; do quoted="${quoted:+$quoted, }\"$arg\""; done
+	manifest=$(mktemp)
+	render_manifest "$bundle/deploy/backup-pod.yaml" "$manifest" \
+		"NAME=$name" "BACKUP_IMAGE=$backup_image" "SETTINGS_SECRET=$secret" "ARGS=$quoted" || {
+		rm -f "$manifest"
+		printf 'cannot render the pod %s\n' "$name"
+		return 1
+	}
+	k3s kubectl delete pod -n "$namespace" "$name" --ignore-not-found >/dev/null 2>&1 || true
+	if ! k3s kubectl apply -f "$manifest" >/dev/null; then
+		rm -f "$manifest"
+		printf 'cannot start the pod %s\n' "$name"
+		return 1
+	fi
+	rm -f "$manifest"
+	phase=$(wait_pod_done "$name" 900)
+	k3s kubectl logs -n "$namespace" "$name" 2>&1 || true
+	k3s kubectl delete pod -n "$namespace" "$name" --ignore-not-found >/dev/null 2>&1 || true
+	[ "$phase" = Succeeded ]
+}
+
+# wait_pod_done <pod> <seconds>: waits for a pod to end, and prints its phase.
+wait_pod_done() {
+	local pod=$1 deadline=$((SECONDS + $2)) phase=""
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		phase=$(k3s kubectl get pod -n "$namespace" "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+		case "$phase" in
+		Succeeded | Failed) break ;;
+		esac
+		sleep 3
+	done
+	printf '%s' "$phase"
+}
+
+# backups_state is on or off, as the platform's manifest is rendered with.
+backups_state() {
+	if backups_installed; then printf on; else printf off; fi
+}
+
+# platform_database_restarts says whether applying this bundle restarts the
+# platform database: its backup sidecar is new, or runs another image.
+platform_database_restarts() {
+	local running
+	backups_installed || return 1
+	running=$(k3s kubectl get statefulset -n "$namespace" sibilla-db \
+		-o jsonpath='{.spec.template.spec.containers[?(@.name=="backup")].image}' 2>/dev/null || true)
+	[ "$running" != "$backup_image" ]
+}
+
+# warn_if_backups_off is the last line of every install and upgrade without
+# backups.
+warn_if_backups_off() {
+	backups_installed && return 0
+	printf 'install: warning: backups are off, so a lost disk loses every project and the platform: turn them on with --upgrade and the backup options (Backups in docs/install.md)\n' >&2
 }
 
 # keep_previous_backup_key copies the public key the cluster backs up with now,
@@ -1092,6 +1247,9 @@ install_platform() {
 	ensure_database_password
 	ensure_smtp_secret
 	ensure_backup_secret || true
+	if backups_installed; then
+		claim_backup_prefix fresh sibilla-backup || die "the backup prefix ${backup_prefix:-$domain}/ is not this install's"
+	fi
 	render_platform "$bundle" "$state_dir/manifests" \
 		"DOMAIN=$domain" \
 		"PUBLIC_URL_PORT=" \
@@ -1112,7 +1270,8 @@ install_platform() {
 		"BACKUP_IMAGE=$backup_image" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAX_APP_MEMORY=$max_app_memory" \
-		"MAILPIT_IMAGE=$mailpit_image" ||
+		"MAILPIT_IMAGE=$mailpit_image" \
+		"BACKUPS=$(backups_state)" ||
 		die "cannot render the platform manifests"
 	k3s kubectl apply -f "$state_dir/manifests/platform.yaml" >/dev/null ||
 		die "cannot apply the platform manifest"
@@ -1486,6 +1645,9 @@ print_upgrade_summary() {
 		printf '  not serving: %s\n' "$projects_not_serving"
 		printf '  why one is not: k3s kubectl get pods -n <ref>\n'
 	fi
+	if [ "${platform_database_restarted:-false}" = true ]; then
+		printf '  platform database: restarted once for its backups\n'
+	fi
 	if [ -n "${backup_key_change:-}" ]; then
 		if [ -n "${backup_key_failed:-}" ]; then
 			printf '  backup key: %s, not finished: %s\n' "$backup_key_change" "$backup_key_failed"
@@ -1495,6 +1657,7 @@ print_upgrade_summary() {
 	fi
 	printf '  the dump from before this upgrade: %s\n' "${dump_file:-none, the upgrade had nothing to do}"
 	printf '  console: %s\n' "$console_url"
+	warn_if_backups_off
 }
 
 # run_upgrade moves this server to the bundle this script is in. Everything it
@@ -1514,6 +1677,7 @@ run_upgrade() {
 	read_backup_files
 	if [ "$(state_value BUILT)" = "$bundle_built" ] && [ -n "$bundle_built" ] && ! upgrade_unfinished && ! backups_wanted; then
 		printf 'Sibilla on this server is already at %s: nothing to do.\n' "${SIBILLA_BUNDLE_VERSION}"
+		warn_if_backups_off
 		return 0
 	fi
 
@@ -1535,11 +1699,20 @@ run_upgrade() {
 
 	step "importing the images of $SIBILLA_BUNDLE_VERSION"
 	import_images
+	if ! claim_prefix_on_upgrade; then
+		mark_upgrade_finished
+		die "the backup prefix is not this install's: nothing was changed"
+	fi
 	apply_https_manifests
 	local backups_changed=false
 	keep_previous_backup_key
 	if ensure_backup_secret; then backups_changed=true; fi
 	step "moving the platform to $SIBILLA_BUNDLE_VERSION"
+	platform_database_restarted=false
+	if platform_database_restarts; then
+		note "the platform database restarts once, to archive its WAL with this bundle's backup image"
+		platform_database_restarted=true
+	fi
 	apply_platform_manifests
 	# The API reads the backup settings at start, and an unchanged Deployment
 	# does not restart by itself.
@@ -1641,7 +1814,8 @@ apply_platform_manifests() {
 		"BACKUP_IMAGE=$backup_image" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAX_APP_MEMORY=$max_app_memory" \
-		"MAILPIT_IMAGE=$mailpit_image" ||
+		"MAILPIT_IMAGE=$mailpit_image" \
+		"BACKUPS=$(backups_state)" ||
 		die "cannot render the platform manifests"
 	k3s kubectl apply -f "$(manifests_dir)/platform.yaml" >/dev/null ||
 		die "cannot apply the platform manifest"
@@ -1665,6 +1839,8 @@ installed_smtp_credentials_dir() {
 # whether they all became available.
 wait_platform_available() {
 	local name
+	k3s kubectl rollout status statefulset/sibilla-db -n "$namespace" --timeout="${platform_timeout}s" >/dev/null ||
+		return 1
 	for name in sibilla-api sibilla-console sibilla-router sibilla-sites; do
 		k3s kubectl rollout status "deployment/$name" -n "$namespace" --timeout="${platform_timeout}s" >/dev/null ||
 			return 1
@@ -1675,6 +1851,129 @@ wait_platform_available() {
 	fi
 	wait_api_ready >/dev/null 2>&1 || return 1
 	return 0
+}
+
+# --- restoring the platform database ---------------------------------------------
+
+# platform_database_id is the system identifier of the platform database, which
+# names its archive in the bucket.
+platform_database_id() {
+	k3s kubectl exec -n "$namespace" sibilla-db-0 -c postgres -- \
+		psql -U sibilla -d sibilla -tAc "select system_identifier from pg_control_system()" 2>/dev/null
+}
+
+# reset_database_password gives the role the API signs in as the password of
+# this install's Secret: a database restored from another server's archive has
+# that server's. The password goes on stdin, since a command line is visible in ps.
+reset_database_password() {
+	k3s kubectl exec -n "$namespace" sibilla-db-0 -c postgres -- sh -c \
+		"printf \"alter role sibilla password '%s';\\n\" \"\$POSTGRES_PASSWORD\" | psql -q -v ON_ERROR_STOP=1 -U sibilla -d sibilla" >/dev/null
+}
+
+# restore_cleanup takes the private key out of the cluster and off the disk,
+# whatever the restore did.
+restore_cleanup() {
+	k3s kubectl delete pod -n "$namespace" sibilla-db-restore --ignore-not-found >/dev/null 2>&1 || true
+	k3s kubectl delete secret -n "$namespace" sibilla-db-restore --ignore-not-found >/dev/null 2>&1 || true
+	rm -f "${restore_key:-}" "${restore_manifest:-}"
+}
+
+# start_platform brings the platform database back, then the API.
+start_platform() {
+	k3s kubectl scale statefulset/sibilla-db -n "$namespace" --replicas=1 >/dev/null ||
+		die "cannot start the platform database"
+	k3s kubectl rollout status statefulset/sibilla-db -n "$namespace" --timeout="${platform_timeout}s" >/dev/null ||
+		die "the platform database did not come back: k3s kubectl logs -n $namespace sibilla-db-0 -c postgres"
+	if [ "${1:-}" = restored ]; then
+		reset_database_password || die "cannot give the restored database this install's password"
+	fi
+	k3s kubectl scale deployment/sibilla-api -n "$namespace" --replicas=1 >/dev/null ||
+		die "cannot start the API"
+	k3s kubectl rollout status deployment/sibilla-api -n "$namespace" --timeout="${platform_timeout}s" >/dev/null ||
+		die "the API did not come back: k3s kubectl logs -n $namespace deploy/sibilla-api"
+}
+
+# run_restore_platform restores the platform database from its archive, with the
+# private key on stdin. A refused plan changes nothing.
+run_restore_platform() {
+	local current plan source storage backup_name target stamp log replayed phase
+	[ -f "$state_file" ] || die "there is no Sibilla install on this machine"
+	require_root
+	[ -f "$owned_marker" ] || die "the k3s on this machine was not made by this install"
+	bundle_is_installed ||
+		die "this bundle is $SIBILLA_BUNDLE_VERSION and the server runs $(state_value VERSION): restore with the install.sh of the version the server runs"
+	backups_installed || die "backups are off on this server: there is no archive to restore from"
+
+	restore_key=$(mktemp)
+	restore_manifest=$(mktemp)
+	trap restore_cleanup EXIT
+	cat >"$restore_key"
+	grep -q -- '-----BEGIN PGP PRIVATE KEY BLOCK-----' "$restore_key" ||
+		die "give the private key on stdin: sudo ./install.sh --restore-platform $restore_platform < sibilla-backups-private.asc"
+	current=$(platform_database_id) || current=""
+
+	step "planning the restore of the platform database to $restore_platform"
+	local -a args=(platform-plan --target "$restore_platform" --current "$current")
+	[ -z "$restore_from" ] || args+=(--from "$restore_from")
+	if ! plan=$(run_backup_pod sibilla-db-restore-plan sibilla-backup "${args[@]}"); then
+		printf '%s\n' "$plan" | sed -n 's/.*FAILED: /install: /p' >&2
+		die "the restore is refused: nothing was changed"
+	fi
+	source=$(printf '%s\n' "$plan" | sed -n 's/^source=//p')
+	storage=$(printf '%s\n' "$plan" | sed -n 's/^storage=//p')
+	backup_name=$(printf '%s\n' "$plan" | sed -n 's/^backup=//p')
+	[ -n "$storage" ] && [ -n "$backup_name" ] || die "the plan names no archive or no base backup: $plan"
+	note "the archive of the database $source$([ "$source" = "$current" ] && printf ', the one running now')"
+	note "base backup $backup_name, finished $(printf '%s\n' "$plan" | sed -n 's/^backup_finished_at=//p')"
+	note "WAL through $(printf '%s\n' "$plan" | sed -n 's/^through=//p'), uploaded $(printf '%s\n' "$plan" | sed -n 's/^archive_to=//p')"
+	if [ "$restore_platform" = latest ]; then
+		target=recovery_target_timeline=latest
+	else
+		stamp=$(date -u -d "$restore_platform" '+%Y-%m-%d %H:%M:%S.%6N') || die "cannot read the time $restore_platform"
+		target="recovery_target_time=$stamp+00"
+	fi
+
+	k3s kubectl delete secret -n "$namespace" sibilla-db-restore --ignore-not-found >/dev/null 2>&1 || true
+	k3s kubectl create secret generic -n "$namespace" sibilla-db-restore --from-file=private-key.asc="$restore_key" >/dev/null ||
+		die "cannot hand the private key to the restore"
+	render_manifest "$bundle/deploy/platform-restore.yaml" "$restore_manifest" \
+		"BACKUP_IMAGE=$backup_image" "PLATFORM_POSTGRES_IMAGE=$PLATFORM_POSTGRES_IMAGE" \
+		"STORAGE=$storage" "BACKUP=$backup_name" "RECOVERY_TARGET=$target" \
+		"FETCH_TIMEOUT=30m" "WAL_TIMEOUT=5m" || die "cannot render the restore"
+
+	step "stopping the API and the platform database"
+	k3s kubectl scale deployment/sibilla-api -n "$namespace" --replicas=0 >/dev/null || die "cannot stop the API"
+	k3s kubectl wait -n "$namespace" --for=delete pod -l app=sibilla-api --timeout=300s >/dev/null 2>&1 || true
+	k3s kubectl scale statefulset/sibilla-db -n "$namespace" --replicas=0 >/dev/null || {
+		start_platform
+		die "cannot stop the platform database"
+	}
+	k3s kubectl wait -n "$namespace" --for=delete pod/sibilla-db-0 --timeout=300s >/dev/null 2>&1 || true
+
+	step "recovering the platform database"
+	k3s kubectl delete pod -n "$namespace" sibilla-db-restore --ignore-not-found >/dev/null 2>&1 || true
+	k3s kubectl apply -f "$restore_manifest" >/dev/null || {
+		start_platform
+		die "cannot start the restore"
+	}
+	phase=$(wait_pod_done sibilla-db-restore "$platform_restore_timeout")
+	log=$(k3s kubectl logs -n "$namespace" sibilla-db-restore -c serve 2>&1 || true)
+	if [ "$phase" != Succeeded ]; then
+		printf '%s\n' "$log" | tail -20 >&2
+		k3s kubectl logs -n "$namespace" sibilla-db-restore -c fetch 2>&1 | tail -5 >&2 || true
+		restore_cleanup
+		start_platform
+		die "the restore failed (${phase:-no end within $((platform_restore_timeout / 3600)) hours}): the platform runs on the database it had"
+	fi
+	replayed=$(printf '%s\n' "$log" | sed -n 's/.*RECOVERED last replayed commit at //p' | tail -1)
+	restore_cleanup
+
+	step "starting the restored platform database"
+	start_platform restored
+	printf '\nThe platform database is restored.\n'
+	printf '  from: the archive of the database %s, base backup %s\n' "$source" "$backup_name"
+	printf '  last commit replayed: %s\n' "${replayed:-none}"
+	printf '  the database it replaced is kept on its volume, in %s%s\n' data .before-restore
 }
 
 # --- the install ----------------------------------------------------------------
@@ -1765,12 +2064,17 @@ print_summary() {
 	printf '  send a test message: k3s kubectl exec -n %s deploy/sibilla-api -- /sibilla-api admin test-mail --to you@example.com\n' "$namespace"
 	printf '  first user: %s\n' "$admin_email"
 	printf '  its password: %s (root only)\n' "$password_file"
+	warn_if_backups_off
 }
 
 main() {
 	parse_args "$@"
 	if [ "$upgrade" = true ]; then
 		run_upgrade
+		return 0
+	fi
+	if [ -n "$restore_platform" ]; then
+		run_restore_platform
 		return 0
 	fi
 	require_root

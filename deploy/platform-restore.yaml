@@ -1,0 +1,95 @@
+# install.sh --restore-platform, with the database stopped: it recovers beside the
+# data, and the database's init container swaps it in only once it is marked restored.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sibilla-db-restore
+  namespace: sibilla-system
+  labels:
+    app: sibilla-db-restore
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  # The serve container stops Postgres once it promoted, so it sees its process.
+  shareProcessNamespace: true
+  terminationGracePeriodSeconds: 30
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: data-sibilla-db-0
+    - name: bin
+      emptyDir: {}
+    # The S3 settings and the private key, which is in the cluster only while
+    # the restore runs.
+    - name: settings
+      projected:
+        sources:
+          - secret:
+              name: sibilla-backup
+          - secret:
+              name: sibilla-db-restore
+  initContainers:
+    - name: prepare
+      image: __BACKUP_IMAGE__
+      imagePullPolicy: IfNotPresent
+      args: ["platform-prepare", "--restore", "--root", "/pvc", "--copy-self", "/sibilla-bin/sibilla-backup"]
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+      volumeMounts:
+        - name: data
+          mountPath: /pvc
+        - name: bin
+          mountPath: /sibilla-bin
+    - name: fetch
+      image: __BACKUP_IMAGE__
+      imagePullPolicy: IfNotPresent
+      args: ["platform-fetch", "--storage", "__STORAGE__", "--backup", "__BACKUP__", "--data", "/pvc/restoring-data", "--timeout", "__FETCH_TIMEOUT__"]
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+      volumeMounts:
+        - name: data
+          mountPath: /pvc
+        - name: settings
+          mountPath: /etc/sibilla-backup
+          readOnly: true
+  containers:
+    # What the recovery closes goes to a spool of its own, which becomes the
+    # database's with the data: the new timeline's history reaches the archive.
+    - name: postgres
+      image: __PLATFORM_POSTGRES_IMAGE__
+      args:
+        - -c
+        - restore_command=/sibilla-bin/sibilla-backup wal-fetch %f %p
+        - -c
+        - recovery_target_action=promote
+        - -c
+        - "__RECOVERY_TARGET__"
+        - -c
+        - archive_mode=on
+        - -c
+        - archive_command=cp %p /var/lib/postgresql/wal-spool/%f.tmp && mv /var/lib/postgresql/wal-spool/%f.tmp /var/lib/postgresql/wal-spool/%f
+      volumeMounts:
+        - name: data
+          mountPath: /var/lib/postgresql/data
+          subPath: restoring-data
+        - name: data
+          mountPath: /var/lib/postgresql/wal-spool
+          subPath: restoring-wal-spool
+        - name: bin
+          mountPath: /sibilla-bin
+          readOnly: true
+    - name: serve
+      image: __BACKUP_IMAGE__
+      imagePullPolicy: IfNotPresent
+      args: ["restore-serve", "--storage", "__STORAGE__", "--pgdata", "/pvc/restoring-data", "--platform-root", "/pvc", "--fetch-timeout", "__WAL_TIMEOUT__"]
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+      volumeMounts:
+        - name: data
+          mountPath: /pvc
+        - name: settings
+          mountPath: /etc/sibilla-backup
+          readOnly: true
