@@ -166,9 +166,15 @@ func (c *cli) failedDeploy(project config.Project, deploy config.SiteDeploy) int
 	if deploy.Live {
 		hint = ""
 	}
-	c.t.Error(fmt.Sprintf("deploy %d of %s failed: %s", deploy.Number, project.Name, reason[0]), hint)
-	if !c.json() {
-		for _, line := range reason[1:] {
+	message := fmt.Sprintf("deploy %d of %s failed: %s", deploy.Number, project.Name, reason[0])
+	if c.json() {
+		c.t.Error(message, hint)
+		return exitFailure
+	}
+	// The app's lines go between the error and the hint, which stays last.
+	c.t.Error(message, "")
+	for _, line := range append(reason[1:], hint) {
+		if line != "" {
 			fmt.Fprintf(c.t.Err.Writer(), "       %s\n", c.t.Err.Dim(line))
 		}
 	}
