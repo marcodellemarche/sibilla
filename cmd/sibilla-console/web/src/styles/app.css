@@ -1810,7 +1810,7 @@ tbody tr.deploy-reason {
 	color: var(--sib-text);
 	font-weight: var(--sib-weight-bold);
 	background: var(--sib-raised);
-	box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.25);
+	box-shadow: inset 0 2px 0 var(--sib-border);
 }
 
 .toggle[aria-pressed='true']::before {
