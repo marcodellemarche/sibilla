@@ -1,6 +1,7 @@
 // The deploy action as a GitHub Actions runner runs it, and the two refusals that
 // matter: a binary that does not match its checksum, and a token the platform
-// refuses, neither of them printing the token.
+// refuses, neither of them printing the token. A deploy of an image runs against
+// a fake platform that serves the real CLI, so no image is built or pulled.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -21,11 +22,29 @@ const actionScript = join(repoRoot, 'actions', 'deploy', 'deploy.sh')
 // is the platform's and not the CLI's own check of the shape.
 const refusedToken = `sbp_${randomBytes(24).toString('hex')}`
 
+// The one project, token, image and deploy of the fake platform that deploys an
+// image. The token is the only one it takes.
+const fakeProject = { ref: 'actionimagefakeplatf', name: 'action-app' }
+const fakeToken = `sbp_${randomBytes(24).toString('hex')}`
+const fakeImage = 'ghcr.io/example/app:0123456'
+const fakeDeployNumber = 7
+
 type Run = { status: number | null; stdout: string; stderr: string; output: string }
 
 // Runs the action's script as a runner would, inheriting nothing from this machine.
 // Asynchronous, so a fake platform in this process can answer while it runs.
-async function runner(inputs: { address?: string; token?: string; project?: string; dir?: string; ca?: string }): Promise<Run & { outputs: string }> {
+type Inputs = {
+	address?: string
+	token?: string
+	project?: string
+	dir?: string
+	image?: string
+	port?: string
+	memory?: string
+	ca?: string
+}
+
+async function runner(inputs: Inputs): Promise<Run & { outputs: string }> {
 	const work = privateDirectory('sibilla-action-')
 	const outputFile = join(work, 'github-output')
 	writeFileSync(outputFile, '')
@@ -39,6 +58,9 @@ async function runner(inputs: { address?: string; token?: string; project?: stri
 		SIBILLA_DEPLOY_TOKEN: inputs.token ?? '',
 		SIBILLA_DEPLOY_PROJECT: inputs.project ?? '',
 		SIBILLA_DEPLOY_DIR: inputs.dir ?? '',
+		SIBILLA_DEPLOY_IMAGE: inputs.image ?? '',
+		SIBILLA_DEPLOY_PORT: inputs.port ?? '',
+		SIBILLA_DEPLOY_MEMORY: inputs.memory ?? '',
 		SIBILLA_DEPLOY_CA: inputs.ca ?? '',
 	}
 	const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
@@ -98,12 +120,7 @@ test('the action downloads the platform’s CLI, deploys, and sets url and numbe
 	assert.ok(!run.output.includes(platform.platformToken()), 'the action printed the access token')
 
 	// The two outputs, as a workflow reads them out of GITHUB_OUTPUT.
-	const outputs = Object.fromEntries(
-		run.outputs
-			.split('\n')
-			.filter((line) => line.includes('='))
-			.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
-	)
+	const outputs = outputsOf(run.outputs)
 	assert.equal(outputs.url, platform.sitePublicOrigin(projectRef), `the url output is ${outputs.url}`)
 	assert.match(outputs.number ?? '', /^[0-9]+$/, `the number output is ${outputs.number}`)
 	assert.match(run.output, new RegExp(`is live at ${outputs.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
@@ -157,7 +174,7 @@ test('a binary that does not match the checksum is refused, and the token is not
 	const label = `checksum-${randomBytes(3).toString('hex')}`
 	// The checksums describe one binary and the platform serves another, which is
 	// what a half-replaced image looks like.
-	const server = await fakePlatform(label, (path) => {
+	const server = await fakePlatform(label, ({ path }) => {
 		if (path.endsWith('/SHA256SUMS')) {
 			const sha = createHash('sha256').update('the binary the checksums describe').digest('hex')
 			return {
@@ -202,16 +219,111 @@ test('a token the platform refuses fails with the platform’s message and does 
 	assert.ok(!(await served()).body.includes(marker), 'a refused sign-in still deployed')
 })
 
-// --- a platform of its own, for the two refusals ----------------------------------
+test('an image is deployed with its port and memory, waited for, and sets url and number', async () => {
+	const label = `image-${randomBytes(3).toString('hex')}`
+	const fake = await imagePlatform(label, () => ({ state: 'ready', live: true, reason: '' }))
+	try {
+		const run = await runner({
+			address: fake.address,
+			token: fakeToken,
+			project: fakeProject.name,
+			image: fakeImage,
+			port: '8080',
+			memory: '256',
+			ca: fake.platform.ca,
+		})
+		assert.equal(run.status, 0, `the action exited ${run.status}:\n${run.output}`)
+		assert.ok(!run.output.includes(fakeToken), 'the action printed the access token')
 
+		// The deploy names the image, the port and the memory, and nothing else.
+		const sent = fake.calls.filter((call) => call.method === 'POST')
+		assert.equal(sent.length, 1, `the action sent ${sent.length} deploys`)
+		const [deploy] = sent
+		assert.ok(deploy !== undefined)
+		assert.equal(deploy.path, `/platform/projects/${fakeProject.ref}/site/deploys`)
+		assert.deepEqual(JSON.parse(deploy.body), { image: fakeImage, port: 8080, memory_mib: 256 })
+		// It waited: the deploy was asked for until it was ready.
+		assert.ok(
+			fake.calls.some((call) => call.method === 'GET' && call.path.endsWith(`/site/deploys/${fakeDeployNumber}`)),
+			'the action did not wait for the deploy',
+		)
+
+		const outputs = outputsOf(run.outputs)
+		assert.equal(outputs.url, fake.siteUrl, `the url output is ${outputs.url}`)
+		assert.equal(outputs.number, String(fakeDeployNumber), `the number output is ${outputs.number}`)
+		assert.match(run.output, /is live at /)
+	} finally {
+		await close(fake.platform)
+	}
+})
+
+test('an image deploy that fails fails the job with the platform’s reason and the app’s last lines', async () => {
+	const label = `image-failed-${randomBytes(3).toString('hex')}`
+	const reason = 'the container crashed: exit code 1\nError: Cannot find module \'/app/server.js\''
+	const fake = await imagePlatform(label, () => ({ state: 'failed', live: false, reason }))
+	try {
+		const run = await runner({
+			address: fake.address,
+			token: fakeToken,
+			project: fakeProject.ref,
+			image: fakeImage,
+			ca: fake.platform.ca,
+		})
+		assert.equal(run.status, 1, `the action exited ${run.status}, want 1:\n${run.output}`)
+		assert.match(
+			run.stderr,
+			new RegExp(`error: deploy ${fakeDeployNumber} of ${fakeProject.name} failed: the container crashed: exit code 1`),
+			`the failure does not carry the platform's reason:\n${run.stderr}`,
+		)
+		assert.match(run.stderr, /Cannot find module '\/app\/server\.js'/, `the app's last lines are not in the log:\n${run.stderr}`)
+		// Without a port or a memory the platform's defaults apply: the body names
+		// the image only.
+		const sent = fake.calls.find((call) => call.method === 'POST')
+		assert.ok(sent !== undefined, 'the action sent no deploy')
+		assert.deepEqual(JSON.parse(sent.body), { image: fakeImage })
+		assert.equal(run.outputs.trim(), '', `the failed run wrote ${JSON.stringify(run.outputs)} to GITHUB_OUTPUT`)
+		assert.ok(!run.output.includes(fakeToken), 'the failed run printed the access token')
+	} finally {
+		await close(fake.platform)
+	}
+})
+
+test('a folder and an image together, or a port for a folder, are refused before any download', async () => {
+	const refusals: Array<{ inputs: Inputs; message: RegExp }> = [
+		{ inputs: { dir: 'dist', image: fakeImage }, message: /the dir and image inputs are both set/ },
+		{ inputs: {}, message: /the dir and image inputs are both empty/ },
+		{ inputs: { dir: 'dist', port: '3000' }, message: /the port and memory inputs are for an image/ },
+	]
+	for (const { inputs, message } of refusals) {
+		const run = await runner({ address: platform.platformAddress, token: fakeToken, project: fakeProject.name, ...inputs })
+		assert.equal(run.status, 1, `${JSON.stringify(inputs)}: the action exited ${run.status}, want 1:\n${run.output}`)
+		assert.match(run.stderr, message, `${JSON.stringify(inputs)}: the refusal is not the one expected:\n${run.stderr}`)
+		assert.doesNotMatch(run.output, /downloading/, `${JSON.stringify(inputs)}: the action downloaded the CLI anyway`)
+	}
+})
+
+// outputsOf reads GITHUB_OUTPUT the way a workflow does: one name=value a line.
+function outputsOf(file: string): Record<string, string> {
+	return Object.fromEntries(
+		file
+			.split('\n')
+			.filter((line) => line.includes('='))
+			.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+	)
+}
+
+// --- a platform of its own ---------------------------------------------------------
+
+type FakeCall = { method: string; host: string; path: string; authorization: string; body: string }
+type FakeAnswer = { status?: number; body: string | Buffer; headers?: Record<string, string> }
 type FakePlatform = { server: Server; port: number; ca: string }
 
-// fakePlatform answers /cli/ on console.<label>.<domain> over HTTPS with a
-// certificate of its own, the way a platform of another version would: the
-// caller decides what each path answers.
-async function fakePlatform(label: string, answer: (path: string) => { body: string }): Promise<FakePlatform> {
+// fakePlatform answers on console.<label>.<domain> and api.<label>.<domain> over
+// HTTPS with a certificate of its own, the way a platform of another version
+// would: the caller decides what each request answers.
+async function fakePlatform(label: string, answer: (call: FakeCall) => FakeAnswer): Promise<FakePlatform> {
 	const dir = privateDirectory('sibilla-action-fake-')
-	const host = `console.${label}.${platform.domain}`
+	const hosts = [`console.${label}.${platform.domain}`, `api.${label}.${platform.domain}`]
 	const config = join(dir, 'ca.cnf')
 	writeFileSync(
 		config,
@@ -226,19 +338,32 @@ async function fakePlatform(label: string, answer: (path: string) => { body: str
 		'-keyout', join(dir, 'ca.key'), '-out', join(dir, 'ca.crt'), '-days', '2',
 		'-subj', '/CN=Sibilla action test CA', '-config', config])
 	openssl(['req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
-		'-keyout', join(dir, 'tls.key'), '-out', join(dir, 'tls.csr'), '-subj', `/CN=${host}`])
+		'-keyout', join(dir, 'tls.key'), '-out', join(dir, 'tls.csr'), '-subj', `/CN=${hosts[0]}`])
 	const extensions = join(dir, 'ext.cnf')
-	writeFileSync(extensions, `subjectAltName=DNS:${host}\nextendedKeyUsage=serverAuth\n`)
+	writeFileSync(extensions, `subjectAltName=${hosts.map((host) => `DNS:${host}`).join(',')}\nextendedKeyUsage=serverAuth\n`)
 	openssl(['x509', '-req', '-in', join(dir, 'tls.csr'), '-CA', join(dir, 'ca.crt'), '-CAkey', join(dir, 'ca.key'),
 		'-CAcreateserial', '-days', '2', '-out', join(dir, 'tls.crt'), '-extfile', extensions])
 
 	const server: Server = createServer(
 		{ cert: readFileSync(join(dir, 'tls.crt')), key: readFileSync(join(dir, 'tls.key')) },
 		(request, response) => {
-			const path = new URL(request.url ?? '/', `https://${host}`).pathname
-			const { body } = answer(path)
-			response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
-			response.end(body)
+			let body = ''
+			request.on('data', (chunk: Buffer) => {
+				body += chunk.toString()
+			})
+			request.on('end', () => {
+				const host = (request.headers.host ?? '').replace(/:\d+$/, '')
+				const call: FakeCall = {
+					method: request.method ?? 'GET',
+					host,
+					path: new URL(request.url ?? '/', `https://${host}`).pathname,
+					authorization: request.headers.authorization ?? '',
+					body,
+				}
+				const { status, body: answerBody, headers } = answer(call)
+				response.writeHead(status ?? 200, { 'Content-Type': 'application/octet-stream', ...headers })
+				response.end(answerBody)
+			})
 		},
 	)
 	// Every name under .localhost resolves to ::1 first, so the server listens
@@ -254,4 +379,70 @@ async function fakePlatform(label: string, answer: (path: string) => { body: str
 
 async function close(platform: FakePlatform): Promise<void> {
 	await new Promise<void>((resolve) => platform.server.close(() => resolve()))
+}
+
+type ImagePlatform = { platform: FakePlatform; address: string; siteUrl: string; calls: FakeCall[] }
+
+// imagePlatform is a platform with one project that serves the real CLI of the
+// environment, takes a deploy of an image as pending, and then answers it the
+// way ending says. It records every API call, and refuses any other token.
+async function imagePlatform(
+	label: string,
+	ending: () => { state: string; live: boolean; reason: string },
+): Promise<ImagePlatform> {
+	const sumsAnswer = await fetch(`${platform.consoleUrl}/cli/SHA256SUMS`, { signal: AbortSignal.timeout(30000) })
+	assert.equal(sumsAnswer.status, 200, `GET /cli/SHA256SUMS answered ${sumsAnswer.status}`)
+	const sums = await sumsAnswer.text()
+	const version = versionOf(sums)
+	const arch = process.arch === 'arm64' ? 'arm64' : 'amd64'
+	const os = process.platform === 'darwin' ? 'darwin' : 'linux'
+	const name = `sibilla-${os}-${arch}`
+	const binaryAnswer = await fetch(`${platform.consoleUrl}/cli/${name}`, { signal: AbortSignal.timeout(120000) })
+	assert.equal(binaryAnswer.status, 200, `GET /cli/${name} answered ${binaryAnswer.status}`)
+	const binary = Buffer.from(await binaryAnswer.arrayBuffer())
+
+	const siteUrl = `https://${fakeProject.ref}.site.${label}.${platform.domain}`
+	const deploy = (state: string, live: boolean, reason: string): string =>
+		JSON.stringify({
+			number: fakeDeployNumber,
+			url: siteUrl,
+			created_at: '2026-11-30T12:00:00Z',
+			created_by: 'action@example.com',
+			live,
+			files: 0,
+			bytes: 0,
+			kind: 'image',
+			image: fakeImage,
+			digest: `sha256:${'ab'.repeat(32)}`,
+			port: 3000,
+			memory_mib: 512,
+			state,
+			reason,
+		})
+	const json = (body: string, status = 200): FakeAnswer => ({ status, body, headers: { 'Content-Type': 'application/json' } })
+
+	const calls: FakeCall[] = []
+	const server = await fakePlatform(label, (call) => {
+		if (call.host.startsWith('console.')) {
+			if (call.path === '/cli/SHA256SUMS') return { body: sums, headers: { 'X-Sibilla-Version': version } }
+			if (call.path === `/cli/${name}`) return { body: binary }
+			return { status: 404, body: '' }
+		}
+		calls.push(call)
+		if (call.authorization !== `Bearer ${fakeToken}`) return json('{"message":"invalid token"}', 401)
+		const site = `/platform/projects/${fakeProject.ref}/site`
+		if (call.method === 'GET' && call.path === '/v1/profile') {
+			return json(JSON.stringify({ gotrue_id: 'action', primary_email: 'action@example.com', username: 'action' }))
+		}
+		if (call.method === 'GET' && call.path === '/v1/projects') {
+			return json(JSON.stringify([{ ...fakeProject, status: 'ACTIVE_HEALTHY' }]))
+		}
+		if (call.method === 'POST' && call.path === `${site}/deploys`) return json(deploy('pending', false, ''), 202)
+		if (call.method === 'GET' && call.path === `${site}/deploys/${fakeDeployNumber}`) {
+			const { state, live, reason } = ending()
+			return json(deploy(state, live, reason))
+		}
+		return json('{"message":"not a route of this fake"}', 404)
+	})
+	return { platform: server, address: `https://${label}.${platform.domain}:${server.port}`, siteUrl, calls }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What actions/deploy/action.yml runs: download the platform's CLI, check it
-# against the platform's checksums, sign in with the token on stdin, deploy.
+# against the platform's checksums, sign in with the token on stdin, deploy a
+# built folder or an image.
 set -euo pipefail
 note() { printf '   > %s\n' "$*"; }
 
@@ -14,12 +15,20 @@ address=${SIBILLA_DEPLOY_ADDRESS:-}
 token=${SIBILLA_DEPLOY_TOKEN:-}
 project=${SIBILLA_DEPLOY_PROJECT:-}
 dir=${SIBILLA_DEPLOY_DIR:-}
+image=${SIBILLA_DEPLOY_IMAGE:-}
+port=${SIBILLA_DEPLOY_PORT:-}
+memory=${SIBILLA_DEPLOY_MEMORY:-}
 ca_pem=${SIBILLA_DEPLOY_CA:-}
 
 [ -n "$address" ] || fail "the address input is empty: it is the platform's own, for example https://sibilla.example.com"
 [ -n "$token" ] || fail "the token input is empty: it is an access token from the console's access-token page"
 [ -n "$project" ] || fail "the project input is empty: it is the project's name or its ref"
-[ -n "$dir" ] || fail "the dir input is empty: it is the built folder, the one that holds index.html"
+[ -n "$dir" ] || [ -n "$image" ] ||
+	fail "the dir and image inputs are both empty: dir is a built folder, the one that holds index.html, and image is an image the workflow pushed"
+[ -z "$dir" ] || [ -z "$image" ] ||
+	fail "the dir and image inputs are both set: a deploy is a built folder or an image, so pass one of them"
+[ -n "$image" ] || { [ -z "$port" ] && [ -z "$memory" ]; } ||
+	fail "the port and memory inputs are for an image, and this deploy is the folder $dir"
 
 # --- the platform's address -------------------------------------------------------
 #
@@ -175,8 +184,40 @@ unset SIBILLA_DEPLOY_TOKEN
 
 # --- deploy ----------------------------------------------------------------------
 
-if ! document=$("$cli" deploy "$dir" --project "$project" --json); then
-	fail "sibilla deploy of $dir to $project failed"
+# cli_error prints one string field of the error document the CLI writes on
+# stderr with --json. Control characters are already stripped, and the document
+# escapes no HTML, so a quote and a backslash are the only escapes it can hold.
+cli_error() {
+	sed -nE 's/.*"'"$1"'":"(([^"\\]|\\.)*)".*/\1/p' "$2" | head -1 | sed -e 's/\\"/"/g' -e 's/\\\\/\\/g'
+}
+
+if [ -n "$image" ]; then
+	what=$image
+	deploy_arguments=(deploy --image "$image")
+	[ -z "$port" ] || deploy_arguments+=(--port "$port")
+	[ -z "$memory" ] || deploy_arguments+=(--memory "$memory")
+	note "deploying $image to $project, then waiting until it is live"
+else
+	what=$dir
+	deploy_arguments=(deploy "$dir")
+fi
+
+if ! document=$("$cli" "${deploy_arguments[@]}" --project "$project" --json 2>"$work/deploy-error"); then
+	message=$(cli_error message "$work/deploy-error")
+	if [ -z "$message" ]; then
+		cat "$work/deploy-error" >&2
+		fail "sibilla deploy of $what to $project failed"
+	fi
+	# A deploy of an image that failed on the platform has a reason whose first
+	# line is in the message; the deploy itself carries the rest, the app's last
+	# lines when it crashed.
+	if [[ $message =~ ^deploy\ ([0-9]+)\ of\ .+\ failed:\  ]]; then
+		"$cli" deploys "${BASH_REMATCH[1]}" --project "$project" >&2 || true
+	fi
+	hint=$(cli_error hint "$work/deploy-error")
+	printf 'error: %s\n' "$message" >&2
+	[ -z "$hint" ] || printf '       %s\n' "$hint" >&2
+	exit 1
 fi
 
 deploy_number=$(printf '%s' "$document" | sed -n 's/.*"number":\([0-9][0-9]*\).*/\1/p')
