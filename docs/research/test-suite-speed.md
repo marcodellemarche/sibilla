@@ -19,6 +19,8 @@ Measured on 2026-11-30 on the amd64 development machine and from the GitHub Acti
 | `sibilla-console` image build | 36 s | 3 to 10 s |
 | job start to first test | about 13 minutes | |
 
+A rebuild of an unchanged `sibilla-api` image is already a hit of Docker's layer cache: 0.83 s, after 66.7 s for the first build of a new worktree. Skipping it by a content tag would save nothing locally, and a runner starts with no image to skip. The Go build cache that the Dockerfiles mount stays on the runner that made it; keeping it between runs needs a third-party action, which task 073 left out.
+
 The preloaded images are about 5.4 GB uncompressed (studio 1.33 GB, postgres 1.24 GB, storage-api 0.9 GB). Each one lives twice, in the host's Docker and in the node's containerd after a tar import, which is most of the ~19 GB on disk (estimate).
 
 ## The suite
