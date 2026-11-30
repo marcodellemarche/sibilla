@@ -251,9 +251,14 @@ cmd_up() {
 	printf 'up: the box is running, domain %s, HTTPS on 127.0.0.1:%s\n' "$THROWAWAY_DOMAIN" "$THROWAWAY_HTTPS_PORT"
 }
 
+# cmd_install [bundle] [install.sh option...]: the options go to the install
+# after the box's own, the backup ones for instance.
 cmd_install() {
 	running || die "the box is not up: make box-up"
 	local archive=${1:-}
+	shift || true
+	local extra=""
+	[ $# -eq 0 ] || extra=$(printf ' %q' "$@")
 	if [ -z "$archive" ]; then
 		archive=$(throwaway_bundle "$(host_arch)")
 		[ -n "$archive" ] || die "no $(host_arch) bundle in dist/: run make dist"
@@ -277,7 +282,7 @@ cmd_install() {
 		# the folder it is unpacked in.
 		install=\$(find /root/sibilla -maxdepth 2 -name install.sh | head -1)
 		\"\$install\" --domain $THROWAWAY_DOMAIN --admin-email admin@$THROWAWAY_DOMAIN --with-test-mail \
-			--tls-cert /root/tls.crt --tls-key /root/tls.key"
+			--tls-cert /root/tls.crt --tls-key /root/tls.key$extra"
 	printf 'installed in %ss\n' "$((SECONDS - started))"
 }
 
@@ -348,5 +353,5 @@ kubeconfig) shift; cmd_kubeconfig "$@" ;;
 status) shift; cmd_status "$@" ;;
 down) shift; cmd_down "$@" ;;
 shell) shift; cmd_shell "$@" ;;
-*) printf 'usage: scripts/box.sh up|install [bundle]|kubeconfig|status|down|shell\n' >&2; exit 2 ;;
+*) printf 'usage: scripts/box.sh up|install [bundle [install.sh option...]]|kubeconfig|status|down|shell\n' >&2; exit 2 ;;
 esac

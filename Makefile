@@ -51,7 +51,7 @@ SHELL_SOURCES := { find . $(PRUNE) -o -name '*.sh' -print; echo ./scripts/sibill
 SHELL := /usr/bin/env bash
 
 .DEFAULT_GOAL := check
-.PHONY: check check-selftest install-test upgrade-test release console-web console-dev demo demo-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-core e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
+.PHONY: check check-selftest install-test upgrade-test rebuild-test release console-web console-dev demo demo-test env-up env-status env-project-create env-project-delete env-smoke env-api env-console env-bootstrap mcp platform-smoke env-down e2e e2e-core e2e-deps engine-test cli dist vm-up vm-install vm-smoke vm-status vm-down vm-kubeconfig vm-e2e box-up box-install box-status box-down box-kubeconfig box-shell box-e2e
 
 # Every step runs even when an earlier one fails. Each step prints a header,
 # then its own tool output, and the run ends with one PASS or FAIL line per step.
@@ -129,6 +129,11 @@ install-test:
 # loop says the site and the REST API never stopped answering.
 upgrade-test:
 	@scripts/upgrade-test.sh
+
+# The box wiped and rebuilt from the bucket and the private key, by the procedure
+# in docs/install.md: the project comes back on the same ref with the same keys.
+rebuild-test:
+	@scripts/rebuild-test.sh
 
 # The application of the console, built on its own: the type check, the unit
 # tests and the build, which is what `make check` runs as its last step.
