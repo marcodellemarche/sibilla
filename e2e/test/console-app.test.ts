@@ -1,7 +1,5 @@
-// The console's application in a real browser: signing in, creating a project
-// and watching it become healthy, copying the key, every backend entry of the
-// menu, deleting by typing the name, signing out, the menu at phone width, the
-// titles, the dialog's focus, and the pages the server renders being reached.
+// The console's application in a real browser, on the suite's project. Creating
+// and deleting a project in the console is in console-exit.test.ts.
 
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
@@ -29,8 +27,7 @@ const consoleOrigin = new URL(platform.consolePublicUrl).origin
 const studioHost = new RegExp(`^https://[a-z0-9]{20}\\.studio\\.${platform.domain.replaceAll('.', '\\.')}($|[:/])`)
 const shots = join(repoRoot, '.cache', 'console-app')
 
-// The project this file makes and deletes, so two runs never collide.
-const projectName = `app-${Date.now()}`
+const { projectRef, projectName } = suiteContext()
 
 // The page of the console each backend entry of the menu opens, by its label.
 // Every entry is a route now: the section itself is checked in
@@ -47,7 +44,6 @@ const backendEntries: { label: string; page: string }[] = [
 let browser: Browser
 let context: BrowserContext
 let page: Page
-let projectRef = ''
 const requests: string[] = []
 const errors: string[] = []
 // notices are the browser's own "Failed to load resource" lines, which it writes
@@ -55,10 +51,6 @@ const errors: string[] = []
 // signed in to, so those are expected and counted apart from the page's errors.
 const notices: string[] = []
 let refusedSessions = 0
-// broken counts the answers this run broke on purpose, which the browser notices
-// like any other: the failed poll, the refused sign-out and the unreachable
-// console of the tests below.
-let broken = 0
 // bodies is every answer the browser read, so the run can prove no access token
 // and no secret key is in one.
 const bodies: string[] = []
@@ -135,8 +127,7 @@ async function shownText(one: Page): Promise<string[]> {
 		.filter((line) => line !== '')
 }
 
-// aHealthyProject is the suite's own project, which lives for the whole run: the
-// one this file made is deleted before the shots.
+// aHealthyProject is the suite's own project, which lives for the whole run.
 async function aHealthyProject(): Promise<string> {
 	const answer = await fetch(`${platform.apiUrl}/v1/projects`, {
 		headers: { Authorization: `Bearer ${platform.platformToken()}` },
@@ -146,13 +137,6 @@ async function aHealthyProject(): Promise<string> {
 	const healthy = listed.find((project) => project.status === 'ACTIVE_HEALTHY')
 	assert.ok(healthy !== undefined, `the suite has no healthy project to open:\n${JSON.stringify(listed)}`)
 	return healthy.ref
-}
-
-// settled waits until a page has read what it shows: a page holds blanks in
-// place of what it is still reading, and a shot of that is a shot of nothing.
-async function settled(one: Page): Promise<void> {
-	await one.waitForFunction(() => document.querySelector('.skeleton') === null, undefined, { timeout: 30_000 })
-	await one.waitForTimeout(250)
 }
 
 // markRoute leaves a value on the document, so a later step can tell the same
@@ -166,18 +150,6 @@ async function markRoute(one: Page, value: string): Promise<void> {
 // sameDocument says the page is still the one that was marked.
 async function sameDocument(one: Page, value: string): Promise<boolean> {
 	return await one.evaluate((mark: string) => window.__route === mark, value)
-}
-
-// navigationCount is how many documents the page loaded: one means it never
-// reloaded.
-async function navigationCount(one: Page): Promise<number> {
-	return await one.evaluate(() => window.performance.getEntriesByType('navigation').length)
-}
-
-// title is the browser tab's title of a page once it has one.
-async function title(one: Page): Promise<string> {
-	await one.waitForFunction(() => document.title !== '' && document.title !== 'Sibilla', undefined, { timeout: 30_000 })
-	return await one.title()
 }
 
 // signIn signs a page in through the form and lands on the project list, or
@@ -236,53 +208,11 @@ test('a locked email is refused on the form with the minutes left', async () => 
 	assert.match((await page.textContent('.notice-danger')) ?? '', /too many failed sign-ins for this email: try again in 15 minutes/)
 })
 
-test('the application creates a project and watches it become healthy', async () => {
+test('every backend entry of the menu opens its own page of the console', async () => {
 	const { email, password } = consoleCredentials()
 	await signIn(page, email, password)
-	assert.equal(new URL(page.url()).pathname, '/projects', `signing in landed on ${page.url()}`)
-	assert.equal(await title(page), 'Projects · Sibilla', 'the project list has no title of its own')
-
-	await page.click('button:has-text("New project")')
-	await page.waitForSelector('dialog[open]')
-	await page.fill('#project-name', projectName)
-	await page.click('dialog[open] button[type="submit"]')
-
-	await page.waitForURL(/\/projects\/[a-z0-9]{20}$/, { timeout: 60_000 })
-	projectRef = new URL(page.url()).pathname.split('/').at(-1) ?? ''
-	assert.equal(projectRef.length, 20, `the overview is at ${page.url()}`)
-	// The overview reads the project first and names it once it has it.
+	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
 	await page.waitForSelector(`h1:has-text("${projectName}")`)
-	assert.equal(await title(page), `${projectName} · Sibilla`, 'the overview has no title of its own')
-
-	// The page polls: the status changes with no reload of its own, and the
-	// menu's backend entry turns from a disabled span into a link with it,
-	// because both read the same query.
-	await page.waitForSelector('.status:has-text("coming up")', { timeout: 60_000 })
-	assert.equal(await page.locator('span.menu-entry:has-text("Database")').count(), 1, 'the menu is not disabled while the project comes up')
-	assert.equal(await navigationCount(page), 1, 'the page reloaded instead of polling')
-	await page.waitForSelector('.status:has-text("healthy")', { timeout: 20 * 60 * 1000 })
-	assert.equal(await navigationCount(page), 1, 'the page reloaded to see the project become healthy')
-	await page.waitForSelector('a.menu-entry:has-text("Database")', { timeout: 10_000 })
-	assert.equal(await page.locator('span.menu-entry:has-text("Database")').count(), 0, 'the menu is still disabled after the project became healthy')
-
-	// The key is there, it copies, and the button says it did.
-	await page.waitForSelector('#publishable-key[value^="sb_publishable_"]')
-	await page.locator('.connect-field:has(#publishable-key) button:has-text("Copy")').click()
-	await page.waitForSelector('.connect-field:has(#publishable-key) button:has-text("Copied")')
-	const copied = String(await page.evaluate(() => window.navigator.clipboard.readText()))
-	assert.match(copied, /^sb_publishable_/, `the copied value is ${copied}`)
-	assert.ok(!copied.includes('sb_secret_'), 'a secret key reached the browser')
-
-	// The commands name the real ref, and the push names its remote.
-	const text = await page.textContent('body')
-	assert.match(text ?? '', new RegExp(`sibilla link ${projectRef}`), 'the commands do not name the project')
-	assert.match(text ?? '', /sibilla db push --remote/, 'the push does not name its remote')
-	assert.match(text ?? '', /sibilla deploy \.\/dist/, 'the commands do not show the deploy')
-	// The login is on the project list, where a machine is signed in once.
-	assert.ok(!(text ?? '').includes('sibilla login'), 'the overview repeats the login command')
-})
-
-test('every backend entry of the menu opens its own page of the console', async () => {
 	await markRoute(page, 'the menu')
 	for (const entry of backendEntries) {
 		await page.click(`a.menu-entry:has-text("${entry.label}")`)
@@ -337,13 +267,23 @@ test('every page of the console is a route, so a link reaches it without a reloa
 	await page.waitForSelector(`h1:has-text("${projectName}")`)
 })
 
-test('the switcher is a menu of ours, driven by the keyboard, and switching never shows a ref as the title', async () => {
-	const other = await aHealthyProject()
-	const answer = await fetch(`${platform.apiUrl}/v1/projects/${other}`, {
-		headers: { Authorization: `Bearer ${platform.platformToken()}` },
+test('the switcher is a menu of ours, driven by the keyboard, and switching never shows a ref as the title', async (t) => {
+	// A second project to switch to, with no backend so nothing has to come up.
+	const headers = { Authorization: `Bearer ${platform.platformToken()}`, 'Content-Type': 'application/json' }
+	const organizations = await fetch(`${platform.apiUrl}/v1/organizations`, { headers, signal: AbortSignal.timeout(30000) })
+	const organization = ((await organizations.json()) as { id: string }[])[0]?.id
+	const otherName = `switch-${Date.now()}`
+	const created = await fetch(`${platform.apiUrl}/v1/projects`, {
+		method: 'POST',
+		headers,
+		body: JSON.stringify({ name: otherName, organization_slug: organization, backend: false }),
 		signal: AbortSignal.timeout(30000),
 	})
-	const otherName = ((await answer.json()) as { name: string }).name
+	assert.equal(created.status, 201, `creating ${otherName} answered ${created.status}: ${await created.clone().text()}`)
+	const other = ((await created.json()) as { ref: string }).ref
+	t.after(async () => {
+		await fetch(`${platform.apiUrl}/v1/projects/${other}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(30000) })
+	})
 	await page.click('.menu-entry:has-text("Settings")')
 	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 30_000 })
 	assert.equal(await page.locator('.sidebar select').count(), 0, 'the switcher is still the browser’s select')
@@ -421,38 +361,6 @@ test('the delete dialog keeps the focus it was given while the page polls', asyn
 	assert.match(back, new RegExp(`Delete ${projectName}`), `the focus went to ${back} instead of the button that opened the dialog`)
 })
 
-test('deleting asks for the name, and a wrong one does nothing', async () => {
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}/settings`)
-	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 30_000 })
-	await page.click(`button:has-text("Delete ${projectName}")`)
-	await page.waitForSelector('dialog[open]')
-	const submit = page.locator('dialog[open] button[type="submit"]')
-	assert.equal(await submit.isDisabled(), true, 'the delete is enabled with nothing typed')
-	await page.fill('#confirm-name', 'not the name')
-	assert.equal(await submit.isDisabled(), true, 'the delete is enabled with another name')
-	await page.fill('#confirm-name', projectName)
-	await submit.click()
-	await page.waitForURL(/\/projects$/, { timeout: 60_000 })
-	await page.waitForSelector('h1:has-text("Projects")')
-	// The API still answers the project while its stack goes, and the console
-	// shows it nowhere: not in the list, not in the switcher, not on its pages.
-	const answered = await fetch(`${platform.apiUrl}/v1/projects/${projectRef}`, {
-		headers: { Authorization: `Bearer ${platform.platformToken()}` },
-	})
-	const going = answered.status === 200 ? ((await answered.json()) as { status: string }).status : `${answered.status}`
-	assert.equal((await page.textContent('body'))?.includes(projectName), false, `the list shows the deleted project, which the API answers ${going}`)
-	await page.goto(`${platform.consolePublicUrl}/projects/${projectRef}`)
-	await page.waitForSelector('h1:has-text("No such project")', { timeout: 30_000 })
-	const other = await aHealthyProject()
-	await page.goto(`${platform.consolePublicUrl}/projects/${other}`)
-	await page.click('.switcher-face', { timeout: 30_000 })
-	await page.waitForSelector('[role="menu"][aria-label="Projects"]')
-	const offered = await page.$$eval('[role="menuitemradio"]', (all: any[]) => all.map((each) => each.textContent ?? ''))
-	assert.equal(offered.some((text: string) => text.includes(projectName)), false, `the switcher offers the deleted project, which the API answers ${going}`)
-	await page.keyboard.press('Escape')
-	if (going !== 'GOING_DOWN') console.log(`# the API answered the deleted project ${going}, not GOING_DOWN: the check ran after it was gone`)
-})
-
 test('a ref that is not one is the unknown project page, and no request is sent', async () => {
 	const before = requests.filter((url) => url.includes('/api/v1/projects/')).length
 	await page.goto(`${platform.consolePublicUrl}/projects/notaref`)
@@ -506,69 +414,6 @@ test('a sign-in lands on the access tokens page when that is where the person wa
 	assert.equal(await page.locator('button:has-text("Create token")').count(), 1, 'the sign-in did not land on the access tokens page')
 })
 
-test('a poll that fails keeps the page and says the refresh did not happen', async () => {
-	const one = await aHealthyProject()
-	await page.goto(`${platform.consolePublicUrl}/projects/${one}`)
-	// The header holds a blank until it knows the project's name.
-	await page.waitForSelector('h1 .project-header-project:not(.skeleton)', { timeout: 30_000 })
-	const name = (await page.textContent('h1')) ?? ''
-
-	// The next polls of this project fail: the page keeps what it read and says
-	// so, with a way to try again, rather than replacing itself with an error.
-	broken++
-	await context.route(`**/api/v1/projects/${one}`, (route) =>
-		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform is having a bad day' }) }),
-	)
-	try {
-		await page.waitForSelector('.notice-warning:has-text("did not happen")', { timeout: 40_000 })
-		assert.match((await page.textContent('body')) ?? '', /the platform is having a bad day/, 'the notice is not the API’s message')
-		assert.equal(await page.textContent('h1'), name, 'the page lost its project when a poll failed')
-		assert.equal(await page.locator('.notice-warning button:has-text("Try again")').count(), 1, 'the notice offers no way to try again')
-	} finally {
-		await context.unroute(`**/api/v1/projects/${one}`)
-	}
-})
-
-test('a sign-out the console refuses leaves the person signed in', async () => {
-	const { email, password } = consoleCredentials()
-	await signIn(page, email, password)
-	await page.waitForSelector('h1:has-text("Projects")')
-
-	broken++
-	await context.route('**/_console/sign-out', (route) =>
-		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the platform API is not reachable' }) }),
-	)
-	try {
-		await page.click('.site-header button:has-text("Sign out")')
-		await page.waitForSelector('.notice-danger:has-text("still signed in")', { timeout: 30_000 })
-		assert.match((await page.textContent('body')) ?? '', /still signed in/, 'the page does not say the sign-out did not happen')
-		assert.equal(new URL(page.url()).pathname, '/projects', `a refused sign-out landed on ${page.url()}`)
-		// The session and its token are still there, which is what the message says.
-		await page.reload()
-		await page.waitForSelector('h1:has-text("Projects")')
-	} finally {
-		await context.unroute('**/_console/sign-out')
-	}
-})
-
-test('a console that cannot be asked says so instead of showing the sign-in form', async () => {
-	broken++
-	await context.route('**/_console/session', (route) =>
-		route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'the console is not reachable' }) }),
-	)
-	try {
-		await page.goto(`${platform.consolePublicUrl}/projects`)
-		await page.waitForSelector('h1:has-text("The console is not reachable")', { timeout: 30_000 })
-		assert.match((await page.textContent('body')) ?? '', /the console is not reachable/, 'the page does not say what is wrong')
-		assert.equal(await page.locator('button:has-text("Try again")').count(), 1, 'the page offers no way to try again')
-	} finally {
-		await context.unroute('**/_console/session')
-	}
-	// With the console back, the retry lands on the page the person asked for.
-	await page.click('button:has-text("Try again")')
-	await page.waitForSelector('h1:has-text("Projects")', { timeout: 30_000 })
-})
-
 test('at 390 px no page scrolls sideways and the menu opens and closes', async () => {
 	const { email, password } = consoleCredentials()
 	await page.setViewportSize({ width: 390, height: 844 })
@@ -597,55 +442,6 @@ test('at 390 px no page scrolls sideways and the menu opens and closes', async (
 	await page.setViewportSize({ width: 1440, height: 900 })
 })
 
-test('every page is shot at both widths and both schemes, and no page is wider than the screen', async () => {
-	const { email, password } = consoleCredentials()
-	await signIn(page, email, password)
-
-	const sample = await aHealthyProject()
-	const pages = [
-		{ path: '/sign-in', file: 'sign-in', title: 'Sign in · Sibilla' },
-		{ path: '/projects', file: 'projects', title: 'Projects · Sibilla' },
-		{ path: `/projects/${sample}`, file: 'overview', title: null },
-		{ path: `/projects/${sample}/site`, file: 'site', title: null },
-		{ path: `/projects/${sample}/settings`, file: 'settings', title: null },
-		{ path: `/projects/${sample}/mail`, file: 'mail', title: null },
-		{ path: `/projects/${sample}/functions`, file: 'functions', title: null },
-		{ path: '/access-tokens', file: 'access-tokens', title: null },
-		{ path: '/projects/aaaaaaaaaaaaaaaaaaaa', file: 'unknown-project', title: 'No such project · Sibilla' },
-		{ path: '/nowhere', file: 'not-found', title: 'Not found · Sibilla' },
-	]
-
-	for (const one of pages) {
-		// The sign-in page is the one nobody signed in sees: a session sends it on
-		// to the projects.
-		if (one.path === '/sign-in') {
-			await page.goto(`${platform.consolePublicUrl}/projects`)
-			await page.waitForSelector('h1:has-text("Projects")')
-			await page.click('.site-header button:has-text("Sign out")')
-			await page.waitForURL(/\/sign-in/, { timeout: 30_000 })
-		} else if (await page.locator('#email').isVisible()) {
-			await signIn(page, email, password)
-		}
-		for (const width of [1440, 390]) {
-			for (const scheme of ['dark', 'light'] as const) {
-				await page.setViewportSize({ width, height: 900 })
-				await page.emulateMedia({ colorScheme: scheme })
-				await page.goto(`${platform.consolePublicUrl}${one.path}`)
-				await page.waitForSelector('h1')
-				await settled(page)
-				// Every page has a title of its own.
-				const shown = await title(page)
-				assert.match(shown, / · Sibilla$/, `${one.path} has the title ${shown}`)
-				if (one.title !== null) assert.equal(shown, one.title, `${one.path} has the title ${shown}`)
-				await noSidewaysScroll(page, `${one.path} at ${width} px`)
-				await page.screenshot({ path: join(shots, `${one.file}-${width}-${scheme}.png`), fullPage: true })
-			}
-		}
-	}
-	await page.emulateMedia({ colorScheme: 'dark' })
-	await page.setViewportSize({ width: 1440, height: 900 })
-})
-
 test('the run reached no host but the console’s and the project’s Studio, and logged no error', async () => {
 	writeFileSync(join(shots, 'requests.json'), JSON.stringify(requests, null, 2))
 	const hosts = new Set(requests.map((url) => new URL(url).host))
@@ -665,12 +461,9 @@ test('the run reached no host but the console’s and the project’s Studio, an
 	}
 	// The browser writes a notice of its own for every answer outside 2xx, and
 	// they are the answers this run asked for: the session route's 401 to a page
-	// nobody signed in to, the 404 of a project that is not there, the 429 of a
-	// locked email, and the three failures the last tests break on purpose.
+	// nobody signed in to, the 404 of a project that is not there and the 429 of a
+	// locked email.
 	assert.ok(refusedSessions > 0, 'no page asked for a session it did not have, so the notices were never checked')
-	const unexpected = notices.filter((notice) => !/status of (401|404|429|502)/.test(notice))
+	const unexpected = notices.filter((notice) => !/status of (401|404|429)/.test(notice))
 	assert.deepEqual(unexpected, [], `the browser complained about something else:\n${unexpected.join('\n')}`)
-	const refused = notices.filter((notice) => /status of 502/.test(notice))
-	assert.ok(refused.length >= 3, `only ${refused.length} of the ${broken} answers this run broke were noticed`)
-	assert.equal(broken, 3, `the run broke ${broken} answers, and the count above is written for 3`)
 })

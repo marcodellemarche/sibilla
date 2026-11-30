@@ -1,6 +1,8 @@
 // Milestone 4's exit, in one walk at 1440 and again at 390 px: sign in, create a
 // project, open a table, the users, a bucket and the site, change a secret and
 // roll a deploy back. The CLI's deploys are the only step outside the console.
+// This is the one file that creates a project in the console and watches it
+// come up, and it deletes it through the console at the end.
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -44,6 +46,7 @@ let context: BrowserContext
 let page: Page
 let networkChanges: () => number
 let projectRef = ''
+let deleted = false
 const requests: string[] = []
 const errors: string[] = []
 const notices: string[] = []
@@ -108,7 +111,7 @@ before(async () => {
 
 after(async () => {
 	await browser?.close()
-	if (projectRef !== '') {
+	if (projectRef !== '' && !deleted) {
 		await deleteProject(projectRef)
 	}
 })
@@ -196,6 +199,70 @@ async function newProject(name: string): Promise<string> {
 	await page.waitForURL(/\/projects\/[a-z0-9]{20}$/, { timeout: 60_000 })
 	await page.waitForSelector(`h1:has-text("${name}")`, { timeout: 60_000 })
 	return new URL(page.url()).pathname.split('/').at(-1) ?? ''
+}
+
+async function navigations(): Promise<number> {
+	return await page.evaluate(() => window.performance.getEntriesByType('navigation').length)
+}
+
+// whileItComesUp watches the new project's pages while its backend comes up: they
+// poll, the backend entries of the menu turn into links, and the Database page
+// waits and then frames Studio by itself.
+async function whileItComesUp(): Promise<void> {
+	assert.equal(await page.title(), `${projectName} · Sibilla`, 'the overview has no title of its own')
+	await page.waitForSelector('.status:has-text("coming up")', { timeout: 60_000 })
+	assert.equal(await page.locator('span.menu-entry:has-text("Database")').count(), 1, 'the menu is not disabled while the project comes up')
+	const loaded = await navigations()
+
+	// The Database page, through the router: while the project is not healthy it
+	// says so and has no frame.
+	await page.evaluate((path: string) => {
+		window.history.pushState(null, '', path)
+		window.dispatchEvent(new window.PopStateEvent('popstate'))
+	}, `/projects/${projectRef}/database`)
+	await page.waitForSelector('.notice-info:has-text("healthy")', { timeout: 60_000 })
+	assert.equal(await page.locator('iframe.studio-iframe').count(), 0, 'a frame was put over a project that is not healthy')
+	assert.deepEqual(
+		await page.$$eval('a.menu-entry', (all: Element[]) => all.map((each) => each.textContent?.trim())),
+		['Overview', 'Site', 'Mail', 'Functions', 'Settings'],
+		'the menu of a project that is coming up does not open the console’s own pages, and those alone',
+	)
+	assert.match((await page.textContent('.notice-info')) ?? '', /coming up|healthy/, 'the notice does not say why')
+	// The console's own pages of the backend open, and say what they wait for.
+	for (const entry of ['Mail', 'Functions']) {
+		await page.click(`a.menu-entry:has-text("${entry}")`)
+		await page.waitForSelector(`.project-header-page:text-is("${entry}")`, { timeout: 30_000 })
+		await page.waitForSelector('.project-body :text("once the project is healthy")', { timeout: 30_000 })
+		assert.equal(await page.locator('.project-body .notice-danger').count(), 0, `the ${entry} page of a project that comes up is an error`)
+	}
+	await page.evaluate(() => window.history.go(-2))
+	await page.waitForURL(new RegExp(`/projects/${projectRef}/database$`), { timeout: 30_000 })
+	await page.waitForSelector('.project-header-page:text-is("Database")', { timeout: 30_000 })
+
+	// The page polls on its own: the notice goes and the frame arrives, with no reload.
+	await page.waitForSelector('.notice-info:has-text("healthy")', { state: 'detached', timeout: 20 * 60 * 1000 })
+	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
+	assert.equal(await navigations(), loaded, 'the page reloaded instead of polling')
+
+	// The overview, healthy: the backend entries are links, and the key copies.
+	await page.click('a.menu-entry:has-text("Overview")')
+	await page.waitForSelector('.status:has-text("healthy")', { timeout: 60_000 })
+	await page.waitForSelector('a.menu-entry:has-text("Database")', { timeout: 10_000 })
+	assert.equal(await page.locator('span.menu-entry:has-text("Database")').count(), 0, 'the menu is still disabled after the project became healthy')
+	await page.waitForSelector('#publishable-key[value^="sb_publishable_"]')
+	await page.locator('.connect-field:has(#publishable-key) button:has-text("Copy")').click()
+	await page.waitForSelector('.connect-field:has(#publishable-key) button:has-text("Copied")')
+	const copied = String(await page.evaluate(() => window.navigator.clipboard.readText()))
+	assert.match(copied, /^sb_publishable_/, `the copied value is ${copied}`)
+	assert.ok(!copied.includes('sb_secret_'), 'a secret key reached the browser')
+	// The commands name the real ref, and the push names its remote.
+	const text = (await page.textContent('body')) ?? ''
+	assert.match(text, new RegExp(`sibilla link ${projectRef}`), 'the commands do not name the project')
+	assert.match(text, /sibilla db push --remote/, 'the push does not name its remote')
+	assert.match(text, /sibilla deploy \.\/dist/, 'the commands do not show the deploy')
+	// The login is on the project list, where a machine is signed in once.
+	assert.ok(!text.includes('sibilla login'), 'the overview repeats the login command')
+	assert.equal(await navigations(), loaded, 'the page reloaded to see the project become healthy')
 }
 
 // newProjectDeletedWhileItComesUp makes a second project and takes it away on
@@ -347,7 +414,7 @@ test('the milestone’s exit at 1440 px: sign in, a project, a table, the users,
 	await page.setViewportSize({ width: 1440, height: 900 })
 	await signIn()
 	projectRef = await newProject(projectName)
-	await page.waitForSelector('.status:has-text("healthy")', { timeout: 20 * 60 * 1000 })
+	await whileItComesUp()
 	pushMigrations()
 	await aRow()
 	// Two deploys, so there is one to roll back to.
@@ -398,6 +465,37 @@ test('a secret key revealed and an address typed for one project are not on the 
 	assert.equal((await page.textContent('body'))?.includes(revealed), false, 'the secret key of the first project is on the page of the second')
 	assert.equal(await page.inputValue('#site-url'), otherSite, 'the address typed for the first project is on the page of the second')
 	assert.equal(await page.isDisabled('button:has-text("Save sign-in addresses")'), true, 'the save would write to the second project')
+})
+
+test('deleting asks for the name, a wrong one does nothing, and the project is gone from every page at once', async () => {
+	const other = suiteContext()
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/settings`)
+	await page.waitForSelector(`h1:has-text("${projectName} settings")`, { timeout: 60_000 })
+	await page.click(`button:has-text("Delete ${projectName}")`)
+	await page.waitForSelector('dialog[open]')
+	const submit = page.locator('dialog[open] button[type="submit"]')
+	assert.equal(await submit.isDisabled(), true, 'the delete is enabled with nothing typed')
+	await page.fill('#confirm-name', 'not the name')
+	assert.equal(await submit.isDisabled(), true, 'the delete is enabled with another name')
+	await page.fill('#confirm-name', projectName)
+	await submit.click()
+	await page.waitForURL(/\/projects$/, { timeout: 60_000 })
+	await page.waitForSelector('h1:has-text("Projects")')
+	deleted = true
+	// The API still answers the project while its stack goes, and the console
+	// shows it nowhere: not in the list, not in the switcher, not on its pages.
+	const answered = await apiRequest(`/v1/projects/${projectRef}`)
+	const going = answered.status === 200 ? ((await answered.json()) as { status: string }).status : `${answered.status}`
+	assert.equal((await page.textContent('body'))?.includes(projectName), false, `the list shows the deleted project, which the API answers ${going}`)
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}`)
+	await page.waitForSelector('h1:has-text("No such project")', { timeout: 30_000 })
+	await visit(page, `${platform.consolePublicUrl}/projects/${other.projectRef}`)
+	await page.click('.switcher-face', { timeout: 30_000 })
+	await page.waitForSelector('[role="menu"][aria-label="Projects"]')
+	const offered = await page.$$eval('[role="menuitemradio"]', (all: Element[]) => all.map((each) => each.textContent ?? ''))
+	assert.equal(offered.some((text: string) => text.includes(projectName)), false, `the switcher offers the deleted project, which the API answers ${going}`)
+	await page.keyboard.press('Escape')
+	if (going !== 'GOING_DOWN') console.log(`# the API answered the deleted project ${going}, not GOING_DOWN: the check ran after it was gone`)
 })
 
 test('the walk left no page of the console broken, and reached no host but the console’s and the project’s', async () => {
