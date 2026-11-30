@@ -112,3 +112,46 @@ func TestTheSitesPauseIsTheKubeletsOwn(t *testing.T) {
 		t.Errorf("the sites container runs a command at preStop, and the image has none to run:\n%s", block)
 	}
 }
+
+// The app role writes the app's own objects and makes no pod itself: the
+// Deployment controller does, under Pod Security, so a pod spec the policy has
+// not seen never gets in.
+func TestTheAppRoleMakesNoPod(t *testing.T) {
+	body, err := os.ReadFile("platform.yaml")
+	if err != nil {
+		t.Fatalf("read platform.yaml: %v", err)
+	}
+	type rule struct {
+		Resources []string `json:"resources"`
+		Verbs     []string `json:"verbs"`
+	}
+	var role struct {
+		Kind     string `json:"kind"`
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+		Rules []rule `json:"rules"`
+	}
+	found := false
+	for _, document := range strings.Split(string(body), "\n---\n") {
+		if err := yaml.Unmarshal([]byte(document), &role); err != nil {
+			t.Fatalf("parse a document of platform.yaml: %v", err)
+		}
+		if role.Kind != "ClusterRole" || role.Metadata.Name != "sibilla-app" {
+			continue
+		}
+		found = true
+		for _, rule := range role.Rules {
+			for _, resource := range rule.Resources {
+				for _, verb := range rule.Verbs {
+					if verb == "*" || resource == "*" || (resource == "pods" && verb != "get" && verb != "list" && verb != "watch") {
+						t.Errorf("sibilla-app may %s %s", verb, resource)
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("platform.yaml has no sibilla-app ClusterRole")
+	}
+}
