@@ -55,6 +55,9 @@ type Plan struct {
 	// encrypted bytes: only the private key can read them.
 	Bundle      string `json:"bundle,omitempty"`
 	BundleBytes string `json:"bundle_bytes,omitempty"`
+	// Files is where the Storage files come from, nil when the archive has
+	// none: the project restores without them.
+	Files *FilesPlan `json:"files,omitempty"`
 }
 
 // Refused says whether the restore must not go ahead.
@@ -188,7 +191,7 @@ func MakePlan(ctx context.Context, walg WALG, target Target) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	bundle, ok := chooseBundle(bundles, target)
+	bundle, ok := chooseByTime(bundles, target)
 	if !ok {
 		plan.Refusal = "there is no copy of the project's keys in the archive (" + BundleFolder + ")"
 		return plan, nil
@@ -199,5 +202,9 @@ func MakePlan(ctx context.Context, walg WALG, target Target) (Plan, error) {
 	}
 	plan.Bundle = bundle
 	plan.BundleBytes = base64.StdEncoding.EncodeToString(raw.Stdout)
+	plan.Files, err = planFiles(ctx, walg, target)
+	if err != nil {
+		return Plan{}, err
+	}
 	return plan, nil
 }

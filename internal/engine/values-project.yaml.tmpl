@@ -154,6 +154,45 @@ singleDatabase:
             optional: true
 {{- end}}
 
+{{- if .Backups}}
+# Storage keeps its files on a volume of its own. The backup sidecar reads it
+# through a read-only mount and uploads each file, encrypted, next to the
+# database's archive; the S3 keys and the public key are in this container alone.
+storage:
+  pod:
+    spec:
+      containers:
+        - name: backup
+          image: "{{.BackupImage}}"
+          args: ["storage-sidecar"]
+          securityContext:
+            runAsUser: 100
+            runAsGroup: 101
+          env:
+            - name: SIBILLA_PROJECT_REF
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SIBILLA_STORAGE_TENANT
+              value: "{{.StorageTenant}}"
+{{- if gt .BackendGeneration 1}}
+            - name: SIBILLA_BACKEND_GENERATION
+              value: "{{.BackendGeneration}}"
+{{- end}}
+          volumeMounts:
+            - name: storage-data
+              mountPath: /var/lib/storage
+              subPath: storage-data
+              readOnly: true
+            - name: sibilla-backup
+              mountPath: /etc/sibilla-backup
+              readOnly: true
+      volumes:
+        - name: sibilla-backup
+          secret:
+            secretName: "{{.BackupSecretName}}"
+
+{{- end}}
 # The Edge Runtime serves the functions the CLI deploys. The overlay is a
 # strategic merge: containers merge by name, but args, volumeMounts and
 # volumes have no merge key and replace the operator's lists, so everything it

@@ -169,6 +169,12 @@ export type Backups = {
 		wal: { closed_at: string | null; spooled: number }
 		base_backups: { newest_at: string | null; newest_key?: string }
 	}
+	/** files is the Storage files' sidecar, absent from an API older than it. */
+	files?: {
+		reachable: boolean
+		problem?: string
+		status?: { state: string; problems: string[] | null; manifest_at: string | null; files: number; last_error?: string }
+	}
 }
 
 /** MailKind names one of the auth mails a project may word as its own. */

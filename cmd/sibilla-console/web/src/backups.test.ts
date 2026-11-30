@@ -63,3 +63,28 @@ test('a sidecar that does not answer is a failure', () => {
 	assert.equal(summary.kind, 'danger')
 	assert.equal(summary.headline, 'Backups are not working: the backup sidecar does not answer.')
 })
+
+test('the Storage files show their newest manifest, and their failures fail the card', () => {
+	const working = report('ok')
+	working.files = { reachable: true, status: { state: 'ok', problems: null, manifest_at: '2026-11-28T11:58:00Z', files: 12 } }
+	const summary = backupSummary(working, now)
+	assert.equal(summary.kind, 'success')
+	assert.deepEqual(summary.facts.at(-1), ['Storage files', '12 files, manifest 2 minutes ago'])
+
+	const failing = report('ok')
+	failing.files = {
+		reachable: true,
+		status: { state: 'failing', problems: ['backing up the Storage files fails since 2026-11-28T11:50:00Z: timeout'], manifest_at: null, files: 0 },
+	}
+	assert.deepEqual(backupSummary(failing, now).problems, ['backing up the Storage files fails since 2026-11-28T11:50:00Z: timeout'])
+	assert.equal(backupSummary(failing, now).kind, 'danger')
+
+	const away = report('ok')
+	away.files = { reachable: false, problem: 'the Storage pod is not running' }
+	assert.deepEqual(backupSummary(away, now).problems, ['Storage files: the Storage pod is not running'])
+
+	const starting = report('ok')
+	starting.files = { reachable: true, status: { state: 'starting', problems: null, manifest_at: null, files: 0 } }
+	assert.equal(backupSummary(starting, now).kind, 'info')
+	assert.deepEqual(backupSummary(starting, now).facts.at(-1), ['Storage files', 'not yet'])
+})

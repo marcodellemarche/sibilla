@@ -135,16 +135,16 @@ func TestReadVerify(t *testing.T) {
 
 func TestChooseBundle(t *testing.T) {
 	objects := []Object{{Name: BundleName(at("2026-11-27T09:00:00Z"), "aaaaaaaaaaaaaaaa")}, {Name: BundleName(at("2026-11-28T09:00:00Z"), "bbbbbbbbbbbbbbbb")}}
-	if name, _ := chooseBundle(objects, Target{Time: at("2026-11-27T12:00:00Z")}); !strings.HasPrefix(name, "20261127T090000Z-aaaa") {
+	if name, _ := chooseByTime(objects, Target{Time: at("2026-11-27T12:00:00Z")}); !strings.HasPrefix(name, "20261127T090000Z-aaaa") {
 		t.Fatalf("chose %s", name)
 	}
-	if name, _ := chooseBundle(objects, Target{Latest: true}); !strings.HasPrefix(name, "20261128T090000Z-bbbb") {
+	if name, _ := chooseByTime(objects, Target{Latest: true}); !strings.HasPrefix(name, "20261128T090000Z-bbbb") {
 		t.Fatalf("chose %s", name)
 	}
-	if name, _ := chooseBundle(objects, Target{Time: at("2026-11-01T00:00:00Z")}); !strings.HasPrefix(name, "20261127T090000Z") {
+	if name, _ := chooseByTime(objects, Target{Time: at("2026-11-01T00:00:00Z")}); !strings.HasPrefix(name, "20261127T090000Z") {
 		t.Fatalf("a target before every bundle takes the oldest, chose %s", name)
 	}
-	if deleted := bundlesToDelete(objects, at("2026-11-28T12:00:00Z")); len(deleted) != 1 || !strings.HasPrefix(deleted[0], "20261127") {
+	if deleted := expiredBefore(objects, at("2026-11-28T12:00:00Z")); len(deleted) != 1 || !strings.HasPrefix(deleted[0], "20261127") {
 		t.Fatalf("deleted %v: the newest before the cutoff stays", deleted)
 	}
 }

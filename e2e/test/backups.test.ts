@@ -1,11 +1,12 @@
 // Backups to S3 and the restore of decision 0024, on a project of their own: the
 // sidecar pushes, the status says so, a restore to a second brings back the rows
 // before it and the same keys, and the ways a restore must refuse or fail do.
-// Last, the backup key changes: a restore with the new private key alone brings
+// The Storage files come back with the database. Last, the backup key changes: a restore with the new private key alone brings
 // everything back, and the old one is refused on the new chain.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,9 +89,13 @@ type Status = {
 	bundle: { key?: string; uploaded?: string }
 }
 
+type FilesStatus = { reachable: boolean; problem?: string; status?: { state: string; manifest_at: string | null; files: number } }
+
+type Backups = { enabled: boolean; reachable: boolean; status?: Status; files?: FilesStatus }
+
 // backups asks the API, once more after a dropped connection: the API restarts
 // when the key changes.
-async function backups(ref: string): Promise<{ enabled: boolean; reachable: boolean; status?: Status }> {
+async function backups(ref: string): Promise<Backups> {
 	try {
 		return await backupsOnce(ref)
 	} catch {
@@ -99,13 +104,13 @@ async function backups(ref: string): Promise<{ enabled: boolean; reachable: bool
 	}
 }
 
-async function backupsOnce(ref: string): Promise<{ enabled: boolean; reachable: boolean; status?: Status }> {
+async function backupsOnce(ref: string): Promise<Backups> {
 	const response = await fetch(`${target().apiUrl}/platform/projects/${ref}/backups`, {
 		headers: { Authorization: `Bearer ${target().platformToken()}` },
 		signal: AbortSignal.timeout(30000),
 	})
 	assert.equal(response.status, 200, `GET backups answered ${response.status}`)
-	return (await response.json()) as { enabled: boolean; reachable: boolean; status?: Status }
+	return (await response.json()) as Backups
 }
 
 async function waitFor(what: string, seconds: number, check: () => Promise<boolean>): Promise<void> {
@@ -268,6 +273,42 @@ test('a restore to a second brings back the rows before it, none after, the same
 	assert.equal(read.data?.length, before_)
 	assert.ok(!(must(kubectl(['get', 'secrets', '-n', restored, '-o', 'name']), 'secrets').includes('sibilla-restore')),
 		'the private key is still in the restored namespace')
+})
+
+test('Storage files uploaded through the Storage API reach a manifest and come back, the same bytes and types, with a restore', { skip }, async () => {
+	const ref = source.projectRef
+	const options = { auth: { persistSession: false, autoRefreshToken: false } }
+	const admin = createClient(source.projectUrl, source.secretKey, options)
+	const bucketName = `backup-files-${process.pid}`
+	const created = await admin.storage.createBucket(bucketName, { public: false })
+	assert.equal(created.error, null, `creating the bucket failed: ${created.error?.message}`)
+	const files = new Map<string, { bytes: Buffer; type: string }>([
+		['notes/hello.txt', { bytes: Buffer.from(`hello ${randomUUID()}`), type: 'text/plain' }],
+		['images/noise.png', { bytes: randomBytes(256 * 1024), type: 'image/png' }],
+	])
+	for (const [path, file] of files) {
+		const upload = await admin.storage.from(bucketName).upload(path, file.bytes, { contentType: file.type })
+		assert.equal(upload.error, null, `uploading ${path} failed: ${upload.error?.message}`)
+	}
+	const uploadedAt = Date.now()
+	await waitFor('a manifest of the Storage files holding the uploads', 300, async () => {
+		const status = (await backups(ref)).files?.status
+		return status?.state === 'ok' && status.manifest_at !== null && Date.parse(status.manifest_at) > uploadedAt && status.files >= files.size
+	})
+	await waitPushed(ref)
+
+	const run = restore(keyA.private, ['--project', ref, '--to', 'latest'])
+	assert.equal(run.status, 0, 'the restore failed')
+	assert.match(run.stdout, /Storage files from the manifest \S+, taken at \S+: \d+ files/)
+	const restored = restoredRef(run)
+	made.push(restored)
+	const client = createClient(target().projectUrl(restored), source.secretKey, options)
+	for (const [path, file] of files) {
+		const download = await client.storage.from(bucketName).download(path)
+		assert.equal(download.error, null, `downloading ${path} from the restored project failed: ${download.error?.message}`)
+		assert.ok(download.data !== null && Buffer.from(await download.data.arrayBuffer()).equals(file.bytes), `${path} came back changed`)
+		assert.equal(download.data?.type, file.type, `${path} came back with another content type`)
+	}
 })
 
 test('a restore through a hole in the WAL is refused before anything is created, naming the segment', { skip }, async () => {

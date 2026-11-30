@@ -147,3 +147,48 @@ func (s Status) Evaluate(now time.Time) Status {
 	}
 	return s
 }
+
+// FilesStatus is what the Storage sidecar reports: its last scan, its last
+// manifest and why it fails, if it does.
+type FilesStatus struct {
+	State     string     `json:"state"`
+	Problems  []string   `json:"problems"`
+	StartedAt time.Time  `json:"started_at"`
+	CheckedAt *time.Time `json:"checked_at"`
+	// Manifest is the newest manifest this sidecar wrote, and ManifestAt the
+	// moment of the tree it holds.
+	Manifest   string     `json:"manifest,omitempty"`
+	ManifestAt *time.Time `json:"manifest_at"`
+	Files      int        `json:"files"`
+	Bytes      int64      `json:"bytes"`
+	// Pending is the files still being written, left for a later scan.
+	Pending      int        `json:"pending"`
+	Key          string     `json:"key,omitempty"`
+	LastError    string     `json:"last_error,omitempty"`
+	FailingSince *time.Time `json:"failing_since"`
+}
+
+// Evaluate fills State and Problems from the facts, as of now.
+func (s FilesStatus) Evaluate(now time.Time) FilesStatus {
+	s.Problems = nil
+	if s.FailingSince != nil && now.Sub(*s.FailingSince) >= pushGrace {
+		s.Problems = append(s.Problems, fmt.Sprintf("backing up the Storage files fails since %s: %s",
+			s.FailingSince.UTC().Format(time.RFC3339), s.LastError))
+	}
+	if s.ManifestAt == nil && now.Sub(s.StartedAt) >= firstBackupGrace {
+		problem := "there is no manifest of the Storage files yet"
+		if s.LastError != "" {
+			problem += ": " + s.LastError
+		}
+		s.Problems = append(s.Problems, problem)
+	}
+	switch {
+	case len(s.Problems) > 0:
+		s.State = StateFailing
+	case s.ManifestAt == nil:
+		s.State = StateStarting
+	default:
+		s.State = StateOK
+	}
+	return s
+}

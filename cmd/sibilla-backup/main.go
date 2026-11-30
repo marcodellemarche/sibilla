@@ -25,7 +25,7 @@ const settingsDir = "/etc/sibilla-backup"
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sibilla-backup sidecar|prepare|plan|restore-fetch|restore-serve|wal-fetch|platform-dump")
+		fmt.Fprintln(os.Stderr, "usage: sibilla-backup sidecar|storage-sidecar|prepare|plan|restore-fetch|restore-files|restore-serve|wal-fetch|platform-dump")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -35,12 +35,16 @@ func main() {
 	switch os.Args[1] {
 	case "sidecar":
 		err = runSidecar(ctx)
+	case "storage-sidecar":
+		err = runStorageSidecar(ctx)
 	case "prepare":
 		err = runPrepare(args)
 	case "plan":
 		err = runPlan(ctx, args)
 	case "restore-fetch":
 		err = runRestoreFetch(ctx, args)
+	case "restore-files":
+		err = runRestoreFiles(ctx, args)
 	case "restore-serve":
 		err = runRestoreServe(ctx, args)
 	case "wal-fetch":
@@ -101,6 +105,38 @@ func runSidecar(ctx context.Context) error {
 		Logger: log.Default(),
 	}
 	log.Printf("backing up %s to %s", ref, backup.ArchivePath(settings.Prefix, ref, generation))
+	return sidecar.Run(ctx)
+}
+
+// storageRoot is where the Storage pod mounts its files, read-only for the sidecar.
+const storageRoot = "/var/lib/storage"
+
+func runStorageSidecar(ctx context.Context) error {
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+	if err != nil {
+		return err
+	}
+	ref := os.Getenv("SIBILLA_PROJECT_REF")
+	tenant := os.Getenv(backup.TenantEnv)
+	if ref == "" || tenant == "" {
+		return fmt.Errorf("SIBILLA_PROJECT_REF and %s must both be set", backup.TenantEnv)
+	}
+	generation, err := backup.ParseGeneration(os.Getenv(backup.GenerationEnv))
+	if err != nil {
+		return err
+	}
+	walg := backup.NewWALG(settings, backup.ArchivePath(settings.Prefix, ref, generation))
+	walg.Reload = func() ([]string, error) {
+		current, err := backup.ReadSettings(settingsDir, backup.FilePublicKey)
+		if err != nil {
+			return nil, err
+		}
+		return current.Env(backup.ArchivePath(current.Prefix, ref, generation)), nil
+	}
+	sidecar := &backup.FilesSidecar{
+		WALG: walg, Ref: ref, Tenant: tenant, Root: storageRoot, KeyFile: settings.KeyPath, Logger: log.Default(),
+	}
+	log.Printf("backing up the Storage files of %s to %s/%s", ref, backup.ArchivePath(settings.Prefix, ref, generation), backup.FilesFolder)
 	return sidecar.Run(ctx)
 }
 
@@ -169,6 +205,38 @@ func runRestoreFetch(ctx context.Context, args []string) error {
 		return err
 	}
 	log.Printf("base backup %s fetched", *backupName)
+	return nil
+}
+
+func runRestoreFiles(ctx context.Context, args []string) error {
+	flags, storage := storageFlags("restore-files", args)
+	manifest := flags.String("manifest", "", "the manifest to take the files from")
+	root := flags.String("root", "/pvc/storage-data", "where Storage keeps its files on the new volume")
+	tenant := flags.String("tenant", "", "the name the new project's Storage files its objects under")
+	timeout := flags.Duration("timeout", 30*time.Minute, "how long fetching one file may take")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *manifest == "" || *tenant == "" {
+		return fmt.Errorf("restore-files needs --manifest and --tenant")
+	}
+	settings, err := backup.ReadSettings(settingsDir, backup.FilePrivateKey)
+	if err != nil {
+		return err
+	}
+	keys, err := backup.ReadKeyRing(settings.KeyPath)
+	if err != nil {
+		return err
+	}
+	tree, err := backup.RestoreFiles(ctx, backup.NewWALG(settings, *storage), keys, *manifest, *root, *tenant, *timeout)
+	if err != nil {
+		return err
+	}
+	var size int64
+	for _, file := range tree.Files {
+		size += file.Size
+	}
+	log.Printf("%s%d files, %d bytes, from %s", backup.FilesRestoredLine, len(tree.Files), size, *manifest)
 	return nil
 }
 

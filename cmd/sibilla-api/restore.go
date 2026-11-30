@@ -185,6 +185,13 @@ func (r *restorer) run(ctx context.Context, options restoreOptions) error {
 		r.abandon(ref)
 		return err
 	}
+	// The files come first: the recovery removes the private key once it ends.
+	files, err := r.engine.RestoreFiles(ctx, ref, plan, request)
+	if err != nil {
+		r.abandon(ref)
+		return err
+	}
+	r.say("  %s", filesLine(plan, files, options.target))
 	replayed, err := r.engine.RestoreData(ctx, ref, plan, request)
 	if err != nil {
 		r.abandon(ref)
@@ -312,19 +319,33 @@ func (r *restorer) abandon(ref string) {
 	}
 }
 
-// keyRefusal says why the private key cannot read the plan's base backup, or ""
-// when it can or the backup does not say which key it is encrypted with.
+// keyRefusal says why the private key cannot read the plan's base backup or
+// its Storage files, or "" when it can or the backup does not say which key it
+// is encrypted with.
 func keyRefusal(plan backup.Plan, privateKey []byte) string {
-	if plan.BackupKey == "" {
-		return ""
-	}
 	given, err := backup.Fingerprint(privateKey)
 	if err != nil {
 		return err.Error()
 	}
-	if given == plan.BackupKey {
-		return ""
+	if plan.BackupKey != "" && given != plan.BackupKey {
+		return fmt.Sprintf("the base backup %s is encrypted with the key %s, and the private key given is %s",
+			plan.Backup, backup.ShortKey(plan.BackupKey), backup.ShortKey(given))
 	}
-	return fmt.Sprintf("the base backup %s is encrypted with the key %s, and the private key given is %s",
-		plan.Backup, backup.ShortKey(plan.BackupKey), backup.ShortKey(given))
+	if plan.Files != nil && given != plan.Files.Key {
+		return fmt.Sprintf("the Storage files of %s are encrypted with the key %s, and the private key given is %s",
+			plan.Files.Manifest, backup.ShortKey(plan.Files.Key), backup.ShortKey(given))
+	}
+	return ""
+}
+
+// filesLine says where the Storage files came from, or that there were none.
+func filesLine(plan backup.Plan, restored string, target backup.Target) string {
+	if plan.Files == nil {
+		return "no copy of the Storage files in the archive: the project comes back without them"
+	}
+	line := fmt.Sprintf("Storage files from the manifest %s, taken at %s: %s", plan.Files.Manifest, plan.Files.TakenAt.Format(time.RFC3339), restored)
+	if !target.Latest && plan.Files.TakenAt.After(target.Time) {
+		line += "; no manifest is older than the target, so the files are as of that later time"
+	}
+	return line
 }
