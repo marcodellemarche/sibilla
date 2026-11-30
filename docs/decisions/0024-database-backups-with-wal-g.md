@@ -30,3 +30,7 @@ The spike (`spikes/backup/FINDINGS.md`, task 049) measured WAL-G and pgBackRest 
 ## Amendment, 2026-11-28: changing the key (task 059)
 
 A base backup records the fingerprint of the key it is encrypted with, in its WAL-G sentinel. When the mounted public key is not the newest base backup's, the sidecar takes a full base backup at once and uploads the project's keys again, so after a key change a restore never needs both private keys. The sidecar acts on its own rather than on an order from the API: there is no new endpoint that writes, a sidecar that was down during the change catches up when it is back, and the server never needs the private key. `install.sh --upgrade` with a new key starts a platform dump and waits for every project, through `sibilla-api admin backup-key wait`. Old backups stay until the retention removes them.
+
+## Update, 2026-11-30: Storage files (task 076)
+
+Storage's files are backed up by a second sidecar of the backup image, in the Storage pod, under `storage/` of the backend's archive path: each content once per key, encrypted with the same public key, and a manifest of the tree at most once a minute when it changed, kept for the same 14 days. A restore writes the files of the newest manifest not after the target onto the new project's Storage volume before the chart is installed. Decision 0028 and `docs/spec/projects.md` have the details.
