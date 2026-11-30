@@ -1,6 +1,6 @@
 # Sites
 
-A project's static site: the upload, the routes, the lookup and the headers. Decision 0020 is the design; this file is what a client and an operator see. A person deploys with `sibilla deploy <dir>` and goes back with `sibilla rollback [number]`, which build the archive this file describes and check it before sending it: `spec/cli.md`.
+A project's static site: the upload, the routes, the lookup and the headers. A site whose live deploy is an image is served by the project's app instead, through the same hosts: `spec/apps.md`. Decision 0020 is the design; this file is what a client and an operator see. A person deploys with `sibilla deploy <dir>` and goes back with `sibilla rollback [number]`, which build the archive this file describes and check it before sending it: `spec/cli.md`.
 
 ## Where a site answers
 
@@ -44,10 +44,10 @@ Five tables in the platform database (decision 0010), all keyed by the project's
 
 | Table | What it holds |
 |---|---|
-| `site_deploys` | one row per deploy: its `number` (from 1, never repeating), `created_at`, `created_by` (a user, or null), `files` and `bytes` |
+| `site_deploys` | one row per deploy: its `number` (from 1, never repeating), `created_at`, `created_by` (a user, or null), `files` and `bytes`; its `kind` (`files` or `image`), and for an image the reference, the digest, the port, the memory, its `state` and the `reason` it failed (`spec/apps.md`) |
 | `site_files` | one row per file of a deploy: its `path`, the SHA-256 of its content and its size, with a foreign key to the body it names |
 | `site_bodies` | one row per distinct content within the project, `bytea` stored out of line, so a range read fetches only the range |
-| `project_sites` | one row per project: which deploy is live, or null |
+| `project_sites` | one row per project: which deploy is live, or null, and which image deploy is pending since when, or null |
 | `site_domains` | one row per custom domain: the `host` (the key, so a host has one project), `created_at`, `created_by` |
 
 The bodies are content-addressed: two deploys that ship the same file keep one copy. A body is never shared between projects, and a file always names a body its own project holds. A deploy is stored in one transaction with the move of the live pointer, so a visitor sees all of one deploy or all of the other, and an upload that fails halfway leaves nothing. Every deploy is kept; nothing limits how many. A deleted project's site rows and bodies go with it, in the transaction that marks it deleted.
@@ -58,17 +58,18 @@ Every route is behind the access token and the organization check of `spec/proje
 
 | Route | Answer |
 |---|---|
-| `GET /platform/projects/{ref}/site` | 200 `{"url", "live": <number or null>, "deploys": [...]}`, newest first, at most 100 deploys |
-| `POST /platform/projects/{ref}/site/deploys` | the body is a gzipped tar, `Content-Type: application/gzip`; 201 with the deploy and `"url"` |
-| `POST /platform/projects/{ref}/site/rollback` | body empty, `{}` or `{"number": n}`; 200 with the deploy now live and `"url"` |
+| `GET /platform/projects/{ref}/site` | 200 `{"url", "live": <number or null>, "pending": <number or null>, "deploys": [...]}`, newest first, at most 100 deploys |
+| `POST /platform/projects/{ref}/site/deploys` | the body is a gzipped tar, `Content-Type: application/gzip`; 201 with the deploy and `"url"`. With `Content-Type: application/json` it is an image deploy: `spec/apps.md` |
+| `GET /platform/projects/{ref}/site/deploys/{number}` | 200 with the deploy; 404 for a number the project does not have |
+| `POST /platform/projects/{ref}/site/rollback` | body empty, `{}` or `{"number": n}`; 200 with the deploy now live and `"url"`, or 202 with an image deploy that is pending again |
 
-A deploy in a list is `{"number", "created_at"` (RFC 3339), `"created_by"` (an email or null), `"files", "bytes", "live"}`.
+A deploy in a list is `{"number", "created_at"` (RFC 3339), `"created_by"` (an email or null), `"files", "bytes", "live", "kind", "image", "digest", "port", "memory_mib", "state", "reason"}`; for files `kind` is `files`, `state` is `ready` and the image fields are null.
 
-`rollback` without a number moves to the highest deploy below the live one. It is 404 when the deploy does not exist ("deploy 7 does not exist", "there is no deploy before 1"), and 409 when the named deploy is live already ("deploy 2 is live already") or when nothing is live ("nothing is live yet"). A rollback moves one row: nothing is copied and nothing is rebuilt, so it is visible on the next request.
+`rollback` without a number moves to the highest `ready` deploy below the live one. A rollback to an image deploy makes it pending until its app is ready (`spec/apps.md`). It is 404 when the deploy does not exist ("deploy 7 does not exist", "there is no deploy before 1"), and 409 when the named deploy is live already ("deploy 2 is live already") or when nothing is live ("nothing is live yet"). A rollback moves one row: nothing is copied and nothing is rebuilt, so it is visible on the next request.
 
 Both writes check the project's status again inside the transaction, under the project's lock: the route checked it when the request arrived, and an upload takes minutes, so a deploy that would land on a project that became `deleting` or `deleted` is refused with 409 instead of leaving bodies nobody removes.
 
-The audit log gets `site.deployed` with the number, the files and the bytes, and `site.rolled_back` with `from` and `to`. Nothing else about a deploy reaches the log.
+The audit log gets `site.deployed` with the number, the files and the bytes (for an image: `spec/apps.md`), and `site.rolled_back` with `from`, `to` and the target's `kind`. Nothing else about a deploy reaches the log.
 
 ## What an upload may hold
 

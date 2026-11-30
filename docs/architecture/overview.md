@@ -17,6 +17,8 @@ flowchart LR
   proxy --> b
   proxy --> sites[Sites server<br/>every project's site]
   sites --> state
+  sites --> app[App of a project<br/>its own image, fenced]
+  engine --> app
   subgraph a[Project A]
     a1[Envoy, Auth, PostgREST,<br/>Realtime, Storage, Studio]
     a2[(Postgres)]
@@ -34,6 +36,7 @@ flowchart LR
 | Reconciler | ours, in the platform API process | Reads the projects in `creating` and `deleting` from the platform database and calls the engine for each. See `../spec/projects.md` |
 | Console | ours | A React application served as static files by a Go server that keeps the session and the access token, plus three small pages the server writes itself (not found, the Studio hand-off and its failures). It is a client of the platform API only, and the one key it reads for a page is a project's secret key, on a route of its own that a person asks for. See `../spec/console.md` |
 | Sites server | ours, `sibilla-api serve-sites` | Serves each project's static site on `<ref>.site.<host>`: a Deployment of its own from the API's image, with no Kubernetes account and a read-only database session, so public traffic does not go through the process that drives the cluster. See `../spec/sites.md` |
+| App | the owner's image, our fence | A project's site served by an image its owner built, in the namespace `sibilla-app-<ref>`, apart from the project's stack: Pod Security `restricted`, and a NetworkPolicy that lets in only the sites server and lets out only DNS, Traefik and the internet. The sites server proxies the site's hosts to it. See `../spec/apps.md` |
 | Engine | upstream community operator on k3s, our config | Turns "project X should exist" into running containers, one namespace per project. See `../decisions/0008-engine-k3s-with-community-operator.md` |
 | Project stack | upstream | The official self-hosted services, one set per project |
 | Studio proxy | ours, in the platform API | The project's stock Studio on `<ref>.studio.<host>`: the ticket hand-off, the Envoy credential added server side, the console's look on a page in a frame, and `frame-ancestors` naming the console alone. See `../spec/console.md` |
