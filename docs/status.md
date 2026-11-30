@@ -78,12 +78,12 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Tasks 059 to 063 and release `1.1.0` | done: changing the backup key (059), a deleted project gone from the console at once (060), the design of site-only projects (061, decision 0026), console polish (062), every site with an Ingress of its own (063). Merged on `make check` and review; a real server took `1.1.0` with a new backup key and a restore with only the new key matched the source. The slow suites have not run on them yet |
 | Tasks 064 to 071 and releases `1.1.1` and `1.2.0` | done: the console tour on GitHub Pages (064, 065), site-only projects end to end (066 to 070: no backend, add, remove with a final copy, console, CLI), no write lost on a removal (071). Merged on `make check` and review; a real server took `1.2.0` and one of its projects lost its backend in 54 s with its site serving throughout. The slow suites have not run on 066 to 071 yet |
 | Tasks 072 to 075 and release `1.3.0` | done: apps (decision 0027), a project's site served by an image its owner built, fenced in a namespace of its own, with variables, pull credentials and logs (072), in the CLI (074) and the console (075); faster verification and CI that runs only `check` on a push and `e2e` at night (073). Merged on `make check`, `make demo-test` and review; the slow suites have not run on them yet |
+| Tasks 076 to 078 and release `1.4.0` | done: backups of Storage files, encrypted next to the database archive (076, decision 0028); the deploy action deploys images too (077); a restore into the same ref, the `awaiting_restore` status and a written and scripted rebuild of a server (078). Merged on `make check` and review; the slow suites, `make upgrade-test` and the new `make rebuild-test` have not run on them yet |
 
 ## Next
 
 1. Run the slow suites once on `main` (`make e2e`, `make upgrade-test`, `make demo-test`): nothing of tasks 066 to 075 has run in them, and task 073 rewrote a good part of the e2e files. Fix forward.
-2. Move the first real app (a Next.js site) onto the owner's server with `sibilla deploy --image`.
-3. The deploy action for apps (step 4 of decision 0027).
+2. `make rebuild-test` once, then task 079 (the platform database archived continuously, step 3 of decision 0028).
 4. `make box-e2e` with the sign-in limit loosened for the box, as `env.sh` does for the local environment.
 
 GitHub Actions does not start on the repository's account (billing) since 2026-11-28. Since task 073 a push runs only `check` and `e2e` runs at night, so CI costs minutes, not hours, once it is back.
