@@ -44,6 +44,12 @@ func TestAllowList(t *testing.T) {
 			{http.MethodPost, "/api/v1/projects/" + ref + "/secrets", []map[string]string{{"name": "A_NAME", "value": "a value"}}},
 			{http.MethodDelete, "/api/v1/projects/" + ref + "/secrets", []string{"A_NAME"}},
 			{http.MethodGet, "/api/v1/projects/" + ref + "/functions", nil},
+			{http.MethodGet, "/api/platform/projects/" + ref + "/app/env", nil},
+			{http.MethodPut, "/api/platform/projects/" + ref + "/app/env", map[string]any{"set": map[string]string{"A_NAME": "a value"}, "unset": []string{}}},
+			{http.MethodGet, "/api/platform/projects/" + ref + "/app/registry", nil},
+			{http.MethodPut, "/api/platform/projects/" + ref + "/app/registry", map[string]string{"registry": "ghcr.io", "username": "me", "password": "p"}},
+			{http.MethodDelete, "/api/platform/projects/" + ref + "/app/registry", nil},
+			{http.MethodGet, "/api/platform/projects/" + ref + "/app/logs", nil},
 		} {
 			rec := b.json(call.method, call.path, call.body)
 			if rec.Code < 200 || rec.Code >= 300 {
@@ -74,6 +80,10 @@ func TestAllowList(t *testing.T) {
 			"/api/platform/projects/" + ref + "/site/deploys",
 			"/api/v1/projects/" + ref + "/api-keys/legacy",
 			"/api/platform/projects/" + ref + "/site/domains/app.example.com/extra",
+			"/api/platform/projects/" + ref + "/site/deploys/3",
+			"/api/platform/projects/" + ref + "/app",
+			"/api/platform/projects/" + ref + "/app/env/A_NAME",
+			"/api/platform/projects/" + ref + "/app/logs/previous",
 			"/api/",
 			"/api",
 		} {
@@ -103,6 +113,10 @@ func TestAllowList(t *testing.T) {
 			{http.MethodGet, "/api/platform/projects/" + ref + "/site/domains/app.example.com"},
 			{http.MethodPost, "/api/platform/access-tokens/" + strings.Repeat("a", 8) + "-0000-4000-8000-000000000000"},
 			{http.MethodDelete, "/api/platform/access-tokens"},
+			{http.MethodPost, "/api/platform/projects/" + ref + "/app/env"},
+			{http.MethodDelete, "/api/platform/projects/" + ref + "/app/env"},
+			{http.MethodPost, "/api/platform/projects/" + ref + "/app/registry"},
+			{http.MethodDelete, "/api/platform/projects/" + ref + "/app/logs"},
 		} {
 			rec := b.json(call.method, call.path, nil)
 			if rec.Code != http.StatusForbidden {
@@ -294,6 +308,41 @@ func TestForwardedRequest(t *testing.T) {
 		b.json(http.MethodGet, "/api/v1/projects/"+ref+"/api-keys?reveal=false", nil)
 		if got := fake.lastRequest().query; got != "" {
 			t.Fatalf("reveal=false was forwarded as %q", got)
+		}
+	})
+
+	t.Run("only the logs' tail and previous survive, each in its own shape", func(t *testing.T) {
+		logs := "/api/platform/projects/" + ref + "/app/logs"
+		for query, want := range map[string]string{
+			"tail=200&previous=true":              "tail=200&previous=true",
+			"previous=false&tail=1000":            "previous=false&tail=1000",
+			"tail=200&previous=true&since=1h":     "tail=200&previous=true",
+			"tail=0&previous=maybe":               "",
+			"tail=10000":                          "",
+			"tail=-1":                             "",
+			"tail=20&tail=30":                     "tail=20",
+			"reveal=true":                         "",
+			"tail=200%26container%3Dother":        "",
+			"previous=true&previous=false&tail=5": "previous=true&tail=5",
+		} {
+			b.json(http.MethodGet, logs+"?"+query, nil)
+			if got := fake.lastRequest().query; got != want {
+				t.Fatalf("?%s was forwarded as %q, want %q", query, got, want)
+			}
+		}
+		b.json(http.MethodGet, "/api/platform/projects/"+ref+"/app/env?tail=200", nil)
+		if got := fake.lastRequest().query; got != "" {
+			t.Fatalf("the variables were asked with the query %q", got)
+		}
+	})
+
+	t.Run("the logs come back as the plain text the API wrote", func(t *testing.T) {
+		rec := b.json(http.MethodGet, "/api/platform/projects/"+ref+"/app/logs?tail=200&previous=false", nil)
+		if rec.Code != http.StatusOK || rec.Body.String() != "listening on :3000\n" {
+			t.Fatalf("the logs answered %d %q", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/plain" {
+			t.Fatalf("the logs have Content-Type %q", got)
 		}
 	})
 

@@ -48,6 +48,17 @@ async function readError(response: Response): Promise<ApiError> {
 
 /** request is one call to the console, with the token and the cookies it needs. */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+	const response = await send(method, path, body)
+	if (response.status === 204) return undefined as T
+	return (await response.json()) as T
+}
+
+/** requestText is a call whose answer is plain text: an app's logs. */
+async function requestText(path: string): Promise<string> {
+	return await (await send('GET', path)).text()
+}
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
 	const headers: Record<string, string> = { Accept: 'application/json' }
 	if (body !== undefined) headers['Content-Type'] = 'application/json'
 	if (method !== 'GET' && csrf !== '') headers['X-Sibilla-CSRF'] = csrf
@@ -63,8 +74,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		for (const listener of expiredListeners) listener()
 	}
 	if (!response.ok) throw await readError(response)
-	if (response.status === 204) return undefined as T
-	return (await response.json()) as T
+	return response
 }
 
 // --- the console's own routes -----------------------------------------------------
@@ -110,7 +120,7 @@ export type Organization = { id: string; name: string }
 /** key is one element of GET /v1/projects/{ref}/api-keys, secret keys removed. */
 type Key = { name: string; type: string; api_key: string | null }
 
-/** deploy is one element of the site's answer. */
+/** deploy is one element of the site's answer: a folder of files, or an image that runs as the app. */
 export type Deploy = {
 	number: number
 	created_at: string
@@ -118,10 +128,23 @@ export type Deploy = {
 	files: number
 	bytes: number
 	live: boolean
+	kind: 'files' | 'image'
+	image: string | null
+	digest: string | null
+	port: number | null
+	memory_mib: number | null
+	state: 'pending' | 'ready' | 'failed'
+	reason: string
 }
 
-/** site is the answer of GET /platform/projects/{ref}/site. */
-export type Site = { url: string; live: number | null; deploys: Deploy[] }
+/** site is the answer of GET /platform/projects/{ref}/site; pending is the image deploy on its way to live. */
+export type Site = { url: string; live: number | null; pending: number | null; deploys: Deploy[] }
+
+/** AppVariable is one of an app's variables: its name and when it was set, never its value. */
+export type AppVariable = { name: string; updated_at: string }
+
+/** AppRegistry is a project's pull credentials: the registry and the user, never the password. */
+export type AppRegistry = { registry: string; username: string; updated_at: string }
 
 /** domain is one custom domain of a site, with its certificate's state and the DNS record to set. */
 export type Domain = {
@@ -254,6 +277,37 @@ export const studioAddress = (ref: string, section: string): Promise<string> =>
 /** rollbackSite makes a deploy live. It is called once and never retried. */
 export const rollbackSite = (ref: string, number: number): Promise<Deploy> =>
 	request('POST', `/api/platform/projects/${ref}/site/rollback`, { number })
+
+export const appVariables = (ref: string): Promise<AppVariable[]> =>
+	request<{ variables: AppVariable[] }>('GET', `/api/platform/projects/${ref}/app/env`).then((answer) => answer.variables)
+
+/** changeAppVariables sets and removes variables in one change; the app restarts with them. */
+export const changeAppVariables = (ref: string, set: Record<string, string>, unset: string[]): Promise<AppVariable[]> =>
+	request<{ variables: AppVariable[] }>('PUT', `/api/platform/projects/${ref}/app/env`, { set, unset }).then(
+		(answer) => answer.variables,
+	)
+
+/** appRegistry answers the pull credentials, or null when the project has none. */
+export async function appRegistry(ref: string): Promise<AppRegistry | null> {
+	try {
+		return await request<AppRegistry>('GET', `/api/platform/projects/${ref}/app/registry`)
+	} catch (failure) {
+		if (failure instanceof ApiError && failure.status === 404) return null
+		throw failure
+	}
+}
+
+export const setAppRegistry = (ref: string, registry: string, username: string, password: string): Promise<AppRegistry> =>
+	request('PUT', `/api/platform/projects/${ref}/app/registry`, { registry, username, password })
+
+export const clearAppRegistry = (ref: string): Promise<void> => request('DELETE', `/api/platform/projects/${ref}/app/registry`)
+
+/** appLogs is the last lines of the app's container, or of its run before the last restart. */
+export const appLogs = (ref: string, previous: boolean): Promise<string> =>
+	requestText(`/api/platform/projects/${ref}/app/logs?tail=${appLogLines}&previous=${previous}`)
+
+/** appLogLines is how many lines of the app's logs a page shows. */
+export const appLogLines = 200
 
 export const accessTokens = (): Promise<AccessToken[]> => request('GET', '/api/platform/access-tokens')
 

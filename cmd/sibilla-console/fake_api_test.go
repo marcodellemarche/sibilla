@@ -310,6 +310,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.serveBackend(w, r)
 	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site/rollback"):
 		f.serveRollback(w, r)
+	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.Contains(r.URL.Path, "/app/"):
+		f.serveApp(w, r)
 	case strings.HasPrefix(r.URL.Path, "/platform/projects/") && strings.HasSuffix(r.URL.Path, "/site"):
 		if _, ok := f.userOf(r); !ok {
 			writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
@@ -585,6 +587,29 @@ func (f *fakeAPI) serveBackend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeFakeJSON(w, http.StatusAccepted, project)
+}
+
+// serveApp answers an app's routes as the API shapes them, with nothing behind
+// them: the console only forwards them.
+func (f *fakeAPI) serveApp(w http.ResponseWriter, r *http.Request) {
+	if _, ok := f.userOf(r); !ok {
+		writeFakeError(w, http.StatusUnauthorized, "the access token is not valid")
+		return
+	}
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/app/env"):
+		writeFakeJSON(w, http.StatusOK, map[string]any{"variables": []map[string]string{{"name": "DATABASE_URL", "updated_at": "2026-11-30T09:00:00Z"}}})
+	case strings.HasSuffix(r.URL.Path, "/app/registry") && r.Method == http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	case strings.HasSuffix(r.URL.Path, "/app/registry"):
+		writeFakeJSON(w, http.StatusOK, map[string]string{"registry": "ghcr.io", "username": "me", "updated_at": "2026-11-30T09:00:00Z"})
+	case strings.HasSuffix(r.URL.Path, "/app/logs"):
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("listening on :3000\n"))
+	default:
+		writeFakeError(w, http.StatusNotFound, "no such route")
+	}
 }
 
 func (f *fakeAPI) serveRollback(w http.ResponseWriter, r *http.Request) {
