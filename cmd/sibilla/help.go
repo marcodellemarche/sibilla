@@ -21,7 +21,12 @@ Usage:
   sibilla backend [add | remove [--confirm <name>] [--without-copy]] [--project <name-or-ref>] [--json]
   sibilla link <name-or-ref> [arguments for the official link]
   sibilla deploy <dir> [--project <name-or-ref>] [--json]
-  sibilla rollback [number] [--project <name-or-ref>] [--json]
+  sibilla deploy --image <reference> [--port <n>] [--memory <MiB>] [--no-wait] [--project <name-or-ref>] [--json]
+  sibilla rollback [number] [--no-wait] [--project <name-or-ref>] [--json]
+  sibilla deploys [number] [--project <name-or-ref>] [--json]
+  sibilla app env (list | set NAME=value ... | unset NAME ...) [--project <name-or-ref>] [--json]
+  sibilla app registry (set <registry> <username> | show | clear) [--project <name-or-ref>] [--json]
+  sibilla app logs [--tail <n>] [--previous] [--project <name-or-ref>]
   sibilla domains [add <host> | remove <host>] [--project <name-or-ref>] [--json]
   sibilla version
   sibilla <command of the official Supabase CLI> [arguments...]
@@ -36,7 +41,7 @@ Flags:
   --token <t>     the access token, made in the console
   --token-stdin   read the access token from stdin
   --ca <file>     the certificate authority that signs the platform's certificate
-  --project <p>   the project deploy, rollback, domains and backend act on, by ref or by name
+  --project <p>   the project deploy, rollback, deploys, app, domains and backend act on, by ref or by name
 `
 
 // help prints the banner and the help. The banner is a picture, so it is only on

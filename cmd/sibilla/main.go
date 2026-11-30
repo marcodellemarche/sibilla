@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"sibilla/deploy"
 	"sibilla/internal/config"
@@ -52,6 +53,10 @@ type cli struct {
 	// tuneClient adjusts the platform client, which is how a test shrinks its
 	// timeouts.
 	tuneClient func(*config.Client)
+	// pollEvery and waitLimit pace the wait for a deploy of an image, which a
+	// test shrinks.
+	pollEvery time.Duration
+	waitLimit time.Duration
 }
 
 // main runs the CLI and exits with its code.
@@ -67,6 +72,9 @@ func newCLI(args []string, stdout, stderr io.Writer, stdin *os.File, env termina
 		environ: environ,
 		stdin:   stdin,
 		exec:    replaceProcess,
+
+		pollEvery: deployPollEvery,
+		waitLimit: deployWaitLimit,
 	}
 }
 
@@ -98,16 +106,27 @@ func (c *cli) route(args []string) int {
 		default:
 			return c.version(rest)
 		}
-	case "deploy", "rollback":
-		// Ours outright: the pinned official CLI has neither.
+	case "deploy", "rollback", "deploys":
+		// Ours outright: the pinned official CLI has none of them.
 		if asksForHelp(rest) {
 			fmt.Fprint(c.t.Out.Writer(), deployHelp)
 			return exitOK
 		}
-		if command == "deploy" {
+		switch command {
+		case "deploy":
 			return c.deploySite(rest)
+		case "rollback":
+			return c.rollbackSite(rest)
+		default:
+			return c.deploys(rest)
 		}
-		return c.rollbackSite(rest)
+	case "app":
+		// Ours outright: the pinned official CLI has no apps.
+		if asksForHelp(rest) {
+			fmt.Fprint(c.t.Out.Writer(), appHelp)
+			return exitOK
+		}
+		return c.app(rest)
 	case "domains":
 		// Ours outright: the official domains commands manage the hosted
 		// platform's custom hostname for the API, which this platform has not.

@@ -12,11 +12,11 @@ import (
 	"sibilla/internal/terminal"
 )
 
-// deployFlags are the flags deploy takes.
-var deployFlags = merge(boolFlags("--json"), valueFlags("--project"))
+// deployFlags are the flags deploy takes, for files and for an image.
+var deployFlags = merge(boolFlags("--json", "--no-wait"), valueFlags("--project", "--image", "--port", "--memory"))
 
 // rollbackFlags are the flags rollback takes.
-var rollbackFlags = merge(boolFlags("--json"), valueFlags("--project"))
+var rollbackFlags = merge(boolFlags("--json", "--no-wait"), valueFlags("--project"))
 
 // deploySite uploads a built folder to a project and prints where it is live.
 // Everything that can be checked without the platform is checked first, so a
@@ -26,10 +26,21 @@ func (c *cli) deploySite(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	if parsed.has("--image") {
+		return c.deployImage(parsed)
+	}
+	for _, flag := range []string{"--port", "--memory", "--no-wait"} {
+		if parsed.has(flag) || parsed.given(flag) {
+			return c.fail(&usageError{
+				message: flag + " is for the deploy of an image",
+				hint:    "run sibilla deploy --image <reference> " + flag + ", or sibilla deploy <dir> for a folder",
+			})
+		}
+	}
 	if len(parsed.positionals) == 0 {
 		return c.fail(&usageError{
-			message: "deploy needs the built folder",
-			hint:    "run sibilla deploy <dir>, the folder that holds index.html",
+			message: "deploy needs the built folder or an image",
+			hint:    "run sibilla deploy <dir>, the folder that holds index.html, or sibilla deploy --image <reference>",
 		})
 	}
 	if len(parsed.positionals) > 1 {
@@ -100,13 +111,7 @@ func (c *cli) deploySite(args []string) int {
 	}
 
 	if c.json() {
-		return c.writeJSON(deployDocument{
-			Project: projectDocument{Name: project.Name, Ref: project.Ref},
-			Number:  deploy.Number,
-			URL:     deploy.URL,
-			Files:   deploy.Files,
-			Bytes:   deploy.Bytes,
-		})
+		return c.writeJSON(documentOfDeploy(project, deploy))
 	}
 	return exitOK
 }
@@ -145,15 +150,12 @@ func (c *cli) rollbackSite(args []string) int {
 	if err != nil {
 		return c.fail(withRollbackHint(notReady(err, project), signedIn, project))
 	}
+	if !deploy.Settled() {
+		return c.follow(signedIn, project, deploy, parsed.given("--no-wait"))
+	}
 
 	if c.json() {
-		return c.writeJSON(deployDocument{
-			Project: projectDocument{Name: project.Name, Ref: project.Ref},
-			Number:  deploy.Number,
-			URL:     deploy.URL,
-			Files:   deploy.Files,
-			Bytes:   deploy.Bytes,
-		})
+		return c.writeJSON(documentOfDeploy(project, deploy))
 	}
 	c.t.Success(fmt.Sprintf("%s (deploy %d) is live at %s", project.Name, deploy.Number, deploy.URL))
 	return exitOK
@@ -273,29 +275,90 @@ type projectDocument struct {
 	Ref  string `json:"ref"`
 }
 
-// deployDocument is what deploy and rollback print with --json.
+// deployDocument is what deploy, rollback and deploys print with --json.
 type deployDocument struct {
-	Project projectDocument `json:"project"`
-	Number  int             `json:"number"`
-	URL     string          `json:"url"`
-	Files   int             `json:"files"`
-	Bytes   int64           `json:"bytes"`
+	Project   projectDocument `json:"project"`
+	Number    int             `json:"number"`
+	URL       string          `json:"url,omitempty"`
+	CreatedAt string          `json:"created_at,omitempty"`
+	CreatedBy *string         `json:"created_by,omitempty"`
+	Live      bool            `json:"live"`
+	Files     int             `json:"files"`
+	Bytes     int64           `json:"bytes"`
+	Kind      string          `json:"kind"`
+	Image     *string         `json:"image"`
+	Digest    *string         `json:"digest"`
+	Port      *int            `json:"port"`
+	MemoryMiB *int            `json:"memory_mib"`
+	State     string          `json:"state"`
+	Reason    string          `json:"reason"`
 }
 
-// deployHelp is the help of the two commands, printed by their own --help.
+// documentOfDeploy is a deploy as --json prints it, with what came from the
+// platform cleaned. A platform older than apps names no kind and no state: its
+// deploys are files, ready at once.
+func documentOfDeploy(project config.Project, deploy config.SiteDeploy) deployDocument {
+	document := deployDocument{
+		Project:   projectDocument{Name: project.Name, Ref: project.Ref},
+		Number:    deploy.Number,
+		URL:       terminal.Clean(deploy.URL),
+		CreatedAt: terminal.Clean(deploy.CreatedAt),
+		Live:      deploy.Live,
+		Files:     deploy.Files,
+		Bytes:     deploy.Bytes,
+		Kind:      terminal.Clean(deploy.Kind),
+		Port:      deploy.Port,
+		MemoryMiB: deploy.MemoryMiB,
+		State:     terminal.Clean(deploy.State),
+		Reason:    cleanLines(deploy.Reason),
+	}
+	if document.Kind == "" {
+		document.Kind = config.DeployFiles
+	}
+	if document.State == "" {
+		document.State = config.DeployReady
+	}
+	if deploy.CreatedBy != nil {
+		by := terminal.Clean(*deploy.CreatedBy)
+		document.CreatedBy = &by
+	}
+	if deploy.Image != nil {
+		image := terminal.Clean(*deploy.Image)
+		document.Image = &image
+	}
+	if deploy.Digest != nil {
+		digest := terminal.Clean(*deploy.Digest)
+		document.Digest = &digest
+	}
+	return document
+}
+
+// deployHelp is the help of the three commands, printed by their own --help.
 const deployHelp = `Usage:
   sibilla deploy <dir> [--project <name-or-ref>] [--json]
-  sibilla rollback [number] [--project <name-or-ref>] [--json]
+  sibilla deploy --image <reference> [--port <n>] [--memory <MiB>] [--no-wait] [--project <name-or-ref>] [--json]
+  sibilla rollback [number] [--no-wait] [--project <name-or-ref>] [--json]
+  sibilla deploys [number] [--project <name-or-ref>] [--json]
 
 deploy uploads a built folder to a project's site and prints where it is live.
 The folder is the built one, the one that holds index.html. Without --project it
 is the project linked to this directory, found the way the official CLI finds it.
 
+deploy --image runs an image you built and pushed, such as ghcr.io/me/app:1.4,
+as the project's site. It waits until the app is ready and live, or until the
+deploy fails and says why; the deploy that was live serves until then.
+
 rollback makes an earlier deploy live. Without a number it is the deploy before
 the live one, and with one it is that deploy, so the same command goes back and
-forward.
+forward. A rollback to an image waits for the app the same way.
+
+deploys lists the project's deploys, and with a number shows one of them.
 
 Flags:
   --project <p>   the project, by ref or by name
+  --image <ref>   the image to run, by tag or by digest
+  --port <n>      the port the app listens on, 3000 by default
+  --memory <MiB>  the app's memory, 512 by default
+  --no-wait       print the pending deploy and return at once
   --json          one JSON document on stdout, for a script
 `
