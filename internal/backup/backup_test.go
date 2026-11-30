@@ -152,13 +152,30 @@ func TestChooseBundle(t *testing.T) {
 }
 
 func TestDumpRetention(t *testing.T) {
+	now := at("2026-11-30T12:00:00Z")
 	var objects []Object
-	for day := 1; day <= 9; day++ {
-		objects = append(objects, Object{Name: "platform-202611" + string(rune('0'+day/10)) + string(rune('0'+day%10)) + "T033000Z.dump"})
+	for day := 10; day <= 30; day++ {
+		objects = append(objects, Object{Name: fmt.Sprintf("platform-202611%02dT033000Z.dump", day)})
 	}
-	deleted := dumpsToDelete(objects)
-	if len(deleted) != 2 || deleted[0] != "platform-20261101T033000Z.dump" || deleted[1] != "platform-20261102T033000Z.dump" {
-		t.Fatalf("deleted %v", deleted)
+	deleted := dumpsToDelete(objects, now)
+	if len(deleted) != 7 || deleted[0] != "platform-20261110T033000Z.dump" || deleted[6] != "platform-20261116T033000Z.dump" {
+		t.Fatalf("deleted %v: the dumps from before 2026-11-16T12:00:00Z go, and only those", deleted)
+	}
+
+	// Another install's dumps on the same prefix push nothing out: age alone decides.
+	crowded := append([]Object(nil), objects...)
+	for hour := 0; hour < 24; hour++ {
+		crowded = append(crowded, Object{Name: fmt.Sprintf("platform-20261130T%02d0000Z.dump", hour)})
+	}
+	if again := dumpsToDelete(crowded, now); len(again) != 7 {
+		t.Fatalf("with many recent dumps, deleted %v", again)
+	}
+
+	// The newest dump stays however old it is: a server whose dumps stopped
+	// keeps its last one.
+	old := []Object{{Name: "platform-20260101T033000Z.dump"}, {Name: "platform-20260102T033000Z.dump"}, {Name: "install.env"}}
+	if stale := dumpsToDelete(old, now); len(stale) != 1 || stale[0] != "platform-20260101T033000Z.dump" {
+		t.Fatalf("deleted %v: the newest dump stays", stale)
 	}
 }
 
@@ -179,10 +196,10 @@ func TestTheInstallRecordGoesNextToTheDumps(t *testing.T) {
 		t.Fatalf("the bucket holds %q, %v", stored.Stdout, err)
 	}
 	objects := []Object{{Name: "install.env"}}
-	for day := 1; day <= 9; day++ {
+	for day := 1; day <= 30; day++ {
 		objects = append(objects, Object{Name: fmt.Sprintf("platform-202611%02dT033000Z.dump", day)})
 	}
-	for _, deleted := range dumpsToDelete(objects) {
+	for _, deleted := range dumpsToDelete(objects, at("2026-11-30T12:00:00Z")) {
 		if deleted == "install.env" {
 			t.Fatalf("the retention deletes the install's record")
 		}
