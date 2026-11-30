@@ -1,6 +1,8 @@
 // Backups to S3 and the restore of decision 0024, on a project of their own: the
 // sidecar pushes, the status says so, a restore to a second brings back the rows
 // before it and the same keys, and the ways a restore must refuse or fail do.
+// Last, the backup key changes: a restore with the new private key alone brings
+// everything back, and the old one is refused on the new chain.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -15,8 +17,8 @@ import { createProject, deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
 
 const backupDir = join(repoRoot, '.cache', 'local-env', 'backup')
-const privateKey = join(backupDir, 'private-key.asc')
-const skip = !existsSync(privateKey) ? 'the target has no local S3 and backup key pair' : false
+const keyA = { public: join(backupDir, 'public-key.asc'), private: join(backupDir, 'private-key.asc') }
+const skip = !existsSync(keyA.private) ? 'the target has no local S3 and backup key pair' : false
 
 type Run = { status: number | null; stdout: string; stderr: string }
 
@@ -62,23 +64,32 @@ function putObject(ref: string, path: string, bytes: Buffer): void {
 	assert.equal(run.status, 0, `writing ${path} failed: ${run.stderr}`)
 }
 
-function restore(args: string[]): Run {
-	const run = kubectl(['exec', '-i', '-n', 'sibilla-system', 'deploy/sibilla-api', '--', '/sibilla-api', 'admin', 'restore',
-		'--key', '-', ...args], readFileSync(privateKey, 'utf8'))
-	console.log(`   > admin restore ${args.join(' ')} exited ${run.status}\n${(run.stdout + run.stderr).replace(/^/gm, '     | ')}`)
+function admin(args: string[], input?: string): Run {
+	const run = kubectl(['exec', '-i', '-n', 'sibilla-system', 'deploy/sibilla-api', '--', '/sibilla-api', 'admin', ...args], input)
+	console.log(`   > admin ${args.join(' ')} exited ${run.status}\n${(run.stdout + run.stderr).replace(/^/gm, '     | ')}`)
 	return run
+}
+
+function restore(privateKey: string, args: string[]): Run {
+	return admin(['restore', '--key', '-', ...args], readFileSync(privateKey, 'utf8'))
+}
+
+function fingerprint(file: string): string {
+	return must(admin(['backup-key', 'fingerprint'], readFileSync(file, 'utf8')), `the fingerprint of ${file}`).trim()
 }
 
 type Status = {
 	state: string
+	key?: string
 	problems: string[] | null
 	window_to: string | null
 	wal: { closed_at: string | null; spooled: number; last_pushed?: string }
-	base_backups: { count: number; newest?: string }
+	base_backups: { count: number; newest?: string; newest_key?: string; running: boolean }
+	bundle: { key?: string; uploaded?: string }
 }
 
-// backups asks the API, once more after a dropped connection: the API is the
-// thing under test only through what it answers.
+// backups asks the API, once more after a dropped connection: the API restarts
+// when the key changes.
 async function backups(ref: string): Promise<{ enabled: boolean; reachable: boolean; status?: Status }> {
 	try {
 		return await backupsOnce(ref)
@@ -117,6 +128,26 @@ async function waitPushed(ref: string): Promise<void> {
 	})
 }
 
+// useKey puts a public key in the platform's backup Secret and restarts the API,
+// which reads it at start and moves every project to it, as an upgrade does.
+function useKey(publicKey: string): void {
+	const data = Buffer.from(readFileSync(publicKey)).toString('base64')
+	must(kubectl(['patch', 'secret', '-n', 'sibilla-system', 'sibilla-backup', '--type', 'merge', '-p',
+		JSON.stringify({ data: { 'public-key.asc': data } })]), 'writing the backup key')
+	must(kubectl(['rollout', 'restart', '-n', 'sibilla-system', 'deployment/sibilla-api']), 'restarting the API')
+	must(kubectl(['rollout', 'status', '-n', 'sibilla-system', 'deployment/sibilla-api', '--timeout=300s']), 'the API back')
+}
+
+// waitRekeyed is what the install runs after a key change. Exit 3 is an API pod
+// from before the restart, still on its way out.
+async function waitRekeyed(key: string): Promise<Run> {
+	for (let attempt = 0; ; attempt++) {
+		const run = admin(['backup-key', 'wait', '--key', key, '--timeout', '15m'])
+		if (run.status !== 3 || attempt === 6) return run
+		await sleep(10000)
+	}
+}
+
 function projectRefs(): string[] {
 	return must(kubectl(['get', 'namespaces', '-l', 'sibilla.dev/project=true', '-o', 'jsonpath={.items[*].metadata.name}']), 'list namespaces')
 		.split(/\s+/)
@@ -133,22 +164,53 @@ let source: ProjectKeys
 const made: string[] = []
 let target_: string
 let before_ = 0
+let work = ''
+let keyB = { public: '', private: '' }
+let fingerprintA = ''
+let fingerprintB = ''
+let changed = false
 
 before(async () => {
 	if (skip) return
+	work = mkdtempSync(join(tmpdir(), 'sibilla-key-b-'))
+	const gnupg = join(work, 'gnupg')
+	const gpg = (args: string[]): string => {
+		const run = spawnSync('gpg', ['--batch', '--quiet', '--homedir', gnupg, ...args], { encoding: 'utf8' })
+		assert.equal(run.status, 0, `gpg ${args.join(' ')}: ${run.stderr}`)
+		return run.stdout
+	}
+	spawnSync('mkdir', ['-m', '700', gnupg])
+	gpg(['--passphrase', '', '--quick-gen-key', 'Sibilla test backups B', 'default', 'default', 'never'])
+	keyB = { public: join(work, 'public-b.asc'), private: join(work, 'private-b.asc') }
+	gpg(['--armor', '--output', keyB.public, '--export', 'Sibilla test backups B'])
+	gpg(['--armor', '--output', keyB.private, '--export-secret-keys', 'Sibilla test backups B'])
+	spawnSync('gpgconf', ['--homedir', gnupg, '--kill', 'gpg-agent'])
 	source = await createProject(`e2e-backups-${process.pid}`)
 	made.push(source.projectRef)
 })
 
 after(async () => {
+	if (skip) return
+	if (changed) {
+		useKey(keyA.public)
+		const run = await waitRekeyed(fingerprintA)
+		if (run.status !== 0) console.log('   > the projects did not all go back to key A')
+	}
 	for (const ref of made) {
 		await deleteProject(ref).catch((error) => console.log(`   > cannot delete ${ref}: ${error}`))
 	}
+	if (work !== '') rmSync(work, { recursive: true, force: true })
 })
 
-test('a new project is backed up: a base backup, its WAL and its keys reach S3', { skip }, async () => {
+test('a new project is backed up on key A: a base backup, its WAL and its keys reach S3, and the API says so', { skip }, async () => {
 	const ref = source.projectRef
-	await waitFor('the backups of a new project working', 600, async () => (await backups(ref)).status?.state === 'ok')
+	fingerprintA = fingerprint(keyA.public)
+	fingerprintB = fingerprint(keyB.public)
+	assert.notEqual(fingerprintA, fingerprintB)
+	await waitFor('the backups of a new project working on key A', 600, async () => {
+		const current = (await backups(ref)).status
+		return current?.state === 'ok' && current.base_backups.newest_key === fingerprintA && current.bundle.key === fingerprintA
+	})
 	const status = (await backups(ref)).status
 	assert.ok(status !== undefined && status.base_backups.count >= 1, 'no base backup')
 	assert.ok(status.window_to !== null, 'no restore window')
@@ -184,7 +246,7 @@ test('a restore to a second brings back the rows before it, none after, the same
 	await waitPushed(ref)
 
 	const refsBefore = projectRefs()
-	const run = restore(['--project', ref, '--to', target_])
+	const run = restore(keyA.private, ['--project', ref, '--to', target_])
 	assert.equal(run.status, 0, 'the restore failed')
 	const restored = restoredRef(run)
 	made.push(restored)
@@ -219,7 +281,7 @@ test('a restore through a hole in the WAL is refused before anything is created,
 	must(walg(ref, ['st', 'rm', `wal_005/${hole}`]), 'removing the segment')
 	try {
 		const refsBefore = projectRefs()
-		const run = restore(['--project', ref, '--to', 'latest'])
+		const run = restore(keyA.private, ['--project', ref, '--to', 'latest'])
 		assert.notEqual(run.status, 0, 'a restore through a hole went ahead')
 		assert.match(run.stderr, new RegExp(`refused, nothing was created: .*${hole.replace('.zst', '')}`))
 		const left = projectRefs().filter((ref) => !refsBefore.includes(ref))
@@ -245,10 +307,10 @@ test('a restore from a corrupted object fails within its timeout, naming the obj
 	putObject(ref, path, broken)
 	try {
 		const started = Date.now()
-		const run = restore(['--project', ref, '--to', 'latest', '--fetch-timeout', '2m'])
+		const run = restore(keyA.private, ['--project', ref, '--to', 'latest', '--fetch-timeout', '30s'])
 		const seconds = (Date.now() - started) / 1000
 		assert.notEqual(run.status, 0, 'a restore from a corrupted backup went ahead')
-		assert.ok(seconds < 6 * 60, `the failure took ${seconds} s`)
+		assert.ok(seconds < 4 * 60, `the failure took ${seconds} s`)
 		assert.match(run.stderr, new RegExp(backupName), 'the failure does not name the backup')
 		assert.match(run.stderr, /did not finish in time|corrupt/i)
 	} finally {
@@ -258,12 +320,11 @@ test('a restore from a corrupted object fails within its timeout, naming the obj
 
 test('with S3 away the project keeps writing, the status shows the backlog, and it catches up alone', { skip }, async () => {
 	const ref = source.projectRef
-	const writer = spawn('kubectl', ['exec', '-n', ref, dbPod(ref), '-c', 'postgres', '--', 'psql', '-X', '-U', 'supabase_admin', '-d', 'postgres', '-c',
-		'do $$ begin for i in 1..300 loop insert into public.ticks default values; commit; perform pg_sleep(1); end loop; end $$'],
-	{ env: { ...process.env, KUBECONFIG: target().kubeconfigPath() }, stdio: 'ignore' })
 	try {
 		must(kubectl(['scale', '-n', 'sibilla-dev-s3', 'deployment/garage', '--replicas=0']), 'stopping S3')
-		const rows = Number(sql(ref, 'select count(*) from public.ticks'))
+		for (let segment = 0; segment < 3; segment++) {
+			sql(ref, 'insert into public.ticks default values; select pg_switch_wal()')
+		}
 		await waitFor('the status showing the backlog', 420, async () => {
 			const status = (await backups(ref)).status
 			return status !== undefined && status.state === 'failing' && status.wal.spooled > 0 &&
@@ -271,7 +332,9 @@ test('with S3 away the project keeps writing, the status shows the backlog, and 
 		})
 		const shown = (await backups(ref)).status
 		console.log(`   > with S3 away: ${shown?.wal.spooled} segments spooled, ${JSON.stringify(shown?.problems)}`)
-		assert.ok(Number(sql(ref, 'select count(*) from public.ticks')) > rows, 'the project stopped writing')
+		const rows = Number(sql(ref, 'select count(*) from public.ticks'))
+		sql(ref, 'insert into public.ticks default values')
+		assert.equal(Number(sql(ref, 'select count(*) from public.ticks')), rows + 1, 'the project stopped writing')
 	} finally {
 		must(kubectl(['scale', '-n', 'sibilla-dev-s3', 'deployment/garage', '--replicas=1']), 'starting S3')
 		must(kubectl(['rollout', 'status', '-n', 'sibilla-dev-s3', 'deployment/garage', '--timeout=300s']), 'S3 back')
@@ -280,7 +343,6 @@ test('with S3 away the project keeps writing, the status shows the backlog, and 
 		const status = (await backups(ref)).status
 		return status !== undefined && status.state === 'ok' && status.wal.spooled === 0
 	})
-	writer.kill()
 })
 
 test('the platform database dump is encrypted and restores by the documented steps', { skip }, async () => {
@@ -315,7 +377,7 @@ test('the platform database dump is encrypted and restores by the documented ste
 				const run = spawnSync('gpg', ['--batch', '--quiet', '--homedir', gnupg, ...args], { encoding: 'utf8' })
 				return { status: run.status, stdout: run.stdout, stderr: run.stderr }
 			}
-			must(gpg(['--import', privateKey]), 'gpg --import')
+			must(gpg(['--import', keyA.private]), 'gpg --import')
 			must(gpg(['--output', join(work, 'platform.dump'), '--decrypt', join(work, 'platform.dump.gpg')]), 'gpg --decrypt')
 			spawnSync('gpgconf', ['--homedir', gnupg, '--kill', 'gpg-agent'])
 			rmSync(gnupg, { recursive: true, force: true })
@@ -342,4 +404,50 @@ test('the platform database dump is encrypted and restores by the documented ste
 	} finally {
 		kubectl(['delete', 'job', '-n', 'sibilla-system', job, '--wait=false'])
 	}
+})
+
+test('a new key: a full base backup and a copy of the keys with it for every project, printed by the wait', { skip }, async () => {
+	const ref = source.projectRef
+	sql(ref, "create table public.rows (id bigserial primary key, side text not null); insert into public.rows (side) select 'before' from generate_series(1, 25)")
+	await waitPushed(ref)
+	const before = (await backups(ref)).status?.base_backups.newest ?? ''
+	changed = true
+	const started = Date.now()
+	useKey(keyB.public)
+	const run = await waitRekeyed(fingerprintB)
+	console.log(`   > the key change took ${Math.round((Date.now() - started) / 1000)} s`)
+	assert.equal(run.status, 0, 'the wait did not finish')
+	const line = new RegExp(`^  ${ref}: base backup (base_\\S+), keys (\\S+)$`, 'm').exec(run.stdout)
+	assert.ok(line, `the wait did not print ${ref}'s new base backup`)
+	const newest = line[1] ?? ''
+	assert.notEqual(newest, before, 'the base backup is the one from before the change')
+	assert.ok(!newest.includes('_D_'), `the base backup after the change is a delta: ${newest}`)
+	const current = (await backups(ref)).status
+	assert.equal(current?.key, fingerprintB)
+	assert.equal(current?.base_backups.newest_key, fingerprintB)
+	assert.equal(current?.bundle.key, fingerprintB)
+
+	const again = await waitRekeyed(fingerprintB)
+	assert.equal(again.status, 0)
+	assert.equal((await backups(ref)).status?.base_backups.newest, newest, 'a second wait on the same key made another base backup')
+	sql(ref, "insert into public.rows (side) select 'after' from generate_series(1, 15)")
+	await waitPushed(ref)
+})
+
+test('a restore with only the new private key brings back the rows from before and after the change', { skip }, async () => {
+	const ref = source.projectRef
+	const run = restore(keyB.private, ['--project', ref, '--to', 'latest'])
+	assert.equal(run.status, 0, 'the restore with key B failed')
+	const restored = restoredRef(run)
+	made.push(restored)
+	assert.equal(sql(restored, "select count(*) filter (where side = 'before') || ' ' || count(*) filter (where side = 'after') from public.rows"), '25 15')
+})
+
+test('a restore with the old private key on the new chain is refused before anything is created, naming both keys', { skip }, async () => {
+	const ref = source.projectRef
+	const refsBefore = projectRefs()
+	const run = restore(keyA.private, ['--project', ref, '--to', 'latest'])
+	assert.notEqual(run.status, 0, 'a restore with key A went ahead')
+	assert.match(run.stderr, new RegExp(`refused, nothing was created: the base backup base_\\S+ is encrypted with the key ${fingerprintB.slice(-16)}, and the private key given is ${fingerprintA.slice(-16)}`))
+	assert.deepEqual(projectRefs().filter((name) => !refsBefore.includes(name)), [], 'the refused restore left a namespace behind')
 })
