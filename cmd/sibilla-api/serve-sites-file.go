@@ -79,7 +79,7 @@ func (s *sitesServer) serveSite(w http.ResponseWriter, r *http.Request, ref stri
 		// the same revalidation a file does and a later deploy is not stuck
 		// behind it.
 		target := (&url.URL{Path: location, RawQuery: r.URL.RawQuery}).String()
-		w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+		w.Header().Set("Cache-Control", revalidateCacheControl)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.Redirect(w, r, target, http.StatusPermanentRedirect)
 		return
@@ -146,7 +146,7 @@ func (s *sitesServer) serveFile(w http.ResponseWriter, r *http.Request, site sto
 	header := w.Header()
 	header.Set("Content-Type", siteContentType(file.Path))
 	header.Set("ETag", `"`+file.SHA256+`"`)
-	header.Set("Cache-Control", "public, max-age=0, must-revalidate")
+	header.Set("Cache-Control", siteCacheControl(file.Path))
 	header.Set("X-Content-Type-Options", "nosniff")
 
 	content := &siteBody{
