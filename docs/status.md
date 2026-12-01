@@ -80,6 +80,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Tasks 072 to 075 and release `1.3.0` | done: apps (decision 0027), a project's site served by an image its owner built, fenced in a namespace of its own, with variables, pull credentials and logs (072), in the CLI (074) and the console (075); faster verification and CI that runs only `check` on a push and `e2e` at night (073). Merged on `make check`, `make demo-test` and review; the slow suites have not run on them yet |
 | Tasks 076 to 078 and release `1.4.0` | done: backups of Storage files, encrypted next to the database archive (076, decision 0028); the deploy action deploys images too (077); a restore into the same ref, the `awaiting_restore` status and a written and scripted rebuild of a server (078). Merged on `make check` and review; the slow suites, `make upgrade-test` and the new `make rebuild-test` have not run on them yet |
 | Tasks 079 and 080 and release `1.5.0` | done: the platform database archived continuously with WAL-G, restore to a point in time, retention by age, the prefix check and the warning without backups (079, decision 0028); a site's fingerprinted files cached for a year, for a CDN in front (080). Merged on `make check` and review; the slow suites were running when it was released |
+| Task 081 and release `1.5.1` | done: `install.sh --trusted-proxies cloudflare` (or address ranges) lets Traefik, the API, the console and apps read the visitor's address behind a CDN. Merged on `make check` and review |
 
 ## Next
 
