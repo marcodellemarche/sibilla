@@ -37,6 +37,10 @@ data:
   SIBILLA_BACKUP_DIR: /etc/sibilla-backup
   # The most memory one app may ask for, in MiB (decision 0027).
   SIBILLA_MAX_APP_MEMORY: "__MAX_APP_MEMORY__"
+  # The proxies in front of Traefik, such as a CDN, as comma separated ranges:
+  # the API, the console and the sites server read a client's address through
+  # them. Empty when the server is reached directly.
+  SIBILLA_TRUSTED_PROXIES: "__TRUSTED_PROXIES__"
 ---
 # The database password never goes through this manifest: the caller creates
 # the sibilla-db Secret (with a generated password) if it is missing.
@@ -876,6 +880,11 @@ spec:
               value: 0.0.0.0:8080
             - name: SIBILLA_PROJECT_DOMAIN
               value: __DOMAIN__
+            - name: SIBILLA_TRUSTED_PROXIES
+              valueFrom:
+                configMapKeyRef:
+                  name: sibilla-api-config
+                  key: SIBILLA_TRUSTED_PROXIES
             - name: SIBILLA_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -980,6 +989,11 @@ spec:
               value: http://sibilla-api.sibilla-system.svc
             - name: SIBILLA_CONSOLE_URL
               value: __CONSOLE_URL__
+            - name: SIBILLA_TRUSTED_PROXIES
+              valueFrom:
+                configMapKeyRef:
+                  name: sibilla-api-config
+                  key: SIBILLA_TRUSTED_PROXIES
             # The CLI binaries the console serves on /cli/, which the console's
             # image carries.
             - name: SIBILLA_CLI_DIR

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"sibilla/internal/backup"
+	"sibilla/internal/clientaddr"
 )
 
 // Config is everything the API takes from its environment.
@@ -61,6 +62,8 @@ type Config struct {
 	// SignInLimits are the sign-in limits; only the attempts per address are a
 	// setting, which the local environment loosens for the end-to-end suite.
 	SignInLimits signInLimits
+	// TrustedProxies are the peers a client's address is read through.
+	TrustedProxies clientaddr.Trusted
 }
 
 // FromEnv reads the environment, with the same names the deployment sets. An
@@ -107,6 +110,9 @@ func FromEnv() (Config, error) {
 	if config.SignInLimits, err = signInLimitsFromEnv(); err != nil {
 		return Config{}, err
 	}
+	if config.TrustedProxies, err = trustedProxiesFromEnv(); err != nil {
+		return Config{}, err
+	}
 	if config.ListenAddr == "" {
 		config.ListenAddr = "0.0.0.0:8080"
 	}
@@ -130,6 +136,16 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	return config, nil
+}
+
+// trustedProxiesFromEnv is the pod network and the proxies the install names in
+// SIBILLA_TRUSTED_PROXIES. The sites server reads the same variable.
+func trustedProxiesFromEnv() (clientaddr.Trusted, error) {
+	trusted, err := clientaddr.WithProxies(os.Getenv("SIBILLA_TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, fmt.Errorf("SIBILLA_TRUSTED_PROXIES: %w", err)
+	}
+	return trusted, nil
 }
 
 // defaultMaxAppMemoryMiB is max_app_memory when the install sets none.

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"sibilla/internal/clientaddr"
 	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
@@ -27,6 +28,8 @@ type sitesConfig struct {
 	DatabaseURL   string
 	ListenAddr    string
 	ProjectDomain string
+	// TrustedProxies are the hops an app's X-Forwarded-For is kept through.
+	TrustedProxies clientaddr.Trusted
 }
 
 // sitesPoolSize bounds the connections this process holds. A request takes one
@@ -53,6 +56,11 @@ func fromSitesEnv() (sitesConfig, error) {
 		return sitesConfig{}, fmt.Errorf("serve-sites needs SIBILLA_DATABASE_URL, SIBILLA_LISTEN_ADDR and SIBILLA_PROJECT_DOMAIN; missing: %s",
 			strings.Join(missing, ", "))
 	}
+	trusted, err := trustedProxiesFromEnv()
+	if err != nil {
+		return sitesConfig{}, err
+	}
+	config.TrustedProxies = trusted
 	return config, nil
 }
 
@@ -78,7 +86,7 @@ func runServeSites(args []string) {
 
 	server := &http.Server{
 		Addr:              config.ListenAddr,
-		Handler:           newSitesHandler(s, config.ProjectDomain, log.Default()),
+		Handler:           newSitesHandler(s, config.ProjectDomain, config.TrustedProxies, log.Default()),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -117,14 +125,14 @@ type sitesServer struct {
 
 // newSitesHandler builds the whole handler: the health check on every host that
 // is not a site host, and the site itself on the ones that are.
-func newSitesHandler(s siteStore, projectDomain string, logger *log.Logger) http.Handler {
-	return newSitesHandlerWithApps(s, projectDomain, logger, engine.AppHost)
+func newSitesHandler(s siteStore, projectDomain string, trusted clientaddr.Trusted, logger *log.Logger) http.Handler {
+	return newSitesHandlerWithApps(s, projectDomain, trusted, logger, engine.AppHost)
 }
 
 // newSitesHandlerWithApps is newSitesHandler with where each project's app
 // answers, which the tests point at a server of their own.
-func newSitesHandlerWithApps(s siteStore, projectDomain string, logger *log.Logger, appAddress func(ref string) string) http.Handler {
-	return &sitesServer{store: s, projectDomain: projectDomain, logger: logger, proxy: newAppProxy(appAddress, logger)}
+func newSitesHandlerWithApps(s siteStore, projectDomain string, trusted clientaddr.Trusted, logger *log.Logger, appAddress func(ref string) string) http.Handler {
+	return &sitesServer{store: s, projectDomain: projectDomain, logger: logger, proxy: newAppProxy(appAddress, trusted, logger)}
 }
 
 func (s *sitesServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {

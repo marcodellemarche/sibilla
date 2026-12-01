@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"sibilla/internal/clientaddr"
 	"sibilla/internal/store"
 )
 
@@ -118,7 +119,7 @@ func siteRequest(ref, path, accept string) *http.Request {
 }
 
 func newTestSitesHandler(s siteStore) http.Handler {
-	return newSitesHandler(s, testProjectDomain, log.New(discardWriter{}, "", 0))
+	return newSitesHandler(s, testProjectDomain, clientaddr.Trusted{clientaddr.PodNetwork}, log.New(discardWriter{}, "", 0))
 }
 
 type discardWriter struct{}

@@ -92,6 +92,7 @@ func main() {
 	platform, handler := newAPIWithURL(storeBackend{s}, eng, versions, platformURL, log.Default())
 	platform.signInLimiter = newSignInLimiter(config.SignInLimits)
 	platform.maxAppMemoryMiB = config.MaxAppMemoryMiB
+	platform.trustedProxies = config.TrustedProxies
 	server := &http.Server{
 		Addr:              config.ListenAddr,
 		Handler:           handler,

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"sibilla/internal/clientaddr"
 )
 
 // config is everything the console takes from its environment.
@@ -28,6 +30,9 @@ type config struct {
 	SessionTTL time.Duration
 	// SecureCookies is nil to decide from the request's scheme.
 	SecureCookies *bool
+	// TrustedProxies are the peers a client's address is read through: the
+	// pod network and the proxies in SIBILLA_TRUSTED_PROXIES.
+	TrustedProxies clientaddr.Trusted
 }
 
 func configFromEnv() (config, error) {
@@ -55,6 +60,11 @@ func configFromEnv() (config, error) {
 	if _, err := parseConsoleURL(c.ConsoleURL); err != nil {
 		return config{}, err
 	}
+	trusted, err := clientaddr.WithProxies(os.Getenv("SIBILLA_TRUSTED_PROXIES"))
+	if err != nil {
+		return config{}, errors.New("SIBILLA_TRUSTED_PROXIES: " + err.Error())
+	}
+	c.TrustedProxies = trusted
 	return c, nil
 }
 
@@ -75,6 +85,7 @@ func main() {
 		log.Fatalf("build the pages: %v", err)
 	}
 
+	srv.trustedProxies = c.TrustedProxies
 	srv.releases = newReleases(releaseURL)
 
 	server := &http.Server{

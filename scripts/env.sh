@@ -694,6 +694,7 @@ install_platform() {
 		"BACKUP_IMAGE=$(cluster_backup_image)" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAX_APP_MEMORY=2048" \
+		"TRUSTED_PROXIES=" \
 		"BACKUPS=on" ||
 		die "cannot render the platform manifest"
 	# The suite signs in from one address many times a minute; a server keeps
