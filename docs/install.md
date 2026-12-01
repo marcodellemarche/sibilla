@@ -89,6 +89,7 @@ For a test install with a mail catcher instead of a real SMTP server, pass `--wi
 | `--tls-cert <file>`, `--tls-key <file>` | a certificate you bring (PEM, chain included) and its key, instead of Let's Encrypt |
 | `--fix-firewall` | let the pod and service networks through this host's firewall, and keep the rules across a reboot |
 | `--max-app-memory <MiB>` | the most memory one project's app may ask for (`max_app_memory`, `spec/apps.md`); 2048 by default. It is kept in the install record and an upgrade keeps it |
+| `--trusted-proxies <list>` | the proxies in front of the server, such as a CDN: `cloudflare` and address ranges, comma separated (see [Behind a CDN](#behind-a-cdn)) |
 
 Every name under the domain must resolve to the server, at the API, the console, the project hosts, the Studio hosts and the site hosts. A wildcard `*.<domain>` record covers the projects, the Studio hosts and the site hosts; the API and console are two more records, or part of the same wildcard.
 
@@ -163,6 +164,26 @@ A port another service holds on an interface of its own, as Tailscale does with 
 
 Docker's own chains are left alone: they only see traffic from the containers it made.
 
+### Behind a CDN
+
+When a site's host goes through a proxy such as Cloudflare (the orange cloud on its DNS record), the server sees the proxy's address, not the visitor's. Name the proxy and the platform reads the visitor's address from the `X-Forwarded-For` the proxy sends: the sign-in limit per address counts visitors, and an app gets the visitor's address first in its `X-Forwarded-For`.
+
+```sh
+sudo ./install.sh ... --trusted-proxies cloudflare
+```
+
+`cloudflare` stands for Cloudflare's published ranges, which `install.sh` pins (`cloudflare_ranges`, with the date they were fetched). Other proxies are address ranges, and the two mix: `--trusted-proxies cloudflare,203.0.113.0/24`. The list is kept in the install record and every upgrade applies it again. A running install takes it with an upgrade, `sudo sibilla-upgrade <version> --trusted-proxies cloudflare`, or with `sudo ./install.sh --upgrade --trusted-proxies cloudflare` from the bundle it already runs; `--trusted-proxies none` removes it. The API, the console and the sites server restart once to read it. A range that is not one is refused before anything changes.
+
+Trust only a proxy that every visitor goes through: a client whose address is in a trusted range can name any visitor. Cloudflare is shared by every Cloudflare customer, so trusting it trusts what any of them sends through it. Use Cloudflare's SSL mode Full (strict) or Full: Flexible reaches the server on port 80, which only redirects to HTTPS, and loops. The databases on 5432 are not HTTP and their record cannot be proxied.
+
+To refresh the ranges, fetch them and compare with the ones pinned in `scripts/install.sh`:
+
+```sh
+curl -fsS https://www.cloudflare.com/ips-v4 https://www.cloudflare.com/ips-v6
+```
+
+A change goes in `cloudflare_ranges`, with the date in `cloudflare_ranges_fetched`, and reaches a server with the next upgrade.
+
 ### Oracle Cloud
 
 On an Ampere machine (arm64) in Oracle Cloud:
@@ -189,7 +210,7 @@ Without a version it takes the latest release. It refuses a version that is not 
 
 Release assets copied to the server by hand are read from a folder with the same layout, `<dir>/download/<version>/`, with the same checks: `sudo SIBILLA_RELEASE_URL=file:///root/releases sibilla-upgrade <version>` (a file base has no latest release, so the version is needed). A bundle built with `make dist` upgrades by hand: unpack it and run `sudo ./install.sh --upgrade` in its folder.
 
-`install.sh --upgrade` takes no other option but the backup ones (see [Backups](#backups)): the domain, the admin address, the mail settings, the certificate choice and where backups go are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password and the S3 keys are in Secrets. Running it from the bundle the server already runs says the server is already at that version and changes nothing, unless it is given backup options.
+`install.sh --upgrade` takes no other option but the backup ones (see [Backups](#backups)) and `--trusted-proxies` (see [Behind a CDN](#behind-a-cdn)): the domain, the admin address, the mail settings, the certificate choice and where backups go are in `/var/lib/sibilla/install.env` and in the cluster, and the mail password and the S3 keys are in Secrets. Running it from the bundle the server already runs says the server is already at that version and changes nothing, unless it is given backup options or other trusted proxies.
 
 What it does, in this order, and nothing before the checks:
 

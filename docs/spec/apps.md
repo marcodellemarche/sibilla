@@ -71,7 +71,7 @@ The API's account binds the ClusterRole `sibilla-app` in each app namespace it c
 
 ## The proxy
 
-`sibilla-sites` sends every request for a host whose live deploy is an image (`<ref>.site.<domain>` and the custom domains) to `http://app.sibilla-app-<ref>.svc:80`: any method and body, the answer streamed as it comes with no buffering, WebSocket upgrades, the original `Host`, and `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` as Traefik set them, this hop added to `X-Forwarded-For`. The app's status and headers pass through. An app that does not answer is a 502 page with `Cache-Control: no-store`. The sites server reads the live deploy's kind from the database on each request, with its read-only session and no Kubernetes account. Traefik's compression stays in front, as for files.
+`sibilla-sites` sends every request for a host whose live deploy is an image (`<ref>.site.<domain>` and the custom domains) to `http://app.sibilla-app-<ref>.svc:80`: any method and body, the answer streamed as it comes with no buffering, WebSocket upgrades, the original `Host`, and `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` as Traefik set them, this hop added to `X-Forwarded-For`. `X-Forwarded-For` starts at the client as `internal/clientaddr` reads it: behind a proxy named with `--trusted-proxies`, whatever the visitor sent the proxy is left out, so its first address is the visitor's. The app's status and headers pass through. An app that does not answer is a 502 page with `Cache-Control: no-store`. The sites server reads the live deploy's kind from the database on each request, with its read-only session and no Kubernetes account. Traefik's compression stays in front, as for files.
 
 ## Audit
 
