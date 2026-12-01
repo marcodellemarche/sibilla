@@ -1,5 +1,14 @@
 # Handoff
 
+## Where the session of 2026-11-30 and 2026-12-01 stopped (read this first)
+
+Released: `1.5.1`. Merged on `main` since `1.2.0`: tasks 072 to 081 (apps as owner-built images, faster verification and CI, apps in the CLI and the console, Storage file backups, the deploy action for images, restore into the same ref and the rebuild procedure, the platform database archived continuously, long caching for fingerprinted site files, the client's address behind a CDN). Decisions 0027 and 0028.
+
+Open, in this order:
+
+1. The slow suites have not passed on any of tasks 066 to 081. A run of `make e2e`, `make upgrade-test` and `make rebuild-test` was started on `main` before task 080; at mid-run `make e2e` had 5 failures (the console's sign-out list, and magic links finding `site_url` set to `https://app.example.test`), most likely test order after task 073 merged and reordered files. Run the three again on `main` and fix forward.
+2. The backlog: upgrading k3s, the operator, cert-manager and the projects' images; project-scoped tokens; the official CLI's `db query` answer, `orgs list` and `config push`; password reset and invites.
+
 ## Where the session of 2026-11-29 stopped (read this first)
 
 Paused by Marco (credits). Released and running on the owner's server: `1.1.1`. Merged on `main` since: tasks 064 and 065 (the console tour at `https://marcodellemarche.github.io/sibilla/`), 066 (projects without a backend) and 067 (adding a backend), steps 2 and 3 of decision 0026.
