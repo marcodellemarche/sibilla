@@ -9,6 +9,8 @@ import (
 	"net/http/httputil"
 	"strings"
 	"time"
+
+	"sibilla/internal/clientaddr"
 )
 
 // A site whose live deploy is an image is its app's: every request goes to the
@@ -23,8 +25,8 @@ func withAppTarget(r *http.Request, ref string) *http.Request {
 }
 
 // newAppProxy builds the proxy; address answers the host and port of a
-// project's app.
-func newAppProxy(address func(ref string) string, logger *log.Logger) *httputil.ReverseProxy {
+// project's app, and trusted are the hops whose X-Forwarded-For is passed on.
+func newAppProxy(address func(ref string) string, trusted clientaddr.Trusted, logger *log.Logger) *httputil.ReverseProxy {
 	transport := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns:        100,
@@ -37,7 +39,7 @@ func newAppProxy(address func(ref string) string, logger *log.Logger) *httputil.
 			proxied.Out.URL.Scheme = "http"
 			proxied.Out.URL.Host = address(ref)
 			proxied.Out.Host = proxied.In.Host
-			setForwarded(proxied.Out.Header, proxied.In)
+			setForwarded(proxied.Out.Header, proxied.In, trusted)
 		},
 		// Every write reaches the client at once: a streamed page or an event
 		// stream is not held back to fill a buffer.
@@ -53,17 +55,21 @@ func newAppProxy(address func(ref string) string, logger *log.Logger) *httputil.
 
 // setForwarded writes the X-Forwarded headers the app reads. Traefik sets them
 // on every request it hands over, so its values are the client's; a request
-// that did not come through it gets this hop's own.
-func setForwarded(out http.Header, in *http.Request) {
-	peer, _, err := net.SplitHostPort(in.RemoteAddr)
-	if err != nil {
-		peer = in.RemoteAddr
+// that did not come through it gets this hop's own. X-Forwarded-For starts at
+// the client, so an app that reads its first address gets the visitor even when
+// a proxy in front kept what the visitor sent it.
+func setForwarded(out http.Header, in *http.Request, trusted clientaddr.Trusted) {
+	var hops []string
+	for _, hop := range trusted.Chain(in) {
+		if hop.IsValid() {
+			hops = append(hops, hop.String())
+		}
 	}
-	forwardedFor := peer
-	if prior := strings.Join(in.Header.Values("X-Forwarded-For"), ", "); prior != "" {
-		forwardedFor = prior + ", " + peer
+	if len(hops) == 0 {
+		out.Del("X-Forwarded-For")
+	} else {
+		out.Set("X-Forwarded-For", strings.Join(hops, ", "))
 	}
-	out.Set("X-Forwarded-For", forwardedFor)
 	host := in.Header.Get("X-Forwarded-Host")
 	if host == "" {
 		host = in.Host

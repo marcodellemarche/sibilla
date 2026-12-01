@@ -1202,6 +1202,108 @@ expect_fails "--restore-from takes a system identifier" \
 	"a number" \
 	run_bundle_check "$work/up-newer" "parse_args --restore-platform latest --restore-from ../x"
 
+# --- the proxies in front ----------------------------------------------------------
+
+fresh_args="--domain example.test --admin-email a@example.test --with-test-mail --acme-email a@example.test"
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+taken=$(run_bundle_check "$work/up-newer" "parse_args $fresh_args --trusted-proxies 'cloudflare, 203.0.113.0/24,2001:db8::/32' && printf %s \"\$trusted_proxies\"")
+if [ "$taken" = "cloudflare,203.0.113.0/24,2001:db8::/32" ]; then
+	report pass "--trusted-proxies takes cloudflare and IPv4 and IPv6 ranges"
+else
+	report fail "--trusted-proxies takes cloudflare and IPv4 and IPv6 ranges (got '$taken')"
+fi
+expect_passes "--upgrade takes --trusted-proxies" \
+	run_bundle_check "$work/up-newer" "parse_args --upgrade --trusted-proxies cloudflare"
+none=$(run_bundle_check "$work/up-newer" "parse_args --upgrade --trusted-proxies none && printf '[%s]' \"\$trusted_proxies\"")
+if [ "$none" = "[]" ]; then
+	report pass "--trusted-proxies none is no proxy"
+else
+	report fail "--trusted-proxies none is no proxy (got '$none')"
+fi
+for bad in 203.0.113.7 203.0.113.0/33 256.0.0.0/8 010.0.0.0/8 2001:db8:::/32 2001:db8::1::/64 1:2:3:4:5:6:7:8:9/64 \
+	fe80::1%eth0/64 cloudfare none,cloudflare 203.0.113.0/24,,cloudflare ''; do
+	expect_fails "--trusted-proxies refuses '$bad'" \
+		"--trusted-proxies takes cloudflare" \
+		run_bundle_check "$work/up-newer" "parse_args --upgrade --trusted-proxies '$bad'"
+done
+expect_fails "--restore-platform takes no --trusted-proxies" \
+	"takes no other option but --restore-from" \
+	run_bundle_check "$work/up-newer" "parse_args --restore-platform latest --trusted-proxies cloudflare"
+
+# cloudflare is spelled out as the pinned ranges, the others are kept as given.
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+ranges=$(run_bundle_check "$work/up-newer" 'trusted_proxies=cloudflare,203.0.113.0/24 && trusted_ranges')
+if [[ "$ranges" == 173.245.48.0/20,*,2c0f:f248::/32,203.0.113.0/24 ]]; then
+	report pass "cloudflare is the pinned ranges"
+else
+	report fail "cloudflare is the pinned ranges (got '$ranges')"
+fi
+
+# Traefik keeps X-Forwarded-For from those ranges on both entrypoints, and from
+# nobody without them.
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+run_bundle_check "$work/up-newer" \
+	"trusted_proxies=cloudflare,203.0.113.0/24 && render_https '$repo' '$work/https-proxies' example.test '' '' \"\$(trusted_ranges)\""
+render_https_direct=$(run_bundle_check "$work/up-newer" "render_https '$repo' '$work/https-direct' example.test '' '' && printf rendered")
+trusted_line='          trustedIPs: ["173.245.48.0/20", "103.21.244.0/22", '
+if [ "$(grep -cF -- "$trusted_line" "$work/https-proxies/https.yaml")" = 2 ] &&
+	grep -qF '"2c0f:f248::/32", "203.0.113.0/24"]' "$work/https-proxies/https.yaml" &&
+	[ "$(grep -A3 -E '^      (web|websecure):$' "$work/https-proxies/https.yaml" | grep -c 'trustedIPs: \[')" = 2 ]; then
+	report pass "Traefik trusts the ranges on both entrypoints"
+else
+	report fail "Traefik trusts the ranges on both entrypoints"
+	cat "$work/https-proxies/https.yaml"
+fi
+if [ "$render_https_direct" = rendered ] &&
+	[ "$(grep -cxF '          trustedIPs: []' "$work/https-direct/https.yaml")" = 2 ]; then
+	report pass "Traefik trusts no proxy without --trusted-proxies"
+else
+	report fail "Traefik trusts no proxy without --trusted-proxies"
+	cat "$work/https-direct/https.yaml"
+fi
+
+# The record keeps the option as given, an upgrade keeps the record's, and an
+# upgrade given the option replaces it.
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+kept=$(run_bundle_check "$work/up-newer" \
+	"domain=example.test admin_email=me@example.test smtp_host=smtp.example.test with_test_mail=false \
+	 acme_email=me@example.test trusted_proxies=cloudflare && record_install && grep '^TRUSTED_PROXIES=' \$state_file")
+if [ "$kept" = TRUSTED_PROXIES=cloudflare ]; then
+	report pass "a fresh install records its trusted proxies"
+else
+	report fail "a fresh install records its trusted proxies (got '$kept')"
+fi
+write_record "$work/up-newer" "6b87484" "2026-11-24T21:45:56+01:00"
+printf 'TRUSTED_PROXIES=cloudflare\n' >>"$work/up-newer/state/install.env"
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+reapplied=$(run_bundle_check "$work/up-newer" \
+	'parse_args --upgrade && read_install_record && record_upgraded && { trusted_proxies_change && printf change || printf same; } &&
+	 printf " %s " "$trusted_proxies" && grep -c "^TRUSTED_PROXIES=cloudflare$" $state_file')
+if [ "$reapplied" = "same cloudflare 1" ]; then
+	report pass "an upgrade keeps the recorded trusted proxies"
+else
+	report fail "an upgrade keeps the recorded trusted proxies (got '$reapplied')"
+fi
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+removed=$(run_bundle_check "$work/up-newer" \
+	'parse_args --upgrade --trusted-proxies none && read_install_record && { trusted_proxies_change && printf change || printf same; } &&
+	 record_upgraded && printf " [%s] " "$(trusted_ranges)" && grep -c "^TRUSTED_PROXIES" $state_file')
+if [ "$removed" = "change [] 1" ] && grep -qx 'TRUSTED_PROXIES=' "$work/up-newer/state/install.env"; then
+	report pass "an upgrade with --trusted-proxies none removes them"
+else
+	report fail "an upgrade with --trusted-proxies none removes them (got '$removed')"
+	cat "$work/up-newer/state/install.env"
+fi
+# shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell
+changed=$(run_bundle_check "$work/up-newer" \
+	'parse_args --upgrade --trusted-proxies 198.51.100.0/24 && read_install_record && record_upgraded &&
+	 grep "^TRUSTED_PROXIES=" $state_file')
+if [ "$changed" = "TRUSTED_PROXIES=198.51.100.0/24" ]; then
+	report pass "an upgrade with --trusted-proxies replaces them"
+else
+	report fail "an upgrade with --trusted-proxies replaces them (got '$changed')"
+fi
+
 # --- backups off ------------------------------------------------------------------
 
 # shellcheck disable=SC2016 # the snippets run inside run_bundle_check's subshell

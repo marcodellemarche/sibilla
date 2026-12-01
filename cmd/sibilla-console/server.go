@@ -65,7 +65,7 @@ type server struct {
 	// policy is the Content-Security-Policy on every answer.
 	policy string
 	// trustedProxies are the peers whose X-Forwarded-For names the client of a
-	// sign-in: Traefik, in the pod network.
+	// sign-in: Traefik, in the pod network, and the proxies in front of it.
 	trustedProxies clientaddr.Trusted
 	// releases knows the newest release; nil asks nothing.
 	releases *releases

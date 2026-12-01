@@ -70,6 +70,21 @@ func TestConsoleURLSetting(t *testing.T) {
 		}
 	})
 
+	t.Run("the proxies in front are trusted besides the pod network", func(t *testing.T) {
+		t.Setenv("SIBILLA_CONSOLE_LISTEN_ADDR", "0.0.0.0:8080")
+		t.Setenv("SIBILLA_CONSOLE_URL", "https://console.sibilla.example.com")
+		t.Setenv("SIBILLA_API_URL", "http://sibilla-api.sibilla-system.svc")
+		t.Setenv("SIBILLA_TRUSTED_PROXIES", "173.245.48.0/20,2400:cb00::/32")
+		c, err := configFromEnv()
+		if err != nil || len(c.TrustedProxies) != 3 {
+			t.Fatalf("configFromEnv = %v, %v", c.TrustedProxies, err)
+		}
+		t.Setenv("SIBILLA_TRUSTED_PROXIES", "cloudflare")
+		if _, err := configFromEnv(); err == nil || !strings.Contains(err.Error(), "SIBILLA_TRUSTED_PROXIES") {
+			t.Fatalf("a list that is not ranges is accepted: %v", err)
+		}
+	})
+
 	t.Run("the API address is required too", func(t *testing.T) {
 		t.Setenv("SIBILLA_CONSOLE_LISTEN_ADDR", "0.0.0.0:8080")
 		t.Setenv("SIBILLA_CONSOLE_URL", "https://console.sibilla.example.com")

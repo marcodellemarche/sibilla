@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"sibilla/internal/clientaddr"
 	"sibilla/internal/siterules"
 	"sibilla/internal/store"
 )
@@ -478,7 +479,7 @@ func TestHostRef(t *testing.T) {
 func TestSiteLogsNoRequest(t *testing.T) {
 	var logged bytes.Buffer
 	s := &sitesServer{store: &fakeSiteStore{}, projectDomain: testProjectDomain, logger: log.New(&logged, "", 0)}
-	handler := newSitesHandler(s.store, s.projectDomain, s.logger)
+	handler := newSitesHandler(s.store, s.projectDomain, clientaddr.Trusted{clientaddr.PodNetwork}, s.logger)
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+strings.Repeat("a", 20)+".site."+testProjectDomain+"/index.html", nil))

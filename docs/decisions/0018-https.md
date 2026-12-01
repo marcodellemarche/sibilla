@@ -45,3 +45,7 @@ A site's custom domain gets its certificate through the mechanism this decision 
 ## Update, task 063: the site's own certificate
 
 A project's site host, `<ref>.site.<domain>`, is no longer on the project's certificate. Every live project has one more Ingress in `sibilla-system`, `sibilla-site-<ref>`, which asks the issuer for a certificate for that host alone (decision 0026), so the site does not depend on the project's stack. A project is now two certificates with Let's Encrypt. An existing project is moved only once its site's certificate is ready, so the site never goes without one.
+
+## Update, task 081: proxies in front
+
+An install behind a CDN names it with `install.sh --trusted-proxies` (`cloudflare`, address ranges, or both). Traefik keeps `X-Forwarded-For` from those ranges on both entrypoints (`forwardedHeaders.trustedIPs`) and drops it from anybody else, as before; the API, the console and the sites server trust the same ranges as one more hop. Cloudflare's ranges are pinned in `scripts/install.sh` with the date they were fetched, and an upgrade applies the bundle's. `X-Forwarded-For` is enough: it works for any proxy and Traefik reads it natively, while `CF-Connecting-IP` is Cloudflare's alone and would need its own trust in Traefik and in our code to be safe from a client that reaches the server directly.

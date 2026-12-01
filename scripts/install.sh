@@ -43,6 +43,15 @@ tls_key=""
 fix_firewall=false
 # The most memory one app may ask for, in MiB (decision 0027).
 max_app_memory=2048
+# The proxies in front of the server, such as a CDN, as --trusted-proxies gave
+# them: cloudflare and address ranges, comma separated. An upgrade keeps the
+# record's unless it is given the option.
+trusted_proxies=""
+trusted_proxies_given=false
+# Cloudflare's ranges as https://www.cloudflare.com/ips-v4 and ips-v6 publish
+# them, fetched on the date below; docs/install.md says how to refresh them.
+cloudflare_ranges_fetched=2026-12-01
+cloudflare_ranges=173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32
 # Backups to S3 (decision 0024): all four of endpoint, bucket, credentials and
 # public key, or none. The prefix keeps two installs apart in one bucket.
 backup_endpoint=""
@@ -125,7 +134,7 @@ step() { printf '\n==> %s\n' "$*"; }
 usage() {
 	cat <<'EOF'
 usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
-       sudo ./install.sh --upgrade [backup options]
+       sudo ./install.sh --upgrade [backup options] [--trusted-proxies <list>]
        sudo ./install.sh --restore-platform <latest|time> [--restore-from <id>] < private-key.asc
 
   --domain <d>          the domain projects live under: a project is
@@ -135,8 +144,9 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --upgrade             move the install on this server to the bundle this
                         script is in, and its projects with it. It takes no
                         other option but the backup ones, which turn backups
-                        on (or change them) on a running install: everything
-                        else is in the install record and in the cluster
+                        on (or change them) on a running install, and
+                        --trusted-proxies: everything else is in the install
+                        record and in the cluster
   --with-test-mail      install Mailpit at mail.<domain> and send every
                         project's mail there (test installs only)
   --smtp-host <h>       the SMTP server a project's auth sends mail through
@@ -159,6 +169,11 @@ usage: sudo ./install.sh --domain <domain> --admin-email <email> [options]
   --max-app-memory <MiB>
                         the most memory one project's app may ask for, 2048
                         by default
+  --trusted-proxies <list>
+                        the proxies in front of this server, whose
+                        X-Forwarded-For names the visitor: cloudflare and
+                        address ranges such as 203.0.113.0/24, comma
+                        separated; none removes them
 
   --backup-s3-endpoint <url>
                         back every project up to this S3 endpoint, such as
@@ -208,6 +223,7 @@ parse_args() {
 		--tls-key) tls_key=${2:-}; shift 2 || die "--tls-key needs a value" ;;
 		--fix-firewall) fix_firewall=true; shift ;;
 		--max-app-memory) max_app_memory=${2:-}; shift 2 || die "--max-app-memory needs a value" ;;
+		--trusted-proxies) trusted_proxies=${2:-}; trusted_proxies_given=true; shift 2 || die "--trusted-proxies needs a value" ;;
 		--backup-s3-endpoint) backup_endpoint=${2:-}; shift 2 || die "--backup-s3-endpoint needs a value" ;;
 		--backup-s3-bucket) backup_bucket=${2:-}; shift 2 || die "--backup-s3-bucket needs a value" ;;
 		--backup-s3-region) backup_region=${2:-}; shift 2 || die "--backup-s3-region needs a value" ;;
@@ -223,6 +239,7 @@ parse_args() {
 		esac
 	done
 	check_backup_args
+	check_trusted_proxies
 	if [ -n "$restore_platform" ]; then
 		check_restore_args
 		return 0
@@ -232,11 +249,11 @@ parse_args() {
 		die "--backup-take-over goes with the backup options"
 	fi
 	if [ "$upgrade" = true ]; then
-		[ $# -eq 0 ] || die "--upgrade takes no other option but the backup ones"
+		[ $# -eq 0 ] || die "--upgrade takes no other option but the backup ones and --trusted-proxies"
 		[ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
 			[ -z "$acme_email" ] && [ -z "$smtp_user" ] && [ "$with_test_mail" = false ] &&
 			[ "$fix_firewall" = false ] && [ "$max_app_memory" = 2048 ] ||
-			die "--upgrade takes no other option but the backup ones"
+			die "--upgrade takes no other option but the backup ones and --trusted-proxies"
 		return 0
 	fi
 	[ -n "$domain" ] || { usage >&2; die "--domain is required"; }
@@ -288,13 +305,91 @@ parse_args() {
 check_restore_args() {
 	[ "$upgrade" = false ] && [ -z "$domain" ] && [ -z "$admin_email" ] && [ -z "$smtp_host" ] && [ -z "$tls_cert" ] &&
 		[ -z "$acme_email" ] && [ -z "$smtp_user" ] && [ "$with_test_mail" = false ] &&
-		[ "$fix_firewall" = false ] && [ "$max_app_memory" = 2048 ] && ! backups_wanted && [ "$backup_take_over" = false ] ||
+		[ "$fix_firewall" = false ] && [ "$max_app_memory" = 2048 ] && ! backups_wanted && [ "$backup_take_over" = false ] &&
+		[ "$trusted_proxies_given" = false ] ||
 		die "--restore-platform takes no other option but --restore-from"
 	[ "$restore_platform" = latest ] ||
 		[[ "$restore_platform" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] ||
 		die "--restore-platform takes latest or an RFC 3339 time such as 2026-11-27T10:00:05Z, not '$restore_platform'"
 	[ -z "$restore_from" ] || [[ "$restore_from" =~ ^[0-9]+$ ]] ||
 		die "--restore-from takes a database's system identifier, a number, not '$restore_from'"
+}
+
+# check_trusted_proxies takes cloudflare and address ranges, comma separated, or
+# none for no proxy, and refuses anything else before the install changes a thing.
+check_trusted_proxies() {
+	[ "$trusted_proxies_given" = true ] || return 0
+	local item
+	local -a items
+	trusted_proxies=${trusted_proxies// /}
+	if [ "$trusted_proxies" = none ]; then
+		trusted_proxies=""
+		return 0
+	fi
+	IFS=, read -ra items <<<"$trusted_proxies"
+	[ "${#items[@]}" -gt 0 ] || die "--trusted-proxies takes cloudflare, address ranges such as 203.0.113.0/24, or none"
+	for item in "${items[@]}"; do
+		[ "$item" = cloudflare ] || valid_range "$item" ||
+			die "--trusted-proxies takes cloudflare and address ranges such as 203.0.113.0/24, comma separated, or none, not '$item'"
+	done
+	trusted_proxies=$(IFS=,; printf '%s' "${items[*]}")
+}
+
+# valid_range says whether the text is an IPv4 or an IPv6 range the platform
+# reads (Go's netip.ParsePrefix): no zero before an IPv4 number, no zone.
+valid_range() {
+	local address=${1%/*} bits=${1##*/} octet
+	[[ "$1" == */* ]] && [[ "$bits" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+	if [[ "$address" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+		for octet in "${BASH_REMATCH[@]:1}"; do
+			[ "$octet" -le 255 ] || return 1
+		done
+		[ "$bits" -le 32 ]
+		return
+	fi
+	valid_ipv6 "$address" && [ "$bits" -le 128 ]
+}
+
+# valid_ipv6 says whether the text is an IPv6 address: eight groups of up to
+# four hex digits, or fewer with one :: standing for the rest.
+valid_ipv6() {
+	local address=$1 group groups=0
+	local -a parts
+	[[ "$address" =~ ^[0-9a-fA-F:]+$ ]] && [[ "$address" == *:*:* ]] || return 1
+	[[ "$address" != *:::* ]] && [[ "${address#*::}" != *::* ]] || return 1
+	if [[ "$address" == :[!:]* ]] || [[ "$address" == *[!:]: ]]; then
+		return 1
+	fi
+	IFS=: read -ra parts <<<"${address//::/:}"
+	for group in "${parts[@]}"; do
+		[ -n "$group" ] || continue
+		[ "${#group}" -le 4 ] || return 1
+		groups=$((groups + 1))
+	done
+	if [[ "$address" == *::* ]]; then
+		[ "$groups" -le 7 ]
+	else
+		[ "$groups" -eq 8 ]
+	fi
+}
+
+# trusted_ranges is what Traefik and the platform get of --trusted-proxies: the
+# ranges, with cloudflare spelled out as the ones this bundle pins.
+trusted_ranges() {
+	local item ranges=""
+	local -a items
+	IFS=, read -ra items <<<"$trusted_proxies"
+	for item in "${items[@]}"; do
+		[ "$item" != cloudflare ] || item=$cloudflare_ranges
+		ranges="${ranges:+$ranges,}$item"
+	done
+	printf '%s' "$ranges"
+}
+
+# trusted_proxies_change says whether this run gives --trusted-proxies other
+# than the record's.
+trusted_proxies_change() {
+	[ "$trusted_proxies_given" = true ] && [ "$trusted_proxies" != "$(state_value TRUSTED_PROXIES)" ]
 }
 
 # backups_wanted says whether this run was given backup settings.
@@ -640,7 +735,8 @@ already_installed() {
 		[ "$(state_value SMTP_USER)" = "$smtp_user" ] &&
 		[ "$(state_value TEST_MAIL)" = "$with_test_mail" ] &&
 		[ "$(state_value TLS)" = "$(tls_source)" ] &&
-		[ "$(recorded_max_app_memory)" = "$max_app_memory" ]
+		[ "$(recorded_max_app_memory)" = "$max_app_memory" ] &&
+		[ "$(state_value TRUSTED_PROXIES)" = "$trusted_proxies" ]
 }
 
 # recorded_max_app_memory is the record's app memory limit; a record from before
@@ -1127,14 +1223,14 @@ install_https() {
 			die "cannot apply the Let's Encrypt issuer"
 		local hosts="api.$domain, console.$domain"
 		[ "$with_test_mail" = true ] && hosts="$hosts, mail.$domain"
-		render_https "$bundle" "$state_dir/manifests" "$domain" letsencrypt "$hosts" ||
+		render_https "$bundle" "$state_dir/manifests" "$domain" letsencrypt "$hosts" "$(trusted_ranges)" ||
 			die "cannot render the HTTPS manifests"
 		k3s kubectl apply -f "$state_dir/manifests/https.yaml" -f "$state_dir/manifests/https-certificate.yaml" >/dev/null ||
 			die "cannot apply the HTTPS manifests"
 		note "Let's Encrypt issues the platform certificate once api.$domain and console.$domain reach this server on port 80"
 	else
 		apply_own_certificate
-		render_https "$bundle" "$state_dir/manifests" "$domain" "" "" ||
+		render_https "$bundle" "$state_dir/manifests" "$domain" "" "" "$(trusted_ranges)" ||
 			die "cannot render the HTTPS manifests"
 		k3s kubectl apply -f "$state_dir/manifests/https.yaml" >/dev/null ||
 			die "cannot apply the HTTPS manifests"
@@ -1270,6 +1366,7 @@ install_platform() {
 		"BACKUP_IMAGE=$backup_image" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAX_APP_MEMORY=$max_app_memory" \
+		"TRUSTED_PROXIES=$(trusted_ranges)" \
 		"MAILPIT_IMAGE=$mailpit_image" \
 		"BACKUPS=$(backups_state)" ||
 		die "cannot render the platform manifests"
@@ -1675,7 +1772,8 @@ run_upgrade() {
 		die "the k3s on this machine was not made by this install: there is nothing here to upgrade"
 	refuse_other_bundle
 	read_backup_files
-	if [ "$(state_value BUILT)" = "$bundle_built" ] && [ -n "$bundle_built" ] && ! upgrade_unfinished && ! backups_wanted; then
+	if [ "$(state_value BUILT)" = "$bundle_built" ] && [ -n "$bundle_built" ] && ! upgrade_unfinished && ! backups_wanted &&
+		! trusted_proxies_change; then
 		printf 'Sibilla on this server is already at %s: nothing to do.\n' "${SIBILLA_BUNDLE_VERSION}"
 		warn_if_backups_off
 		return 0
@@ -1720,6 +1818,12 @@ run_upgrade() {
 		k3s kubectl rollout restart deployment/sibilla-api -n "$namespace" >/dev/null ||
 			go_back "cannot restart the API with the backup settings"
 	fi
+	# The API, the console and the sites server read the proxies at start; a new
+	# bundle's images restart them anyway.
+	if trusted_proxies_change && bundle_is_installed; then
+		k3s kubectl rollout restart deployment/sibilla-api deployment/sibilla-console deployment/sibilla-sites \
+			-n "$namespace" >/dev/null || go_back "cannot restart the platform with the trusted proxies"
+	fi
 	if ! wait_platform_available; then
 		go_back "a Deployment did not become available within $((platform_timeout / 60)) minutes"
 	fi
@@ -1745,6 +1849,7 @@ read_install_record() {
 	smtp_user=$(state_value SMTP_USER)
 	with_test_mail=$(state_value TEST_MAIL)
 	max_app_memory=$(recorded_max_app_memory)
+	[ "$trusted_proxies_given" = true ] || trusted_proxies=$(state_value TRUSTED_PROXIES)
 	tls=$(state_value TLS)
 	case "$tls" in
 	acme:*) acme_email=${tls#acme:} ;;
@@ -1768,13 +1873,13 @@ apply_https_manifests() {
 	if [ -n "$acme_email" ]; then
 		render_manifest "$bundle/deploy/letsencrypt.yaml" "$(manifests_dir)/letsencrypt.yaml" \
 			"ACME_EMAIL=$acme_email" || die "cannot render the Let's Encrypt issuer"
-		render_https "$bundle" "$(manifests_dir)" "$domain" letsencrypt "$(platform_hosts)" ||
+		render_https "$bundle" "$(manifests_dir)" "$domain" letsencrypt "$(platform_hosts)" "$(trusted_ranges)" ||
 			die "cannot render the HTTPS manifests"
 		k3s kubectl apply -f "$(manifests_dir)/letsencrypt.yaml" -f "$(manifests_dir)/https.yaml" \
 			-f "$(manifests_dir)/https-certificate.yaml" >/dev/null ||
 			die "cannot apply the HTTPS manifests"
 	else
-		render_https "$bundle" "$(manifests_dir)" "$domain" "" "" ||
+		render_https "$bundle" "$(manifests_dir)" "$domain" "" "" "$(trusted_ranges)" ||
 			die "cannot render the HTTPS manifests"
 		k3s kubectl apply -f "$(manifests_dir)/https.yaml" >/dev/null ||
 			die "cannot apply the HTTPS manifests"
@@ -1814,6 +1919,7 @@ apply_platform_manifests() {
 		"BACKUP_IMAGE=$backup_image" \
 		"PROJECT_POSTGRES_IMAGE=supabase/postgres:$PROJECT_POSTGRES_VERSION" \
 		"MAX_APP_MEMORY=$max_app_memory" \
+		"TRUSTED_PROXIES=$(trusted_ranges)" \
 		"MAILPIT_IMAGE=$mailpit_image" \
 		"BACKUPS=$(backups_state)" ||
 		die "cannot render the platform manifests"
@@ -2002,6 +2108,7 @@ record_install() {
 		printf 'TEST_MAIL=%s\n' "$with_test_mail"
 		printf 'TLS=%s\n' "$(tls_source)"
 		printf 'MAX_APP_MEMORY=%s\n' "$max_app_memory"
+		printf 'TRUSTED_PROXIES=%s\n' "$trusted_proxies"
 		backup_record
 		printf 'VERSION=%s\n' "${SIBILLA_BUNDLE_VERSION:-}"
 		printf 'BUILT=%s\n' "$bundle_built"
@@ -2031,15 +2138,14 @@ backup_record() {
 # record_upgraded rewrites the record with the version and the date of the
 # bundle this upgrade came from, and leaves every other line as it was.
 record_upgraded() {
-	local kept
-	if backups_wanted; then
-		kept=$(grep -vE '^(VERSION|BUILT|BACKUP_[A-Z0-9_]+)=' "$state_file" || true)
-	else
-		kept=$(grep -vE '^(VERSION|BUILT)=' "$state_file" || true)
-	fi
+	local kept replaced='VERSION|BUILT'
+	backups_wanted && replaced="$replaced|BACKUP_[A-Z0-9_]+"
+	[ "$trusted_proxies_given" = false ] || replaced="$replaced|TRUSTED_PROXIES"
+	kept=$(grep -vE "^($replaced)=" "$state_file" || true)
 	{
 		printf '%s\n' "$kept"
 		backup_record
+		[ "$trusted_proxies_given" = false ] || printf 'TRUSTED_PROXIES=%s\n' "$trusted_proxies"
 		printf 'VERSION=%s\n' "$SIBILLA_BUNDLE_VERSION"
 		printf 'BUILT=%s\n' "$bundle_built"
 	} >"$state_file.new"
@@ -2062,6 +2168,11 @@ print_summary() {
 		printf '  mail goes through %s:%s, from %s, with no credentials\n' "$smtp_host" "$smtp_port" "$smtp_from"
 	fi
 	printf '  send a test message: k3s kubectl exec -n %s deploy/sibilla-api -- /sibilla-api admin test-mail --to you@example.com\n' "$namespace"
+	if [ -n "$trusted_proxies" ]; then
+		printf '  proxies trusted in front: %s\n' "$trusted_proxies"
+		[[ ",$trusted_proxies," != *,cloudflare,* ]] ||
+			printf '  Cloudflare ranges as of: %s\n' "$cloudflare_ranges_fetched"
+	fi
 	printf '  first user: %s\n' "$admin_email"
 	printf '  its password: %s (root only)\n' "$password_file"
 	warn_if_backups_off

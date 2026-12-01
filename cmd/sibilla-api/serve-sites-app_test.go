@@ -9,12 +9,18 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
+	"sibilla/internal/clientaddr"
 	"sibilla/internal/store"
 )
+
+// loopbackAsTraefik trusts the test's own connections the way the sites server
+// trusts Traefik's, so the X-Forwarded-For a test sends stands for Traefik's.
+var loopbackAsTraefik = clientaddr.Trusted{netip.MustParsePrefix("127.0.0.0/8")}
 
 // appEcho is what the test app answers: what it was asked, as it saw it.
 type appEcho struct {
@@ -80,7 +86,7 @@ func appSite(t *testing.T, address string) *httptest.Server {
 	t.Helper()
 	sites := &fakeSiteStore{project: testSiteRef, deploy: 2, kind: store.DeployImage,
 		domains: map[string]string{"www.example.com": testSiteRef}}
-	handler := newSitesHandlerWithApps(sites, testProjectDomain, log.New(discardWriter{}, "", 0),
+	handler := newSitesHandlerWithApps(sites, testProjectDomain, loopbackAsTraefik, log.New(discardWriter{}, "", 0),
 		func(ref string) string {
 			if ref != testSiteRef {
 				t.Errorf("the proxy asked for the app of %q", ref)
@@ -141,6 +147,36 @@ func TestTheAppGetsEveryMethodBodyAndTheOriginalHost(t *testing.T) {
 		if response.StatusCode != http.StatusTeapot {
 			t.Errorf("%s answered %d, not the app's", method, response.StatusCode)
 		}
+	}
+}
+
+func TestTheAppGetsTheVisitorFirstBehindAProxy(t *testing.T) {
+	behindCDN, err := clientaddr.WithProxies("173.245.48.0/20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		peer      string
+		forwarded string
+		want      string
+	}{
+		{"through the proxy and Traefik", "10.42.0.9:4000", "198.51.100.1, 173.245.48.5", "198.51.100.1, 173.245.48.5, 10.42.0.9"},
+		{"what the visitor sent the proxy is left out", "10.42.0.9:4000", "192.0.2.66,198.51.100.1,173.245.48.5", "198.51.100.1, 173.245.48.5, 10.42.0.9"},
+		{"straight to Traefik", "10.42.0.9:4000", "203.0.113.7", "203.0.113.7, 10.42.0.9"},
+		{"a peer that is not Traefik is the client", "203.0.113.7:4000", "198.51.100.1", "203.0.113.7"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := httptest.NewRequest(http.MethodGet, "http://"+siteHost()+"/", nil)
+			in.RemoteAddr = c.peer
+			in.Header.Set("X-Forwarded-For", c.forwarded)
+			out := http.Header{}
+			setForwarded(out, in, behindCDN)
+			if got := out.Get("X-Forwarded-For"); got != c.want {
+				t.Fatalf("X-Forwarded-For = %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
