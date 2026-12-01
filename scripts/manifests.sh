@@ -142,14 +142,27 @@ mailpit_auth_pod_volumes() {
 	printf '            secretName: %s\n' "$MAILPIT_TLS_SECRET"
 }
 
-# render_https <repo> <output directory> <domain> <issuer> <platform hosts>:
-# writes https.yaml and, when an issuer is given, the platform certificate
-# https-certificate.yaml next to it (decision 0018).
+# render_https <repo> <output directory> <domain> <issuer> <platform hosts> [trusted ranges]:
+# https.yaml, and https-certificate.yaml when an issuer is given (decision 0018).
 render_https() {
-	local repo=$1 outdir=$2 domain=$3 issuer=$4 hosts=$5
+	local repo=$1 outdir=$2 domain=$3 issuer=$4 hosts=$5 trusted=${6:-}
 	mkdir -p "$outdir"
-	render_manifest "$repo/deploy/https.yaml" "$outdir/https.yaml" "DOMAIN=$domain" || return 1
+	render_manifest "$repo/deploy/https.yaml" "$outdir/https.yaml" "DOMAIN=$domain" \
+		"TRUSTED_IPS=$(yaml_flow_list "$trusted")" || return 1
 	[ -n "$issuer" ] || return 0
 	render_manifest "$repo/deploy/https-certificate.yaml" "$outdir/https-certificate.yaml" \
 		"TLS_ISSUER=$issuer" "PLATFORM_HOSTS=$hosts"
+}
+
+# yaml_flow_list <a,b,...>: the items quoted and comma separated, what goes
+# between the brackets of a YAML flow list. An IPv6 range needs the quotes.
+yaml_flow_list() {
+	local item list=""
+	local -a items
+	IFS=, read -ra items <<<"$1"
+	for item in "${items[@]}"; do
+		[ -n "$item" ] || continue
+		list="${list:+$list, }\"$item\""
+	done
+	printf '%s' "$list"
 }

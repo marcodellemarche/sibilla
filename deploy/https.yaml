@@ -13,8 +13,12 @@ spec:
     service:
       spec:
         externalTrafficPolicy: Local
+    # Traefik drops a client's X-Forwarded headers unless the peer is one of
+    # trustedIPs, the proxies install.sh --trusted-proxies names (a CDN).
     ports:
       web:
+        forwardedHeaders:
+          trustedIPs: [__TRUSTED_IPS__]
         http:
           redirections:
             entryPoint:
@@ -25,6 +29,8 @@ spec:
       # read timeout: 60s by default, which a slow site upload would hit. Ten
       # minutes is what a deploy of 100 MiB from a slow line needs.
       websecure:
+        forwardedHeaders:
+          trustedIPs: [__TRUSTED_IPS__]
         transport:
           respondingTimeouts:
             readTimeout: 600s
