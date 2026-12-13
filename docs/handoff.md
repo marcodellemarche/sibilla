@@ -1,5 +1,15 @@
 # Handoff
 
+## Where the session of 2026-12-13 stopped (read this first)
+
+Released: `1.5.2`, with tasks 082 (`database/query` answers 201), 083 (the default auth mail in the project's name) and 084 (the first certificate of a custom domain through a CDN). The owner's server still runs `1.5.1` until Marco says yes to `sudo sibilla-upgrade 1.5.2`.
+
+Open, in this order:
+
+1. The host disk is at 97%, so the local environment does not come up (CoreDNS never gets ready). Once Marco frees space, run `make e2e`, `make upgrade-test` and `make rebuild-test` on `main` and fix forward; `e2e/test/auth-mail.test.ts` and `e2e/test/domains.test.ts` were changed by 083 and 084 without running.
+2. On the owner's server after the upgrade, a new custom domain behind Cloudflare with the record proxied from the start should reach ready with no DNS-only step.
+3. The backlog, as below.
+
 ## Where the session of 2026-11-30 and 2026-12-01 stopped (read this first)
 
 Released: `1.5.1`. Merged on `main` since `1.2.0`: tasks 072 to 081 (apps as owner-built images, faster verification and CI, apps in the CLI and the console, Storage file backups, the deploy action for images, restore into the same ref and the rebuild procedure, the platform database archived continuously, long caching for fingerprinted site files, the client's address behind a CDN). Decisions 0027 and 0028.

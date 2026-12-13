@@ -36,3 +36,4 @@ Known gaps that are nobody's task yet. Milestones are in `roadmap.md`; a gap lea
 | The upgrade test installs with the operator's own certificate, which has no issuer, so it cannot carry a custom domain across an upgrade: the box would need a CA issuer like the local environment's | task 050 |
 | The console's deploys table cuts a long image name at 390 px instead of wrapping it | task 075 |
 | An access token reaches every project of its user: a CI secret that deploys one site can also drive every other project. A token scoped to one project (and to deploys) would fit CI | moving the first app, 2026-11-30 |
+| A custom domain added before its DNS record exists stays waiting while the server's resolver caches the NXDOMAIN answer (the zone's negative TTL, 1800 s on Cloudflare), and `domains remove` plus `add` reuses the same challenge and token, so it does not restart it | the owner's server, 2026-12-13 |
