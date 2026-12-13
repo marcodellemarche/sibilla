@@ -1811,10 +1811,13 @@ run_upgrade() {
 		note "the platform database restarts once, to archive its WAL with this bundle's backup image"
 		platform_database_restarted=true
 	fi
+	local api_generation
+	api_generation=$(api_deployment_generation)
 	apply_platform_manifests
 	# The API reads the backup settings at start, and an unchanged Deployment
-	# does not restart by itself.
-	if [ "$backups_changed" = true ]; then
+	# does not restart by itself. A changed one is rolling already, and a second
+	# restart would kill the new API in the middle of moving a project.
+	if [ "$backups_changed" = true ] && [ "$(api_deployment_generation)" = "$api_generation" ]; then
 		k3s kubectl rollout restart deployment/sibilla-api -n "$namespace" >/dev/null ||
 			go_back "cannot restart the API with the backup settings"
 	fi
@@ -1834,6 +1837,12 @@ run_upgrade() {
 	wait_projects_moved
 	rekey_backups
 	print_upgrade_summary
+}
+
+# api_deployment_generation is the API Deployment's generation, which a change
+# to its pod template moves on.
+api_deployment_generation() {
+	k3s kubectl get deployment -n "$namespace" sibilla-api -o jsonpath='{.metadata.generation}' 2>/dev/null || true
 }
 
 # read_install_record sets what a fresh install takes as arguments from the
