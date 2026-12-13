@@ -309,9 +309,11 @@ test('the tabs of Database are three pages of the console, and each opens a work
 
 test('back and forward go through the console’s pages, each time with a working frame', async () => {
 	await signIn()
-	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database`)
+	// Not the table editor: once a table was opened, Studio opens it again with a
+	// push of its own in the frame, which takes the steps forward away.
+	await visit(page, `${platform.consolePublicUrl}/projects/${projectRef}/database/policies`)
 	await page.waitForSelector('.project-header-page', { timeout: 60_000 })
-	await frameOf(page, '/project/default/editor', 'Table Editor', networkChanges)
+	await frameOf(page, '/project/default/database/policies', 'Policies', networkChanges)
 
 	await page.click('.menu-entry:has-text("Authentication")')
 	await waitForPath(`/projects/${projectRef}/authentication`)
@@ -327,7 +329,7 @@ test('back and forward go through the console’s pages, each time with a workin
 	const tickets = [await ticketOfTheFrame()]
 	for (const [move, expected] of [
 		[stepBack, 'authentication'],
-		[stepBack, 'database'],
+		[stepBack, 'database/policies'],
 		[stepForward, 'authentication'],
 		[stepForward, 'storage'],
 	] as const) {
