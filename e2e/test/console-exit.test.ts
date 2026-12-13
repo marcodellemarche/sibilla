@@ -428,11 +428,15 @@ test('the milestone’s exit at 1440 px: sign in, a project, a table, the users,
 
 test('the same exit at 390 px, with the menu folded and every page still readable', async () => {
 	await page.setViewportSize({ width: 390, height: 900 })
-	await signIn()
-	await newProjectDeletedWhileItComesUp()
-	await theWalk(390)
-	await page.screenshot({ path: join(shots, 'settings-390.png'), fullPage: true })
-	await page.setViewportSize({ width: 1440, height: 900 })
+	try {
+		await signIn()
+		await newProjectDeletedWhileItComesUp()
+		await theWalk(390)
+		await page.screenshot({ path: join(shots, 'settings-390.png'), fullPage: true })
+	} finally {
+		// The tests after this one open the switcher, which the folded menu hides.
+		await page.setViewportSize({ width: 1440, height: 900 })
+	}
 })
 
 test('a secret key revealed and an address typed for one project are not on the page of another', async () => {
