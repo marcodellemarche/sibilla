@@ -1,5 +1,6 @@
-# HTTP-01 works through the redirect on port 80: Let's Encrypt follows it to
-# 443 and does not check the certificate there.
+# The solver answers HTTP-01 on port 80 itself, above the redirect to HTTPS in
+# deploy/https.yaml: a CDN in front that checks the origin's certificate would
+# refuse the provisional one if Let's Encrypt followed the redirect.
 
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -15,3 +16,7 @@ spec:
       - http01:
           ingress:
             ingressClassName: traefik
+            ingressTemplate:
+              metadata:
+                annotations:
+                  traefik.ingress.kubernetes.io/router.priority: "100001"
