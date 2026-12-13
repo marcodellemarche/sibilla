@@ -42,8 +42,8 @@ func TestDatabaseQuery(t *testing.T) {
 
 	t.Run("answers the upstream shape: an array of row objects", func(t *testing.T) {
 		rec := do(t, handler, http.MethodPost, path, token, `{"query":"select 1","read_only":false}`)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201: %s", rec.Code, rec.Body.String())
 		}
 		got := decodeJSON[[]map[string]any](t, rec)
 		if len(got) != 1 || got[0]["name"] != "higher" {
@@ -52,8 +52,8 @@ func TestDatabaseQuery(t *testing.T) {
 	})
 
 	t.Run("runs in a read-only transaction when the caller asks", func(t *testing.T) {
-		if rec := do(t, handler, http.MethodPost, path, token, `{"query":"select 1","read_only":true}`); rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+		if rec := do(t, handler, http.MethodPost, path, token, `{"query":"select 1","read_only":true}`); rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201: %s", rec.Code, rec.Body.String())
 		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
@@ -86,8 +86,8 @@ func TestDatabaseQuery(t *testing.T) {
 
 	t.Run("parameters are bound, not spliced into the text", func(t *testing.T) {
 		body := `{"query":"select * from t where a = $1","read_only":false,"parameters":[42]}`
-		if rec := do(t, handler, http.MethodPost, path, token, body); rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+		if rec := do(t, handler, http.MethodPost, path, token, body); rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201: %s", rec.Code, rec.Body.String())
 		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()

@@ -96,7 +96,9 @@ func (a *api) handleQuery(w http.ResponseWriter, r *http.Request, user store.Use
 	if err := a.auditSQL(w, r, user, project, "database.query", body.ReadOnly); err != nil {
 		return
 	}
-	writeJSON(w, http.StatusOK, rowsToObjects(rows))
+	// 201, as upstream: the official CLI's db query takes no other status, and
+	// the MCP server takes any 2xx.
+	writeJSON(w, http.StatusCreated, rowsToObjects(rows))
 }
 
 // handleMigrationsList answers the project's migration history, the same table

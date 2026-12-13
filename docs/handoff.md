@@ -7,7 +7,7 @@ Released: `1.5.1`. Merged on `main` since `1.2.0`: tasks 072 to 081 (apps as own
 Open, in this order:
 
 1. The slow suites have not passed on any of tasks 066 to 081. A run of `make e2e`, `make upgrade-test` and `make rebuild-test` was started on `main` before task 080; at mid-run `make e2e` had 5 failures (the console's sign-out list, and magic links finding `site_url` set to `https://app.example.test`), most likely test order after task 073 merged and reordered files. Run the three again on `main` and fix forward.
-2. The backlog: upgrading k3s, the operator, cert-manager and the projects' images; project-scoped tokens; the official CLI's `db query` answer, `orgs list` and `config push`; password reset and invites.
+2. The backlog: upgrading k3s, the operator, cert-manager and the projects' images; project-scoped tokens; the official CLI's `orgs list` and `config push` (`db query` is task 082); password reset and invites.
 
 ## Where the session of 2026-11-29 stopped (read this first)
 

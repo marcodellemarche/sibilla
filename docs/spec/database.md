@@ -14,7 +14,7 @@ The route behind `execute_sql`, `list_tables` and `list_extensions`. The body is
 - `parameters` are bound through the driver, never interpolated into the text; more than 100 is 400.
 - `read_only: true` opens the transaction with `set transaction read only`, so the server itself refuses a write inside it, whatever the text looks like. The Postgres error (SQLSTATE 25006) becomes 403 with a JSON `message` that mentions read-only, so the model sees the refusal; the SQL text is never echoed back.
 - A statement times out after 30 seconds, and an answer holds at most 1000 rows; both are the route's own limits, not Postgres's.
-- The answer is the upstream shape: a JSON array of row objects, the column names as keys. A database failure answers the upstream error shape, a JSON `message` with the Postgres message inside, so the model sees what the server said.
+- The answer is the upstream shape: `201` with a JSON array of row objects, the column names as keys. The official CLI's `db query` refuses any other status, the MCP server takes any 2xx. A database failure answers the upstream error shape, a JSON `message` with the Postgres message inside, so the model sees what the server said.
 - Every call is audited as `database.query` with `read_only` in the details and nothing else: never the SQL text, never the results.
 
 ## Route: `GET /v1/projects/{ref}/database/migrations`
