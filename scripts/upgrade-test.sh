@@ -19,8 +19,13 @@ source "$here/scripts/manifests.sh"
 # the local S3 server and the key pair the upgrade turns backups on with
 source "$here/scripts/dev-s3.sh"
 
-# The commit whose bundle the first real install runs (docs/handoff.md).
-old_commit=${UPGRADE_FROM:-6b87484}
+# The newest release before this commit: what a server runs when this tree is
+# released, and what its upgrade starts from.
+old_commit=${UPGRADE_FROM:-$(git -C "$here" describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' HEAD^ 2>/dev/null || true)}
+if [ -z "$old_commit" ]; then
+	printf 'upgrade-test: no release tag before this commit: fetch the tags, or name the start with UPGRADE_FROM=\n' >&2
+	exit 1
+fi
 work="$here/.cache/upgrade-test"
 state_log="$work/upgrade.log"
 requests="$work/requests.log"
@@ -273,6 +278,20 @@ box_backups_ready() {
 	in_box sh -c 'cat >/root/backup-public.asc' <"$dir/public-key.asc" || die "cannot copy the public key into the box"
 }
 
+# platform_db_window prints, in UTC to the second, when the platform database
+# could have started to go away (the old pod's 30 s of grace before the new one
+# was made) and the second after the new one was ready.
+platform_db_window() {
+	local made ready
+	made=$(box_kubectl get pod -n sibilla-system sibilla-db-0 -o jsonpath='{.metadata.creationTimestamp}') ||
+		die "cannot read when the platform database's pod was made"
+	ready=$(box_kubectl get pod -n sibilla-system sibilla-db-0 \
+		-o jsonpath='{.status.conditions[?(@.type=="Ready")].lastTransitionTime}') ||
+		die "cannot read when the platform database's pod was ready"
+	printf '%s %s\n' "$(date -u -d "$made - 30 seconds" +%Y-%m-%dT%H:%M:%S)" \
+		"$(date -u -d "$ready + 1 second" +%Y-%m-%dT%H:%M:%S)"
+}
+
 # upgrade_step runs one step of the Node driver.
 upgrade_step() {
 	(cd "$here/e2e" && SIBILLA_E2E_TARGET=vm node upgrade.ts "$1")
@@ -495,16 +514,20 @@ upgrade_step uidBefore | tee -a "$state_log"
 read -r site_failures rest_failures <<<"$(count_failures)"
 requests_seen=$(wc -l <"$requests")
 note "$requests_seen requests, $site_failures failed on the site, $rest_failures on REST"
-# The first upgrade replaces a sites pod the old bundle's template made, which
-# has no drain pause: it goes the moment it is told to, and a request already on
-# it waits. That pod is the only one this can happen to, and the pause is what
-# keeps the next upgrade free of it, so it is named and counted, not hidden.
+# Sites are read from the platform database, and turning backups on restarts it
+# once: while it is away a site answers 503. That is the only gap allowed, from
+# the moment the old pod could start to stop (its 30 s of grace before the new
+# one was made) to the second after the new one is ready. Any other failure
+# is the upgrade taking a site down.
+read -r db_away db_back <<<"$(platform_db_window)"
+site_outside=$(awk -v from="$db_away" -v to="$db_back" \
+	'/ site / { at = substr($1, 1, 19); if (at < from || at > to) n++ } END { print n + 0 }' "$requests")
 if [ "$site_failures" -gt 0 ]; then
-	printf 'upgrade-test: %d request(s) to the site failed, on the pod the old bundle made (no drain pause): %s\n' \
-		"$site_failures" "$requests" >&2
+	printf 'upgrade-test: %d request(s) to the site failed, %d of them outside the platform database restart (%s to %s): %s\n' \
+		"$site_failures" "$site_outside" "$db_away" "$db_back" "$requests" >&2
 fi
-[ "$site_failures" -le 1 ] ||
-	die "$site_failures requests to the site failed during the upgrade, and only the one the old pod takes is expected: see $requests"
+[ "$site_outside" -eq 0 ] ||
+	die "$site_outside requests to the site failed during the upgrade while the platform database was up: see $requests"
 # Turning backups on restarts the project's Postgres once (decision 0024), and
 # REST answers 503 while it comes back: that is the only gap allowed, a minute.
 if [ "$rest_failures" -gt 0 ]; then
