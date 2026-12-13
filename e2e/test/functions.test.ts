@@ -186,7 +186,7 @@ test('another organization cannot list or deploy the project\'s functions', asyn
 		email: `functions-outsider-${Date.now()}@${target().domain}`,
 		orgSlug: 'functions-outsider',
 		orgName: 'Functions Outsider',
-	})
+	}).token
 	assert.notEqual(outsider, '', 'the outsider bootstrap printed no token')
 
 	const { projectRef } = suiteContext()

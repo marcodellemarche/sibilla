@@ -66,7 +66,7 @@ function Settings({ ref }: { ref: string }): ReactNode {
 							</p>
 						</section>
 					)}
-					{!siteOnly(project.status) && <BackupsCard ref={project.ref} />}
+					{!siteOnly(project.status) && !backendAway(project.status) && <BackupsCard ref={project.ref} />}
 					<BackendCard project={project} remove />
 					<DeleteProject name={project.name} ref={project.ref} siteOnly={siteOnly(project.status)} />
 					{leaving}

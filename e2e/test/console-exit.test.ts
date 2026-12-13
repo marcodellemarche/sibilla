@@ -266,7 +266,7 @@ async function whileItComesUp(): Promise<void> {
 }
 
 // newProjectDeletedWhileItComesUp makes a second project and takes it away on
-// its settings page, which has General, the backend and the delete only until it is healthy.
+// its settings page, which has General, the backups, the backend and the delete only until it is healthy.
 async function newProjectDeletedWhileItComesUp(): Promise<void> {
 	const name = `exit-gone-${Date.now()}`
 	const ref = await newProject(name)
@@ -276,8 +276,8 @@ async function newProjectDeletedWhileItComesUp(): Promise<void> {
 		await page.waitForSelector(`h1:has-text("${name} settings")`, { timeout: 60_000 })
 		assert.deepEqual(
 			await page.$$eval('section.card h2', (all: Element[]) => all.map((each) => each.textContent)),
-			['General', 'Backend', `Delete ${name}`],
-			'the settings of a project that comes up are not General, the backend and the delete',
+			['General', 'Backups', 'Backend', `Delete ${name}`],
+			'the settings of a project that comes up are not General, the backups, the backend and the delete',
 		)
 		assert.match((await page.textContent('.project-body')) ?? '', /once the project is healthy: it is\s*coming up/, 'the page does not say why the rest is not there')
 		await page.click(`button:has-text("Delete ${name}")`)
@@ -428,11 +428,15 @@ test('the milestone’s exit at 1440 px: sign in, a project, a table, the users,
 
 test('the same exit at 390 px, with the menu folded and every page still readable', async () => {
 	await page.setViewportSize({ width: 390, height: 900 })
-	await signIn()
-	await newProjectDeletedWhileItComesUp()
-	await theWalk(390)
-	await page.screenshot({ path: join(shots, 'settings-390.png'), fullPage: true })
-	await page.setViewportSize({ width: 1440, height: 900 })
+	try {
+		await signIn()
+		await newProjectDeletedWhileItComesUp()
+		await theWalk(390)
+		await page.screenshot({ path: join(shots, 'settings-390.png'), fullPage: true })
+	} finally {
+		// The tests after this one open the switcher, which the folded menu hides.
+		await page.setViewportSize({ width: 1440, height: 900 })
+	}
 })
 
 test('a secret key revealed and an address typed for one project are not on the page of another', async () => {

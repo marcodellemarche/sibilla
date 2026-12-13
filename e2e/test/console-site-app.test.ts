@@ -124,10 +124,12 @@ if (registry === null) {
 		browser = await chromium.launch({ args: platform.browserArgs })
 		const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } })
 		page = await context.newPage()
-		// The run before a restart that never happened is a 404 the page shows.
+		// The run before a restart that never happened is a 404 the page shows, and
+		// the session route answers 401 to the sign-in page before anyone signed in.
 		page.on('console', (message) => {
 			if (message.type() !== 'error') return
 			if (message.text().startsWith('Failed to load resource:') && /status of 404/.test(message.text())) return
+			if (message.text().startsWith('Failed to load resource:') && /status of 401/.test(message.text()) && new URL(page.url()).pathname === '/sign-in') return
 			errors.push(`${page.url()} ${message.text()}`)
 		})
 		page.on('pageerror', (error) => errors.push(`${page.url()} ${String(error)}`))

@@ -387,13 +387,15 @@ test('signing out closes the pages and forgets what the first person read', asyn
 	await page.waitForSelector('h1:has-text("Sign in")')
 
 	// The projects of the session that just ended are not in the cache the next
-	// person's page reads.
-	const { email, password } = consoleCredentials()
+	// person's page reads: a person of another organization, who cannot see them.
+	const stamp = Date.now()
+	const email = `console-next-${stamp}@${platform.domain}`
+	const { password } = platform.bootstrapUser({ email, orgSlug: `console-next-${stamp}`, orgName: 'Console Next' })
 	await signIn(page, email, password)
 	await page.waitForSelector('h1:has-text("Projects")')
 	assert.ok(
 		!(await page.textContent('body'))?.includes(projectName),
-		'the list still shows the project the deleted session had',
+		'the next person’s list shows a project of the session that ended',
 	)
 })
 

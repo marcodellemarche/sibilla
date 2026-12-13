@@ -215,3 +215,29 @@ test('an origin that is not allowed lands on the site URL', async () => {
 	)
 	assert.ok(location.startsWith(appOrigin), `the redirect landed on ${location}, want the site URL ${appOrigin}`)
 })
+
+// The settings go back to what they were, also when a test above failed: the
+// files after this one sign in through the project's own URL.
+after(async () => {
+	if (original === null) return
+	const restored = await patchConfig({ site_url: original.site_url, uri_allow_list: original.uri_allow_list })
+	if (restored.status !== 200) {
+		throw new Error(`restoring the auth settings answered ${restored.status}: ${JSON.stringify(restored.body)}`)
+	}
+	await waitForAuthEnv(original.site_url, original.uri_allow_list)
+	if (original.site_url !== siteUrl || original.uri_allow_list !== defaultAllowList) {
+		// The project had settings of its own before this file ran: they are back
+		// and a link to the project URL goes where they say.
+		const location = await redirectOf(`${projectUrl}/welcome`)
+		if (!location.startsWith(original.site_url)) {
+			throw new Error(`the settings were restored, but a magic link still lands on ${location}`)
+		}
+		return
+	}
+	// The default is back: a sign-in that names no allowed origin lands on the
+	// site, which is what the files after this one see.
+	const location = await redirectOf(`${projectUrl}/welcome`)
+	if (!location.startsWith(siteUrl)) {
+		throw new Error(`the default was restored, but a magic link lands on ${location}, not on ${siteUrl}`)
+	}
+})

@@ -25,7 +25,7 @@ export async function frameOf(one: Page, studio: string, title: string, networkC
 			console.log(`   > the host's network changed and the page lost ${networkChanges() - settled} request(s): reloading the frame`)
 			settled = networkChanges()
 			opened = Date.now()
-			await one.click('.section-actions button:has-text("Reload")')
+			await one.click('.project-header-actions button:has-text("Reload")')
 		}
 		// The handle is read again every round: a frame that follows the ticket's
 		// redirect is a document of its own, and its address changes with it.

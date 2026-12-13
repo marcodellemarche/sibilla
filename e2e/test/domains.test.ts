@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { chromium } from 'playwright'
@@ -157,6 +157,15 @@ if (platform.name !== 'local') {
 		const token = randomBytes(16).toString('hex')
 		const challenge = `/.well-known/acme-challenge/${token}`
 		const solver = 'cm-acme-http-solver-e2e'
+		// The solver's backend here is the sites server, which serves a path under
+		// .well-known only when the deploy has it: the site carries the answer.
+		const keyAuthorization = `${token}.${randomBytes(16).toString('hex')}`
+		const folder = privateDirectory('sibilla-e2e-acme-')
+		writeFileSync(join(folder, 'index.html'), '<!doctype html><html><body><h1>acme</h1></body></html>')
+		mkdirSync(join(folder, '.well-known', 'acme-challenge'), { recursive: true })
+		writeFileSync(join(folder, '.well-known', 'acme-challenge', token), keyAuthorization)
+		const deployed = sibilla(['deploy', folder, '--project', projectRef], { signedIn: signedInFor(platform.platformToken()) })
+		assert.equal(deployed.status, 0, `sibilla deploy exited ${deployed.status}:\n${deployed.output}`)
 		const created = kubectl(['apply', '-f', '-'], JSON.stringify({
 			apiVersion: 'networking.k8s.io/v1',
 			kind: 'Ingress',
@@ -181,8 +190,10 @@ if (platform.name !== 'local') {
 					redirect: 'manual',
 					signal: AbortSignal.timeout(15000),
 				})
-			// The solver's backend here is the sites server, which answers the app's shell.
-			await waitFor('the challenge does not reach the solver', 60, async () => ((await plain(host, challenge)).status === 200 ? true : null))
+			await waitFor('the challenge does not reach the solver', 60, async () => {
+				const answer = await plain(host, challenge)
+				return answer.status === 200 && (await answer.text()) === keyAuthorization ? true : null
+			})
 
 			const redirected: [string, string][] = [
 				[host, '/'],

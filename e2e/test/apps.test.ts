@@ -343,7 +343,9 @@ if (registry === null) {
 
 		const history = cli(['deploys'])
 		assert.equal(history.status, 0, history.output)
-		assert.match(history.stdout, new RegExp(`${deploy.number}\\s+image\\s+.*sha256:[0-9a-f]{12}\\)\\s+live`))
+		// The image is named by its digest, so the list shows it whole.
+		const named = appImage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+		assert.match(history.stdout, new RegExp(`${deploy.number}\\s+image\\s+${named}\\s+live`))
 		assert.match(history.stdout, /failed/)
 
 		const back = cli(['rollback', '2'])

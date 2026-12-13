@@ -108,7 +108,7 @@ test('the signing-keys routes answer the ES256 key in use and the HS256 one prev
 		email: `keys-outsider-${Date.now()}@${target().domain}`,
 		orgSlug: 'keys-outsider',
 		orgName: 'Keys Outsider',
-	})
+	}).token
 	for (const path of ['', `/${inUse.id}`, '/legacy']) {
 		const refused = await apiRequest(`/v1/projects/${projectRef}/config/auth/signing-keys${path}`, outsider)
 		assert.equal(refused.status, 404, `an outsider on ${path || 'the list'} got ${refused.status}`)
