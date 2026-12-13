@@ -2,11 +2,11 @@
 
 ## Where the session of 2026-12-13 stopped (read this first)
 
-Released: `1.5.2`, with tasks 082 (`database/query` answers 201), 083 (the default auth mail in the project's name) and 084 (the first certificate of a custom domain through a CDN). The owner's server still runs `1.5.1` until Marco says yes to `sudo sibilla-upgrade 1.5.2`.
+Released: `1.5.2`, with tasks 082 (`database/query` answers 201), 083 (the default auth mail in the project's name) and 084 (the first certificate of a custom domain through a CDN). The owner's server runs `1.5.2` since 2026-12-13.
 
 Open, in this order:
 
-1. The host disk is at 97%, so the local environment does not come up (CoreDNS never gets ready). Once Marco frees space, run `make e2e`, `make upgrade-test` and `make rebuild-test` on `main` and fix forward; `e2e/test/auth-mail.test.ts` and `e2e/test/domains.test.ts` were changed by 083 and 084 without running.
+1. `make e2e` passes on `main` after the fixes of task 085 (test bugs, plus the console reading backups of a backend being removed), except one 503 in `auth-mail` during an auth rollout (backlog). `make upgrade-test` and `make rebuild-test` are next.
 2. On the owner's server after the upgrade, a new custom domain behind Cloudflare with the record proxied from the start should reach ready with no DNS-only step.
 3. The backlog, as below.
 
