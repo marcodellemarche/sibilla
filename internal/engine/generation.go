@@ -22,6 +22,7 @@ func (e *Engine) PlatformDigest() string {
 		{"chart", e.versions.ProjectChart + "@" + e.versions.ProjectChartSHA256},
 		{"edge-runtime", e.versions.EdgeRuntimeImage},
 		{"backups", e.backupGeneration()},
+		{"default-mail", defaultMailDigest()},
 	} {
 		fmt.Fprintf(sum, "%s\x00%s\x00", part.name, part.value)
 	}

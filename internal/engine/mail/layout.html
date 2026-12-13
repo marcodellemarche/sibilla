@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>[[.Name]]</title>
+</head>
+<body style="margin:0;padding:0;background-color:#faf9f6;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#faf9f6;">
+<tr>
+<td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;background-color:#ffffff;border:1px solid #dcd9d1;border-radius:6px;">
+<tr>
+<td style="padding:32px 24px;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#1c2024;">
+<h1 style="margin:0 0 16px;font-size:20px;line-height:28px;font-weight:600;color:#1c2024;">[[.Name]]</h1>
+<p style="margin:0 0 24px;font-size:16px;line-height:24px;">[[template "intro" .]]</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+<tr>
+<td style="border-radius:3px;background-color:#215f9e;">
+<a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:10px 16px;font-size:16px;line-height:24px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:3px;">[[template "button" .]]</a>
+</td>
+</tr>
+</table>
+<p style="margin:24px 0 0;font-size:14px;line-height:20px;color:#5a6169;">Or enter this code: <span style="font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;font-size:20px;line-height:28px;font-weight:600;letter-spacing:2px;color:#1c2024;">{{ .Token }}</span></p>
+<p style="margin:8px 0 0;font-size:14px;line-height:20px;color:#5a6169;">The link and the code work once, for [[.Lifetime]].</p>
+<p style="margin:24px 0 0;font-size:12px;line-height:18px;color:#5a6169;">If the button does not work, open this link:<br><a href="{{ .ConfirmationURL }}" style="color:#215f9e;word-break:break-all;">{{ .ConfirmationURL }}</a></p>
+<p style="margin:16px 0 0;font-size:12px;line-height:18px;color:#5a6169;">If you did not ask for this mail, you can ignore it.</p>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</body>
+</html>

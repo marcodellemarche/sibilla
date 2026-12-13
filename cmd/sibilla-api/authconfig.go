@@ -13,6 +13,7 @@ import (
 
 	"github.com/gobwas/glob"
 
+	"sibilla/internal/engine"
 	"sibilla/internal/store"
 )
 
@@ -146,6 +147,7 @@ type authConfigResponse struct {
 	MailerAutoconfirm             bool `json:"mailer_autoconfirm"`
 	ExternalPhoneEnabled          bool `json:"external_phone_enabled"`
 	SMTPMaxFrequency              int  `json:"smtp_max_frequency"`
+	MailerOTPExp                  int  `json:"mailer_otp_exp"`
 }
 
 // setMail fills in the mail fields, null for every one the project left to
@@ -215,6 +217,7 @@ func fixedAuthResponse() (authConfigResponse, error) {
 		return authConfigResponse{}, fmt.Errorf("the template's GOTRUE_SMTP_MAX_FREQUENCY is not a duration: %w", err)
 	}
 	response.SMTPMaxFrequency = int(frequency / time.Second)
+	response.MailerOTPExp = int(engine.MailLinkLifetime / time.Second)
 	return response, nil
 }
 

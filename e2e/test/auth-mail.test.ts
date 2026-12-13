@@ -1,5 +1,6 @@
 // A project's own auth mail, set through the API, is the mail Mailpit gets;
-// cleared, also when a test fails, the next mail is the platform's again.
+// cleared, also when a test fails, the next mail is the platform's default in
+// the project's name again.
 
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
@@ -11,7 +12,7 @@ import { suiteContext } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
 import { target } from '../src/target.ts'
 
-const { projectRef, projectUrl, publishableKey, secretKey } = suiteContext()
+const { projectName, projectRef, projectUrl, publishableKey, secretKey } = suiteContext()
 const configPath = `/v1/projects/${projectRef}/config/auth`
 
 // marker is in the template and nowhere else, so the mail that carries it is
@@ -20,6 +21,7 @@ const marker = `notes-e2e-${Date.now()}`
 const sender = 'notes@example.test'
 const senderName = 'Notes e2e'
 const subject = `Sign in to Notes ${marker}`
+const defaultSubject = `Sign in to ${projectName}`
 const template = `<html><body><h2>${marker}</h2><p><a href="{{ .ConfirmationURL }}">Sign in to Notes</a></p><p>{{ .Email }}</p></body></html>`
 
 const cleared = {
@@ -92,7 +94,7 @@ function authEnv(): Map<string, string> | null {
 // waitForAuthEnv waits until the auth pod serving the next request has the
 // magic link subject it should: the reconciler picks a change up within
 // seconds and the operator rolls the Deployment.
-async function waitForAuthEnv(wantSubject: string | undefined, timeoutMs = 120000): Promise<Map<string, string>> {
+async function waitForAuthEnv(wantSubject: string, timeoutMs = 120000): Promise<Map<string, string>> {
 	const deadline = Date.now() + timeoutMs
 	let last = 'nothing read yet'
 	while (Date.now() < deadline) {
@@ -161,13 +163,17 @@ async function signsIn(link: string): Promise<boolean> {
 	return response.status === 303 && /[#&]access_token=/.test(response.headers.get('location') ?? '')
 }
 
-test('a project with no mail of its own answers null and sends the platform’s mail', async () => {
+test('a project with no mail of its own answers null and sends the platform’s mail in its name', async () => {
 	const config = await readConfig()
 	for (const name of Object.keys(cleared)) {
 		assert.equal(config[name], null, `${name} is ${JSON.stringify(config[name])} before anything was set`)
 	}
 	theDefault = await magicLinkMail()
 	assert.ok(!theDefault.html.includes(marker), 'the default mail already carries the marker')
+	assert.equal(theDefault.from.Name, projectName, `the default mail came from the name ${theDefault.from.Name}`)
+	assert.equal(theDefault.subject, defaultSubject, `the default subject is ${theDefault.subject}`)
+	assert.match(theDefault.html, new RegExp(`<h1[^>]*>${projectName}</h1>`), 'the default mail does not have the project’s name as its heading')
+	assert.ok(theDefault.html.includes('work once, for 24 hours.'), 'the default mail does not say how long the link works')
 	assert.ok(await signsIn(theDefault.link), 'the default magic link does not sign in')
 })
 
@@ -211,8 +217,8 @@ test('cleared, the next mail is the platform’s default again', async () => {
 	const answer = await patchConfig(cleared)
 	assert.equal(answer.status, 200, `clearing answered ${answer.status}: ${JSON.stringify(answer.body)}`)
 	changed = false
-	const env = await waitForAuthEnv(undefined)
-	assert.equal(env.get('GOTRUE_MAILER_TEMPLATES_MAGIC_LINK'), undefined, 'the cleared template is still in the environment')
+	const env = await waitForAuthEnv(defaultSubject)
+	assert.match(env.get('GOTRUE_MAILER_TEMPLATES_MAGIC_LINK') ?? '', /^http:\/\/sibilla-api\.[a-z-]+\.svc:8081\/mail-templates\//)
 
 	const mail = await magicLinkMail()
 	assert.ok(theDefault !== null, 'the default mail was never read')
@@ -226,5 +232,5 @@ after(async () => {
 	if (!changed) return
 	const answer = await patchConfig(cleared)
 	if (answer.status !== 200) throw new Error(`clearing the mail settings answered ${answer.status}: ${JSON.stringify(answer.body)}`)
-	await waitForAuthEnv(undefined)
+	await waitForAuthEnv(defaultSubject)
 })
