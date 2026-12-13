@@ -120,9 +120,13 @@ bucket_settings() { # <prefix>
 }
 
 # bucket_cat <object under the platform path>: one object, as the owner's S3
-# client reads it. The backup image's wal-g is that client here.
+# client reads it. The backup image's wal-g is that client here. It runs as this
+# user, who owns the key files, and WAL-G looks its user up, so the image's
+# passwd gets a line for it.
 bucket_cat() {
+	printf 'owner:x:%s:%s:owner:/tmp:/sbin/nologin\n' "$(id -u)" "$(id -g)" >"$work/s3-client-passwd"
 	docker run --rm --network "$s3_network" --user "$(id -u):$(id -g)" \
+		-v "$work/s3-client-passwd:/etc/passwd:ro" \
 		-v "$work/s3-client:/etc/sibilla-backup:ro" "$backup_image" wal-g --platform st cat "$1"
 }
 
