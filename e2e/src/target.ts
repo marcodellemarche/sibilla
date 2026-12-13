@@ -67,11 +67,12 @@ export type Target = {
 	platformToken(): string
 	consoleCredentials(): ConsoleCredentials
 	// bootstrapUser creates another user with its own organization and returns
-	// its token. The suite's own user and its cached files are left as they were.
-	bootstrapUser(request: BootstrapRequest): string
+	// its token and console password. The suite's own user and its cached files
+	// are left as they were.
+	bootstrapUser(request: BootstrapRequest): BootstrapResult
 }
 
-type BootstrapResult = { token: string; password: string }
+export type BootstrapResult = { token: string; password: string }
 
 const suiteOrgSlug = 'personal'
 const suiteOrgName = 'Personal'
@@ -237,13 +238,13 @@ abstract class BaseTarget implements Target {
 		return { email: user.email, password: user.password }
 	}
 
-	bootstrapUser(request: BootstrapRequest): string {
+	bootstrapUser(request: BootstrapRequest): BootstrapResult {
 		const saved = [this.tokenFile, this.emailFile, this.passwordFile].map((file) => ({
 			file,
 			content: readOrEmpty(file),
 		}))
 		try {
-			return this.runBootstrap(request).token
+			return this.runBootstrap(request)
 		} finally {
 			for (const { file, content } of saved) {
 				if (content === '') continue

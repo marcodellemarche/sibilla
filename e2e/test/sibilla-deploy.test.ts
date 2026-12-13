@@ -476,7 +476,7 @@ test('the refusals leave the live site and the deploys as they were', async () =
 		email: `sibilla-site-outsider-${Date.now()}@${target().domain}`,
 		orgSlug: 'site-outsider',
 		orgName: 'Site Outsider',
-	})
+	}).token
 
 	for (const refusal of cases) {
 		const signedIn = refusal.token === 'outsider' ? signedInFor(outsider) : token()
