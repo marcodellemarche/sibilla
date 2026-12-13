@@ -266,7 +266,7 @@ async function whileItComesUp(): Promise<void> {
 }
 
 // newProjectDeletedWhileItComesUp makes a second project and takes it away on
-// its settings page, which has General, the backend and the delete only until it is healthy.
+// its settings page, which has General, the backups, the backend and the delete only until it is healthy.
 async function newProjectDeletedWhileItComesUp(): Promise<void> {
 	const name = `exit-gone-${Date.now()}`
 	const ref = await newProject(name)
@@ -276,8 +276,8 @@ async function newProjectDeletedWhileItComesUp(): Promise<void> {
 		await page.waitForSelector(`h1:has-text("${name} settings")`, { timeout: 60_000 })
 		assert.deepEqual(
 			await page.$$eval('section.card h2', (all: Element[]) => all.map((each) => each.textContent)),
-			['General', 'Backend', `Delete ${name}`],
-			'the settings of a project that comes up are not General, the backend and the delete',
+			['General', 'Backups', 'Backend', `Delete ${name}`],
+			'the settings of a project that comes up are not General, the backups, the backend and the delete',
 		)
 		assert.match((await page.textContent('.project-body')) ?? '', /once the project is healthy: it is\s*coming up/, 'the page does not say why the rest is not there')
 		await page.click(`button:has-text("Delete ${name}")`)
