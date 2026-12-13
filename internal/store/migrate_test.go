@@ -222,3 +222,40 @@ func TestMigratorRefusesABadlyNamedFile(t *testing.T) {
 		t.Fatal("a badly named migration was accepted")
 	}
 }
+
+// TestSiteServesOnlyOnceEveryMigrationIsApplied is the upgrade's order: a new
+// sites server reaches the database before the new API has migrated it, and
+// must not be ready then.
+func TestSiteServesOnlyOnceEveryMigrationIsApplied(t *testing.T) {
+	ctx := context.Background()
+	if err := openUnmigrated(t).SiteServes(ctx); err == nil {
+		t.Error("a database with no migrations serves sites")
+	}
+
+	s := openStore(t, pgtest.New(t))
+	if err := s.SiteServes(ctx); err != nil {
+		t.Fatalf("a migrated database does not serve sites: %v", err)
+	}
+
+	newest, err := latestMigration()
+	if err != nil {
+		t.Fatalf("read the newest migration: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, "delete from schema_migrations where version = $1", newest); err != nil {
+		t.Fatalf("forget the newest migration: %v", err)
+	}
+	if err := s.SiteServes(ctx); err == nil {
+		t.Error("a database one migration behind serves sites")
+	}
+
+	// A newer API has migrated further than this binary knows: what this one
+	// reads is there.
+	if _, err := s.pool.Exec(ctx,
+		"insert into schema_migrations (version, name, checksum) values ($1, 'newer', ''), ($2, 'newest', '')",
+		newest, newest+1); err != nil {
+		t.Fatalf("record a newer migration: %v", err)
+	}
+	if err := s.SiteServes(ctx); err != nil {
+		t.Errorf("a database ahead of this binary does not serve sites: %v", err)
+	}
+}
