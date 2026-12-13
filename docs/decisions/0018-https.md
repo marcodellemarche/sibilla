@@ -49,3 +49,9 @@ A project's site host, `<ref>.site.<domain>`, is no longer on the project's cert
 ## Update, task 081: proxies in front
 
 An install behind a CDN names it with `install.sh --trusted-proxies` (`cloudflare`, address ranges, or both). Traefik keeps `X-Forwarded-For` from those ranges on both entrypoints (`forwardedHeaders.trustedIPs`) and drops it from anybody else, as before; the API, the console and the sites server trust the same ranges as one more hop. Cloudflare's ranges are pinned in `scripts/install.sh` with the date they were fetched, and an upgrade applies the bundle's. `X-Forwarded-For` is enough: it works for any proxy and Traefik reads it natively, while `CF-Connecting-IP` is Cloudflare's alone and would need its own trust in Traefik and in our code to be safe from a client that reaches the server directly.
+
+## Update, task 084: the ACME challenge on port 80
+
+Port 80 answers one request instead of redirecting it: a pending HTTP-01 challenge, `/.well-known/acme-challenge/<token>` on a host that has one. Behind Cloudflare in Full (strict) the redirect broke the first certificate of a proxied host: Cloudflare forwards an HTTP request over HTTP, Let's Encrypt follows the redirect, and Cloudflare then refuses the origin's provisional certificate with 526 (`docs/research/acme-behind-cdn.md`). The consequence above, that Let's Encrypt follows the redirect, holds only with nothing in between that checks the certificate.
+
+Traefik's entrypoint redirect gets priority 100000, above every Ingress (rule length, or 10000 at most for a stack's), and the Let's Encrypt issuer's `ingressTemplate` gives the solver's Ingress 100001. Every other request on port 80, the challenge path of a host with no pending challenge included, still gets the permanent redirect. Traefik's own `allowACMEByPass` would leave the path to the Ingresses of every host, which serves sites over plain HTTP, so it is not used. An upgrade applies both manifests again.

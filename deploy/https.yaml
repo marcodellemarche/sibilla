@@ -1,4 +1,4 @@
-# Port 80 only redirects (decision 0018). sibilla-tls holds the operator's
+# Port 80 only redirects, except for an ACME challenge (decision 0018). sibilla-tls holds the operator's
 # certificate, or the one deploy/https-certificate.yaml has cert-manager issue.
 
 apiVersion: helm.cattle.io/v1
@@ -19,12 +19,15 @@ spec:
       web:
         forwardedHeaders:
           trustedIPs: [__TRUSTED_IPS__]
+        # Below the ACME solver of deploy/letsencrypt.yaml, above every other
+        # router. Under a million: Helm prints that as 1e+06, Traefik refuses it.
         http:
           redirections:
             entryPoint:
               to: websecure
               scheme: https
               permanent: true
+              priority: 100000
       # Traefik reads a whole request, body included, within the entrypoint's
       # read timeout: 60s by default, which a slow site upload would hit. Ten
       # minutes is what a deploy of 100 MiB from a slow line needs.

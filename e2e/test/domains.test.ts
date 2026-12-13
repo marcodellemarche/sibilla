@@ -4,14 +4,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { chromium } from 'playwright'
 import { ensureChromium, visit } from '../src/browser.ts'
 import { privateDirectory, sibilla, signedInFor } from '../src/cli.ts'
 import { consoleCredentials } from '../src/console.ts'
-import { suiteContext } from '../src/env.ts'
+import { repoRoot, suiteContext } from '../src/env.ts'
 import { apiRequest } from '../src/keys.ts'
 import { createProject, deleteProject } from '../src/project.ts'
 import { target } from '../src/target.ts'
@@ -146,6 +146,59 @@ if (platform.name !== 'local') {
 		assert.equal(listed.status, 0, `sibilla domains exited ${listed.status}:\n${listed.output}`)
 		const document = JSON.parse(listed.stdout) as { domains: Domain[] }
 		assert.ok(document.domains.some((one) => one.host === host && one.state === 'ready'), listed.stdout)
+	})
+
+	// The local CA issuer solves no challenge, so the test makes the Ingress
+	// cert-manager's HTTP-01 solver would, with the Let's Encrypt issuer's priority.
+	test('on port 80 a pending ACME challenge reaches its solver and everything else is redirected', async () => {
+		const issuer = readFileSync(join(repoRoot, 'deploy', 'letsencrypt.yaml'), 'utf8')
+		const priority = /traefik\.ingress\.kubernetes\.io\/router\.priority: "(\d+)"/.exec(issuer)?.[1]
+		assert.ok(priority !== undefined, 'deploy/letsencrypt.yaml gives the solver no priority')
+		const token = randomBytes(16).toString('hex')
+		const challenge = `/.well-known/acme-challenge/${token}`
+		const solver = 'cm-acme-http-solver-e2e'
+		const created = kubectl(['apply', '-f', '-'], JSON.stringify({
+			apiVersion: 'networking.k8s.io/v1',
+			kind: 'Ingress',
+			metadata: {
+				name: solver,
+				namespace: 'sibilla-system',
+				annotations: { 'traefik.ingress.kubernetes.io/router.priority': priority },
+			},
+			spec: {
+				ingressClassName: 'traefik',
+				rules: [{
+					host,
+					http: { paths: [{ path: challenge, pathType: 'ImplementationSpecific', backend: { service: { name: 'sibilla-sites', port: { number: 80 } } } }] },
+				}],
+			},
+		}))
+		assert.equal(created.status, 0, `cannot create the solver's Ingress:\n${created.output}`)
+		try {
+			const plain = (name: string, path: string) =>
+				fetch(`http://${name}:${platform.httpPort}${path}`, {
+					headers: { Accept: 'text/html' },
+					redirect: 'manual',
+					signal: AbortSignal.timeout(15000),
+				})
+			// The solver's backend here is the sites server, which answers the app's shell.
+			await waitFor('the challenge does not reach the solver', 60, async () => ((await plain(host, challenge)).status === 200 ? true : null))
+
+			const redirected: [string, string][] = [
+				[host, '/'],
+				[host, '/.well-known/acme-challenge/'],
+				[host, `/.well-known/acme-challenge/${randomBytes(16).toString('hex')}`],
+				[`api.${platform.domain}`, challenge],
+				[`api.${platform.domain}`, '/.well-known/acme-challenge/'],
+			]
+			for (const [name, path] of redirected) {
+				const response = await plain(name, path)
+				assert.ok([301, 308].includes(response.status), `http://${name}${path} answered ${response.status}, want a permanent redirect`)
+				assert.match(response.headers.get('location') ?? '', new RegExp(`^https://${name.replaceAll('.', '\\.')}(:443)?${path}$`))
+			}
+		} finally {
+			kubectl(['delete', 'ingress', '-n', 'sibilla-system', solver, '--ignore-not-found'])
+		}
 	})
 
 	test('the console’s Site page shows the domain ready, with the record to copy and a link to the sign-in addresses', async () => {
