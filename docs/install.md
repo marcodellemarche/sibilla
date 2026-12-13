@@ -176,6 +176,8 @@ sudo ./install.sh ... --trusted-proxies cloudflare
 
 Trust only a proxy that every visitor goes through: a client whose address is in a trusted range can name any visitor. Cloudflare is shared by every Cloudflare customer, so trusting it trusts what any of them sends through it. Use Cloudflare's SSL mode Full (strict) or Full: Flexible reaches the server on port 80, which only redirects to HTTPS, and loops. The databases on 5432 are not HTTP and their record cannot be proxied.
 
+With Let's Encrypt, a proxied host gets its first certificate with no change to the record: Cloudflare forwards the challenge to port 80, where it is answered instead of redirected. Leave Cloudflare's Always Use HTTPS off: the server already redirects every other request, and Cloudflare documents no exception for `/.well-known/acme-challenge/`, so with it on the challenge goes to HTTPS and fails with 526 until the host has a certificate. If you want the redirect at Cloudflare anyway, use a redirect rule that leaves out that path. Sources and details in `docs/research/acme-behind-cdn.md`.
+
 To refresh the ranges, fetch them and compare with the ones pinned in `scripts/install.sh`:
 
 ```sh
