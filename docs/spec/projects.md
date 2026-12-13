@@ -134,8 +134,9 @@ The route answers 409 while the project is not `ACTIVE_HEALTHY` and 503 when the
 | `mailer_autoconfirm` | `false` |
 | `external_phone_enabled` | `false` |
 | `smtp_max_frequency` | `1`, the whole seconds of the template's `GOTRUE_SMTP_MAX_FREQUENCY=1s` |
+| `mailer_otp_exp` | `86400`, `MailLinkLifetime` in `internal/engine/mail.go`, which the template gives GoTrue as `GOTRUE_MAILER_OTP_EXP` and the default mails say in words |
 
-Those six are the `auth.config` entries of `internal/engine/values-project.yaml.tmpl` that are neither a URL nor an address, so they are the settings the platform really fixes; `fixedAuthValues` in `cmd/sibilla-api/authconfig.go` is the one list they come from, and a test keeps it equal to the template's values. Every other field of `AuthConfigResponse` is left out: `mailer_otp_exp`, `jwt_exp`, the SMTP address, the providers and the rest are not answered as values nothing behind them would honour.
+Those seven are the `auth.config` entries of `internal/engine/values-project.yaml.tmpl` that are neither a URL, an address nor the mail, so they are the settings the platform really fixes; `fixedAuthValues` in `cmd/sibilla-api/authconfig.go` is the one list the first six come from, and a test keeps it equal to the template's values. Every other field of `AuthConfigResponse` is left out: `jwt_exp`, the SMTP address, the providers and the rest are not answered as values nothing behind them would honour.
 
 `PATCH` takes `UpdateAuthConfigBody`. `site_url` must be an absolute `http` or `https` URL with a host, at most 2048 bytes, and without a comma (the published schema refuses one, because the dashboard sends the pair in a form field). `uri_allow_list` is split on `,`, the entries are trimmed and the empty ones dropped; at most 100 entries, each at most 2048 bytes, each an absolute `http(s)` URL or a glob over one with `.` and `/` as separators. That is exactly what GoTrue matches a redirect against: `internal/conf/configuration.go` compiles every entry with `glob.MustCompile(uri, '.', '/')` into `URIAllowListMap`, and `internal/utilities/request.go` matches the redirect against it with the fragment cut off. `MustCompile` panics on a pattern it cannot parse, so an entry that does not compile is refused here rather than rolled into the project's auth: `https://[` is 400, `https://app.example.test/**` is not.
 
@@ -165,7 +166,25 @@ A project can send its sign-in mail as its own app. These fields of `UpdateAuthC
 - a subject and a template must parse with Go's `html/template` and run on the data GoTrue hands them without an escaping error, because GoTrue parses and runs them exactly so on every mail, and a mail whose template fails is a mail that is not sent; the parse error is in the message (`mailer_templates_magic_link_content is not a template GoTrue can parse: template: ...: unexpected "}" in operand`);
 - a template is at most 100 KiB.
 
-The mail lives in `project_mail`, one row per project, written in the transaction of the URL settings and with the same revision, so the reconciler applies it in the same Helm upgrade and the auth restarts once. A deleted project's row goes with it. A project that sets nothing has no row and renders exactly the values it rendered before this existed: the platform's sender, GoTrue's subjects and GoTrue's built-in templates.
+The mail lives in `project_mail`, one row per project, written in the transaction of the URL settings and with the same revision, so the reconciler applies it in the same Helm upgrade and the auth restarts once. A deleted project's row goes with it. A project that sets nothing has no row and sends the platform's default mail (next section).
+
+#### The default mail
+
+Every mail a project leaves to the platform, field by field, is the platform's default in the project's name: the sender's name is the project's name, and each of the five mails has a default subject and template, kept in `internal/engine/mail/` (one `layout.html` and one file per mail with its subject, its sentence and its button). A project's own sender name, subject or template replaces only that one field. `GET` still answers `null` for every field left to the platform.
+
+| Mail | Subject | Button |
+|---|---|---|
+| `magic_link` | `Sign in to <project>` | `Sign in to <project>` |
+| `confirmation` | `Confirm your email for <project>` | Confirm your email |
+| `recovery` | `Reset your password for <project>` | Reset your password |
+| `invite` | `You are invited to <project>` | Accept the invite |
+| `email_change` | `Confirm your new email for <project>` | Confirm the new email |
+
+The template is a small HTML mail with inline styles, a table layout, the system font and the light palette of `docs/design/system.md`: the project's name as the heading, one sentence, the button to `.ConfirmationURL`, the six-digit `.Token`, how long the link and the code work in words ("work once, for 24 hours", from `MailLinkLifetime`), the link as plain text for clients that hide buttons, and a line saying to ignore the mail if nobody asked for it. No platform branding.
+
+The platform fills the project's name and the lifetime in before GoTrue reads the template, so the default files use `[[ ]]` for that and keep GoTrue's `{{ }}`. The name is the owner's text, made into text for each place it goes: HTML-escaped in the template with `{` written as `&#123;`, so it cannot be an action; in a subject every `{` becomes `{{"{"}}` and `<` becomes the full-width `＜`, because GoTrue runs the subject through `html/template`, which turns a literal `<` into `&lt;` and fails the whole mail when it opens a tag; in the sender name a control character becomes a space.
+
+The default template is served at the same internal URL as a project's own, by the digest of the HTML rendered for that project. A project's name cannot change, so neither can its default mail; a change to the default files or to the lifetime is part of the platform's digest, so the next platform upgrade rolls every project onto it. With no internal URL (`SIBILLA_API_URL` unset) the default subjects and sender still apply and GoTrue sends its own built-in body.
 
 The body the pinned CLI sends for these fields is exactly what the routes take: `supabase config push` with a `[auth.email.template.magic_link]` `subject` and `content_path` sends `{"mailer_subjects_magic_link": ..., "mailer_templates_magic_link_content": <the file>}`, only the fields that differ, and a unit test replays that body. `config push` itself does not work against this platform yet: before the PATCH it asks `GET /v1/projects/{ref}/billing/addons` and `GET /v2/projects/{ref}/config`, which are not served, and after it it decodes the answer as the whole `AuthConfigResponse`, 239 keys all required, where this route answers the ones it honours (checked by running the CLI against a stub that served both reads: the PATCH went out and the CLI failed on `Missing key at ["api_max_request_duration"]`).
 

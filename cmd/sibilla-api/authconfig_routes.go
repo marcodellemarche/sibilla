@@ -198,23 +198,29 @@ func authWithMail(ctx context.Context, b backend, eng engineBackend, ref string,
 	if err != nil {
 		return engine.AuthSettings{}, err
 	}
+	project, err := b.ProjectByRef(ctx, ref)
+	if err != nil {
+		return engine.AuthSettings{}, err
+	}
 	settings := defaultAuthSettings(stored, eng.PublicURL(ref), eng.SiteURL(ref))
 	settings.Mail = mail
-	return engineAuth(settings), nil
+	return engineAuth(settings, project.Name), nil
 }
 
 // engineAuth is what the engine renders from the settings: each template by
-// the digest of its HTML, which the internal listener serves.
-func engineAuth(settings authSettings) engine.AuthSettings {
+// the digest of its HTML, which the internal listener serves, and the project's
+// name for the mails its owner left to the platform.
+func engineAuth(settings authSettings, projectName string) engine.AuthSettings {
 	digests := make(map[string]string, len(settings.Mail.Templates))
 	for kind, template := range settings.Mail.Templates {
 		if template != "" {
-			digests[kind] = mailTemplateDigest(template)
+			digests[kind] = engine.MailTemplateDigest(template)
 		}
 	}
 	return engine.AuthSettings{
 		SiteURL:      settings.SiteURL,
 		URIAllowList: settings.URIAllowList,
+		ProjectName:  projectName,
 		Mail: engine.MailSettings{
 			SenderEmail:     settings.Mail.SenderEmail,
 			SenderName:      settings.Mail.SenderName,

@@ -7,10 +7,12 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"sibilla/internal/engine"
+	"sibilla/internal/store"
 )
 
 const notesTemplate = `<h2>Notes</h2><p><a href="{{ .ConfirmationURL }}">Sign in</a></p>`
@@ -173,8 +175,11 @@ func TestReconcilerHandsTheMailToTheEngine(t *testing.T) {
 		mail.Subjects["magic_link"] != "Sign in to Notes" {
 		t.Errorf("the engine got %+v", applied[0])
 	}
+	if applied[0].ProjectName != "first" {
+		t.Errorf("the engine got the project name %q", applied[0].ProjectName)
+	}
 	digest := mail.TemplateDigests["magic_link"]
-	if digest != mailTemplateDigest(notesTemplate) || len(mail.TemplateDigests) != 1 {
+	if digest != engine.MailTemplateDigest(notesTemplate) || len(mail.TemplateDigests) != 1 {
 		t.Errorf("the engine got the template digests %v", mail.TemplateDigests)
 	}
 
@@ -189,8 +194,18 @@ func TestReconcilerHandsTheMailToTheEngine(t *testing.T) {
 	if served.Code != http.StatusOK || served.Body.String() != notesTemplate {
 		t.Errorf("the template's URL answered %d: %s", served.Code, served.Body.String())
 	}
+	// A mail the project left to the platform is served as the default in its name.
+	_, recovery, err := engine.DefaultMail("recovery", "first")
+	if err != nil {
+		t.Fatalf("DefaultMail: %v", err)
+	}
+	served = get(engine.MailTemplatePath(created.Ref, "recovery", engine.MailTemplateDigest(recovery)))
+	if served.Code != http.StatusOK || served.Body.String() != recovery {
+		t.Errorf("the default recovery template answered %d: %s", served.Code, served.Body.String())
+	}
 	for _, path := range []string{
-		engine.MailTemplatePath(created.Ref, "magic_link", mailTemplateDigest("another one")),
+		engine.MailTemplatePath(created.Ref, "magic_link", engine.MailTemplateDigest("another one")),
+		engine.MailTemplatePath(created.Ref, "magic_link", engine.MailTemplateDigest(strings.Replace(recovery, "Reset", "x", 1))),
 		engine.MailTemplatePath(created.Ref, "recovery", digest),
 		engine.MailTemplatePath(created.Ref, "nonsense", digest),
 		engine.MailTemplatePath("cccccccccccccccccccc", "magic_link", digest),
@@ -218,5 +233,33 @@ func TestInternalURLIsTheAPIHostOnTheInternalPort(t *testing.T) {
 	}
 	if _, err := internalURLOf("not a url"); err == nil {
 		t.Errorf("a URL with no host was taken")
+	}
+}
+
+// The default mail passes the checks a project's own mail does, whatever the
+// project is called, and its sender name is a header a project could set.
+func TestDefaultMailPassesTheOwnMailChecks(t *testing.T) {
+	for _, name := range []string{"Notes", "<script>alert(1)</script>", "{{ .Token }}", `Notes <a href="`, "Notes\nBcc: x@example"} {
+		for _, kind := range engine.MailKinds {
+			subject, template, err := engine.DefaultMail(kind, name)
+			if err != nil {
+				t.Fatalf("DefaultMail(%s, %q): %v", kind, name, err)
+			}
+			if err := validateHeaderText(subjectField(kind), subject, mailSubjectMaxBytes); err != nil {
+				t.Errorf("%q: %v", name, err)
+			}
+			if err := validateMailTemplate(subjectField(kind), subject, mailSubjectMaxBytes); err != nil {
+				t.Errorf("%q: %v", name, err)
+			}
+			if err := validateMailTemplate(templateField(kind), template, mailTemplateMaxBytes); err != nil {
+				t.Errorf("%q: %v", name, err)
+			}
+		}
+		if err := validateHeaderText(senderNameField, engine.DefaultSenderName(name), mailSenderNameMaxBytes); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if !slices.Equal(engine.MailKinds, store.MailKinds) {
+		t.Errorf("the engine has defaults for %v, the store keeps %v", engine.MailKinds, store.MailKinds)
 	}
 }

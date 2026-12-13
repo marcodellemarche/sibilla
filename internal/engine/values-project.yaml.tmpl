@@ -330,6 +330,8 @@ auth:
 {{- end}}
     - name: GOTRUE_SMTP_MAX_FREQUENCY
       value: "1s"
+    - name: GOTRUE_MAILER_OTP_EXP
+      value: "{{.MailLinkSeconds}}"
 {{- range .MailEnv}}
     - name: {{.Name}}
       value: {{yamlString .Value}}

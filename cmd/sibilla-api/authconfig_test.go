@@ -72,7 +72,10 @@ func TestAuthConfigGetAnswersTheSiteURLBeforeAnyChange(t *testing.T) {
 		t.Errorf("smtp_max_frequency = %v, want 1", got)
 	}
 	// Nothing invented: the fields the platform does not set are absent.
-	for _, absent := range []string{"jwt_exp", "mailer_otp_exp", "smtp_host", "external_google_enabled"} {
+	if got := body["mailer_otp_exp"]; got != float64(86400) {
+		t.Errorf("mailer_otp_exp = %v, want 86400", got)
+	}
+	for _, absent := range []string{"jwt_exp", "smtp_host", "external_google_enabled"} {
 		if _, ok := body[absent]; ok {
 			t.Errorf("%s is in the answer, and the platform sets no such setting: %+v", absent, body)
 		}
