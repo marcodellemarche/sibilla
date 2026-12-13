@@ -5,7 +5,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { addBackend, ApiError, projectBackups, removeBackend, type Project } from '../api.ts'
 import { forgetBackend } from '../queries.ts'
-import { removable, siteOnly } from '../status.ts'
+import { backendAway, removable, siteOnly } from '../status.ts'
 import { Dialog, Notice, Status } from './ui.tsx'
 
 /** BackendCard is Add backend without one, Remove backend with one, and the status while it moves. */
@@ -89,7 +89,12 @@ function RemoveBackendDialog({ project, onClose }: { project: Project; onClose: 
 	const client = useQueryClient()
 	// Whether the install keeps backups decides where the final copy goes, or
 	// that there is none: the backups route says it for every project with a backend.
-	const backups = useQuery({ queryKey: ['backups', project.ref], queryFn: () => projectBackups(project.ref), retry: false })
+	const backups = useQuery({
+		queryKey: ['backups', project.ref],
+		queryFn: () => projectBackups(project.ref),
+		enabled: !backendAway(project.status),
+		retry: false,
+	})
 	const [typed, setTyped] = useState('')
 	const [withoutCopy, setWithoutCopy] = useState(false)
 	const [error, setError] = useState<string | null>(null)
@@ -104,8 +109,10 @@ function RemoveBackendDialog({ project, onClose }: { project: Project; onClose: 
 		setError(null)
 		try {
 			const answer = await removeBackend(project.ref, project.name, copied === false)
-			forgetBackend(client, project.ref)
+			// The status first: a backend query still on the page would read the
+			// backend that is going, and get the API's 409.
 			await moved(client, project.ref, answer, 'PAUSING')
+			forgetBackend(client, project.ref)
 			onClose()
 		} catch (failure) {
 			setError(failure instanceof ApiError ? failure.message : 'the backend was not removed')
