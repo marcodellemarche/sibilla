@@ -953,6 +953,10 @@ firewall_blockers() {
 			for (i = 1; i <= rules; i++) {
 				if (!rule_names_nets[i] || printed[i])
 					continue
+				# kube-proxy rejects a service with no endpoints yet in its own
+				# chains: that is our k3s, still there when the install runs again.
+				if (rule_chain[i] ~ /^KUBE-/)
+					continue
 				if (rule_target[i] == "DROP" || rule_target[i] == "REJECT" ||
 					drops_everything(rule_target[i], seen)) {
 					print rule_text[i]
