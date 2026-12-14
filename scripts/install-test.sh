@@ -310,6 +310,16 @@ cat >"$work/iptables-other" <<'EOF'
 -A INPUT -d 172.17.0.0/16 -j REJECT
 EOF
 
+# What k3s itself leaves after an install that stopped: kube-proxy rejects a
+# service with no endpoints yet.
+cat >"$work/iptables-k3s" <<'EOF'
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-A INPUT -m comment --comment "kubernetes health check service ports" -j KUBE-NODEPORTS
+-A KUBE-SERVICES -d 10.43.169.251/32 -p tcp -m comment --comment "kube-system/traefik:websecure has no endpoints" -m tcp --dport 443 -j REJECT --reject-with icmp-port-unreachable
+-A KUBE-SERVICES -d 10.43.169.251/32 -p tcp -m comment --comment "kube-system/traefik:web has no endpoints" -m tcp --dport 80 -j REJECT --reject-with icmp-port-unreachable
+EOF
+
 blockers() { run_install "$work/bundle-host" "firewall_blockers <$1"; }
 
 # expect_blockers <name> <file> <expected line>...
@@ -370,6 +380,7 @@ expect_blockers "a REJECT for the service network is a blocker" "$work/iptables-
 expect_blockers "a DROP on one pod address is a blocker" "$work/iptables-named" \
 	"-A INPUT -d 10.42.7.9 -j DROP"
 expect_no_blockers "a DROP on another network is not a blocker" "$work/iptables-other"
+expect_no_blockers "k3s's own rejects for a service with no endpoints are not a blocker" "$work/iptables-k3s"
 
 # --- the fix --------------------------------------------------------------------
 

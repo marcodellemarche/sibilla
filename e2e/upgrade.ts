@@ -439,8 +439,10 @@ async function loop(seconds: number): Promise<void> {
 	let siteFailures = 0
 	let restFailures = 0
 	while (Date.now() < deadline) {
-		const failure = await checkOnce(keys)
+		// When the request was made: one that waits ends seconds later, and the
+		// test compares this with when the platform database was away.
 		const at = new Date().toISOString()
+		const failure = await checkOnce(keys)
 		if (failure === '') {
 			lines.push(`${at} ok`)
 		} else if (failure.startsWith('the site')) {

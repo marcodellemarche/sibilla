@@ -120,9 +120,13 @@ bucket_settings() { # <prefix>
 }
 
 # bucket_cat <object under the platform path>: one object, as the owner's S3
-# client reads it. The backup image's wal-g is that client here.
+# client reads it. The backup image's wal-g is that client here. It runs as this
+# user, who owns the key files, and WAL-G looks its user up, so the image's
+# passwd gets a line for it.
 bucket_cat() {
+	printf 'owner:x:%s:%s:owner:/tmp:/sbin/nologin\n' "$(id -u)" "$(id -g)" >"$work/s3-client-passwd"
 	docker run --rm --network "$s3_network" --user "$(id -u):$(id -g)" \
+		-v "$work/s3-client-passwd:/etc/passwd:ro" \
 		-v "$work/s3-client:/etc/sibilla-backup:ro" "$backup_image" wal-g --platform st cat "$1"
 }
 
@@ -132,14 +136,20 @@ join_bucket_network() {
 	docker network connect "$s3_network" sibilla-box || die "cannot connect the box to $s3_network"
 }
 
+# backup_files_in_box writes the S3 credentials and the public key where the
+# backup options point, as the owner copies them to a new server.
+backup_files_in_box() {
+	printf '%s\n%s\n' "$(cat "$backup_dir/s3-access")" "$(cat "$backup_dir/s3-secret")" |
+		in_box sh -c 'umask 077 && cat >/root/backup-credentials' || die "cannot copy the S3 credentials into the box"
+	in_box sh -c 'cat >/root/backup-public.asc' <"$backup_dir/public-key.asc" || die "cannot copy the public key into the box"
+}
+
 # install_with_backups <prefix> [install.sh option...]: the box's install, with
 # the backup options a person gives it.
 install_with_backups() {
 	local prefix=$1
 	shift
-	printf '%s\n%s\n' "$(cat "$backup_dir/s3-access")" "$(cat "$backup_dir/s3-secret")" |
-		in_box sh -c 'umask 077 && cat >/root/backup-credentials' || die "cannot copy the S3 credentials into the box"
-	in_box sh -c 'cat >/root/backup-public.asc' <"$backup_dir/public-key.asc" || die "cannot copy the public key into the box"
+	backup_files_in_box
 	"$here/scripts/box.sh" install "$bundle" \
 		--backup-s3-endpoint "$s3_endpoint" --backup-s3-bucket "$dev_s3_bucket" --backup-s3-region garage \
 		--backup-prefix "$prefix" --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc "$@" \
@@ -267,6 +277,7 @@ prefix=$(record_value BACKUP_PREFIX)
 note "step 2: the install, with the same domain and backup options"
 # The prefix holds the first server's backups: an install refuses it unless told
 # to take it over, which is what the procedure does.
+backup_files_in_box
 if "$here/scripts/box.sh" install "$bundle" \
 	--backup-s3-endpoint "$s3_endpoint" --backup-s3-bucket "$dev_s3_bucket" --backup-s3-region garage \
 	--backup-prefix "$prefix" --backup-s3-credentials-file /root/backup-credentials --backup-public-key /root/backup-public.asc \

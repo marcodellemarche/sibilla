@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -38,6 +39,18 @@ type migration struct {
 	sql      string
 	checksum string
 }
+
+// latestMigration is the version of the newest embedded migration.
+var latestMigration = sync.OnceValues(func() (int, error) {
+	migrations, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		return 0, err
+	}
+	if len(migrations) == 0 {
+		return 0, fmt.Errorf("no embedded migrations")
+	}
+	return migrations[len(migrations)-1].version, nil
+})
 
 // migrate applies the embedded migrations.
 func (s *Store) migrate(ctx context.Context) error {

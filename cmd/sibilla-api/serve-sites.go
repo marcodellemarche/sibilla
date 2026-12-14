@@ -210,14 +210,14 @@ func customHost(header string) string {
 // healthPath is what the probe asks for.
 const healthPath = "/healthz"
 
-// handleHealth answers ok when the sites tables can be read, so a pod that comes
-// up before the API has migrated is not ready.
+// handleHealth answers ok once the platform database has the schema this server
+// reads, so a pod that comes up before the API has migrated is not ready.
 func (s *sitesServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	if err := s.store.SiteServes(ctx); err != nil {
 		s.logger.Printf("health: %v", err)
-		writePlain(w, http.StatusServiceUnavailable, "the sites tables are not readable")
+		writePlain(w, http.StatusServiceUnavailable, "the platform database is not ready for this server")
 		return
 	}
 	writePlain(w, http.StatusOK, "ok")

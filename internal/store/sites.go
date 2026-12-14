@@ -504,13 +504,22 @@ func (s *Store) SiteBodyAt(ctx context.Context, projectRef, sha string, offset, 
 	return body, nil
 }
 
-// SiteServes says whether the sites tables can be read at all: the sites server
-// is ready only once the API has migrated.
+// SiteServes says whether the platform database has every migration this
+// binary knows. During an upgrade the new sites server comes up before the new
+// API has migrated, and its queries need the new schema: it is ready only after,
+// so the old one keeps serving until then.
 func (s *Store) SiteServes(ctx context.Context) error {
-	var one int
-	err := s.pool.QueryRow(ctx, "select 1 from project_sites limit 1").Scan(&one)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("read the sites table: %w", err)
+	want, err := latestMigration()
+	if err != nil {
+		return err
+	}
+	var applied int
+	err = s.pool.QueryRow(ctx, "select coalesce(max(version), 0) from schema_migrations").Scan(&applied)
+	if err != nil {
+		return fmt.Errorf("read the applied migrations: %w", err)
+	}
+	if applied < want {
+		return fmt.Errorf("the platform database is at migration %04d and this server needs %04d", applied, want)
 	}
 	return nil
 }
