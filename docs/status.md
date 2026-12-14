@@ -83,6 +83,7 @@ Phase 0 (re-analysis) is done and approved. Phase 1 (repository and plan) is don
 | Task 081 and release `1.5.1` | done: `install.sh --trusted-proxies cloudflare` (or address ranges) lets Traefik, the API, the console and apps read the visitor's address behind a CDN. Merged on `make check` and review |
 | Task 082: `db query` status | done: `database/query` answers `201`, the status the official CLI's `db query` checks for (the MCP server takes any 2xx), so `sibilla db query --remote` prints the rows instead of `unexpected status 200`. `make check` passes; released in `1.5.2` |
 | Tasks 083 and 084 and release `1.5.2` | done: a project without its own mail sends its five auth mails in its own name, with a button, the code and the link's lifetime, in the design system's light palette (083); a custom domain's first certificate passes through a CDN in Full (strict), because the ACME solver answers on port 80 above the redirect to HTTPS (084). Merged on `make check` and review; the slow suites have not run on them, and the slow suites ran after, see tasks 085 and 086 |
+| Tasks 085 and 086 and release `1.5.3` | done: the slow suites green again on `main`. Test fixes, plus three product fixes: during an upgrade a new sites server is ready only once the platform database has every migration it knows (sites answered 503 until the API migrated); an upgrade restarts the API for new backup settings only when it did not roll it already (the second restart could kill the API halfway through moving a project, leaving its release pending and its Postgres crashing after the rollback); the firewall check ignores kube-proxy's own rejects, so an install can run again after k3s started |
 
 ## Next
 
@@ -126,4 +127,3 @@ GitHub Actions does not start on this private repository since 2026-11-22 23:09 
 | Question | Who decides | Current lean |
 |---|---|---|
 | License | Marco | decided on 2026-11-28: Apache-2.0, in `LICENSE` |
-| Tasks 085 and 086 and release `1.5.3` | done: the slow suites green again on `main`. Test fixes, plus three product fixes: during an upgrade a new sites server is ready only once the platform database has every migration it knows (sites answered 503 until the API migrated); an upgrade restarts the API for new backup settings only when it did not roll it already (the second restart could kill the API halfway through moving a project, leaving its release pending and its Postgres crashing after the rollback); the firewall check ignores kube-proxy's own rejects, so an install can run again after k3s started |
