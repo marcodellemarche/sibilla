@@ -6,7 +6,7 @@ Released: `1.5.2`, with tasks 082 (`database/query` answers 201), 083 (the defau
 
 Open, in this order:
 
-1. `make e2e` passes on `main` after the fixes of task 085 (test bugs, plus the console reading backups of a backend being removed), except one 503 in `auth-mail` during an auth rollout (backlog). `make upgrade-test` and `make rebuild-test` are next.
+1. `make e2e`, `make upgrade-test` and `make rebuild-test` pass on `main` after tasks 085 and 086, except one 503 in `auth-mail` during an auth rollout (backlog). Release `1.5.3` carries the three product fixes of 086; the owner's server takes it with Marco's yes.
 2. On the owner's server after the upgrade, a new custom domain behind Cloudflare with the record proxied from the start should reach ready with no DNS-only step.
 3. The backlog, as below.
 
