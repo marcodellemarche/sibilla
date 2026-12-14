@@ -42,6 +42,9 @@ type Kept = {
 	siteURL: string
 	// When the last thing was written: the backups have to reach past it.
 	writtenAt: string
+	// When the file was stored. The sidecar writes a manifest only when the
+	// files change, so a manifest is never newer than the last file.
+	fileWrittenAt: string
 }
 
 function kept(): Kept {
@@ -76,6 +79,7 @@ async function before(): Promise<void> {
 	const filePath = `${userId}/rebuild-${Date.now()}.txt`
 	const fileBody = `the bytes of a file from the first server ${Date.now()}`
 	await uploadUntil(signedIn, filePath, fileBody, 180)
+	const fileWrittenAt = new Date().toISOString()
 
 	writeFunction(workdir)
 	const deployed = cli(['functions', 'deploy', 'upgradeanswer', '--yes'], {
@@ -107,6 +111,7 @@ async function before(): Promise<void> {
 	mkdirSync(work, { recursive: true })
 	const value: Kept = {
 		keys, email, password, note: body, filePath, fileBody, siteMarker, domain, siteURL, writtenAt: new Date().toISOString(),
+		fileWrittenAt,
 	}
 	writeFileSync(keptFile, JSON.stringify(value, null, 2), { mode: 0o600 })
 	note(`${keys.projectRef} has a migration, a row, a user, a file, a function with a secret, a site, sign-in addresses and a domain`)
@@ -116,7 +121,7 @@ async function before(): Promise<void> {
 // pushed well after the last write, nothing spooled, and a manifest of the
 // Storage files taken after the file.
 async function backedUp(): Promise<void> {
-	const { keys, writtenAt } = kept()
+	const { keys, writtenAt, fileWrittenAt } = kept()
 	// archive_timeout closes a segment within a minute of a write.
 	const past = Date.parse(writtenAt) + 90 * 1000
 	const deadline = Date.now() + 15 * 60 * 1000
@@ -131,7 +136,7 @@ async function backedUp(): Promise<void> {
 		const pushed = Date.parse(body.status?.wal.last_pushed_at ?? '')
 		const manifest = Date.parse(body.files?.status?.manifest_at ?? '')
 		if (answer.status === 200 && body.status?.state === 'ok' && body.status.wal.spooled === 0 && pushed > past &&
-			manifest > Date.parse(writtenAt) && (body.files?.status?.files ?? 0) >= 1) {
+			manifest > Date.parse(fileWrittenAt) && (body.files?.status?.files ?? 0) >= 1) {
 			note(`backed up: a segment pushed at ${body.status.wal.last_pushed_at}, files as of ${body.files?.status?.manifest_at}`)
 			return
 		}
